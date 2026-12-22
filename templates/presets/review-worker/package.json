@@ -5,7 +5,8 @@
   "scripts": {
     "lint": "buf lint",
     "breaking": "buf breaking --against .git#ref=HEAD",
-    "generate": "buf generate && go run ./cmd/docs",
+    "generate": "buf generate && go run ./cmd/xstate && go run ./cmd/docs",
+    "probe": "tsc && go run ./cmd/emit && node dist/probe.js",
     "test": "go test ./... && tsc && go run ./cmd/emit && node dist/replay.js"
   },
   "dependencies": {

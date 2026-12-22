@@ -48,6 +48,6 @@ tasks:
       - ./bin/sf.exe dev --dir examples/helpdesk
 
   verify:worker:
-    desc: Replay a standalone Go to TS worker contract change (Bash, Go, Node, Git)
+    desc: Replay Proto workload changes and Go to TS interoperability (Bash, Go, Node, Git)
     cmds:
       - bash scripts/replay-worker.sh

@@ -1,0 +1,121 @@
+// Command xstate projects the Buf-generated descriptor into XState v5 code.
+package main
+
+import (
+	"bytes"
+	_ "embed"
+	"fmt"
+	"log"
+	"os"
+	"regexp"
+	"text/template"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	review "{{.GoModule}}/gen/go/review/v1"
+	xs "{{.GoModule}}/gen/go/xstate/v1"
+)
+
+//go:embed workloads.ts.gotmpl
+var source string
+
+//go:embed workloads.md.gotmpl
+var docs string
+
+type model struct {
+	*xs.Workloads
+	Events []string
+	Key    string
+}
+
+// Only interpolate simple identifiers into TS. No expressions or paths.
+var identifier = regexp.MustCompile("^[a-z][a-zA-Z0-9]*$")
+
+func valid(s string) bool {
+	return identifier.MatchString(s) && s != "constructor" && s != "prototype" && s != "toString" && s != "valueOf"
+}
+
+func inspect(desc protoreflect.MessageDescriptor) (*model, error) {
+	w := proto.GetExtension(desc.Options(), xs.E_Xstate).(*xs.Workloads)
+	if w.GetMachine() == nil || w.GetWorkflow() == nil || w.GetActor() == nil {
+		return nil, fmt.Errorf("ReviewEvent requires xstate machine, workflow and actor")
+	}
+	key := desc.Fields().ByName(protoreflect.Name(w.Actor.KeyField))
+	if key == nil || key.Kind() != protoreflect.StringKind || key.IsList() || key.ContainingOneof() != nil || !valid(key.JSONName()) {
+		return nil, fmt.Errorf("invalid actor key %q: expected a singular string", w.Actor.KeyField)
+	}
+	m := &model{Workloads: w, Key: key.JSONName()}
+	action := desc.Oneofs().ByName("action")
+	if action == nil {
+		return nil, fmt.Errorf("missing action oneof")
+	}
+	events := map[string]bool{}
+	for i := 0; i < action.Fields().Len(); i++ {
+		f := action.Fields().Get(i)
+		name := f.JSONName()
+		if !valid(name) || events[name] || f.Message() == nil {
+			return nil, fmt.Errorf("invalid action %q", name)
+		}
+		events[name] = true
+		m.Events = append(m.Events, name)
+	}
+	states := map[string]bool{}
+	for _, s := range w.Machine.States {
+		if !valid(s.Name) || states[s.Name] || s.Terminal != (len(s.On) == 0) {
+			return nil, fmt.Errorf("invalid, duplicate or inconsistent state %q", s.Name)
+		}
+		states[s.Name] = true
+	}
+	if !states[w.Machine.Initial] {
+		return nil, fmt.Errorf("unknown initial state %q", w.Machine.Initial)
+	}
+	for _, s := range w.Machine.States {
+		seen := map[string]bool{}
+		for _, t := range s.On {
+			if !events[t.Event] || seen[t.Event] || !states[t.Target] || (t.Guard != "" && !valid(t.Guard)) {
+				return nil, fmt.Errorf("invalid transition %s / %s -> %s (guard %q)", s.Name, t.Event, t.Target, t.Guard)
+			}
+			seen[t.Event] = true
+		}
+	}
+	if len(w.Workflow.Activities) == 0 {
+		return nil, fmt.Errorf("empty workflow")
+	}
+	for _, fn := range w.Workflow.Activities {
+		if !valid(fn) {
+			return nil, fmt.Errorf("invalid activity %q", fn)
+		}
+	}
+	for _, h := range w.Actor.Handlers {
+		if !events[h.Event] || !valid(h.Callback) {
+			return nil, fmt.Errorf("unknown, duplicate or invalid actor binding %q -> %q", h.Event, h.Callback)
+		}
+		delete(events, h.Event)
+	}
+	for _, name := range m.Events {
+		if events[name] {
+			return nil, fmt.Errorf("missing actor handler for %s", name)
+		}
+	}
+	return m, nil
+}
+
+func main() {
+	m, err := inspect((&review.ReviewEvent{}).ProtoReflect().Descriptor())
+	if err != nil {
+		log.Fatal(err)
+	}
+	render("gen/ts/workloads.ts", source, m)
+	render("gen/workloads.md", docs, m)
+}
+
+func render(path, source string, m *model) {
+	t := template.Must(template.New("xstate").Funcs(template.FuncMap{"next": func(i int) int { return i + 1 }}).Parse(source))
+	var out bytes.Buffer
+	if err := t.Execute(&out, m); err != nil {
+		log.Fatal(err)
+	}
+	if err := os.WriteFile(path, out.Bytes(), 0644); err != nil {
+		log.Fatal(err)
+	}
+}

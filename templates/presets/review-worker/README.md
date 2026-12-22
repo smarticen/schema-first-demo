@@ -1,16 +1,25 @@
-# 审批事件与单个 XState actor
+# 用 Proto 建模审批工作负载
 
-在独立目录运行，使用 Go 1.26、Node 22+ 和 npm。首次安装需要访问 npm 与 Go 模块代理。
+需要 Go 1.26、Node 22+、npm 和 Git。首次安装需访问 npm 和 Go 模块代理。
 
 ```sh
 npm ci --ignore-scripts
 sf verify
-# 或完全脱离 sf
+# 独立项目也可脱离 sf 运行
 npm run lint && npm run generate && npm test
 ```
 
-- 在 `schema/review/v1/review.proto` 定义事件，`action` 采用 oneof。Buf 调用本地 Go 与 ES 插件，`cmd/docs` 读取同一文件的 Go descriptor 输出顶层消息字段表。不要手改 `gen/go`、`gen/ts`，Buf 每次清理这两个目录。提交整个 `gen/`。
-- 在 `machine.ts` 维护 XState 的状态、转换和业务守卫。事件类型从生成的 oneof 推导，新增分支时 TypeScript 会要求补齐转换。无 action 时抛错，提前批准和空理由驳回不改变状态。
-- `cmd/emit` 生成 Go 二进制事件到 `dist/`。运行 `npm test` 会编译双方，在 `replay.ts` 读取文件，校验 ID、中文理由、非法输入和两个终态。测试只模拟单条审批流。业务接入需自行按 review_id 分流，并决定持久化、重试与幂等策略。
-- 以独立 Git 仓库根目录为工作目录，改契约后先运行 `sf lint --breaking` 比较工作区与 HEAD，再运行 `sf generate` 和 `sf verify`。提交后用 `sf verify --check-drift` 检查重新生成的结果。已提交的 PR 比较基线时请把 `npm run breaking` 对应的 Buf 命令中的 HEAD 换为已拉取的目标分支 SHA。
-- 升级时一起更新 Go protobuf 模块和工具、npm 中 protobuf 与 protoc-gen-es 的版本，更新并审查 go.sum 与 package-lock.json，然后重复上述验证。使用 `sf template export review-worker <新目录>` 对比新版模板。此预设不使用 sf upgrade、add domain、scaffold、dev、HTTP、数据库、门户或部署目标，也没有消息队列或持久化工作流。
+编辑 [review.proto](schema/review/v1/review.proto) 的 `ReviewEvent`。选项 [xstate.v1.xstate](schema/xstate/v1/options.proto) 指定 XState v5。Buf 生成 Go、TS 事件类型，`cmd/xstate` 读取同一份已编译的消息描述符，输出原生 `gen/ts/workloads.ts` 和 `gen/workloads.md`。后者包含 Mermaid 状态图、步骤图和绑定表。`cmd/docs` 输出字段表。只在 `business.ts` 写回调算法。
+
+| 选项 | 生成结果 | 范围 |
+|---|---|---|
+| machine | setup / createMachine / guard | 平面状态，单事件单目标，显式终态，守卫接收对应 oneof 的载荷 |
+| workflow | fromPromise / invoke / onDone / assign | 顺序异步活动，字符串输入输出，失败沿 XState 错误通道传播 |
+| actor | enqueueActions / spawnChild / sendTo / fromTransition | 每个非空字符串键一个子 Actor，独立数字状态，串行邮箱，父 Actor 停止时释放 |
+
+例如仅把 `activities` 中两个名称交换，执行 `sf generate && npm run probe`，结果从 `checked:DEMO` 变为 `CHECKED: DEMO`。探针只提供输入并记录输出。`sf verify` 还会验证原有行为断言，若有意改变业务结果，请相应审核 `replay.ts` 的期望值。Buf 每次清理 `gen/go` 和 `gen/ts`，不要手改产物。
+
+- 本模板固定一个 ReviewEvent 和一个 action oneof。事件名使用默认 lowerCamelCase（与 TS case 一致），键字段使用 Proto 字段名。只用简单回调名，不能嵌入表达式。新增消息分支要补齐 Actor 绑定。生成时检查引用，tsc 检查回调存在性与签名。
+- 在独立仓库根目录运行 `sf lint --breaking` 比较工作区与 HEAD，已提交的 PR 用 `npm exec -- buf breaking --against .git#ref=<目标分支SHA>`（先替换占位符）。Buf 不保证业务语义兼容。提交 gen/ 后运行 `sf verify --check-drift`。
+- 升级时一起审查 go.mod 的 protobuf 工具和库、npm 插件与运行库及两个锁文件。旧项目可在空目录执行 `sf template export review-worker <目录>` 对比模板，迁移业务回调后移除旧 machine.ts。此预设不支持 sf upgrade、add domain、scaffold 或 dev。
+- 运行于单 Node 进程。未实现持久化、崩溃恢复、重试补偿、远程投递、背压或空闲子 Actor 回收。不要直接承载无限增长的 ID 集合。Go 负责产生事件，TS 执行工作负载。

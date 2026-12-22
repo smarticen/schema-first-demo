@@ -1,9 +1,10 @@
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fromBinary } from "@bufbuild/protobuf";
 import { createActor } from "xstate";
 import { ReviewEventSchema } from "./gen/ts/review/v1/review_pb.js";
-import { review, toEvent } from "./machine.js";
+import { review, toEvent } from "./gen/ts/workloads.js";
 
 function read(name: string) {
   const msg = fromBinary(ReviewEventSchema, readFileSync("dist/" + name + ".pb"));
@@ -30,3 +31,12 @@ for (const decision of ["approve", "reject"]) {
   assert.equal(actor.getSnapshot().status, "done");
   console.log("Go -> protobuf -> TS/XState R-42: draft -> pending ->", expected);
 }
+
+// The same probe is also run against schema-only variants by the repository replay.
+const output = execFileSync(process.execPath, ["dist/probe.js"], { encoding: "utf8" });
+process.stdout.write(output);
+assert.deepEqual(output.trim().split(/\r?\n/), [
+  "machine approved",
+  "workflow checked:DEMO",
+  "actors A=1,2,3 B=1",
+]);
