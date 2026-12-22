@@ -3,7 +3,11 @@
 一个**单二进制、零运行时锁定、100% 组装成熟开源生态**的 Schema-First 框架与 Layout 脚手架工具。
 
 - **无自研运行时依赖**：所有生成的项目（以及 `examples/` 下的独立示例）直接依赖官方/社区流行开源库（ConnectRPC v2、Vanguard、OtelConnect、Protovalidate、`rs/cors`、`hashicorp/golang-lru/v2`、`x/time/rate`、`x/sync/singleflight`、`modernc.org/sqlite`、`sqlc`、`Atlas`、`goverter`、`tbls`、`@connectrpc/connect-query`、`Astro Starlight`、`Scalar`、`LikeC4`）。
-- **单二进制 Multicall**：`sf` 内嵌规范 `proto/`、完整 Layout `templates/`（`fullstack` / `api-only` / `snippets`）与 3 个内置 `protogen` 插件（`sf _plugin go|ts|docs`），可在电脑任意目录独立运行。
+- **单二进制 Multicall**：`sf` 内嵌规范 `proto/`、完整 Layout `templates/`（`fullstack` / `api-only` / `review-worker` / `snippets`）与 3 个内置 `protogen` 插件（`sf _plugin go|ts|docs`），可在电脑任意目录独立运行。
+
+[软件架构覆盖与优先缺口](docs/architecture.md) · [Proto 工作负载回放](docs/workload-replay.md)
+
+![软件架构覆盖图](docs/coverage.svg)
 
 ## 快速开始
 
@@ -42,23 +46,23 @@ task dev:helpdesk   # :8081 (API) / :5174 (Web) / :4322 (Starlight+Scalar+LikeC4
 
 ## 内部模块示例 · review-worker
 
-从同一份 Proto 生成 Go、TypeScript 与 Markdown 事件字段表。Go 写出二进制事件，TS 解码并驱动 XState 审批状态机。无需安装数据库、前端或全局 Buf。使用 Go 1.26、Node 22+、npm 和 Git。
+在 [review.proto](templates/presets/review-worker/schema/review/v1/review.proto) 定义事件、状态转移、异步步骤与按 ID 分发的 Actor。生成 Go 和 TS 消息、可执行 XState 接线、事件字段表与 Mermaid 图。无需安装数据库、前端或全局 Buf。使用 Go 1.26、Node 22+、npm 和 Git。
 
 ```sh
 go build -o bin/sf ./cmd/sf
 ./bin/sf new ../review --template review-worker --module example.org/review
 (cd ../review && npm ci --ignore-scripts)
 ./bin/sf verify --dir ../review
-# Linux / Bash，在临时目录重放一次兼容变更及失败用例
+# Linux / Bash，在临时目录重放三次结构变更、字段互操作及失败用例
 task verify:worker  # 或 bash scripts/replay-worker.sh
 ```
 
-[模板说明](templates/presets/review-worker/README.md)包含业务修改位置、升级方式和边界。该预设可独立导出。业务规则由原生 XState 配置表达，Proto 只定义事件契约。CLI 没有引入业务运行时依赖。
+[模板说明](templates/presets/review-worker/README.md)包含业务修改位置、升级方式和边界。该预设可独立导出。只需在 business.ts 编写守卫、活动与处理函数。CLI 没有引入业务运行时依赖。
 
 | 使用位置 | 锁定版本与上游许可 |
 |---|---|
 | 生成 | [Buf](https://github.com/bufbuild/buf) 1.76.0（Apache-2.0），[Go protobuf](https://github.com/protocolbuffers/protobuf-go) 1.36.12（BSD-3-Clause） |
 | TS 事件 | [Protobuf-ES](https://github.com/bufbuild/protobuf-es) 2.17.0（插件 Apache-2.0，运行库 Apache-2.0 AND BSD-3-Clause） |
-| TS 状态机 | [XState](https://github.com/statelyai/xstate) 5.33.5（MIT） |
+| TS 工作负载 | [XState](https://github.com/statelyai/xstate) 5.33.5（MIT） |
 
-[查看实际命令、预期失败用例和输出](docs/review-worker-replay.md)。
+[查看三类运行差异及生成代码](docs/workload-replay.md) · [上一版消息互操作记录](docs/review-worker-replay.md)。
