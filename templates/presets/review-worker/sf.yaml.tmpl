@@ -1,0 +1,10 @@
+name: {{printf "%q" .Name}}
+go_module: {{printf "%q" .GoModule}}
+template: review-worker
+targets:
+  ts:
+    enabled: true
+  portal:
+    enabled: false
+deploy:
+  enabled: false

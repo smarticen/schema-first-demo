@@ -18,6 +18,9 @@ func Upgrade(projectDir string) error {
 	if err != nil {
 		return err
 	}
+	if cfg.isReviewWorker() {
+		return fmt.Errorf("review-worker has no platform schemas; export the new preset with sf template export review-worker and review changes manually")
+	}
 	if err := SyncPlatformProtos(absDir, cfg); err != nil {
 		return err
 	}

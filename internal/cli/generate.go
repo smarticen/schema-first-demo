@@ -26,6 +26,9 @@ func Generate(projectDir string) error {
 	if err != nil {
 		return err
 	}
+	if cfg.isReviewWorker() {
+		return runCmd(absDir, buildToolEnv(), "npm", "run", "generate")
+	}
 	if err := SyncPlatformProtos(absDir, cfg); err != nil {
 		return err
 	}
