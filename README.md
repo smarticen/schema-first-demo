@@ -60,3 +60,5 @@ task verify:worker  # 或 bash scripts/replay-worker.sh
 | 生成 | [Buf](https://github.com/bufbuild/buf) 1.76.0（Apache-2.0），[Go protobuf](https://github.com/protocolbuffers/protobuf-go) 1.36.12（BSD-3-Clause） |
 | TS 事件 | [Protobuf-ES](https://github.com/bufbuild/protobuf-es) 2.17.0（插件 Apache-2.0，运行库 Apache-2.0 AND BSD-3-Clause） |
 | TS 状态机 | [XState](https://github.com/statelyai/xstate) 5.33.5（MIT） |
+
+[查看实际命令、预期失败用例和输出](docs/review-worker-replay.md)。
