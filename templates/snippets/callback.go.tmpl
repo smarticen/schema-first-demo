@@ -1,0 +1,12 @@
+package {{.Key}}
+
+import (
+ "context"
+ "errors"
+
+ pb "{{.Proto}}"
+)
+
+func (b *Biz) {{.Method.GoName}}(ctx context.Context, req *pb.{{.Method.Input.GoIdent.GoName}}) (*pb.{{.Method.Output.GoIdent.GoName}}, error) {
+ return nil, errors.New("not implemented: {{.Method.GoName}}")
+}

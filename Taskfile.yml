@@ -47,6 +47,11 @@ tasks:
     cmds:
       - ./bin/sf.exe dev --dir examples/helpdesk
 
+  verify:modules:
+    desc: Exercise incremental Go modules and verify the fullstack SDK boundary
+    cmds:
+      - bash scripts/replay-modules.sh fullstack
+
   verify:worker:
     desc: Replay Proto workload changes and Go to TS interoperability (Bash, Go, Node, Git)
     cmds:

@@ -76,6 +76,9 @@ func checkCrossSchema(cfg *ProjectConfig, descPath, sqlPath string) error {
 	if err := proto.Unmarshal(raw, &fds); err != nil {
 		return fmt.Errorf("unmarshal FileDescriptorSet: %w", err)
 	}
+	if _, err := contracts(&fds); err != nil {
+		return err
+	}
 	files, err := protodesc.NewFiles(&fds)
 	if err != nil {
 		return fmt.Errorf("build file registry: %w", err)
@@ -128,7 +131,7 @@ func checkCrossSchema(cfg *ProjectConfig, descPath, sqlPath string) error {
 			for j := 0; j < svc.Methods().Len(); j++ {
 				mtd := svc.Methods().Get(j)
 				mm, ok := meta.GetMethodMeta(mtd)
-				if !ok || mm.Auth == nil || (!mm.Auth.Public && len(mm.Auth.Permissions) == 0) {
+				if (sm == nil || !sm.Internal) && (!ok || mm.Auth == nil || (!mm.Auth.Public && len(mm.Auth.Permissions) == 0)) {
 					violations = append(violations, fmt.Sprintf("[AUTH_POLICY_REQUIRED] %s.%s must declare auth.public=true or auth.permissions", svc.FullName(), mtd.Name()))
 				}
 				if ok {

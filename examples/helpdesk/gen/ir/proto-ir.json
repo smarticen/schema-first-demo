@@ -1,6 +1,10 @@
 {
   "services": [
     {
+      "depends_on": [
+        "db:tickets",
+        "db:ticket_comments"
+      ],
       "name": "TicketService",
       "full_name": "ticket.v1.TicketService",
       "domain": "ticket",

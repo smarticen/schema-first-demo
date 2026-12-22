@@ -8,6 +8,7 @@ type SchemaIR struct {
 	Project      ProjectIR       `json:"project"`
 	Deploy       DeployIR        `json:"deploy"`
 	Targets      TargetsIR       `json:"targets"`
+	Modules      []ServiceIR     `json:"modules,omitempty"`
 	Services     []ServiceIR     `json:"services"`
 	ConfigFields []ConfigFieldIR `json:"config_fields"`
 	Errors       []ErrorIR       `json:"errors"`
@@ -19,6 +20,7 @@ type SchemaIR struct {
 
 // ProtoIR is the subset emitted directly by `sf _plugin docs` to gen/ir/proto-ir.json.
 type ProtoIR struct {
+	Modules      []ServiceIR     `json:"modules,omitempty"`
 	Services     []ServiceIR     `json:"services"`
 	ConfigFields []ConfigFieldIR `json:"config_fields"`
 	Errors       []ErrorIR       `json:"errors"`
@@ -55,6 +57,7 @@ type TargetsIR struct {
 }
 
 type ServiceIR struct {
+	DependsOn      []string   `json:"depends_on,omitempty"`
 	Name           string     `json:"name"`
 	FullName       string     `json:"full_name"`
 	Domain         string     `json:"domain"`

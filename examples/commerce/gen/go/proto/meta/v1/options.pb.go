@@ -33,8 +33,10 @@ type ServiceMeta struct {
 	DependsOn      []string               `protobuf:"bytes,4,rep,name=depends_on,json=dependsOn,proto3" json:"depends_on,omitempty"`
 	DeploymentUnit string                 `protobuf:"bytes,5,opt,name=deployment_unit,json=deploymentUnit,proto3" json:"deployment_unit,omitempty"`
 	Slo            *SloSpec               `protobuf:"bytes,6,opt,name=slo,proto3" json:"slo,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// In-process port in internal/modules/. Never expose to transport plugins.
+	Internal      bool `protobuf:"varint,7,opt,name=internal,proto3" json:"internal,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ServiceMeta) Reset() {
@@ -107,6 +109,13 @@ func (x *ServiceMeta) GetSlo() *SloSpec {
 		return x.Slo
 	}
 	return nil
+}
+
+func (x *ServiceMeta) GetInternal() bool {
+	if x != nil {
+		return x.Internal
+	}
+	return false
 }
 
 type SloSpec struct {
@@ -608,7 +617,7 @@ var File_meta_v1_options_proto protoreflect.FileDescriptor
 
 const file_meta_v1_options_proto_rawDesc = "" +
 	"\n" +
-	"\x15meta/v1/options.proto\x12\ameta.v1\x1a google/protobuf/descriptor.proto\"\xc1\x01\n" +
+	"\x15meta/v1/options.proto\x12\ameta.v1\x1a google/protobuf/descriptor.proto\"\xdd\x01\n" +
 	"\vServiceMeta\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12\x14\n" +
 	"\x05owner\x18\x02 \x01(\tR\x05owner\x12\x18\n" +
@@ -616,7 +625,8 @@ const file_meta_v1_options_proto_rawDesc = "" +
 	"\n" +
 	"depends_on\x18\x04 \x03(\tR\tdependsOn\x12'\n" +
 	"\x0fdeployment_unit\x18\x05 \x01(\tR\x0edeploymentUnit\x12\"\n" +
-	"\x03slo\x18\x06 \x01(\v2\x10.meta.v1.SloSpecR\x03slo\"D\n" +
+	"\x03slo\x18\x06 \x01(\v2\x10.meta.v1.SloSpecR\x03slo\x12\x1a\n" +
+	"\binternal\x18\a \x01(\bR\binternal\"D\n" +
 	"\aSloSpec\x12\x15\n" +
 	"\x06p99_ms\x18\x01 \x01(\rR\x05p99Ms\x12\"\n" +
 	"\favailability\x18\x02 \x01(\tR\favailability\"\x93\x02\n" +
