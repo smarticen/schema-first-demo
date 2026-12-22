@@ -1,0 +1,26 @@
+model {
+  user = actor 'Operator' {
+    description 'Manages users and orders via the Commerce web console'
+  }
+  web = webapp 'Commerce Console (React + Vite)' {
+    description 'Type-safe frontend built on generated Connect-Query SDK (@commerce/sdk)'
+    technology 'React 19, TypeScript, Connect-Query'
+  }
+  docs = portal 'Commerce Docs (Astro Starlight)' {
+    description 'Scalar OpenAPI 3.1, LikeC4 views, tbls ERD, specs, and AI Context'
+    technology 'Astro Starlight, Scalar, LikeC4'
+  }
+  gateway = service 'Connect + Vanguard Gateway' {
+    description 'Exposes ConnectRPC v2, gRPC, gRPC-Web, and REST/JSON on :8080'
+    technology 'Go, connect-go v2, vanguard'
+  }
+  bus = eventbus 'Domain Event Bus' {
+    description 'In-process bus locally; swappable via sfgen.EventPublisher interface'
+    technology 'sfgen.EventPublisher'
+  }
+
+  user -> web 'Manages users & orders'
+  user -> docs 'Explores API & architecture docs'
+  web -> gateway 'ConnectRPC / REST + Protovalidate'
+  docs -> gateway 'Scalar Try-It-Out REST calls'
+}

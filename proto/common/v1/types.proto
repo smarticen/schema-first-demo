@@ -1,0 +1,53 @@
+syntax = "proto3";
+package common.v1;
+
+import "buf/validate/validate.proto";
+import "meta/v1/options.proto";
+
+// Standard pagination request embedded in list endpoints.
+message PageRequest {
+  int32 page_size = 1 [(buf.validate.field).int32 = {
+    gte: 1
+    lte: 100
+  }];
+  string page_token = 2 [(buf.validate.field).string.max_len = 256];
+}
+
+// Standard pagination response metadata.
+message PageInfo {
+  string next_page_token = 1;
+  int32 total_count = 2;
+}
+
+// Global error codes shared across all domains.
+enum CommonErrorCode {
+  COMMON_ERROR_CODE_UNSPECIFIED = 0;
+  COMMON_ERROR_CODE_UNAUTHENTICATED = 1 [(meta.v1.error) = {
+    http_status: 401
+    connect_code: "unauthenticated"
+    retryable: false
+    default_message: "Authentication required"
+    i18n_key: "err.common.unauthenticated"
+  }];
+  COMMON_ERROR_CODE_PERMISSION_DENIED = 2 [(meta.v1.error) = {
+    http_status: 403
+    connect_code: "permission_denied"
+    retryable: false
+    default_message: "Insufficient permissions"
+    i18n_key: "err.common.permission_denied"
+  }];
+  COMMON_ERROR_CODE_RATE_LIMITED = 3 [(meta.v1.error) = {
+    http_status: 429
+    connect_code: "resource_exhausted"
+    retryable: true
+    default_message: "Rate limit exceeded"
+    i18n_key: "err.common.rate_limited"
+  }];
+  COMMON_ERROR_CODE_VALIDATION_FAILED = 4 [(meta.v1.error) = {
+    http_status: 400
+    connect_code: "invalid_argument"
+    retryable: false
+    default_message: "Request validation failed"
+    i18n_key: "err.common.validation_failed"
+  }];
+}

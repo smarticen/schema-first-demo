@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{.Project.Name}}-backend
+  namespace: {{.Deploy.Namespace}}
+  labels:
+    app.kubernetes.io/name: {{.Project.Name}}-backend
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{.Project.Name}}-backend
+  ports:
+    - name: http
+      port: {{.Deploy.BackendPort}}
+      targetPort: http

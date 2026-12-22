@@ -1,0 +1,4 @@
+apiVersion: sf/v1
+name: backend-go
+description: Go ConnectRPC v2 backend server, goverter mapper, starter biz domain, and E2E test
+kind: module

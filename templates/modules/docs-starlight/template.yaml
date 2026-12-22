@@ -1,0 +1,4 @@
+apiVersion: sf/v1
+name: docs-starlight
+description: Unified pure Astro Starlight docs portal with starlight-openapi, astro-mermaid, LikeC4, and Deployment docs
+kind: module

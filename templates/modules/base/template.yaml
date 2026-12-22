@@ -1,0 +1,4 @@
+apiVersion: sf/v1
+name: base
+description: Core schema directory, Buf/Atlas/sqlc configs, LikeC4 starter, CI workflow, and governance files
+kind: module

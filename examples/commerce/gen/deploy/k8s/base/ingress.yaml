@@ -1,0 +1,38 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: commerce
+  namespace: commerce
+spec:
+  rules:
+    - host: commerce.local
+      http:
+        paths:
+          - path: /v1
+            pathType: Prefix
+            backend:
+              service:
+                name: commerce-backend
+                port:
+                  number: 8080
+          - path: /openapi.yaml
+            pathType: Exact
+            backend:
+              service:
+                name: commerce-backend
+                port:
+                  number: 8080
+          - path: /docs
+            pathType: Prefix
+            backend:
+              service:
+                name: commerce-docs
+                port:
+                  number: 80
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: commerce-web
+                port:
+                  number: 80

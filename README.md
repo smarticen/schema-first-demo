@@ -1,0 +1,41 @@
+# Schema-First Framework CLI (`sf`)
+
+一个**单二进制、零运行时锁定、100% 组装成熟开源生态**的 Schema-First 框架与 Layout 脚手架工具。
+
+- **无自研运行时依赖**：所有生成的项目（以及 `examples/` 下的独立示例）直接依赖官方/社区流行开源库（ConnectRPC v2、Vanguard、OtelConnect、Protovalidate、`rs/cors`、`hashicorp/golang-lru/v2`、`x/time/rate`、`x/sync/singleflight`、`modernc.org/sqlite`、`sqlc`、`Atlas`、`goverter`、`tbls`、`@connectrpc/connect-query`、`Astro Starlight`、`Scalar`、`LikeC4`）。
+- **单二进制 Multicall**：`sf` 内嵌规范 `proto/`、完整 Layout `templates/`（`fullstack` / `api-only` / `snippets`）与 3 个内置 `protogen` 插件（`sf _plugin go|ts|docs`），可在电脑任意目录独立运行。
+
+## 快速开始
+
+```powershell
+# 1. 构建单二进制 sf CLI
+task build
+
+# 2. 检查/安装外部开源 CLI 工具（buf / atlas / sqlc / tbls / goverter / protoc-gen-*）
+./bin/sf.exe doctor
+./bin/sf.exe tools install   # 仅在有缺失工具时执行（跨平台纯 Go）
+
+# 3. 在任意目录创建完全独立的项目（支持 --template fullstack|api-only, --db sqlite|postgres）
+./bin/sf.exe new ../my-app --name myapp --module example.com/myapp --template fullstack --db sqlite
+cd ../my-app
+sf verify
+
+# 4. 追加新业务域模板
+sf add domain billing
+
+# 5. 一键并发启动 Go Server + React Web + Astro Starlight Docs（带彩色日志前缀）
+sf dev
+```
+
+## 验证本仓库（CLI + 临时目录独立新建项目 + 两个独立示例项目）
+
+```powershell
+task verify:all
+```
+
+## 启动示例项目（单命令并发起全部服务）
+
+```powershell
+task dev:commerce   # :8080 (API) / :5173 (Web) / :4321 (Starlight+Scalar+LikeC4)
+task dev:helpdesk   # :8081 (API) / :5174 (Web) / :4322 (Starlight+Scalar+LikeC4)
+```

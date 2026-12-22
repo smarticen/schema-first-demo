@@ -1,0 +1,7 @@
+views {
+  view index {
+    title 'Commerce System Context'
+    description 'Macro context merged with Proto-generated services and DB nodes'
+    include *
+  }
+}

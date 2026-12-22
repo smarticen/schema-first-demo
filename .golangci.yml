@@ -1,0 +1,41 @@
+version: "2"
+
+linters:
+  enable:
+    - depguard
+    - govet
+    - errcheck
+    - staticcheck
+    - ineffassign
+    - unused
+  settings:
+    depguard:
+      rules:
+        biz-pure-layer:
+          files:
+            - "**/backend/internal/biz/**"
+          deny:
+            - pkg: "net/http"
+              desc: "Business logic layer must stay framework-agnostic; transport lives in gen/go/sf and pkg/platform."
+            - pkg: "connectrpc.com/connect"
+              desc: "Business logic layer must not depend on ConnectRPC; implement generated Usecase interfaces only."
+            - pkg: "connectrpc.com/vanguard"
+              desc: "Business logic layer must not depend on Vanguard."
+            - pkg: "google.golang.org/grpc"
+              desc: "Business logic layer must not depend on gRPC."
+            - pkg: "github.com/gin-gonic/gin"
+              desc: "Business logic layer must not depend on web frameworks."
+            - pkg: "github.com/labstack/echo"
+              desc: "Business logic layer must not depend on web frameworks."
+        biz-no-cross-domain-order:
+          files:
+            - "**/backend/internal/biz/order/**"
+          deny:
+            - pkg: "schema-first-demo/backend/internal/biz/user"
+              desc: "Cross-domain calls must go through generated UserServiceClient, never direct biz imports."
+        biz-no-cross-domain-user:
+          files:
+            - "**/backend/internal/biz/user/**"
+          deny:
+            - pkg: "schema-first-demo/backend/internal/biz/order"
+              desc: "Cross-domain calls must go through generated OrderServiceClient, never direct biz imports."

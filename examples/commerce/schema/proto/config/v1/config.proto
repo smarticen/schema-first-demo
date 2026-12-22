@@ -1,0 +1,29 @@
+syntax = "proto3";
+package config.v1;
+
+import "buf/validate/validate.proto";
+
+// Declarative server configuration schema for the Commerce example.
+message AppConfig {
+  ServerConfig server = 1 [(buf.validate.field).required = true];
+  DatabaseConfig database = 2 [(buf.validate.field).required = true];
+}
+
+message ServerConfig {
+  // HTTP listen address, e.g. ":8080".
+  string listen_addr = 1 [(buf.validate.field).string.min_len = 2];
+  // Request timeout in seconds.
+  uint32 request_timeout_seconds = 2 [(buf.validate.field).uint32 = {
+    gte: 1
+    lte: 120
+  }];
+}
+
+message DatabaseConfig {
+  // Driver name: "sqlite" (local) or "postgres" (prod).
+  string driver = 1 [(buf.validate.field).string = {
+    in: ["sqlite", "postgres"]
+  }];
+  // DSN or file path.
+  string dsn = 2 [(buf.validate.field).string.min_len = 1];
+}

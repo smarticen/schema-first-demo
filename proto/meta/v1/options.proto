@@ -1,0 +1,83 @@
+syntax = "proto3";
+package meta.v1;
+
+import "google/protobuf/descriptor.proto";
+
+// Service-level architecture metadata.
+// Drives LikeC4 topology, Mermaid dependency graphs, SLO metrics, docs ownership,
+// and monolith-to-microservice deployment switching.
+message ServiceMeta {
+  string domain = 1;
+  string owner = 2;
+  string summary = 3;
+  repeated string depends_on = 4;
+  string deployment_unit = 5;
+  SloSpec slo = 6;
+}
+
+message SloSpec {
+  uint32 p99_ms = 1;
+  string availability = 2;
+}
+
+// Method-level policy metadata.
+// Drives auth/RBAC middleware, response caching, rate limiting, idempotency,
+// audit logging, scoped event publishers, and AI Context Pack hints.
+message MethodMeta {
+  AuthPolicy auth = 1;
+  CachePolicy cache = 2;
+  RateLimitPolicy rate_limit = 3;
+  bool idempotent = 4;
+  bool audit_log = 5;
+  repeated string emits_events = 6;
+  string ai_hint = 7;
+}
+
+message AuthPolicy {
+  // Must be explicitly set to true for anonymous endpoints (default-deny baseline).
+  bool public = 1;
+  repeated string permissions = 2;
+}
+
+message CachePolicy {
+  uint32 ttl_seconds = 1;
+  repeated string key_fields = 2;
+}
+
+message RateLimitPolicy {
+  uint32 requests_per_minute = 1;
+  string scope = 2;
+}
+
+// Field-level data governance metadata.
+// Drives automatic PII log redaction and cross-schema DB column verification.
+message FieldMeta {
+  bool pii = 1;
+  string db_ref = 2;
+}
+
+// Enum-value error metadata.
+// Drives unified Go/TS error constructors, HTTP/Connect mapping, retry flags, and i18n.
+message ErrorMeta {
+  uint32 http_status = 1;
+  string connect_code = 2;
+  bool retryable = 3;
+  string default_message = 4;
+  string i18n_key = 5;
+}
+
+extend google.protobuf.ServiceOptions {
+  ServiceMeta service = 50001;
+}
+
+extend google.protobuf.MethodOptions {
+  MethodMeta method = 50002;
+}
+
+extend google.protobuf.FieldOptions {
+  FieldMeta field = 50003;
+}
+
+extend google.protobuf.EnumValueOptions {
+  ErrorMeta error = 50004;
+}

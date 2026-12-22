@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Platform & build artifacts
+bin/
+dist/
+.astro/
+.sf/
+*.exe
+*.test
+
+# Consumer project synced platform protos & runtime DBs
+examples/*/schema/.sf-proto/
+examples/*/.sf/
+examples/*/backend/data/
+*.db
+*.db-shm
+*.db-wal
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+.env.local

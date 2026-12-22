@@ -1,0 +1,325 @@
+{
+  "project": {
+    "name": "commerce",
+    "go_module": "example.com/commerce",
+    "db": "sqlite",
+    "template": "fullstack"
+  },
+  "deploy": {
+    "enabled": true,
+    "out_dir": "gen/deploy",
+    "registry": "ghcr.io/example/commerce",
+    "namespace": "commerce",
+    "backend_port": 8080,
+    "web_port": 5173,
+    "docs_port": 4321,
+    "replicas": 2,
+    "image_tag": "latest",
+    "host": "commerce.local"
+  },
+  "targets": {
+    "ts_enabled": true,
+    "portal_enabled": true,
+    "sdk_pkg": "@commerce/sdk",
+    "web_pkg": "@commerce/web",
+    "docs_pkg": "@commerce/docs"
+  },
+  "services": [
+    {
+      "name": "OrderService",
+      "full_name": "order.v1.OrderService",
+      "domain": "order",
+      "summary": "核心订单创建、查询与取消生命周期服务",
+      "deployment_unit": "monolith",
+      "methods": [
+        {
+          "name": "CreateOrder",
+          "http_method": "POST",
+          "http_path": "/v1/orders",
+          "public": false,
+          "permissions": [
+            "order:write"
+          ],
+          "rate_limit_rpm": 60,
+          "idempotent": true,
+          "audit_log": true,
+          "emits_events": [
+            "order.v1.OrderCreatedEvent"
+          ]
+        },
+        {
+          "name": "GetOrder",
+          "http_method": "GET",
+          "http_path": "/v1/orders/{order_id}",
+          "public": false,
+          "permissions": [
+            "order:read"
+          ],
+          "cache_ttl": 60
+        },
+        {
+          "name": "ListOrders",
+          "http_method": "GET",
+          "http_path": "/v1/orders",
+          "public": false,
+          "permissions": [
+            "order:read"
+          ]
+        },
+        {
+          "name": "CancelOrder",
+          "http_method": "POST",
+          "http_path": "/v1/orders/{order_id}/cancel",
+          "public": false,
+          "permissions": [
+            "order:write"
+          ],
+          "audit_log": true,
+          "emits_events": [
+            "order.v1.OrderCancelledEvent"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "UserService",
+      "full_name": "user.v1.UserService",
+      "domain": "user",
+      "summary": "核心用户档案与身份查询服务",
+      "deployment_unit": "monolith",
+      "methods": [
+        {
+          "name": "CreateUser",
+          "http_method": "POST",
+          "http_path": "/v1/users",
+          "public": false,
+          "permissions": [
+            "user:write"
+          ],
+          "rate_limit_rpm": 30,
+          "idempotent": true,
+          "audit_log": true,
+          "emits_events": [
+            "user.v1.UserCreatedEvent"
+          ]
+        },
+        {
+          "name": "GetUser",
+          "http_method": "GET",
+          "http_path": "/v1/users/{user_id}",
+          "public": false,
+          "permissions": [
+            "user:read"
+          ],
+          "cache_ttl": 60
+        },
+        {
+          "name": "ListUsers",
+          "http_method": "GET",
+          "http_path": "/v1/users",
+          "public": false,
+          "permissions": [
+            "user:read"
+          ],
+          "cache_ttl": 15
+        }
+      ]
+    }
+  ],
+  "config_fields": [
+    {
+      "message": "ServerConfig",
+      "field": "listen_addr",
+      "env_key": "SERVER_LISTEN_ADDR",
+      "type": "string",
+      "validation": "min_len=2",
+      "comment": "HTTP listen address, e.g. \":8080\".",
+      "secret": false
+    },
+    {
+      "message": "ServerConfig",
+      "field": "request_timeout_seconds",
+      "env_key": "SERVER_REQUEST_TIMEOUT_SECONDS",
+      "type": "uint32",
+      "validation": "uint32",
+      "comment": "Request timeout in seconds.",
+      "secret": false
+    },
+    {
+      "message": "DatabaseConfig",
+      "field": "driver",
+      "env_key": "DATABASE_DRIVER",
+      "type": "string",
+      "validation": "in=\"sqlite\", in=\"postgres\"",
+      "comment": "Driver name: \"sqlite\" (local) or \"postgres\" (prod).",
+      "secret": false
+    },
+    {
+      "message": "DatabaseConfig",
+      "field": "dsn",
+      "env_key": "DATABASE_DSN",
+      "type": "string",
+      "validation": "min_len=1",
+      "comment": "DSN or file path.",
+      "secret": false
+    }
+  ],
+  "errors": [
+    {
+      "code": "COMMON_ERROR_CODE_PERMISSION_DENIED",
+      "http_status": 403,
+      "connect_code": "permission_denied",
+      "retryable": false,
+      "i18n_key": "err.common.permission_denied",
+      "default_message": "Insufficient permissions"
+    },
+    {
+      "code": "COMMON_ERROR_CODE_RATE_LIMITED",
+      "http_status": 429,
+      "connect_code": "resource_exhausted",
+      "retryable": true,
+      "i18n_key": "err.common.rate_limited",
+      "default_message": "Rate limit exceeded"
+    },
+    {
+      "code": "COMMON_ERROR_CODE_UNAUTHENTICATED",
+      "http_status": 401,
+      "connect_code": "unauthenticated",
+      "retryable": false,
+      "i18n_key": "err.common.unauthenticated",
+      "default_message": "Authentication required"
+    },
+    {
+      "code": "COMMON_ERROR_CODE_VALIDATION_FAILED",
+      "http_status": 400,
+      "connect_code": "invalid_argument",
+      "retryable": false,
+      "i18n_key": "err.common.validation_failed",
+      "default_message": "Request validation failed"
+    },
+    {
+      "code": "ORDER_ERROR_CODE_INVALID_AMOUNT",
+      "http_status": 400,
+      "connect_code": "invalid_argument",
+      "retryable": false,
+      "i18n_key": "err.order.invalid_amount",
+      "default_message": "Order total amount must be strictly positive"
+    },
+    {
+      "code": "ORDER_ERROR_CODE_INVALID_STATE",
+      "http_status": 409,
+      "connect_code": "failed_precondition",
+      "retryable": false,
+      "i18n_key": "err.order.invalid_state",
+      "default_message": "Order cannot transition from its current status"
+    },
+    {
+      "code": "ORDER_ERROR_CODE_NOT_FOUND",
+      "http_status": 404,
+      "connect_code": "not_found",
+      "retryable": false,
+      "i18n_key": "err.order.not_found",
+      "default_message": "Order not found"
+    },
+    {
+      "code": "ORDER_ERROR_CODE_USER_NOT_FOUND",
+      "http_status": 404,
+      "connect_code": "not_found",
+      "retryable": false,
+      "i18n_key": "err.order.user_not_found",
+      "default_message": "Referenced user does not exist"
+    },
+    {
+      "code": "USER_ERROR_CODE_EMAIL_TAKEN",
+      "http_status": 409,
+      "connect_code": "already_exists",
+      "retryable": false,
+      "i18n_key": "err.user.email_taken",
+      "default_message": "Email address is already registered"
+    },
+    {
+      "code": "USER_ERROR_CODE_NOT_FOUND",
+      "http_status": 404,
+      "connect_code": "not_found",
+      "retryable": false,
+      "i18n_key": "err.user.not_found",
+      "default_message": "User not found"
+    }
+  ],
+  "events": [
+    {
+      "event": "order.v1.OrderCreatedEvent",
+      "producer_rpc": "order.v1.OrderService.CreateOrder"
+    },
+    {
+      "event": "order.v1.OrderCancelledEvent",
+      "producer_rpc": "order.v1.OrderService.CancelOrder"
+    },
+    {
+      "event": "user.v1.UserCreatedEvent",
+      "producer_rpc": "user.v1.UserService.CreateUser"
+    }
+  ],
+  "pii_fields": [
+    {
+      "proto_field": "order.v1.CreateOrderRequest.customer_email",
+      "db_ref": ""
+    },
+    {
+      "proto_field": "order.v1.Order.customer_email",
+      "db_ref": "orders.customer_email"
+    },
+    {
+      "proto_field": "user.v1.CreateUserRequest.email",
+      "db_ref": ""
+    },
+    {
+      "proto_field": "user.v1.CreateUserRequest.phone",
+      "db_ref": ""
+    },
+    {
+      "proto_field": "user.v1.User.email",
+      "db_ref": "users.email"
+    },
+    {
+      "proto_field": "user.v1.User.phone",
+      "db_ref": "users.phone"
+    }
+  ],
+  "tables": [
+    {
+      "name": "order_items",
+      "column_count": 6
+    },
+    {
+      "name": "orders",
+      "column_count": 9
+    },
+    {
+      "name": "users",
+      "column_count": 6
+    }
+  ],
+  "relations": [
+    {
+      "table": "order_items",
+      "columns": [
+        "order_id"
+      ],
+      "parent_table": "orders",
+      "parent_columns": [
+        "id"
+      ]
+    },
+    {
+      "table": "orders",
+      "columns": [
+        "user_id"
+      ],
+      "parent_table": "users",
+      "parent_columns": [
+        "id"
+      ]
+    }
+  ]
+}

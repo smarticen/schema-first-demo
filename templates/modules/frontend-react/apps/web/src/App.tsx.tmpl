@@ -1,0 +1,21 @@
+import { useMemo } from "react";
+import { TransportProvider, useQuery } from "@connectrpc/connect-query";
+import { createApiTransport, getHealthInfo } from "@{{.Name}}/sdk";
+
+function Status() {
+  const q = useQuery(getHealthInfo, {});
+  return <p>Service: {q.data?.service ?? "..."} | Items: {q.data?.itemCount ?? 0}</p>;
+}
+
+export default function App() {
+  const transport = useMemo(() => createApiTransport({ baseUrl: "/api-proxy" }), []);
+  const mainStyle = { fontFamily: "system-ui", padding: 32 };
+  return (
+    <TransportProvider transport={transport}>
+      <main style={mainStyle}>
+        <h1>{{.Name}}</h1>
+        <Status />
+      </main>
+    </TransportProvider>
+  );
+}

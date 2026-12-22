@@ -1,0 +1,19 @@
+{
+  "name": "schema-first-platform",
+  "private": true,
+  "packageManager": "pnpm@10.15.0",
+  "scripts": {
+    "typecheck": "pnpm --filter @sf/runtime typecheck && pnpm --filter @commerce/sdk typecheck && pnpm --filter @commerce/web typecheck && pnpm --filter @helpdesk/sdk typecheck && pnpm --filter @helpdesk/web typecheck",
+    "build": "pnpm --filter @commerce/web build && pnpm --filter @commerce/docs build && pnpm --filter @helpdesk/web build && pnpm --filter @helpdesk/docs build"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.17.0",
+    "@bufbuild/protoc-gen-es": "^2.17.0",
+    "@bufbuild/protovalidate": "^1.3.2",
+    "@connectrpc/connect": "^2.4.2",
+    "@connectrpc/connect-query": "^2.3.1",
+    "@connectrpc/connect-web": "^2.4.2",
+    "@connectrpc/protoc-gen-connect-query": "^2.3.1",
+    "likec4": "^1.62.0"
+  }
+}

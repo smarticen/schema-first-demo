@@ -1,0 +1,32 @@
+package mapper
+
+import (
+	"time"
+
+	gendb "{{.GoModule}}/gen/go/db"
+	itemv1 "{{.GoModule}}/gen/go/proto/item/v1"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+// goverter:converter
+// goverter:output:file ./generated.go
+// goverter:output:package {{.GoModule}}/backend/internal/biz/mapper
+// goverter:extend ParseTimestamp
+// goverter:useZeroValueOnPointerInconsistency
+// goverter:ignoreUnexported
+// goverter:matchIgnoreCase
+type Converter interface {
+	// goverter:ignore state unknownFields sizeCache
+	ToProtoItem(src gendb.Item) *itemv1.Item
+}
+
+func ParseTimestamp(rfc3339 string) *timestamppb.Timestamp {
+	if rfc3339 == "" {
+		return nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, rfc3339)
+	if err != nil {
+		return nil
+	}
+	return timestamppb.New(t)
+}

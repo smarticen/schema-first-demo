@@ -1,0 +1,17 @@
+{
+  "name": "@{{.Name}}/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc --noEmit", "build": "tsc --noEmit" },
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.17.0",
+    "@bufbuild/protovalidate": "^1.3.2",
+    "@connectrpc/connect": "^2.4.2",
+    "@connectrpc/connect-query": "^2.3.1",
+    "@connectrpc/connect-web": "^2.4.2",
+    "@tanstack/react-query": "^5.76.0"
+  },
+  "devDependencies": { "typescript": "^5.8.3" }
+}

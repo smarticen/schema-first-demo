@@ -1,0 +1,4 @@
+apiVersion: sf/v1
+name: docs-scalar
+description: Optional Scalar interactive OpenAPI Try-It-Out page add-on for Astro Starlight
+kind: module

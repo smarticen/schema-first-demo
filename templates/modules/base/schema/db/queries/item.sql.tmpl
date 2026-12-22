@@ -1,0 +1,13 @@
+-- name: InsertItem :one
+INSERT INTO items (id, title, owner_email, created_at)
+VALUES ({{if eq .DB "postgres"}}$1, $2, $3, $4{{else}}?, ?, ?, ?{{end}})
+RETURNING *;
+
+-- name: GetItemByID :one
+SELECT * FROM items WHERE id = {{if eq .DB "postgres"}}$1{{else}}?{{end}} LIMIT 1;
+
+-- name: ListItems :many
+SELECT * FROM items ORDER BY created_at DESC LIMIT {{if eq .DB "postgres"}}$1 OFFSET $2{{else}}? OFFSET ?{{end}};
+
+-- name: CountItems :one
+SELECT COUNT(*) FROM items;

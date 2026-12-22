@@ -1,0 +1,48 @@
+version: "3"
+
+tasks:
+  build:
+    desc: Build the single multicall sf binary into bin/sf.exe
+    cmds:
+      - go mod tidy
+      - go build -o bin/sf.exe ./cmd/sf
+
+  doctor:
+    desc: Check all ecosystem CLI tools and version compatibility
+    deps: [build]
+    cmds:
+      - ./bin/sf.exe doctor
+
+  test:framework:
+    desc: Run framework tests (including standalone sf new -> lint -> generate -> go test in TempDir)
+    cmds:
+      - go test -v ./cmd/... ./internal/...
+
+  verify:commerce:
+    deps: [build]
+    cmds:
+      - ./bin/sf.exe verify --dir examples/commerce
+
+  verify:helpdesk:
+    deps: [build]
+    cmds:
+      - ./bin/sf.exe verify --dir examples/helpdesk
+
+  verify:all:
+    desc: Verify the framework CLI, standalone template generation, and both decoupled example projects
+    cmds:
+      - task: build
+      - task: doctor
+      - task: test:framework
+      - ./bin/sf.exe verify --dir examples/commerce
+      - ./bin/sf.exe verify --dir examples/helpdesk
+
+  dev:commerce:
+    deps: [build]
+    cmds:
+      - ./bin/sf.exe dev --dir examples/commerce
+
+  dev:helpdesk:
+    deps: [build]
+    cmds:
+      - ./bin/sf.exe dev --dir examples/helpdesk

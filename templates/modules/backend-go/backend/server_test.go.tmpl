@@ -1,0 +1,64 @@
+package backend_test
+
+import (
+	"bytes"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	itembiz "{{.GoModule}}/backend/internal/biz/item"
+	gendb "{{.GoModule}}/gen/go/db"
+	sfgen "{{.GoModule}}/gen/go/sf"
+	itemv1sf "{{.GoModule}}/gen/go/sf/item/v1"
+)
+
+func TestStarterRBACAndE2E(t *testing.T) {
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+	sqlDB, err := sfgen.OpenSQLite(":memory:", "../schema/db/schema.sql")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	cacheStore := sfgen.NewLRUCache(128)
+	bus := sfgen.NewInProcessBus(logger)
+	biz := itembiz.New(gendb.New(sqlDB), itemv1sf.NewItemServiceEventPublisher(bus), cacheStore)
+	itemv1sf.VerifyItemServiceRBACPolicy(t, biz)
+
+	srv, err := sfgen.NewConnectServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	itemv1sf.RegisterItemService(srv, biz, itemv1sf.ItemServiceDeps{
+		Cache: cacheStore, RateLimiter: sfgen.NewTokenBucketLimiter(128), Idempotency: sfgen.NewLRUIdempotencyStore(128, time.Hour), Logger: logger,
+	})
+	handler, err := sfgen.BuildHTTPHandler(srv, "../gen/openapi/openapi.yaml", sfgen.NewDemoAuthenticator(), logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(handler)
+	t.Cleanup(ts.Close)
+
+	resp, err := ts.Client().Get(ts.URL + "/v1/info")
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on public /v1/info, got %v %d", err, resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/items", strings.NewReader(`{"title":"First","ownerEmail":"secret@example.com"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Demo-Role", "operator")
+	resp, err = ts.Client().Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("create item failed: %v %d", err, resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	if strings.Contains(logBuf.String(), "secret@example.com") || !strings.Contains(logBuf.String(), "s***@example.com") {
+		t.Fatalf("PII redaction failed: %s", logBuf.String())
+	}
+}

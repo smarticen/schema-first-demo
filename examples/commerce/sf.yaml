@@ -1,0 +1,11 @@
+name: commerce
+go_module: example.com/commerce
+template: fullstack
+db: sqlite
+deploy:
+  backend_port: 8080
+  web_port: 5173
+  docs_port: 4321
+  registry: ghcr.io/example/commerce
+  namespace: commerce
+  host: commerce.local

@@ -1,0 +1,276 @@
+{
+  "name": "commerce",
+  "desc": "Auto-generated database dictionary and ER diagram from schema/db/schema.sql",
+  "tables": [
+    {
+      "name": "order_items",
+      "type": "BASE TABLE",
+      "comment": "Line items belonging to an order",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "UUIDv4 primary key"
+        },
+        {
+          "name": "order_id",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "FK to orders.id"
+        },
+        {
+          "name": "quantity",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "Ordered quantity (1..99)"
+        },
+        {
+          "name": "sku_id",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "Catalog SKU identifier"
+        },
+        {
+          "name": "sku_name",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "Human-readable SKU name snapshot"
+        },
+        {
+          "name": "unit_price_cents",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "Unit price in minor currency units"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_order_items_order_id",
+          "def": "CREATE INDEX idx_order_items_order_id ON order_items (order_id)",
+          "table": "order_items",
+          "columns": null
+        }
+      ],
+      "constraints": [
+        {
+          "name": "fk_order_items_order_id",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE CASCADE",
+          "table": "order_items",
+          "referenced_table": "orders",
+          "columns": [
+            "order_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "order_items_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY ([id])",
+          "table": "order_items",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "orders",
+      "type": "BASE TABLE",
+      "comment": "Commerce orders aggregate root",
+      "columns": [
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "RFC3339 creation timestamp"
+        },
+        {
+          "name": "currency",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "ISO currency code: USD | CNY | EUR"
+        },
+        {
+          "name": "customer_email",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "Order notification email (PII)"
+        },
+        {
+          "name": "id",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "UUIDv4 primary key"
+        },
+        {
+          "name": "note",
+          "type": "TEXT",
+          "nullable": false,
+          "default": "''",
+          "comment": "Optional customer note"
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "Lifecycle state: PENDING | PAID | CANCELLED"
+        },
+        {
+          "name": "total_cents",
+          "type": "INTEGER",
+          "nullable": false,
+          "comment": "Server-computed total in minor currency units"
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "RFC3339 last update timestamp"
+        },
+        {
+          "name": "user_id",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "FK to users.id"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_orders_status_created_at",
+          "def": "CREATE INDEX idx_orders_status_created_at ON orders (status, created_at DESC)",
+          "table": "orders",
+          "columns": null
+        },
+        {
+          "name": "idx_orders_user_id",
+          "def": "CREATE INDEX idx_orders_user_id ON orders (user_id)",
+          "table": "orders",
+          "columns": null
+        }
+      ],
+      "constraints": [
+        {
+          "name": "fk_orders_user_id",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT",
+          "table": "orders",
+          "referenced_table": "users",
+          "columns": [
+            "user_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "orders_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY ([id])",
+          "table": "orders",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "users",
+      "type": "BASE TABLE",
+      "comment": "Core user accounts and roles",
+      "columns": [
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "RFC3339 creation timestamp"
+        },
+        {
+          "name": "display_name",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "Public display name"
+        },
+        {
+          "name": "email",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "Unique email address (PII)"
+        },
+        {
+          "name": "id",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "UUIDv4 primary key"
+        },
+        {
+          "name": "phone",
+          "type": "TEXT",
+          "nullable": false,
+          "default": "''",
+          "comment": "Optional contact phone (PII)"
+        },
+        {
+          "name": "role",
+          "type": "TEXT",
+          "nullable": false,
+          "comment": "RBAC role: viewer | operator | admin"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_users_created_at",
+          "def": "CREATE INDEX idx_users_created_at ON users (created_at DESC)",
+          "table": "users",
+          "columns": null
+        }
+      ],
+      "constraints": [
+        {
+          "name": "users_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY ([id])",
+          "table": "users",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "table": "order_items",
+      "columns": [
+        "order_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "orders",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE CASCADE"
+    },
+    {
+      "table": "orders",
+      "columns": [
+        "user_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "users",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT"
+    }
+  ],
+  "driver": {
+    "name": "sqlite",
+    "database_version": "modernc.org/sqlite"
+  }
+}

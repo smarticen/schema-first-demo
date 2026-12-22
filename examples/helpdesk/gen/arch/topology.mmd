@@ -1,0 +1,7 @@
+flowchart LR
+  Client["Client (Web / API)"] --> GW["Connect + Vanguard Gateway"]
+  GW --> ticket_v1_ticketservice["TicketService (monolith)"]
+  ticket_v1_ticketservice --> db_tickets[("db:tickets")]
+  ticket_v1_ticketservice --> db_ticket_comments[("db:ticket_comments")]
+  ticket_v1_ticketservice -. emits .-> ticket_v1_ticketopenedevent(("TicketOpenedEvent"))
+  ticket_v1_ticketservice -. emits .-> ticket_v1_ticketresolvedevent(("TicketResolvedEvent"))

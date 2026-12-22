@@ -1,0 +1,60 @@
+package main
+
+import (
+	"log/slog"
+	"net/http"
+	"os"
+	"time"
+
+	itembiz "{{.GoModule}}/backend/internal/biz/item"
+	gendb "{{.GoModule}}/gen/go/db"
+	sfgen "{{.GoModule}}/gen/go/sf"
+	itemv1sf "{{.GoModule}}/gen/go/sf/item/v1"
+)
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	addr := envOr("LISTEN_ADDR", ":8080")
+	dsn := envOr("SQLITE_DSN", "backend/data/{{.Name}}.db")
+
+	sqlDB, err := sfgen.OpenSQLite(dsn, "schema/db/schema.sql")
+	if err != nil {
+		logger.Error("open db failed", "err", err)
+		os.Exit(1)
+	}
+	defer func() { _ = sqlDB.Close() }()
+
+	queries := gendb.New(sqlDB)
+	cacheStore := sfgen.NewLRUCache(1024)
+	limiter := sfgen.NewTokenBucketLimiter(4096)
+	idemStore := sfgen.NewLRUIdempotencyStore(4096, 24*time.Hour)
+	bus := sfgen.NewInProcessBus(logger)
+
+	itemBiz := itembiz.New(queries, itemv1sf.NewItemServiceEventPublisher(bus), cacheStore)
+	srv, err := sfgen.NewConnectServer()
+	if err != nil {
+		logger.Error("connect server failed", "err", err)
+		os.Exit(1)
+	}
+	itemv1sf.RegisterItemService(srv, itemBiz, itemv1sf.ItemServiceDeps{
+		Cache: cacheStore, RateLimiter: limiter, Idempotency: idemStore, Logger: logger,
+	})
+
+	handler, err := sfgen.BuildHTTPHandler(srv, "gen/openapi/openapi.yaml", sfgen.NewDemoAuthenticator(), logger)
+	if err != nil {
+		logger.Error("build handler failed", "err", err)
+		os.Exit(1)
+	}
+	logger.Info("{{.Name}} listening", "addr", addr)
+	if err := http.ListenAndServe(addr, handler); err != nil {
+		logger.Error("server exited", "err", err)
+		os.Exit(1)
+	}
+}
+
+func envOr(k, fallback string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return fallback
+}

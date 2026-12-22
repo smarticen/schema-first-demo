@@ -1,0 +1,31 @@
+comments:
+  - table: users
+    tableComment: "Core user accounts and roles"
+    columnComments:
+      id: "UUIDv4 primary key"
+      display_name: "Public display name"
+      email: "Unique email address (PII)"
+      phone: "Optional contact phone (PII)"
+      role: "RBAC role: viewer | operator | admin"
+      created_at: "RFC3339 creation timestamp"
+  - table: orders
+    tableComment: "Commerce orders aggregate root"
+    columnComments:
+      id: "UUIDv4 primary key"
+      user_id: "FK to users.id"
+      customer_email: "Order notification email (PII)"
+      status: "Lifecycle state: PENDING | PAID | CANCELLED"
+      total_cents: "Server-computed total in minor currency units"
+      currency: "ISO currency code: USD | CNY | EUR"
+      note: "Optional customer note"
+      created_at: "RFC3339 creation timestamp"
+      updated_at: "RFC3339 last update timestamp"
+  - table: order_items
+    tableComment: "Line items belonging to an order"
+    columnComments:
+      id: "UUIDv4 primary key"
+      order_id: "FK to orders.id"
+      sku_id: "Catalog SKU identifier"
+      sku_name: "Human-readable SKU name snapshot"
+      quantity: "Ordered quantity (1..99)"
+      unit_price_cents: "Unit price in minor currency units"

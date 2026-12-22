@@ -1,0 +1,8 @@
+specification {
+  element actor { style { shape person color slate } }
+  element webapp { style { shape browser color sky } }
+  element portal { style { shape browser color indigo } }
+  element service { style { shape rectangle color green } }
+  element database { style { shape storage color amber } }
+  element eventbus { style { shape queue color muted } }
+}

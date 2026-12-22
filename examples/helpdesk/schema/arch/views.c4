@@ -1,0 +1,7 @@
+views {
+  view index {
+    title 'Helpdesk System Context'
+    description 'Macro context merged with Proto-generated TicketService and DB nodes'
+    include *
+  }
+}

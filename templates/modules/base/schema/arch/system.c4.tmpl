@@ -1,0 +1,8 @@
+model {
+  user = actor 'User'
+  web = webapp '{{.Name}} Web'
+  gateway = service 'Connect + Vanguard Gateway'
+  bus = eventbus 'Domain Event Bus'
+  user -> web 'Uses'
+  web -> gateway 'ConnectRPC / REST'
+}

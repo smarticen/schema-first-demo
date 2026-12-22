@@ -1,0 +1,244 @@
+syntax = "proto3";
+package ticket.v1;
+
+import "buf/validate/validate.proto";
+import "common/v1/types.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+import "meta/v1/options.proto";
+
+// Support ticket lifecycle and public status service.
+// Demonstrates building a totally new domain on the Schema-First platform with zero platform changes.
+service TicketService {
+  option (meta.v1.service) = {
+    domain: "support"
+    owner: "team-support"
+    summary: "客户工单生命周期与公开服务状态查询服务"
+    depends_on: [
+      "db:tickets",
+      "db:ticket_comments"
+    ]
+    deployment_unit: "monolith"
+    slo: {
+      p99_ms: 90
+      availability: "99.95%"
+    }
+  };
+
+  // Public health/status summary (explicitly anonymous via auth.public = true).
+  rpc GetPublicStatus(GetPublicStatusRequest) returns (GetPublicStatusResponse) {
+    option (google.api.http) = {get: "/v1/status"};
+    option (meta.v1.method) = {
+      auth: {
+        public: true
+      }
+      cache: {
+        ttl_seconds: 30
+      }
+      ai_hint: "Return aggregate open/in-progress/resolved counts with no PII."
+    };
+  }
+
+  // Open a new support ticket.
+  rpc CreateTicket(CreateTicketRequest) returns (CreateTicketResponse) {
+    option (google.api.http) = {
+      post: "/v1/tickets"
+      body: "*"
+    };
+    option (meta.v1.method) = {
+      auth: {
+        permissions: ["ticket:write"]
+      }
+      rate_limit: {
+        requests_per_minute: 40
+        scope: "user"
+      }
+      idempotent: true
+      audit_log: true
+      emits_events: ["ticket.v1.TicketOpenedEvent"]
+      ai_hint: "Persist ticket with status OPEN and emit TicketOpenedEvent."
+    };
+  }
+
+  // Retrieve a single ticket with its comments.
+  rpc GetTicket(GetTicketRequest) returns (GetTicketResponse) {
+    option (google.api.http) = {get: "/v1/tickets/{ticket_id}"};
+    option (meta.v1.method) = {
+      auth: {
+        permissions: ["ticket:read"]
+      }
+      cache: {
+        ttl_seconds: 30
+        key_fields: ["ticket_id"]
+      }
+      ai_hint: "Return TICKET_ERROR_CODE_NOT_FOUND when missing; hydrate comments from ticket_comments."
+    };
+  }
+
+  // List tickets with optional status filter.
+  rpc ListTickets(ListTicketsRequest) returns (ListTicketsResponse) {
+    option (google.api.http) = {get: "/v1/tickets"};
+    option (meta.v1.method) = {
+      auth: {
+        permissions: ["ticket:read"]
+      }
+      ai_hint: "Return newest tickets first; filter by status when provided."
+    };
+  }
+
+  // Transition a ticket along the state machine: OPEN -> IN_PROGRESS -> RESOLVED -> CLOSED.
+  rpc TransitionTicket(TransitionTicketRequest) returns (TransitionTicketResponse) {
+    option (google.api.http) = {
+      post: "/v1/tickets/{ticket_id}/transition"
+      body: "*"
+    };
+    option (meta.v1.method) = {
+      auth: {
+        permissions: ["ticket:write"]
+      }
+      audit_log: true
+      emits_events: ["ticket.v1.TicketResolvedEvent"]
+      ai_hint: "Allow only forward transitions OPEN->IN_PROGRESS->RESOLVED->CLOSED; otherwise return TICKET_ERROR_CODE_INVALID_TRANSITION. Emit TicketResolvedEvent when reaching RESOLVED."
+    };
+  }
+
+  // Append a comment to an existing ticket.
+  rpc AddComment(AddCommentRequest) returns (AddCommentResponse) {
+    option (google.api.http) = {
+      post: "/v1/tickets/{ticket_id}/comments"
+      body: "*"
+    };
+    option (meta.v1.method) = {
+      auth: {
+        permissions: ["ticket:write"]
+      }
+      ai_hint: "Verify ticket exists and invalidate GetTicket cache after inserting comment."
+    };
+  }
+}
+
+enum TicketStatus {
+  TICKET_STATUS_UNSPECIFIED = 0;
+  TICKET_STATUS_OPEN = 1;
+  TICKET_STATUS_IN_PROGRESS = 2;
+  TICKET_STATUS_RESOLVED = 3;
+  TICKET_STATUS_CLOSED = 4;
+}
+
+message TicketComment {
+  string id = 1 [(meta.v1.field).db_ref = "ticket_comments.id"];
+  string ticket_id = 2 [(meta.v1.field).db_ref = "ticket_comments.ticket_id"];
+  string author = 3 [(meta.v1.field).db_ref = "ticket_comments.author"];
+  string body = 4 [(meta.v1.field).db_ref = "ticket_comments.body"];
+  google.protobuf.Timestamp created_at = 5 [(meta.v1.field).db_ref = "ticket_comments.created_at"];
+}
+
+message Ticket {
+  string id = 1 [(meta.v1.field).db_ref = "tickets.id"];
+  string title = 2 [(meta.v1.field).db_ref = "tickets.title"];
+  string description = 3 [(meta.v1.field).db_ref = "tickets.description"];
+  string reporter_email = 4 [
+    (meta.v1.field).pii = true,
+    (meta.v1.field).db_ref = "tickets.reporter_email"
+  ];
+  string priority = 5 [(meta.v1.field).db_ref = "tickets.priority"];
+  TicketStatus status = 6 [(meta.v1.field).db_ref = "tickets.status"];
+  repeated TicketComment comments = 7;
+  google.protobuf.Timestamp created_at = 8 [(meta.v1.field).db_ref = "tickets.created_at"];
+  google.protobuf.Timestamp updated_at = 9 [(meta.v1.field).db_ref = "tickets.updated_at"];
+}
+
+message GetPublicStatusRequest {}
+
+message GetPublicStatusResponse {
+  int32 open_count = 1;
+  int32 in_progress_count = 2;
+  int32 resolved_count = 3;
+  string service_health = 4;
+}
+
+message CreateTicketRequest {
+  option (buf.validate.message).cel = {
+    id: "ticket_priority_valid"
+    message: "priority must be LOW, MEDIUM, HIGH, or URGENT"
+    expression: "this.priority in ['LOW', 'MEDIUM', 'HIGH', 'URGENT']"
+  };
+
+  string title = 1 [(buf.validate.field).string = {min_len: 3, max_len: 120}];
+  string description = 2 [(buf.validate.field).string = {min_len: 3, max_len: 1000}];
+  string reporter_email = 3 [
+    (buf.validate.field).string.email = true,
+    (meta.v1.field).pii = true
+  ];
+  string priority = 4 [(buf.validate.field).string.min_len = 3];
+}
+
+message CreateTicketResponse {
+  Ticket ticket = 1;
+}
+
+message GetTicketRequest {
+  string ticket_id = 1 [(buf.validate.field).string.uuid = true];
+}
+
+message GetTicketResponse {
+  Ticket ticket = 1;
+}
+
+message ListTicketsRequest {
+  TicketStatus status = 1;
+  common.v1.PageRequest page = 2;
+}
+
+message ListTicketsResponse {
+  repeated Ticket tickets = 1;
+  common.v1.PageInfo page_info = 2;
+}
+
+message TransitionTicketRequest {
+  string ticket_id = 1 [(buf.validate.field).string.uuid = true];
+  TicketStatus target_status = 2 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}
+
+message TransitionTicketResponse {
+  Ticket ticket = 1;
+}
+
+message AddCommentRequest {
+  string ticket_id = 1 [(buf.validate.field).string.uuid = true];
+  string author = 2 [(buf.validate.field).string = {min_len: 2, max_len: 64}];
+  string body = 3 [(buf.validate.field).string = {min_len: 1, max_len: 1000}];
+}
+
+message AddCommentResponse {
+  TicketComment comment = 1;
+}
+
+message TicketOpenedEvent {
+  string ticket_id = 1;
+  string priority = 2;
+  google.protobuf.Timestamp occurred_at = 3;
+}
+
+message TicketResolvedEvent {
+  string ticket_id = 1;
+  google.protobuf.Timestamp occurred_at = 2;
+}
+
+enum TicketErrorCode {
+  TICKET_ERROR_CODE_UNSPECIFIED = 0;
+  TICKET_ERROR_CODE_NOT_FOUND = 1 [(meta.v1.error) = {
+    http_status: 404
+    connect_code: "not_found"
+    retryable: false
+    default_message: "Ticket not found"
+    i18n_key: "err.ticket.not_found"
+  }];
+  TICKET_ERROR_CODE_INVALID_TRANSITION = 2 [(meta.v1.error) = {
+    http_status: 409
+    connect_code: "failed_precondition"
+    retryable: false
+    default_message: "Invalid ticket status transition"
+    i18n_key: "err.ticket.invalid_transition"
+  }];
+}
