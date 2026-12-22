@@ -1,0 +1,21 @@
+{
+  "name": "review-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "buf lint",
+    "breaking": "buf breaking --against .git#ref=HEAD",
+    "generate": "buf generate && go run ./cmd/docs",
+    "test": "go test ./... && tsc && go run ./cmd/emit && node dist/replay.js"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "xstate": "5.33.5"
+  },
+  "devDependencies": {
+    "@bufbuild/buf": "1.76.0",
+    "@bufbuild/protoc-gen-es": "2.17.0",
+    "@types/node": "22.20.8",
+    "typescript": "5.9.3"
+  }
+}

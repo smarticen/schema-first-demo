@@ -235,3 +235,24 @@ func runBin(dir, name string, args ...string) (string, error) {
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
+
+func TestReviewWorkerStandalone(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "worker")
+	if err := cli.New(dir, "worker", "example.org/acme", "review-worker", "sqlite"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"go.mod", "buf.gen.yaml", "cmd/emit/main.go", "cmd/docs/main.go"} {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), "example.org/acme") || strings.Contains(string(raw), "schema-first-demo") {
+			t.Errorf("%s: unexpected module binding", name)
+		}
+	}
+	for _, name := range []string{"schema/.sf-proto", "schema/db", "backend", "apps"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Errorf("unexpected dependency %s: %v", name, err)
+		}
+	}
+}

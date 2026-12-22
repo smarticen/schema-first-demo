@@ -39,3 +39,24 @@ task verify:all
 task dev:commerce   # :8080 (API) / :5173 (Web) / :4321 (Starlight+Scalar+LikeC4)
 task dev:helpdesk   # :8081 (API) / :5174 (Web) / :4322 (Starlight+Scalar+LikeC4)
 ```
+
+## 内部模块示例 · review-worker
+
+从同一份 Proto 生成 Go、TypeScript 与 Markdown 事件字段表。Go 写出二进制事件，TS 解码并驱动 XState 审批状态机。无需安装数据库、前端或全局 Buf。使用 Go 1.26、Node 22+、npm 和 Git。
+
+```sh
+go build -o bin/sf ./cmd/sf
+./bin/sf new ../review --template review-worker --module example.org/review
+(cd ../review && npm ci --ignore-scripts)
+./bin/sf verify --dir ../review
+# Linux / Bash，在临时目录重放一次兼容变更及失败用例
+task verify:worker  # 或 bash scripts/replay-worker.sh
+```
+
+[模板说明](templates/presets/review-worker/README.md)包含业务修改位置、升级方式和边界。该预设可独立导出。业务规则由原生 XState 配置表达，Proto 只定义事件契约。CLI 没有引入业务运行时依赖。
+
+| 使用位置 | 锁定版本与上游许可 |
+|---|---|
+| 生成 | [Buf](https://github.com/bufbuild/buf) 1.76.0（Apache-2.0），[Go protobuf](https://github.com/protocolbuffers/protobuf-go) 1.36.12（BSD-3-Clause） |
+| TS 事件 | [Protobuf-ES](https://github.com/bufbuild/protobuf-es) 2.17.0（插件 Apache-2.0，运行库 Apache-2.0 AND BSD-3-Clause） |
+| TS 状态机 | [XState](https://github.com/statelyai/xstate) 5.33.5（MIT） |

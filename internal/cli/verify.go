@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"schema-first-demo/internal/deploygen"
@@ -29,9 +30,12 @@ func Verify(projectDir string, checkDrift bool) error {
 	}
 	if checkDrift {
 		fmt.Printf("\n[%s] Checking zero drift on gen/...\n", cfg.Name)
-		if err := runCmd(absDir, env, "git", "diff", "--exit-code", "gen/"); err != nil {
-			return fmt.Errorf("generated files drifted (run `sf generate` and commit): %w", err)
+		if err := checkGenerated(absDir); err != nil {
+			return err
 		}
+	}
+	if cfg.isReviewWorker() {
+		return runCmd(absDir, env, "npm", "test")
 	}
 	if cfg.DeployEnabled() {
 		fmt.Printf("\n[%s] Validating generated Docker, Compose & Kubernetes manifests...\n", cfg.Name)
@@ -74,5 +78,19 @@ func Verify(projectDir string, checkDrift bool) error {
 	}
 
 	fmt.Printf("\n[%s] ALL CHECKS PASSED!\n", cfg.Name)
+	return nil
+}
+
+func checkGenerated(dir string) error {
+	cmd := exec.Command("git", "status", "--porcelain=v1", "--untracked-files=all", "--", "gen/")
+	cmd.Dir = dir
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("check generated files: %w", err)
+	}
+	if len(out) > 0 {
+		return fmt.Errorf("generated files drifted (run `sf generate` and commit):\n%s", out)
+	}
 	return nil
 }

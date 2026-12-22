@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package review.v1;
+
+// Each stream belongs to a single review.
+message ReviewEvent {
+  string review_id = 1;
+  oneof action {
+    Submit submit = 2;
+    Approve approve = 3;
+    Reject reject = 4;
+  }
+}
+
+message Submit {}
+message Approve {}
+message Reject {
+  string reason = 1;
+}

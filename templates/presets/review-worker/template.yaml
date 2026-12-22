@@ -1,0 +1,4 @@
+apiVersion: sf/v1
+kind: preset
+name: review-worker
+description: Standalone Go producer + TypeScript XState review actor (no database or HTTP)

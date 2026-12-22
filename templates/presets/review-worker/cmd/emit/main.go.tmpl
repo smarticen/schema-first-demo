@@ -1,0 +1,28 @@
+package main
+
+import (
+	"log"
+	"os"
+
+	pb "{{.GoModule}}/gen/go/review/v1"
+	"google.golang.org/protobuf/proto"
+)
+
+func main() {
+	events := map[string]*pb.ReviewEvent{
+		"submit":  {Action: &pb.ReviewEvent_Submit{Submit: &pb.Submit{}}},
+		"approve": {Action: &pb.ReviewEvent_Approve{Approve: &pb.Approve{}}},
+		"reject":  {Action: &pb.ReviewEvent_Reject{Reject: &pb.Reject{Reason: "缺少附件"}}},
+		"empty":   {},
+	}
+	for name, event := range events {
+		event.ReviewId = "R-42"
+		data, err := proto.Marshal(event)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := os.WriteFile("dist/"+name+".pb", data, 0644); err != nil {
+			log.Fatal(err)
+		}
+	}
+}

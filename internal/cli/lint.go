@@ -24,6 +24,16 @@ func Lint(projectDir string, checkBreaking bool) error {
 	if err != nil {
 		return err
 	}
+	if cfg.isReviewWorker() {
+		env := buildToolEnv()
+		if err := runCmd(absDir, env, "npm", "run", "lint"); err != nil {
+			return err
+		}
+		if checkBreaking {
+			return runCmd(absDir, env, "npm", "run", "breaking")
+		}
+		return nil
+	}
 	if err := SyncPlatformProtos(absDir, cfg); err != nil {
 		return err
 	}
