@@ -9,6 +9,12 @@
 
 ![软件架构覆盖图](docs/coverage.svg)
 
+## 初始化后继续生成
+
+用 `sf add service quote` 新增公开服务，用 `sf add module price` 新增进程内 Go 包。在 QuoteService 的服务选项中加入 `depends_on: "internal.modules.price.v1.PriceService"`，运行 `sf generate`。已有手写 Biz 方法会保留。
+
+[增量生成、旧项目迁移和真实 HTTP 回放](docs/incremental.md) · [LikeC4 结构图](docs/modules.svg)
+
 ## 快速开始
 
 ```powershell
@@ -24,7 +30,7 @@ task build
 cd ../my-app
 sf verify
 
-# 4. 追加新业务域模板
+# 4. 可选，追加 SQL 业务域模板，并自行在 schema/db/schema.sql 建立 billings 表
 sf add domain billing
 
 # 5. 一键并发启动 Go Server + React Web + Astro Starlight Docs（带彩色日志前缀）
