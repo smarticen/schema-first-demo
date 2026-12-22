@@ -1,0 +1,48 @@
+syntax = "proto3";
+
+package xstate.v1;
+
+import "google/protobuf/descriptor.proto";
+
+// Private option number for this standalone preset.
+extend google.protobuf.MessageOptions {
+  Workloads xstate = 51040;
+}
+
+message Workloads {
+  Machine machine = 1;
+  Workflow workflow = 2;
+  Actor actor = 3;
+}
+
+message Machine {
+  string initial = 1;
+  repeated State states = 2;
+}
+
+message State {
+  string name = 1;
+  bool terminal = 2;
+  repeated Transition on = 3;
+}
+
+message Transition {
+  string event = 1;
+  string target = 2;
+  string guard = 3;
+}
+
+// Each named async function receives the previous step's string output.
+message Workflow {
+  repeated string activities = 1;
+}
+
+message Actor {
+  string key_field = 1;
+  repeated Handler handlers = 2;
+}
+
+message Handler {
+  string event = 1;
+  string callback = 2;
+}

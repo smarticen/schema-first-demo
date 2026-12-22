@@ -1,0 +1,49 @@
+digraph coverage {
+  graph [bgcolor="#fafbff", pad=0.3, ranksep=0.36, nodesep=0.22, splines=ortho,
+         fontname="Noto Sans CJK SC", fontcolor="#13294b", fontsize=21,
+         label="软件建模覆盖  /  sf   ·   可按应用选择的两条路径\n ", labelloc=t]
+  node [shape=box, style="filled,rounded", color="#04745d", fillcolor="#ddf6ed",
+        fontcolor="#13294b", fontname="Noto Sans CJK SC", fontsize=13,
+        width=3.4, height=0.74, margin="0.12,0.08"]
+  edge [color="#536986", arrowsize=0.62]
+  ui [label="入口  ·  可编译\nsf CLI / React + TS SDK"]
+  contract [label="同步服务  ·  Proto + Buf\nConnect / REST / 内部客户端"]
+  domain [label="应用逻辑  ·  手写\n页面交互 / 订单事务与规则",color="#7455ab",fillcolor="#efe8ff"]
+  storage [label="持久化  ·  SQL + sqlc\nSQLite / 查询与事务"]
+  events [label="异步契约  ·  Proto\n进程内事件 / 发布接口"]
+  broker [label="待补  ·  跨进程交付\n消息代理 / 重试 / 去重",color="#c64a39",fillcolor="#ffe8e4"]
+  model [label="独立模块  ·  review.proto\n事件 + XState 消息选项"]
+  gen [label="生成  ·  Buf + cmd/xstate\nGo / TS / 运行接线 / Mermaid"]
+  machine [label="状态机  ·  XState\n转移 / 终态 / 守卫绑定"]
+  workflow [label="工作流  ·  XState\n按序调用 / 异步输出传递"]
+  actor [label="Actor  ·  XState\n按 ID 派发 / 子邮箱隔离"]
+  hooks [label="业务回调  ·  手写\n守卫 / 活动 / 消息处理函数",color="#7455ab",fillcolor="#efe8ff"]
+  policy [label="权限  ·  示例验证\n角色检查 / 幂等 / 缓存"]
+  ops [label="已有  ·  配置与遥测\nAppConfig / OTel 拦截器",color="#b37a0c",fillcolor="#fff2d6"]
+  ext [label="待补  ·  外部依赖\n提供方绑定 / 身份与密钥",color="#c64a39",fillcolor="#ffe8e4"]
+  build [label="文档与验收  ·  本地构建\nLikeC4 / Astro / Task"]
+  delivery [label="已有  ·  清单结构校验\nDocker / Compose / Kustomize",color="#b37a0c",fillcolor="#fff2d6"]
+  rollout [label="待补  ·  交付验证\n镜像启动 / 集群冒烟 / 回滚",color="#c64a39",fillcolor="#ffe8e4"]
+  {rank=same;ui; model; policy}
+  {rank=same;contract;gen;ops}
+  {rank=same;domain;machine;ext}
+  {rank=same;storage;workflow;build}
+  {rank=same;events;actor;delivery}
+  {rank=same;broker;hooks;rollout}
+  ui -> contract -> domain -> storage
+  domain -> events
+  events -> broker [style=dashed]
+  model -> gen
+  gen -> {machine workflow actor}
+  {machine workflow actor} -> hooks
+  policy -> ops -> ext -> build -> delivery -> rollout [style=invis]
+  build -> delivery [constraint=false]
+  delivery -> rollout [style=dashed,constraint=false]
+  legend [shape=plain,style="",width=0,height=0,label=<
+    <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="6" CELLPADDING="9"><TR>
+    <TD BGCOLOR="#ddf6ed">实测通过</TD><TD BGCOLOR="#fff2d6">代码或清单存在</TD>
+    <TD BGCOLOR="#ffe8e4">缺失或未闭环</TD><TD BGCOLOR="#efe8ff">手写业务边界</TD>
+    <TD>实线为依赖或生成，虚线为规划</TD>
+    </TR></TABLE>>]
+  {broker hooks rollout} -> legend [style=invis]
+}

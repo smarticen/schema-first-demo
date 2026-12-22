@@ -2,8 +2,31 @@ syntax = "proto3";
 
 package review.v1;
 
+import "xstate/v1/options.proto";
+
 // Each stream belongs to a single review.
 message ReviewEvent {
+  option (xstate.v1.xstate) = {
+    machine: {
+      initial: "draft"
+      states: { name: "draft" on: { event: "submit" target: "pending" } }
+      states: {
+        name: "pending"
+        on: { event: "approve" target: "approved" }
+        on: { event: "reject" target: "rejected" guard: "hasReason" }
+      }
+      states: { name: "approved" terminal: true }
+      states: { name: "rejected" terminal: true }
+    }
+    workflow: { activities: ["normalize", "stamp"] }
+    actor: {
+      key_field: "review_id"
+      handlers: { event: "submit" callback: "increment" }
+      handlers: { event: "approve" callback: "double" }
+      handlers: { event: "reject" callback: "clear" }
+    }
+  };
+
   string review_id = 1;
   oneof action {
     Submit submit = 2;

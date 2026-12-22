@@ -41,6 +41,38 @@ cp "$tmp/changed" "$schema"
 expect_failure 'review_id' "$sf" lint --breaking
 git restore "$schema"
 
+
+# Each variant starts at the same commit. Keep business callbacks, probe inputs
+# and generator unchanged. Compare native XState behavior, not source text alone.
+variant() {
+  local label=$1 edit=$2 expected=$3
+  echo "=== $label ==="
+  git show "HEAD:$schema" | sed "$edit" >"$schema"
+  git diff -U0 -- "$schema"
+  "$sf" lint --breaking
+  "$sf" generate
+  git diff --exit-code -- . ':!gen' ":!$schema"
+  git diff -U0 -- gen/ts/workloads.ts gen/workloads.md
+  if git diff --quiet -- gen/workloads.md; then echo "missing workload docs change"; exit 1; fi
+  npm run probe | tee "$tmp/probe"
+  grep -Fxq "$expected" "$tmp/probe"
+  git restore "$schema"
+}
+
+variant transition 's/event: "approve" target: "approved"/event: "approve" target: "rejected"/' 'machine rejected'
+variant steps 's/"normalize", "stamp"/"stamp", "normalize"/' 'workflow CHECKED: DEMO'
+variant binding 's/callback: "double"/callback: "clear"/' 'actors A=1,0,1 B=1'
+
+# Buf wire checks alone cannot catch invalid workload references.
+for bad in 'target: "missing"' 'event: "missing"' 'key_field: "missing"' 'callback: "bad.name"'; do
+  field=${bad%%:*}
+  git show "HEAD:$schema" | sed "s/$field: \"[a-z_]*\"/$bad/" >"$schema"
+  expect_failure 'invalid ' "$sf" generate
+done
+git restore "$schema"
+"$sf" verify --check-drift
+echo "PASS: schema-only transition, steps and binding; restored clean baseline"
+
 # Only the contract changes here. Check what both plugins and docs produced.
 sed '/string review_id = 1;/a\  string trace_id = 5;
 ' "$schema" >"$tmp/changed"
