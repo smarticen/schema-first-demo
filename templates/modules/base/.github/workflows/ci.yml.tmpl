@@ -5,7 +5,20 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
+{{- if eq .DB "postgres"}}
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - "127.0.0.1:5432:5432"
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 20
+{{- end}}
     env:
+{{- if eq .DB "postgres"}}
+      TEST_DATABASE_DSN: postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable
+{{- end}}
       SF_URL: ${{ "{{" }} vars.SF_LINUX_AMD64_URL }}
       SF_SHA: ${{ "{{" }} vars.SF_LINUX_AMD64_SHA256 }}
     steps:
@@ -15,6 +28,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+{{- if eq .DB "postgres"}}
+      - run: psql "$TEST_DATABASE_DSN" -v ON_ERROR_STOP=1 -f schema/db/schema.sql
+{{- end}}
       - name: Test committed Go artifacts
         run: go test -mod=readonly ./backend/...
       - uses: pnpm/action-setup@v4
@@ -42,6 +58,9 @@ jobs:
       - name: Render optional deployment
         if: hashFiles('gen/deploy/docker-compose.yml') != ''
         run: |
+{{- if eq .DB "postgres"}}
+          export POSTGRES_PASSWORD=$(openssl rand -hex 20)
+{{- end}}
           docker compose -f gen/deploy/docker-compose.yml config --quiet
           kubectl kustomize gen/deploy/k8s/base >/dev/null
           docker build -f gen/deploy/docker/Dockerfile.backend .

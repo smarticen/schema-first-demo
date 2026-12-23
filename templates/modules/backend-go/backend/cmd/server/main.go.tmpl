@@ -1,7 +1,12 @@
 package main
 
 import (
-	"log/slog"
+	{{if eq .DB "postgres"}}
+    "database/sql"
+    _ "github.com/jackc/pgx/v5/stdlib"
+    {{end}}
+    "context"
+    "log/slog"
 	"net/http"
 	"os"
 	"strconv"
@@ -9,6 +14,7 @@ import (
 
 	"buf.build/go/protovalidate"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+    "github.com/prometheus/client_golang/prometheus"
 	config "{{.GoModule}}/gen/go/proto/config/v1"
 
 	itembiz "{{.GoModule}}/backend/internal/biz/item"
@@ -22,14 +28,19 @@ func main() {
 	seconds, err := strconv.ParseUint(envOr("SERVER_REQUEST_TIMEOUT_SECONDS", "30"), 10, 32)
 	cfg := &config.AppConfig{
 		Server:   &config.ServerConfig{ListenAddr: envOr("SERVER_LISTEN_ADDR", envOr("LISTEN_ADDR", ":8080")), RequestTimeoutSeconds: uint32(seconds)},
-		Database: &config.DatabaseConfig{Driver: envOr("DATABASE_DRIVER", "sqlite"), Dsn: envOr("DATABASE_DSN", envOr("SQLITE_DSN", "backend/data/{{.Name}}.db"))},
+		Database: &config.DatabaseConfig{Driver: envOr("DATABASE_DRIVER", "{{.DB}}"), Dsn: envOr("DATABASE_DSN", {{if eq .DB "postgres"}}os.Getenv("DB_DSN"){{else}}envOr("SQLITE_DSN", "backend/data/{{.Name}}.db"){{end}})},
 	}
 	if err != nil || protovalidate.Validate(cfg) != nil {
 		logger.Error("invalid AppConfig")
 		os.Exit(1)
 	}
 	addr := cfg.Server.ListenAddr
-	sqlDB, err := sfgen.OpenSQLite(cfg.Database.Dsn, envOr("SCHEMA_SQL", "schema/db/schema.sql"))
+	{{if eq .DB "postgres"}}
+    sqlDB, err := sql.Open("pgx",cfg.Database.Dsn)
+    if err==nil {err=sqlDB.Ping()}
+    {{else}}
+    sqlDB, err := sfgen.OpenSQLite(cfg.Database.Dsn, envOr("SCHEMA_SQL", "schema/db/schema.sql"))
+    {{end}}
 	if err != nil {
 		logger.Error("open db failed")
 		os.Exit(1)
@@ -43,7 +54,10 @@ func main() {
 	bus := sfgen.NewInProcessBus(logger)
 
 	itemBiz := itembiz.New(queries, itemv1sf.NewItemServiceEventPublisher(bus), cacheStore)
-	srv, err := sfgen.NewConnectServer()
+	shutdown,err:=configureTracing(context.Background())
+    if err!=nil{logger.Error("configure OTLP failed");os.Exit(1)}
+    if shutdown!=nil{defer shutdown(context.Background())}
+    srv, err := sfgen.NewConnectServer()
 	if err != nil {
 		logger.Error("connect server failed", "err", err)
 		os.Exit(1)
@@ -67,7 +81,10 @@ func main() {
 		w.WriteHeader(http.StatusOK)
 	})
 	if os.Getenv("PROMETHEUS_ENABLED") == "true" {
-		mux.Handle("GET /metrics", promhttp.Handler())
+		requests:=prometheus.NewCounterVec(prometheus.CounterOpts{Name:"api_requests_total",Help:"HTTP requests handled by the API."},[]string{"code","method"})
+        prometheus.MustRegister(requests)
+        handler=promhttp.InstrumentHandlerCounter(requests,handler)
+        mux.Handle("GET /metrics", promhttp.Handler())
 	}
 	mux.Handle("/", handler)
 	handler = http.TimeoutHandler(mux, time.Duration(seconds)*time.Second, "request timeout")

@@ -16,7 +16,7 @@ jobs:
       - run: go install github.com/bufbuild/buf/cmd/buf@v1.76.0
       - run: bash scripts/replay-worker.sh
       - run: bash scripts/replay-native.sh
-  sqlite:
+  applications:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -34,13 +34,11 @@ jobs:
           go build -o "$HOME/go/bin/sf" ./cmd/sf
           sf tools install
           pnpm install --frozen-lockfile
-      - run: go test ./...
+      - run: task verify:all
+      - run: git diff --exit-code -- examples/*/gen examples/*/backend examples/*/apps/docs/public/openapi.yaml
+      - run: bash scripts/replay-postgres.sh
       - if: github.event_name == 'pull_request'
         run: bash scripts/check-breaking.sh "${{ github.event.pull_request.base.sha }}"
-      - run: |
-          for project in commerce helpdesk; do
-            (cd examples/$project && go test ./backend/...)
-          done
       - run: bash scripts/replay-modules.sh fullstack
       - run: OUT="$RUNNER_TEMP/tx" bash scripts/replay-tx.sh
       - name: Check drift, smoke API and container

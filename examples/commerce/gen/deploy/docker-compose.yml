@@ -14,8 +14,6 @@ services:
       SQLITE_DSN: "/app/data/commerce.db"
       SCHEMA_SQL: "/app/schema/db/schema.sql"
       OPENAPI_YAML: "/app/gen/openapi/openapi.yaml"
-      SERVER_REQUEST_TIMEOUT_SECONDS: "${SERVER_REQUEST_TIMEOUT_SECONDS:-change-me}"
-      DATABASE_DRIVER: "${DATABASE_DRIVER:-change-me}"
     volumes:
       - commerce-data:/app/data
     healthcheck:

@@ -4,7 +4,7 @@ package txscope
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
+	{{if .SQLite}}"database/sql/driver"{{end}}
 	"errors"
 	"sync/atomic"
 	db "{{.Module}}/gen/go/db"
@@ -48,7 +48,7 @@ func Join[T any](ctx context.Context, pool *sql.DB, s *Scope, fn func(*Scope, db
 }
 
 func Required[T any](ctx context.Context, pool *sql.DB, fn func(*Scope, db.Querier) (*T, error)) (*T, error) {
-	// SQLite can leave a transaction open after a deferred constraint fails.
+	{{if .SQLite}}// SQLite can leave a transaction open after a deferred constraint fails.
 	// Reserve the connection so it cannot reenter the pool before cleanup.
 	conn, err := pool.Conn(ctx)
 	if err != nil {
@@ -56,6 +56,9 @@ func Required[T any](ctx context.Context, pool *sql.DB, fn func(*Scope, db.Queri
 	}
 	defer conn.Close()
 	tx, err := conn.BeginTx(ctx, nil)
+    {{else}}
+    tx,err:=pool.BeginTx(ctx,nil)
+    {{end}}
 	if err != nil {
 		return nil, err
 	}
@@ -67,13 +70,14 @@ func Required[T any](ctx context.Context, pool *sql.DB, fn func(*Scope, db.Queri
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
-		// database/sql already marked tx done. Clean up on the reserved
+		{{if .SQLite}}// database/sql already marked tx done. Clean up on the reserved
 		// connection or discard it when the driver cannot confirm rollback.
 		if !errors.Is(err, sql.ErrTxDone) {
 			if _, cleanup := conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK"); cleanup != nil {
 				_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 			}
 		}
+		{{end}}
 		return nil, err
 	}
 	return result, nil

@@ -6,6 +6,7 @@ package tmplpack
 import (
 	"bytes"
 	"fmt"
+	"go/format"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -365,7 +366,14 @@ func RenderTree(src fs.FS, root, dstDir string, data any, delims [2]string, over
 		if err := tmpl.Execute(&buf, data); err != nil {
 			return fmt.Errorf("render template %s: %w", p, err)
 		}
-		return os.WriteFile(outPath, buf.Bytes(), 0o644)
+		body := buf.Bytes()
+		if root == "modules/backend-go" && strings.HasSuffix(outRel, ".go") {
+			body, err = format.Source(body)
+			if err != nil {
+				return fmt.Errorf("format %s: %w", p, err)
+			}
+		}
+		return os.WriteFile(outPath, body, 0o644)
 	})
 }
 

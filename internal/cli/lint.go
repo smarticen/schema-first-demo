@@ -168,6 +168,10 @@ func checkCrossSchema(cfg *ProjectConfig, descPath, sqlPath string) error {
 		}
 		return fmt.Errorf("%s", b.String())
 	}
+	if cfg.DB == "postgres" {
+		fmt.Printf("[%s] sf lint PASSED (%d services verified, PostgreSQL column checks skipped)\n", cfg.Name, len(knownServices))
+		return nil
+	}
 	fmt.Printf("[%s] sf lint PASSED (%d tables, %d services verified)\n", cfg.Name, len(tables), len(knownServices))
 	return nil
 }

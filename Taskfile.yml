@@ -66,3 +66,8 @@ tasks:
     desc: Replay Go workload changes with optional TEMPORAL_ADDRESS
     cmds:
       - bash scripts/replay-native.sh
+
+  verify:postgres:
+    desc: Replay HTTP and transaction tests against disposable PostgreSQL
+    cmds:
+      - bash scripts/replay-postgres.sh

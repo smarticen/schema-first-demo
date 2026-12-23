@@ -2,8 +2,8 @@
 // @generated from file meta/v1/options.proto (package meta.v1, syntax proto3)
 /* eslint-disable */
 
-import type { GenExtension, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { extDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
+import type { GenEnum, GenExtension, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
+import { enumDesc, extDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import type { EnumValueOptions, FieldOptions, MethodOptions, ServiceOptions } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_descriptor } from "@bufbuild/protobuf/wkt";
 import type { Message } from "@bufbuild/protobuf";
@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file meta/v1/options.proto.
  */
 export const file_meta_v1_options: GenFile = /*@__PURE__*/
-  fileDesc("ChVtZXRhL3YxL29wdGlvbnMucHJvdG8SB21ldGEudjEimwEKC1NlcnZpY2VNZXRhEg4KBmRvbWFpbhgBIAEoCRINCgVvd25lchgCIAEoCRIPCgdzdW1tYXJ5GAMgASgJEhIKCmRlcGVuZHNfb24YBCADKAkSFwoPZGVwbG95bWVudF91bml0GAUgASgJEh0KA3NsbxgGIAEoCzIQLm1ldGEudjEuU2xvU3BlYxIQCghpbnRlcm5hbBgHIAEoCCIvCgdTbG9TcGVjEg4KBnA5OV9tcxgBIAEoDRIUCgxhdmFpbGFiaWxpdHkYAiABKAki0AEKCk1ldGhvZE1ldGESIQoEYXV0aBgBIAEoCzITLm1ldGEudjEuQXV0aFBvbGljeRIjCgVjYWNoZRgCIAEoCzIULm1ldGEudjEuQ2FjaGVQb2xpY3kSLAoKcmF0ZV9saW1pdBgDIAEoCzIYLm1ldGEudjEuUmF0ZUxpbWl0UG9saWN5EhIKCmlkZW1wb3RlbnQYBCABKAgSEQoJYXVkaXRfbG9nGAUgASgIEhQKDGVtaXRzX2V2ZW50cxgGIAMoCRIPCgdhaV9oaW50GAcgASgJIjEKCkF1dGhQb2xpY3kSDgoGcHVibGljGAEgASgIEhMKC3Blcm1pc3Npb25zGAIgAygJIjYKC0NhY2hlUG9saWN5EhMKC3R0bF9zZWNvbmRzGAEgASgNEhIKCmtleV9maWVsZHMYAiADKAkiPQoPUmF0ZUxpbWl0UG9saWN5EhsKE3JlcXVlc3RzX3Blcl9taW51dGUYASABKA0SDQoFc2NvcGUYAiABKAkiKAoJRmllbGRNZXRhEgsKA3BpaRgBIAEoCBIOCgZkYl9yZWYYAiABKAkidAoJRXJyb3JNZXRhEhMKC2h0dHBfc3RhdHVzGAEgASgNEhQKDGNvbm5lY3RfY29kZRgCIAEoCRIRCglyZXRyeWFibGUYAyABKAgSFwoPZGVmYXVsdF9tZXNzYWdlGAQgASgJEhAKCGkxOG5fa2V5GAUgASgJOlEKB3NlcnZpY2USHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9wdGlvbnMY0YYDIAEoCzIULm1ldGEudjEuU2VydmljZU1ldGFSB3NlcnZpY2U6TQoGbWV0aG9kEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMY0oYDIAEoCzITLm1ldGEudjEuTWV0aG9kTWV0YVIGbWV0aG9kOkkKBWZpZWxkEh0uZ29vZ2xlLnByb3RvYnVmLkZpZWxkT3B0aW9ucxjThgMgASgLMhIubWV0YS52MS5GaWVsZE1ldGFSBWZpZWxkOk0KBWVycm9yEiEuZ29vZ2xlLnByb3RvYnVmLkVudW1WYWx1ZU9wdGlvbnMY1IYDIAEoCzISLm1ldGEudjEuRXJyb3JNZXRhUgVlcnJvckKKAQoLY29tLm1ldGEudjFCDE9wdGlvbnNQcm90b1ABWjBleGFtcGxlLmNvbS9oZWxwZGVzay9nZW4vZ28vcHJvdG8vbWV0YS92MTttZXRhdjGiAgNNWFiqAgdNZXRhLlYxygIHTWV0YVxWMeICE01ldGFcVjFcR1BCTWV0YWRhdGHqAghNZXRhOjpWMWIGcHJvdG8z", [file_google_protobuf_descriptor]);
+  fileDesc("ChVtZXRhL3YxL29wdGlvbnMucHJvdG8SB21ldGEudjEimwEKC1NlcnZpY2VNZXRhEg4KBmRvbWFpbhgBIAEoCRINCgVvd25lchgCIAEoCRIPCgdzdW1tYXJ5GAMgASgJEhIKCmRlcGVuZHNfb24YBCADKAkSFwoPZGVwbG95bWVudF91bml0GAUgASgJEh0KA3NsbxgGIAEoCzIQLm1ldGEudjEuU2xvU3BlYxIQCghpbnRlcm5hbBgHIAEoCCIvCgdTbG9TcGVjEg4KBnA5OV9tcxgBIAEoDRIUCgxhdmFpbGFiaWxpdHkYAiABKAki/QIKCk1ldGhvZE1ldGESIQoEYXV0aBgBIAEoCzITLm1ldGEudjEuQXV0aFBvbGljeRIjCgVjYWNoZRgCIAEoCzIULm1ldGEudjEuQ2FjaGVQb2xpY3kSLAoKcmF0ZV9saW1pdBgDIAEoCzIYLm1ldGEudjEuUmF0ZUxpbWl0UG9saWN5EhIKCmlkZW1wb3RlbnQYBCABKAgSEQoJYXVkaXRfbG9nGAUgASgIEhQKDGVtaXRzX2V2ZW50cxgGIAMoCRIPCgdhaV9oaW50GAcgASgJEjQKC3RyYW5zYWN0aW9uGAggASgOMh8ubWV0YS52MS5NZXRob2RNZXRhLlRyYW5zYWN0aW9uInUKC1RyYW5zYWN0aW9uEhsKF1RSQU5TQUNUSU9OX1VOU1BFQ0lGSUVEEAASFAoQVFJBTlNBQ1RJT05fTk9ORRADEhgKFFRSQU5TQUNUSU9OX1JFUVVJUkVEEAESGQoVVFJBTlNBQ1RJT05fTUFOREFUT1JZEAIiMQoKQXV0aFBvbGljeRIOCgZwdWJsaWMYASABKAgSEwoLcGVybWlzc2lvbnMYAiADKAkiNgoLQ2FjaGVQb2xpY3kSEwoLdHRsX3NlY29uZHMYASABKA0SEgoKa2V5X2ZpZWxkcxgCIAMoCSI9Cg9SYXRlTGltaXRQb2xpY3kSGwoTcmVxdWVzdHNfcGVyX21pbnV0ZRgBIAEoDRINCgVzY29wZRgCIAEoCSIoCglGaWVsZE1ldGESCwoDcGlpGAEgASgIEg4KBmRiX3JlZhgCIAEoCSJ0CglFcnJvck1ldGESEwoLaHR0cF9zdGF0dXMYASABKA0SFAoMY29ubmVjdF9jb2RlGAIgASgJEhEKCXJldHJ5YWJsZRgDIAEoCBIXCg9kZWZhdWx0X21lc3NhZ2UYBCABKAkSEAoIaTE4bl9rZXkYBSABKAk6UQoHc2VydmljZRIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxjRhgMgASgLMhQubWV0YS52MS5TZXJ2aWNlTWV0YVIHc2VydmljZTpNCgZtZXRob2QSHi5nb29nbGUucHJvdG9idWYuTWV0aG9kT3B0aW9ucxjShgMgASgLMhMubWV0YS52MS5NZXRob2RNZXRhUgZtZXRob2Q6SQoFZmllbGQSHS5nb29nbGUucHJvdG9idWYuRmllbGRPcHRpb25zGNOGAyABKAsyEi5tZXRhLnYxLkZpZWxkTWV0YVIFZmllbGQ6TQoFZXJyb3ISIS5nb29nbGUucHJvdG9idWYuRW51bVZhbHVlT3B0aW9ucxjUhgMgASgLMhIubWV0YS52MS5FcnJvck1ldGFSBWVycm9yQooBCgtjb20ubWV0YS52MUIMT3B0aW9uc1Byb3RvUAFaMGV4YW1wbGUuY29tL2hlbHBkZXNrL2dlbi9nby9wcm90by9tZXRhL3YxO21ldGF2MaICA01YWKoCB01ldGEuVjHKAgdNZXRhXFYx4gITTWV0YVxWMVxHUEJNZXRhZGF0YeoCCE1ldGE6OlYxYgZwcm90bzM", [file_google_protobuf_descriptor]);
 
 /**
  * Service-level architecture metadata.
@@ -131,6 +131,11 @@ export type MethodMeta = Message<"meta.v1.MethodMeta"> & {
    * @generated from field: string ai_hint = 7;
    */
   aiHint: string;
+
+  /**
+   * @generated from field: meta.v1.MethodMeta.Transaction transaction = 8;
+   */
+  transaction: MethodMeta_Transaction;
 };
 
 /**
@@ -139,6 +144,39 @@ export type MethodMeta = Message<"meta.v1.MethodMeta"> & {
  */
 export const MethodMetaSchema: GenMessage<MethodMeta> = /*@__PURE__*/
   messageDesc(file_meta_v1_options, 2);
+
+/**
+ * @generated from enum meta.v1.MethodMeta.Transaction
+ */
+export enum MethodMeta_Transaction {
+  /**
+   * Defaults to NONE.
+   *
+   * @generated from enum value: TRANSACTION_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: TRANSACTION_NONE = 3;
+   */
+  NONE = 3,
+
+  /**
+   * @generated from enum value: TRANSACTION_REQUIRED = 1;
+   */
+  REQUIRED = 1,
+
+  /**
+   * @generated from enum value: TRANSACTION_MANDATORY = 2;
+   */
+  MANDATORY = 2,
+}
+
+/**
+ * Describes the enum meta.v1.MethodMeta.Transaction.
+ */
+export const MethodMeta_TransactionSchema: GenEnum<MethodMeta_Transaction> = /*@__PURE__*/
+  enumDesc(file_meta_v1_options, 2, 0);
 
 /**
  * @generated from message meta.v1.AuthPolicy

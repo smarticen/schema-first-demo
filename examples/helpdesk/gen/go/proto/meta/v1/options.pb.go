@@ -22,6 +22,58 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type MethodMeta_Transaction int32
+
+const (
+	MethodMeta_TRANSACTION_UNSPECIFIED MethodMeta_Transaction = 0 // Defaults to NONE.
+	MethodMeta_TRANSACTION_NONE        MethodMeta_Transaction = 3
+	MethodMeta_TRANSACTION_REQUIRED    MethodMeta_Transaction = 1
+	MethodMeta_TRANSACTION_MANDATORY   MethodMeta_Transaction = 2
+)
+
+// Enum value maps for MethodMeta_Transaction.
+var (
+	MethodMeta_Transaction_name = map[int32]string{
+		0: "TRANSACTION_UNSPECIFIED",
+		3: "TRANSACTION_NONE",
+		1: "TRANSACTION_REQUIRED",
+		2: "TRANSACTION_MANDATORY",
+	}
+	MethodMeta_Transaction_value = map[string]int32{
+		"TRANSACTION_UNSPECIFIED": 0,
+		"TRANSACTION_NONE":        3,
+		"TRANSACTION_REQUIRED":    1,
+		"TRANSACTION_MANDATORY":   2,
+	}
+)
+
+func (x MethodMeta_Transaction) Enum() *MethodMeta_Transaction {
+	p := new(MethodMeta_Transaction)
+	*p = x
+	return p
+}
+
+func (x MethodMeta_Transaction) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MethodMeta_Transaction) Descriptor() protoreflect.EnumDescriptor {
+	return file_meta_v1_options_proto_enumTypes[0].Descriptor()
+}
+
+func (MethodMeta_Transaction) Type() protoreflect.EnumType {
+	return &file_meta_v1_options_proto_enumTypes[0]
+}
+
+func (x MethodMeta_Transaction) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MethodMeta_Transaction.Descriptor instead.
+func (MethodMeta_Transaction) EnumDescriptor() ([]byte, []int) {
+	return file_meta_v1_options_proto_rawDescGZIP(), []int{2, 0}
+}
+
 // Service-level architecture metadata.
 // Drives LikeC4 topology, Mermaid dependency graphs, SLO metrics, docs ownership,
 // and monolith-to-microservice deployment switching.
@@ -182,6 +234,7 @@ type MethodMeta struct {
 	AuditLog      bool                   `protobuf:"varint,5,opt,name=audit_log,json=auditLog,proto3" json:"audit_log,omitempty"`
 	EmitsEvents   []string               `protobuf:"bytes,6,rep,name=emits_events,json=emitsEvents,proto3" json:"emits_events,omitempty"`
 	AiHint        string                 `protobuf:"bytes,7,opt,name=ai_hint,json=aiHint,proto3" json:"ai_hint,omitempty"`
+	Transaction   MethodMeta_Transaction `protobuf:"varint,8,opt,name=transaction,proto3,enum=meta.v1.MethodMeta_Transaction" json:"transaction,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -263,6 +316,13 @@ func (x *MethodMeta) GetAiHint() string {
 		return x.AiHint
 	}
 	return ""
+}
+
+func (x *MethodMeta) GetTransaction() MethodMeta_Transaction {
+	if x != nil {
+		return x.Transaction
+	}
+	return MethodMeta_TRANSACTION_UNSPECIFIED
 }
 
 type AuthPolicy struct {
@@ -629,7 +689,7 @@ const file_meta_v1_options_proto_rawDesc = "" +
 	"\binternal\x18\a \x01(\bR\binternal\"D\n" +
 	"\aSloSpec\x12\x15\n" +
 	"\x06p99_ms\x18\x01 \x01(\rR\x05p99Ms\x12\"\n" +
-	"\favailability\x18\x02 \x01(\tR\favailability\"\x93\x02\n" +
+	"\favailability\x18\x02 \x01(\tR\favailability\"\xcd\x03\n" +
 	"\n" +
 	"MethodMeta\x12'\n" +
 	"\x04auth\x18\x01 \x01(\v2\x13.meta.v1.AuthPolicyR\x04auth\x12*\n" +
@@ -641,7 +701,13 @@ const file_meta_v1_options_proto_rawDesc = "" +
 	"idempotent\x12\x1b\n" +
 	"\taudit_log\x18\x05 \x01(\bR\bauditLog\x12!\n" +
 	"\femits_events\x18\x06 \x03(\tR\vemitsEvents\x12\x17\n" +
-	"\aai_hint\x18\a \x01(\tR\x06aiHint\"F\n" +
+	"\aai_hint\x18\a \x01(\tR\x06aiHint\x12A\n" +
+	"\vtransaction\x18\b \x01(\x0e2\x1f.meta.v1.MethodMeta.TransactionR\vtransaction\"u\n" +
+	"\vTransaction\x12\x1b\n" +
+	"\x17TRANSACTION_UNSPECIFIED\x10\x00\x12\x14\n" +
+	"\x10TRANSACTION_NONE\x10\x03\x12\x18\n" +
+	"\x14TRANSACTION_REQUIRED\x10\x01\x12\x19\n" +
+	"\x15TRANSACTION_MANDATORY\x10\x02\"F\n" +
 	"\n" +
 	"AuthPolicy\x12\x16\n" +
 	"\x06public\x18\x01 \x01(\bR\x06public\x12 \n" +
@@ -682,39 +748,42 @@ func file_meta_v1_options_proto_rawDescGZIP() []byte {
 	return file_meta_v1_options_proto_rawDescData
 }
 
+var file_meta_v1_options_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_meta_v1_options_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_meta_v1_options_proto_goTypes = []any{
-	(*ServiceMeta)(nil),                   // 0: meta.v1.ServiceMeta
-	(*SloSpec)(nil),                       // 1: meta.v1.SloSpec
-	(*MethodMeta)(nil),                    // 2: meta.v1.MethodMeta
-	(*AuthPolicy)(nil),                    // 3: meta.v1.AuthPolicy
-	(*CachePolicy)(nil),                   // 4: meta.v1.CachePolicy
-	(*RateLimitPolicy)(nil),               // 5: meta.v1.RateLimitPolicy
-	(*FieldMeta)(nil),                     // 6: meta.v1.FieldMeta
-	(*ErrorMeta)(nil),                     // 7: meta.v1.ErrorMeta
-	(*descriptorpb.ServiceOptions)(nil),   // 8: google.protobuf.ServiceOptions
-	(*descriptorpb.MethodOptions)(nil),    // 9: google.protobuf.MethodOptions
-	(*descriptorpb.FieldOptions)(nil),     // 10: google.protobuf.FieldOptions
-	(*descriptorpb.EnumValueOptions)(nil), // 11: google.protobuf.EnumValueOptions
+	(MethodMeta_Transaction)(0),           // 0: meta.v1.MethodMeta.Transaction
+	(*ServiceMeta)(nil),                   // 1: meta.v1.ServiceMeta
+	(*SloSpec)(nil),                       // 2: meta.v1.SloSpec
+	(*MethodMeta)(nil),                    // 3: meta.v1.MethodMeta
+	(*AuthPolicy)(nil),                    // 4: meta.v1.AuthPolicy
+	(*CachePolicy)(nil),                   // 5: meta.v1.CachePolicy
+	(*RateLimitPolicy)(nil),               // 6: meta.v1.RateLimitPolicy
+	(*FieldMeta)(nil),                     // 7: meta.v1.FieldMeta
+	(*ErrorMeta)(nil),                     // 8: meta.v1.ErrorMeta
+	(*descriptorpb.ServiceOptions)(nil),   // 9: google.protobuf.ServiceOptions
+	(*descriptorpb.MethodOptions)(nil),    // 10: google.protobuf.MethodOptions
+	(*descriptorpb.FieldOptions)(nil),     // 11: google.protobuf.FieldOptions
+	(*descriptorpb.EnumValueOptions)(nil), // 12: google.protobuf.EnumValueOptions
 }
 var file_meta_v1_options_proto_depIdxs = []int32{
-	1,  // 0: meta.v1.ServiceMeta.slo:type_name -> meta.v1.SloSpec
-	3,  // 1: meta.v1.MethodMeta.auth:type_name -> meta.v1.AuthPolicy
-	4,  // 2: meta.v1.MethodMeta.cache:type_name -> meta.v1.CachePolicy
-	5,  // 3: meta.v1.MethodMeta.rate_limit:type_name -> meta.v1.RateLimitPolicy
-	8,  // 4: meta.v1.service:extendee -> google.protobuf.ServiceOptions
-	9,  // 5: meta.v1.method:extendee -> google.protobuf.MethodOptions
-	10, // 6: meta.v1.field:extendee -> google.protobuf.FieldOptions
-	11, // 7: meta.v1.error:extendee -> google.protobuf.EnumValueOptions
-	0,  // 8: meta.v1.service:type_name -> meta.v1.ServiceMeta
-	2,  // 9: meta.v1.method:type_name -> meta.v1.MethodMeta
-	6,  // 10: meta.v1.field:type_name -> meta.v1.FieldMeta
-	7,  // 11: meta.v1.error:type_name -> meta.v1.ErrorMeta
-	12, // [12:12] is the sub-list for method output_type
-	12, // [12:12] is the sub-list for method input_type
-	8,  // [8:12] is the sub-list for extension type_name
-	4,  // [4:8] is the sub-list for extension extendee
-	0,  // [0:4] is the sub-list for field type_name
+	2,  // 0: meta.v1.ServiceMeta.slo:type_name -> meta.v1.SloSpec
+	4,  // 1: meta.v1.MethodMeta.auth:type_name -> meta.v1.AuthPolicy
+	5,  // 2: meta.v1.MethodMeta.cache:type_name -> meta.v1.CachePolicy
+	6,  // 3: meta.v1.MethodMeta.rate_limit:type_name -> meta.v1.RateLimitPolicy
+	0,  // 4: meta.v1.MethodMeta.transaction:type_name -> meta.v1.MethodMeta.Transaction
+	9,  // 5: meta.v1.service:extendee -> google.protobuf.ServiceOptions
+	10, // 6: meta.v1.method:extendee -> google.protobuf.MethodOptions
+	11, // 7: meta.v1.field:extendee -> google.protobuf.FieldOptions
+	12, // 8: meta.v1.error:extendee -> google.protobuf.EnumValueOptions
+	1,  // 9: meta.v1.service:type_name -> meta.v1.ServiceMeta
+	3,  // 10: meta.v1.method:type_name -> meta.v1.MethodMeta
+	7,  // 11: meta.v1.field:type_name -> meta.v1.FieldMeta
+	8,  // 12: meta.v1.error:type_name -> meta.v1.ErrorMeta
+	13, // [13:13] is the sub-list for method output_type
+	13, // [13:13] is the sub-list for method input_type
+	9,  // [9:13] is the sub-list for extension type_name
+	5,  // [5:9] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_meta_v1_options_proto_init() }
@@ -727,13 +796,14 @@ func file_meta_v1_options_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_meta_v1_options_proto_rawDesc), len(file_meta_v1_options_proto_rawDesc)),
-			NumEnums:      0,
+			NumEnums:      1,
 			NumMessages:   8,
 			NumExtensions: 4,
 			NumServices:   0,
 		},
 		GoTypes:           file_meta_v1_options_proto_goTypes,
 		DependencyIndexes: file_meta_v1_options_proto_depIdxs,
+		EnumInfos:         file_meta_v1_options_proto_enumTypes,
 		MessageInfos:      file_meta_v1_options_proto_msgTypes,
 		ExtensionInfos:    file_meta_v1_options_proto_extTypes,
 	}.Build()

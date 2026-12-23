@@ -2,7 +2,6 @@ package checkout
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"example.com/shop/backend/internal/biz/ledger"
 	"example.com/shop/backend/internal/biz/stock"
@@ -11,17 +10,11 @@ import (
 	db "example.com/shop/gen/go/db"
 	pb "example.com/shop/gen/go/proto/checkout/v1"
 	"fmt"
-	_ "modernc.org/sqlite"
-	"path/filepath"
 	"testing"
 )
 
 func TestBoundary(t *testing.T) {
-	pool, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "store.db")+"?_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := openTestDB(t)
 	if _, err := pool.Exec("CREATE TABLE ledger(id TEXT PRIMARY KEY);CREATE TABLE stock(id TEXT PRIMARY KEY)"); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +50,7 @@ func TestBoundary(t *testing.T) {
 	}()
 	counts("panic", 0)
 	c, cancel := context.WithCancel(ctx)
-	_, err = txscope.Required(c, pool, func(scope *txscope.Scope, q db.Querier) (*pb.RunCheckoutResponse, error) {
+	_, err := txscope.Required(c, pool, func(scope *txscope.Scope, q db.Querier) (*pb.RunCheckoutResponse, error) {
 		r, e := u.RunCheckoutWithTx(c, scope, &pb.RunCheckoutRequest{Value: "cancel"})
 		if e != nil {
 			t.Fatal(e)
@@ -107,9 +100,7 @@ func TestBoundary(t *testing.T) {
 	}
 	counts("concurrent", n+1)
 	// Deferred constraints let both INSERTs succeed and only COMMIT fail.
-	if _, err := pool.Exec("CREATE TABLE parent(id TEXT PRIMARY KEY); CREATE TABLE deferred(id TEXT REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED); CREATE TRIGGER fail_commit AFTER INSERT ON stock BEGIN INSERT INTO deferred VALUES(new.id); END"); err != nil {
-		t.Fatal(err)
-	}
+	installDeferredConstraint(t, pool)
 	pool.SetMaxOpenConns(1)
 	if r, e := u.RunCheckout(ctx, &pb.RunCheckoutRequest{Value: "deferred"}); e == nil || r != nil {
 		t.Fatal("commit failure lost")

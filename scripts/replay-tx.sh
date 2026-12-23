@@ -6,7 +6,8 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 go build -o "$out/sf" ./cmd/sf
 export PATH="$out:$PATH"
-sf new "$out/shop" --template api-only --module example.com/shop
+engine=${DB_ENGINE:-sqlite}
+sf new "$out/shop" --db "$engine" --template api-only --module example.com/shop
 cd "$out/shop"
 sf add service checkout
 sf add module ledger
@@ -21,6 +22,10 @@ INSERT INTO ledger (id) VALUES (?);
 -- name: AddStock :exec
 INSERT INTO stock (id) VALUES (?);
 SQL
+if [[ $engine == postgres ]]; then
+  sed -i 's/(?)/($1)/g' schema/db/queries/write.sql
+  docker exec -i "${PG_CONTAINER:?run replay-postgres.sh}" psql -U postgres -d shop -v ON_ERROR_STOP=1 <schema/db/schema.sql
+fi
 sed -i '/internal: false/a\    depends_on: ["internal.modules.ledger.v1.LedgerService", "internal.modules.stock.v1.StockService"]
  s/{auth:/{transaction: TRANSACTION_REQUIRED auth:/' schema/proto/checkout/v1/checkout.proto
 for mod in ledger stock; do
@@ -35,6 +40,7 @@ for mod in ledger stock; do
 done
 cp "$repo/scripts/testdata/checkout.go" "$biz/checkout/run_checkout.go"
 cp "$repo/scripts/testdata/checkout_test.go" "$biz/checkout/"
+cp "$repo/scripts/testdata/${engine}_test.go" "$biz/checkout/"
 gofmt -w "$biz"/*/run_*.go
 sha256sum "$biz"/*/run_*.go >"$out/manual"
 sf verify

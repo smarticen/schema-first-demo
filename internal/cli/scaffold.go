@@ -142,7 +142,7 @@ func (p *edits) add(file string, body []byte, generated bool) error {
 type snippet struct {
 	*contract
 	Biz, SF, Proto, Module string
-	HasDB                  bool
+	HasDB, SQLite          bool
 	Method                 *protogen.Method
 	Nodes                  []*contract
 }
@@ -193,7 +193,7 @@ func planBusiness(root string, cfg *ProjectConfig, nodes []*contract) (edits, er
 		return nil, err
 	}
 	var plan edits
-	data := snippet{HasDB: calls["hook.db"], Module: cfg.GoModule, Biz: path.Join(cfg.GoModule, cfg.Targets.Go.BizDir), SF: path.Join(cfg.GoModule, cfg.Targets.Go.SFOut)}
+	data := snippet{SQLite: cfg.DB == "sqlite", HasDB: calls["hook.db"], Module: cfg.GoModule, Biz: path.Join(cfg.GoModule, cfg.Targets.Go.BizDir), SF: path.Join(cfg.GoModule, cfg.Targets.Go.SFOut)}
 	for _, n := range nodes {
 		data.contract = n
 		dir := filepath.Join(root, cfg.Targets.Go.BizDir, n.Key)
@@ -207,8 +207,8 @@ func planBusiness(root string, cfg *ProjectConfig, nodes []*contract) (edits, er
 			return nil, err
 		}
 		if len(n.Tx) > 0 {
-			if manual || !data.HasDB || cfg.DB != "sqlite" {
-				return nil, fmt.Errorf("%s: transaction requires generated registration and SQLite registerAdditional(..., sqlDB)", n.Name)
+			if manual || !data.HasDB || (cfg.DB != "sqlite" && cfg.DB != "postgres") {
+				return nil, fmt.Errorf("%s: transaction requires generated registration and database/sql registerAdditional(..., sqlDB)", n.Name)
 			}
 		}
 		if manual {

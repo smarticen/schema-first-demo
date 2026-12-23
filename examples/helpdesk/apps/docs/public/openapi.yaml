@@ -166,8 +166,19 @@ components:
                 rateLimit:
                     $ref: '#/components/schemas/meta.v1.RateLimitPolicy'
                     title: rate_limit
+                transaction:
+                    $ref: '#/components/schemas/meta.v1.MethodMeta.Transaction'
+                    title: transaction
             title: MethodMeta
             type: object
+        meta.v1.MethodMeta.Transaction:
+            enum:
+                - TRANSACTION_UNSPECIFIED
+                - TRANSACTION_NONE
+                - TRANSACTION_REQUIRED
+                - TRANSACTION_MANDATORY
+            title: Transaction
+            type: string
         meta.v1.RateLimitPolicy:
             additionalProperties: false
             properties:

@@ -2,6 +2,11 @@ package backend_test
 
 import (
 	"bytes"
+    {{if eq .DB "postgres"}}
+    "os"
+    "database/sql"
+    _ "github.com/jackc/pgx/v5/stdlib"
+    {{end}}
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -18,9 +23,15 @@ import (
 func TestStarterRBACAndE2E(t *testing.T) {
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
-	sqlDB, err := sfgen.OpenSQLite(":memory:", "../schema/db/schema.sql")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
+	{{if eq .DB "postgres"}}
+    dsn:=os.Getenv("TEST_DATABASE_DSN")
+    if dsn==""{t.Skip("set TEST_DATABASE_DSN to an isolated PostgreSQL database with schema installed")}
+    sqlDB,err:=sql.Open("pgx",dsn)
+    {{else}}
+    sqlDB, err := sfgen.OpenSQLite(":memory:", "../schema/db/schema.sql")
+	{{end}}
+    if err != nil {
+		t.Fatalf("open database: %v", err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
