@@ -1,13 +1,17 @@
 # Schema-First Framework CLI (`sf`)
 
+[本轮执行覆盖图、运行对照与验收命令](docs/execution.md) · [本地终端记录](docs/execution.log)
+
 一个**单二进制、零运行时锁定、100% 组装成熟开源生态**的 Schema-First 框架与 Layout 脚手架工具。
 
 - **无自研运行时依赖**：所有生成的项目（以及 `examples/` 下的独立示例）直接依赖官方/社区流行开源库（ConnectRPC v2、Vanguard、OtelConnect、Protovalidate、`rs/cors`、`hashicorp/golang-lru/v2`、`x/time/rate`、`x/sync/singleflight`、`modernc.org/sqlite`、`sqlc`、`Atlas`、`goverter`、`tbls`、`@connectrpc/connect-query`、`Astro Starlight`、`Scalar`、`LikeC4`）。
-- **单二进制 Multicall**：`sf` 内嵌规范 `proto/`、完整 Layout `templates/`（`fullstack` / `api-only` / `review-worker` / `snippets`）与 3 个内置 `protogen` 插件（`sf _plugin go|ts|docs`），可在电脑任意目录独立运行。
+- **单二进制 Multicall**：`sf` 内嵌规范 `proto/`、完整 Layout `templates/`（`fullstack` / `api-only` / `review-worker` / `go-review` / `snippets`）与 3 个内置 `protogen` 插件（`sf _plugin go|ts|docs`），可在电脑任意目录独立运行。
 
 [软件架构覆盖与优先缺口](docs/architecture.md) · [Proto 工作负载回放](docs/workload-replay.md)
 
-![软件架构覆盖图](docs/coverage.svg)
+![可选执行路径](docs/execution.svg)
+
+[历史全链路覆盖图](docs/coverage.svg) · [重绘源文件](docs/execution.dot)
 
 ## 初始化后继续生成
 
@@ -63,7 +67,7 @@ go build -o bin/sf ./cmd/sf
 task verify:worker  # 或 bash scripts/replay-worker.sh
 ```
 
-[模板说明](templates/presets/review-worker/README.md)包含业务修改位置、升级方式和边界。该预设可独立导出。只需在 business.ts 编写守卫、活动与处理函数。CLI 没有引入业务运行时依赖。
+[模板说明](templates/presets/review-worker/README.md)包含业务修改位置、升级方式和边界。导出定制时同时保留 review-contract 模块。只需在 business.ts 编写守卫、活动与处理函数。CLI 没有引入业务运行时依赖。
 
 | 使用位置 | 锁定版本与上游许可 |
 |---|---|

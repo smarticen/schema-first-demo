@@ -1,0 +1,95 @@
+# Cloud Linux local terminal excerpts. No remote CI result inferred.
+go version go1.26.0 linux/amd64
+1.76.0
+v1.31.1
+# Baseline aaa7514, git archive, GOFLAGS=-buildvcs=false go test ./...
+ok  	schema-first-demo/internal/cli	194.158s
+# examples/* go test ./backend/...
+ok  	example.com/commerce/backend	0.216s
+ok  	example.com/helpdesk/backend	0.239s
+# PR development tree, scripts/replay-modules.sh and replay-worker.sh
+Repeat generation byte-identical (backend, gen/go, OpenAPI, arch, IR)
+00:52:30.652 INF likec4·c4:codegen generated ../dot/generated_topology.dot
+POST /v1/quote -> {"value":"quote(tax(price(42)))"}
+POST /internal.modules.price.v1.PriceService/RunPrice -> 404
+POST /internal.modules.tax.v1.TaxService/RunTax -> 404
+2026/12/23 00:53:29 invalid transition draft / submit -> missing (guard "")
+2026/12/23 00:53:49 invalid transition draft / missing -> pending (guard "")
+PASS: schema-only transition, steps and binding; restored clean baseline
+PASS: trace_id=trace-42, Go -> TS, clean regeneration
+# Implementation tested with scripts/replay-tx.sh, tx-http.sh, smoke-api.sh
+cf9c23fdaba121eda619bbc8ca5cf7bad37a035a
+[shop] Created standalone project (api-only, db=sqlite) using [module:base, module:backend-go, preset:api-only] at /tmp/release/shop
+[ADD] created /tmp/release/shop/schema/proto/checkout/v1/checkout.proto
+[ADD] created /tmp/release/shop/schema/proto/internal/modules/ledger/v1/ledger.proto
+[ADD] created /tmp/release/shop/schema/proto/internal/modules/stock/v1/stock.proto
+[shop] sf lint PASSED (3 tables, 4 services verified)
+[shop] ALL CHECKS PASSED!
+backend/internal/biz/checkout/run_checkout.go: OK
+backend/internal/biz/ledger/run_ledger.go: OK
+backend/internal/biz/stock/run_stock.go: OK
+=== RUN   TestBoundary
+    checkout_test.go:38: rollback ledger=0 stock=0
+    checkout_test.go:38: panic ledger=0 stock=0
+    checkout_test.go:38: cancel ledger=0 stock=0
+    checkout_test.go:38: commit ledger=1 stock=1
+    checkout_test.go:38: concurrent ledger=7 stock=7
+    checkout_test.go:117: constraint failed: FOREIGN KEY constraint failed (787)
+    checkout_test.go:38: commit failure ledger=7 stock=7
+--- PASS: TestBoundary (0.29s)
+PASS
+ok  	example.com/shop/backend/internal/biz/checkout	0.853s
+curl: (7) Failed to connect to 127.0.0.1 port 18791 after 0 ms: Could not connect to server
+POST /v1/checkout fail -> 500 {"code":13, "message":"forced after both writes", "details":[]}
+ledger=0 stock=0
+POST /v1/checkout ok -> 200 {"value":"ok"}
+ledger=1 stock=1
+{"time":"2026-12-23T00:56:13.747243244Z","level":"ERROR","msg":"invalid AppConfig"}
+curl: (7) Failed to connect to 127.0.0.1 port 18788 after 0 ms: Could not connect to server
+{"status":"ok","protocol":"connect-v2+vanguard"}
+readyz 200
+{"service":"shop", "itemCount":0}
+go_goroutines 10
+{"time":"2026-12-23T00:56:13.821306514Z","level":"INFO","msg":"shop listening","addr":"127.0.0.1:18788","timeout_seconds":7}
+{"time":"2026-12-23T00:56:15.069851729Z","level":"INFO","msg":"http_request","method":"GET","path":"/v1/info"}
+curl: (7) Failed to connect to 127.0.0.1 port 18788 after 0 ms: Could not connect to server
+Stopped server fails health probe
+# Generated shop, sf upgrade && sf verify --check-drift
+[shop] Upgraded embedded .sf-proto schemas and missing governance files. Run `sf generate` to refresh gen/.
+[shop] Checking generated file drift...
+[shop] ALL CHECKS PASSED!
+# Full Docker builder, failure
+#12 62.07 go: buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go@v1.36.12-20260825204119-511051f7f437.2: Get "https://proxy.golang.org/buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/@v/v1.36.12-20260825204119-511051f7f437.2.mod": dial tcp 142.251.121.141:443: connect: connection refused
+# fd04e8693c0699b7ee8562076bea30742f7f9d43, OFFLINE_BUILDER=1 bash scripts/smoke-oci.sh
+#13 exporting layers 1.3s done
+#13 writing image sha256:f356866d27fbb0c799e4ef3d1f7c028f3b5d3e9392a2d611ce02018b2596ed8b done
+#13 naming to docker.io/library/sf-smoke 0.0s done
+#13 DONE 1.4s
+{"status":"ok","protocol":"connect-v2+vanguard"}{"service":"shop","itemCount":0}
+# go test ./... && TEMPORAL_ADDRESS=127.0.0.1:17233 bash scripts/replay-native.sh
+fd04e8693c0699b7ee8562076bea30742f7f9d43
+ok  	schema-first-demo/internal/cli	14.821s
+    review_test.go:51: state=approved harness=X-ok actor(A,A,B)=[1 2 1]
+    review_test.go:73: Temporal service run=01a2a067-b73d-7126-b1c9-697e036dee02 result=X-ok
+ok  	example.com/audit	0.389s
+business.go: OK
+review_test.go: OK
+c910ffba327a0d87d28c0c3e50c8b7cd671927e13e4ad9faea34bf055d17421d  workloads.gen.go
+    review_test.go:51: state=rejected harness=X-ok actor(A,A,B)=[1 2 1]
+    review_test.go:73: Temporal service run=01a2a067-d667-7e8e-9c4d-f5c2829812c2 result=X-ok
+ok  	example.com/audit	0.454s
+business.go: OK
+review_test.go: OK
+7613735a463beb3a65c44dbf03f4e3f83da4c12f87c5bc03880c3df7059366e8  workloads.gen.go
+    review_test.go:51: state=rejected harness=X-OK actor(A,A,B)=[1 2 1]
+    review_test.go:73: Temporal service run=01a2a067-faa2-7cda-bbed-3a1bb054b9fe result=X-OK
+ok  	example.com/audit	0.308s
+business.go: OK
+review_test.go: OK
+7d98eb92e4269fd540eeeb0e871435d1b26a6ab92aa342b49cbc91ccd0fa85b6  workloads.gen.go
+    review_test.go:51: state=rejected harness=X-OK actor(A,A,B)=[1 0 1]
+    review_test.go:73: Temporal service run=01a2a068-113b-7cd5-9f0c-73d7a8098a49 result=X-OK
+ok  	example.com/audit	0.257s
+business.go: OK
+review_test.go: OK
+7c97e081c2f9ca1c5f07d65f30d9f1dcec44d1f2e23c3e7de96756bee67e1f95  workloads.gen.go
