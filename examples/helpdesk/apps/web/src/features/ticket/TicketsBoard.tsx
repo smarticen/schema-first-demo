@@ -1,27 +1,11 @@
 import { useState } from "react";
-import { useMutation, useQuery } from "@connectrpc/connect-query";
-import {
-  addComment,
-  createTicket,
-  CreateTicketRequestSchema,
-  DEMO_ROLE_PERMISSIONS,
-  getPublicStatus,
-  listTickets,
-  parseSchemaError,
-  Permissions,
-  roleHasPermission,
-  TicketStatus,
-  transitionTicket,
-  validateProtoMessage,
-  type DemoRole,
-} from "@helpdesk/sdk";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { apiFor, DEMO_ROLE_PERMISSIONS, Permissions, roleHasPermission, type DemoRole } from "@helpdesk/sdk";
 
 export function TicketsBoard({ role }: { role: DemoRole }) {
-  const statusQuery = useQuery(getPublicStatus, {});
-  const ticketsQuery = useQuery(listTickets, {
-    status: TicketStatus.UNSPECIFIED,
-    page: { pageSize: 20, pageToken: "" },
-  });
+  const api = apiFor(role);
+  const statusQuery = useQuery({ queryKey: ["getPublicStatus", role], queryFn: api.getPublicStatus });
+  const ticketsQuery = useQuery({ queryKey: ["listTickets", role], queryFn: api.listTickets });
 
   const [title, setTitle] = useState("SSO callback timeout");
   const [description, setDescription] = useState("Users hit 504 during OAuth redirect");
@@ -31,30 +15,28 @@ export function TicketsBoard({ role }: { role: DemoRole }) {
 
   const canWrite = roleHasPermission(role, Permissions.TicketWrite);
 
-  const createMut = useMutation(createTicket, {
+  const createMut = useMutation({ mutationFn: api.createTicket,
     onSuccess: (res) => {
       setFeedback({ ok: true, msg: `Opened ticket ${res.ticket?.id}` });
       void ticketsQuery.refetch();
       void statusQuery.refetch();
     },
     onError: (err) => {
-      const parsed = parseSchemaError(err);
-      setFeedback({ ok: false, msg: parsed.info ? `[${parsed.info.code}] ${parsed.message}` : parsed.message });
+      setFeedback({ ok: false, msg: err.message });
     },
   });
 
-  const transitionMut = useMutation(transitionTicket, {
+  const transitionMut = useMutation({ mutationFn: api.transitionTicket,
     onSuccess: () => {
       void ticketsQuery.refetch();
       void statusQuery.refetch();
     },
     onError: (err) => {
-      const parsed = parseSchemaError(err);
-      setFeedback({ ok: false, msg: parsed.info ? `[${parsed.info.code}] ${parsed.message}` : parsed.message });
+      setFeedback({ ok: false, msg: err.message });
     },
   });
 
-  const commentMut = useMutation(addComment, {
+  const commentMut = useMutation({ mutationFn: api.addComment,
     onSuccess: () => void ticketsQuery.refetch(),
   });
 
@@ -62,11 +44,6 @@ export function TicketsBoard({ role }: { role: DemoRole }) {
     e.preventDefault();
     setFeedback(null);
     const payload = { title, description, reporterEmail, priority };
-    const check = validateProtoMessage(CreateTicketRequestSchema, payload);
-    if (!check.valid) {
-      setFeedback({ ok: false, msg: check.issues.map((i) => `${i.field}: ${i.message}`).join("; ") });
-      return;
-    }
     createMut.mutate(payload);
   }
 
@@ -97,7 +74,7 @@ export function TicketsBoard({ role }: { role: DemoRole }) {
 
         <section className="card">
           <h2><span>Tickets</span><span className="badge">{ticketsQuery.data?.pageInfo?.totalCount ?? 0}</span></h2>
-          {ticketsQuery.error && <div className="alert">{parseSchemaError(ticketsQuery.error).message}</div>}
+          {ticketsQuery.error && <div className="alert">{ticketsQuery.error.message}</div>}
           <div className="list">
             {(ticketsQuery.data?.tickets ?? []).map((t) => (
               <div className="item" key={t.id}>
@@ -105,23 +82,23 @@ export function TicketsBoard({ role }: { role: DemoRole }) {
                   <strong>{t.title}</strong>
                   <div style={{ display: "flex", gap: 6 }}>
                     <span className="badge warn">{t.priority}</span>
-                    <span className="badge">{TicketStatus[t.status]}</span>
+                    <span className="badge">{t.status}</span>
                   </div>
                 </div>
                 <div className="mono">{t.description}</div>
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  {t.status === TicketStatus.OPEN && (
-                    <button className="secondary" onClick={() => transitionMut.mutate({ ticketId: t.id, targetStatus: TicketStatus.IN_PROGRESS })}>
+                  {t.status === "TICKET_STATUS_OPEN" && (
+                    <button className="secondary" onClick={() => transitionMut.mutate({ ticketId: t.id, targetStatus: "TICKET_STATUS_IN_PROGRESS" })}>
                       Start Work
                     </button>
                   )}
-                  {(t.status === TicketStatus.OPEN || t.status === TicketStatus.IN_PROGRESS) && (
-                    <button className="secondary" onClick={() => transitionMut.mutate({ ticketId: t.id, targetStatus: TicketStatus.RESOLVED })}>
+                  {(t.status === "TICKET_STATUS_OPEN" || t.status === "TICKET_STATUS_IN_PROGRESS") && (
+                    <button className="secondary" onClick={() => transitionMut.mutate({ ticketId: t.id, targetStatus: "TICKET_STATUS_RESOLVED" })}>
                       Resolve
                     </button>
                   )}
-                  {t.status === TicketStatus.RESOLVED && (
-                    <button className="secondary" onClick={() => transitionMut.mutate({ ticketId: t.id, targetStatus: TicketStatus.CLOSED })}>
+                  {t.status === "TICKET_STATUS_RESOLVED" && (
+                    <button className="secondary" onClick={() => transitionMut.mutate({ ticketId: t.id, targetStatus: "TICKET_STATUS_CLOSED" })}>
                       Close
                     </button>
                   )}
@@ -132,7 +109,7 @@ export function TicketsBoard({ role }: { role: DemoRole }) {
                     + Quick Reply
                   </button>
                 </div>
-                {t.comments.length > 0 && (
+                {t.comments && t.comments.length > 0 && (
                   <div className="mono">{t.comments.length} comment(s) — latest: {t.comments[t.comments.length - 1].body}</div>
                 )}
               </div>

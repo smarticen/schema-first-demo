@@ -104,6 +104,9 @@ plugins:
 		sfExeSlash, filepath.ToSlash(filepath.Join(absDir, cfg.Targets.Go.SFOut)),
 	)
 
+	if cfg.TSEnabled() {
+		fmt.Fprintf(&bufGen, "  - local: [%q, \"_plugin\", \"ts\"]\n    out: %q\n    strategy: all\n", sfExeSlash, filepath.ToSlash(filepath.Join(absDir, cfg.Targets.TS.SFOut)))
+	}
 	bufGenPath := filepath.Join(sfTmp, "buf.gen.yaml")
 	if err := os.WriteFile(bufGenPath, []byte(bufGen.String()), 0o644); err != nil {
 		return err

@@ -1,18 +1,9 @@
 import { useState } from "react";
-import { useMutation, useQuery } from "@connectrpc/connect-query";
-import {
-  CreateUserRequestSchema,
-  createUser,
-  DEMO_ROLE_PERMISSIONS,
-  listUsers,
-  parseSchemaError,
-  Permissions,
-  roleHasPermission,
-  validateProtoMessage,
-  type DemoRole,
-} from "@commerce/sdk";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { apiFor, DEMO_ROLE_PERMISSIONS, Permissions, roleHasPermission, type DemoRole } from "@commerce/sdk";
 
 export function UsersPanel({ role }: { role: DemoRole }) {
+  const api = apiFor(role);
   const [displayName, setDisplayName] = useState("Alice Chen");
   const [email, setEmail] = useState("alice@example.com");
   const [phone, setPhone] = useState("13800138000");
@@ -20,26 +11,20 @@ export function UsersPanel({ role }: { role: DemoRole }) {
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
   const canWrite = roleHasPermission(role, Permissions.UserWrite);
-  const usersQuery = useQuery(listUsers, { page: { pageSize: 20, pageToken: "" } });
-  const createMut = useMutation(createUser, {
+  const usersQuery = useQuery({ queryKey: ["listUsers", role], queryFn: api.listUsers });
+  const createMut = useMutation({ mutationFn: api.createUser,
     onSuccess: (res) => {
       setFeedback({ ok: true, msg: `Created user ${res.user?.displayName}` });
       void usersQuery.refetch();
     },
     onError: (err) => {
-      const parsed = parseSchemaError(err);
-      setFeedback({ ok: false, msg: parsed.info ? `[${parsed.info.code}] ${parsed.message}` : parsed.message });
+      setFeedback({ ok: false, msg: err.message });
     },
   });
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setFeedback(null);
-    const check = validateProtoMessage(CreateUserRequestSchema, { displayName, email, phone, role: userRole });
-    if (!check.valid) {
-      setFeedback({ ok: false, msg: check.issues.map((i) => `${i.field}: ${i.message}`).join("; ") });
-      return;
-    }
     createMut.mutate({ displayName, email, phone, role: userRole });
   }
 

@@ -1,23 +1,11 @@
 import { useState } from "react";
-import { useMutation, useQuery } from "@connectrpc/connect-query";
-import {
-  cancelOrder,
-  createOrder,
-  CreateOrderRequestSchema,
-  DEMO_ROLE_PERMISSIONS,
-  listOrders,
-  listUsers,
-  OrderStatus,
-  parseSchemaError,
-  Permissions,
-  roleHasPermission,
-  validateProtoMessage,
-  type DemoRole,
-} from "@commerce/sdk";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { apiFor, DEMO_ROLE_PERMISSIONS, Permissions, roleHasPermission, type DemoRole } from "@commerce/sdk";
 
 export function OrdersPanel({ role }: { role: DemoRole }) {
-  const usersQuery = useQuery(listUsers, { page: { pageSize: 20, pageToken: "" } });
-  const ordersQuery = useQuery(listOrders, { status: OrderStatus.UNSPECIFIED, page: { pageSize: 20, pageToken: "" } });
+  const api = apiFor(role);
+  const usersQuery = useQuery({ queryKey: ["listUsers", role], queryFn: api.listUsers });
+  const ordersQuery = useQuery({ queryKey: ["listOrders", role], queryFn: api.listOrders });
   const [selectedUserId, setSelectedUserId] = useState("");
   const [customerEmail, setCustomerEmail] = useState("alice@example.com");
   const [currency, setCurrency] = useState("USD");
@@ -28,18 +16,17 @@ export function OrdersPanel({ role }: { role: DemoRole }) {
   const canWrite = roleHasPermission(role, Permissions.OrderWrite);
   const effectiveUserId = selectedUserId || usersQuery.data?.users?.[0]?.id || "";
 
-  const createMut = useMutation(createOrder, {
+  const createMut = useMutation({ mutationFn: api.createOrder,
     onSuccess: (res) => {
       setFeedback({ ok: true, msg: `Order ${res.order?.id} created` });
       void ordersQuery.refetch();
     },
     onError: (err) => {
-      const parsed = parseSchemaError(err);
-      setFeedback({ ok: false, msg: parsed.info ? `[${parsed.info.code}] ${parsed.message}` : parsed.message });
+      setFeedback({ ok: false, msg: err.message });
     },
   });
 
-  const cancelMut = useMutation(cancelOrder, {
+  const cancelMut = useMutation({ mutationFn: api.cancelOrder,
     onSuccess: () => void ordersQuery.refetch(),
   });
 
@@ -51,13 +38,8 @@ export function OrdersPanel({ role }: { role: DemoRole }) {
       customerEmail,
       currency,
       note: "via @commerce/sdk",
-      items: [{ skuId: "SKU-1", skuName: "Pro Plan", quantity: Number(qty), unitPriceCents: BigInt(price) }],
+      items: [{ skuId: "SKU-1", skuName: "Pro Plan", quantity: Number(qty), unitPriceCents: String(price) }],
     };
-    const check = validateProtoMessage(CreateOrderRequestSchema, payload);
-    if (!check.valid) {
-      setFeedback({ ok: false, msg: check.issues.map((i) => `${i.field}: ${i.message}`).join("; ") });
-      return;
-    }
     createMut.mutate(payload);
   }
 
@@ -84,8 +66,8 @@ export function OrdersPanel({ role }: { role: DemoRole }) {
             <div className="item-head">
               <strong>{o.currency} {(Number(o.totalCents) / 100).toFixed(2)}</strong>
               <div style={{ display: "flex", gap: 6 }}>
-                <span className="badge">{OrderStatus[o.status]}</span>
-                {o.status === OrderStatus.PENDING && (
+                <span className="badge">{o.status}</span>
+                {o.status === "ORDER_STATUS_PENDING" && (
                   <button className="danger" onClick={() => cancelMut.mutate({ orderId: o.id, reason: "Operator cancel" })}>Cancel</button>
                 )}
               </div>
