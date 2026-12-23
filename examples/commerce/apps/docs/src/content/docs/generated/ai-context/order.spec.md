@@ -27,7 +27,7 @@ CancelOrder(ctx context.Context, req *CancelOrderRequest) (*CancelOrderResponse,
 - Authentication & RBAC permission checks
 - Token-bucket rate limiting (`golang.org/x/time/rate`), idempotency replay, LRU+singleflight caching
 - PII log masking & structured audit logging
-- Typed error -> ConnectRPC v2 / HTTP status mapping
+- Typed error -> gRPC / HTTP status mapping
 
 ## Method Implementation Hints
 ### `CreateOrder`

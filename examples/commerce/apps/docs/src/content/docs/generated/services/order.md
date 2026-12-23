@@ -20,7 +20,7 @@ description: 核心订单创建、查询与取消生命周期服务
 
 ```mermaid
 flowchart LR
-  Client["Client (Web / gRPC / REST)"] --> GW["Connect + Vanguard Gateway"]
+  Client["Client (Web / gRPC / REST)"] --> GW["Kratos HTTP + gRPC"]
   GW --> SVC["OrderService"]
   SVC --> user_v1_userservice["user.v1.UserService"]
   SVC --> db_orders["db:orders"]
@@ -33,8 +33,8 @@ flowchart LR
 
 ### `CreateOrder`
 
-- **ConnectRPC**: `POST /order.v1.OrderService/CreateOrder`
-- **REST (Vanguard)**: `POST /v1/orders`
+- **gRPC**: `/order.v1.OrderService/CreateOrder`
+- **HTTP (Kratos)**: `POST /v1/orders`
 - **Request**: `order.v1.CreateOrderRequest` -> **Response**: `order.v1.CreateOrderResponse`
 - **Permissions**: `order:write`
 - **Rate Limit**: 60 req/min per `user`
@@ -53,8 +53,8 @@ flowchart LR
 
 ### `GetOrder`
 
-- **ConnectRPC**: `POST /order.v1.OrderService/GetOrder`
-- **REST (Vanguard)**: `GET /v1/orders/{order_id}`
+- **gRPC**: `/order.v1.OrderService/GetOrder`
+- **HTTP (Kratos)**: `GET /v1/orders/{order_id}`
 - **Request**: `order.v1.GetOrderRequest` -> **Response**: `order.v1.GetOrderResponse`
 - **Permissions**: `order:read`
 - **Cache**: 60s (key: `order_id`)
@@ -67,8 +67,8 @@ flowchart LR
 
 ### `ListOrders`
 
-- **ConnectRPC**: `POST /order.v1.OrderService/ListOrders`
-- **REST (Vanguard)**: `GET /v1/orders`
+- **gRPC**: `/order.v1.OrderService/ListOrders`
+- **HTTP (Kratos)**: `GET /v1/orders`
 - **Request**: `order.v1.ListOrdersRequest` -> **Response**: `order.v1.ListOrdersResponse`
 - **Permissions**: `order:read`
 
@@ -81,8 +81,8 @@ flowchart LR
 
 ### `CancelOrder`
 
-- **ConnectRPC**: `POST /order.v1.OrderService/CancelOrder`
-- **REST (Vanguard)**: `POST /v1/orders/{order_id}/cancel`
+- **gRPC**: `/order.v1.OrderService/CancelOrder`
+- **HTTP (Kratos)**: `POST /v1/orders/{order_id}/cancel`
 - **Request**: `order.v1.CancelOrderRequest` -> **Response**: `order.v1.CancelOrderResponse`
 - **Permissions**: `order:write`
 - **Emits Events**: `order.v1.OrderCancelledEvent`
