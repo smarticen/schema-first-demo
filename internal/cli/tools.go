@@ -22,8 +22,7 @@ func runToolsInstall() error {
 		{"protoc-gen-go", "google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12"},
 		{"protoc-gen-go-http", "github.com/go-kratos/kratos/cmd/protoc-gen-go-http/v3@v3.0.0-20261123032133-56cfd65deee9"},
 		{"protoc-gen-go-grpc", "google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.0"},
-		{"protoc-gen-connect-go", "connectrpc.com/connect/v2/cmd/protoc-gen-connect-go@v2.2.0"},
-		{"protoc-gen-connect-openapi", "connectrpc.com/protoc-gen-connect-openapi@v0.31.0"},
+		{"protoc-gen-openapi", "github.com/google/gnostic/cmd/protoc-gen-openapi@v0.7.1"},
 		{"goverter", "github.com/jmattheis/goverter/cmd/goverter@v1.11.1"},
 	}
 	env := buildToolEnv()

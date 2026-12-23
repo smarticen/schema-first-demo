@@ -21,10 +21,9 @@ func runDoctor() error {
 		{"tbls", []string{"version"}, false},
 		{"goverter", []string{"version"}, false},
 		{"protoc-gen-go", []string{"--version"}, false},
-		{"protoc-gen-go-http", []string{"--version"}, true},
-		{"protoc-gen-go-grpc", []string{"--version"}, true},
-		{"protoc-gen-connect-go", []string{"--version"}, false},
-		{"protoc-gen-connect-openapi", []string{"-version"}, false},
+		{"protoc-gen-go-http", []string{"--version"}, false},
+		{"protoc-gen-go-grpc", []string{"--version"}, false},
+		{"protoc-gen-openapi", []string{"--help"}, false},
 	}
 
 	missing := 0

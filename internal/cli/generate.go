@@ -88,13 +88,10 @@ plugins:
   - local: protoc-gen-go-grpc
     out: %s
     opt: [paths=source_relative, require_unimplemented_servers=false]
-  - local: protoc-gen-connect-openapi
+  - local: protoc-gen-openapi
     out: %s
     strategy: all
-    opt:
-      - format=yaml
-      - allow-get
-      - path=openapi.yaml
+    opt: [naming=json, enum_type=string, fq_schema_naming=true, default_response=false]
   - local: [%q, "_plugin", "go"]
     out: %s
     strategy: all
@@ -106,38 +103,6 @@ plugins:
 		filepath.ToSlash(filepath.Join(absDir, cfg.Targets.Portal.OpenAPIOut)),
 		sfExeSlash, filepath.ToSlash(filepath.Join(absDir, cfg.Targets.Go.SFOut)),
 	)
-
-	if cfg.TSEnabled() {
-		esPlugin, err := findInAncestorNodeModules(absDir, filepath.Join("@bufbuild", "protoc-gen-es", "bin", "protoc-gen-es"))
-		if err != nil {
-			return err
-		}
-		cqPlugin, err := findInAncestorNodeModules(absDir, filepath.Join("@connectrpc", "protoc-gen-connect-query", "bin", "protoc-gen-connect-query"))
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(&bufGen, `  - local: ["node", %q]
-    out: %s
-    include_imports: true
-    opt:
-      - target=ts
-      - import_extension=none
-    strategy: all
-  - local: ["node", %q]
-    out: %s
-    opt:
-      - target=ts
-      - import_extension=none
-    strategy: all
-  - local: [%q, "_plugin", "ts"]
-    out: %s
-    strategy: all
-`,
-			filepath.ToSlash(esPlugin), filepath.ToSlash(filepath.Join(absDir, cfg.Targets.TS.ProtoOut)),
-			filepath.ToSlash(cqPlugin), filepath.ToSlash(filepath.Join(absDir, cfg.Targets.TS.ProtoOut)),
-			sfExeSlash, filepath.ToSlash(filepath.Join(absDir, cfg.Targets.TS.SFOut)),
-		)
-	}
 
 	bufGenPath := filepath.Join(sfTmp, "buf.gen.yaml")
 	if err := os.WriteFile(bufGenPath, []byte(bufGen.String()), 0o644); err != nil {
@@ -185,6 +150,13 @@ plugins:
 	}
 	if err := runCmd(dir, env, "buf", args...); err != nil {
 		return err
+	}
+	if cfg.TSEnabled() {
+		spec := filepath.Join(absDir, cfg.Targets.Portal.OpenAPIOut, "openapi.yaml")
+		out := filepath.Join(absDir, cfg.Targets.TS.SFOut, "schema.d.ts")
+		if err := runCmd(absDir, env, "pnpm", "exec", "openapi-typescript", spec, "-o", out); err != nil {
+			return err
+		}
 	}
 	docs := managed + fmt.Sprintf("  - local: [%q, \"_plugin\", \"docs\"]\n    out: %q\n    strategy: all\n", sfExeSlash, filepath.ToSlash(filepath.Join(absDir, "gen")))
 	if err := runCmd(dir, env, "buf", "generate", "--template", docs); err != nil {
