@@ -1,10 +1,14 @@
 # Schema-First Framework CLI (`sf`)
 
+[Kratos v3 迁移、实测和旧项目升级](scripts/kratos-pilot/README.md) · [架构对照图](scripts/kratos-pilot/boundary.svg)
+
+新建 Go API 项目后，在 `schema/proto` 定义服务和 HTTP 注解，在 `schema/db` 编写 SQL。用 `sf add service` 或 `sf add module` 扩展，运行 `sf generate` 后在 `backend/internal/biz` 补充业务回调。生成的注册位于 `backend/cmd/server/wiring.sf.go`，双协议服务位于 `backend/internal/server`，公开 SDK 类型位于 `gen/ts/sf/schema.d.ts`。演示身份信任请求头，仅用于本地开发。
+
 [本轮执行覆盖图、运行对照与验收命令](docs/execution.md) · [本地终端记录](docs/execution.log)
 
 一个**单二进制、零运行时锁定、100% 组装成熟开源生态**的 Schema-First 框架与 Layout 脚手架工具。
 
-- **无自研运行时依赖**：所有生成的项目（以及 `examples/` 下的独立示例）直接依赖官方/社区流行开源库（ConnectRPC v2、Vanguard、OtelConnect、Protovalidate、`rs/cors`、`hashicorp/golang-lru/v2`、`x/time/rate`、`x/sync/singleflight`、`modernc.org/sqlite`、`sqlc`、`Atlas`、`goverter`、`tbls`、`@connectrpc/connect-query`、`Astro Starlight`、`Scalar`、`LikeC4`）。
+- **无自研运行时依赖**：所有生成的项目（以及 `examples/` 下的独立示例）直接依赖官方/社区流行开源库（Kratos v3.0.0、HTTP/gRPC、Kratos contrib/otel、Protovalidate、`rs/cors`、`hashicorp/golang-lru/v2`、`x/time/rate`、`x/sync/singleflight`、`modernc.org/sqlite`、`sqlc`、`Atlas`、`goverter`、`tbls`、`openapi-fetch`、`Astro Starlight`、`Scalar`、`LikeC4`）。
 - **单二进制 Multicall**：`sf` 内嵌规范 `proto/`、完整 Layout `templates/`（`fullstack` / `api-only` / `review-worker` / `go-review` / `snippets`）与 3 个内置 `protogen` 插件（`sf _plugin go|ts|docs`），可在电脑任意目录独立运行。
 
 [软件架构覆盖与优先缺口](docs/architecture.md) · [Proto 工作负载回放](docs/workload-replay.md)

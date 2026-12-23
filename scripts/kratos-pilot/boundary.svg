@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="980" height="400" viewBox="0 0 980 400" font-family="sans-serif">
 <rect width="980" height="400" fill="#101c30"/>
-<g fill="#fff"><text x="32" y="42" font-size="24">Go API · migration boundary</text><text x="32" y="76" fill="#acc6df">Architecture only · candidate has no production traffic</text></g>
+<g fill="#fff"><text x="32" y="42" font-size="24">Go API · migration boundary</text><text x="32" y="76" fill="#acc6df">Architecture only · structural comparison, no deployment</text></g>
 <g fill="#203552"><rect x="32" y="102" width="916" height="50" rx="8"/><rect x="32" y="172" width="440" height="125" rx="8"/><rect x="508" y="172" width="440" height="125" rx="8"/><rect x="32" y="317" width="916" height="58" rx="8"/></g>
 <g font-size="17" fill="#fff"><text x="52" y="134">Shared input   ·   ItemService Proto   →   Buf   →   generated bindings</text>
-<text x="52" y="205" fill="#ffcd94">BEFORE   /   current default</text><text x="52" y="240">net/http + Connect + Vanguard</text><text x="52" y="271">otelconnect + generated method policies</text>
-<text x="528" y="205" fill="#76e6d1">AFTER   /   isolated transport pilot</text><text x="528" y="240">Kratos App   →   HTTP + gRPC   →   fixture</text><text x="528" y="271">ProtoJSON + Protovalidate · no tracing yet</text>
-<text x="52" y="352">Outside pilot   ·   business callbacks / private DAG / sqlc / Atlas / SDK / workloads / deployment</text></g></svg>
+<text x="52" y="205" fill="#ffcd94">BEFORE   /   37499a4</text><text x="52" y="240">net/http + Connect + Vanguard</text><text x="52" y="271">otelconnect + generated method policies</text>
+<text x="528" y="205" fill="#76e6d1">AFTER   /   Kratos v3 default</text><text x="528" y="240">Kratos App → HTTP + gRPC → policy adapter</text><text x="528" y="271">contrib/otel · ProtoJSON · openapi-fetch</text>
+<text x="52" y="352">Retained   ·   business callbacks / private DAG / sqlc / Atlas / transactions / workloads / deployment</text></g></svg>
