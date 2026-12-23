@@ -56,3 +56,18 @@ tasks:
     desc: Replay Proto workload changes and Go to TS interoperability (Bash, Go, Node, Git)
     cmds:
       - bash scripts/replay-worker.sh
+
+  verify:tx:
+    desc: Exercise generated SQLite transaction boundaries
+    cmds:
+      - bash scripts/replay-tx.sh
+
+  verify:native:
+    desc: Replay Go workload changes with optional TEMPORAL_ADDRESS
+    cmds:
+      - bash scripts/replay-native.sh
+
+  verify:postgres:
+    desc: Replay HTTP and transaction tests against disposable PostgreSQL
+    cmds:
+      - bash scripts/replay-postgres.sh

@@ -8,5 +8,3 @@ data:
   SQLITE_DSN: "/app/data/commerce.db"
   SCHEMA_SQL: "/app/schema/db/schema.sql"
   OPENAPI_YAML: "/app/gen/openapi/openapi.yaml"
-  SERVER_REQUEST_TIMEOUT_SECONDS: "CHANGE_ME"
-  DATABASE_DRIVER: "CHANGE_ME"

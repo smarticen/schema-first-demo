@@ -1,0 +1,55 @@
+name: Schema and runtime
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  worker:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: go install github.com/bufbuild/buf/cmd/buf@v1.76.0
+      - run: bash scripts/replay-worker.sh
+      - run: bash scripts/replay-native.sh
+  applications:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: |
+          go build -o "$HOME/go/bin/sf" ./cmd/sf
+          sf tools install
+          pnpm install --frozen-lockfile
+      - run: task verify:all
+      - run: git diff --exit-code -- examples/*/gen examples/*/backend examples/*/apps/docs/public/openapi.yaml
+      - run: bash scripts/replay-postgres.sh
+      - if: github.event_name == 'pull_request'
+        run: bash scripts/check-breaking.sh "${{ github.event.pull_request.base.sha }}"
+      - run: bash scripts/replay-modules.sh fullstack
+      - run: OUT="$RUNNER_TEMP/tx" bash scripts/replay-tx.sh
+      - name: Check drift, smoke API and container
+        run: |
+          repo=$PWD
+          cd "$RUNNER_TEMP/tx/shop"
+          git init -q
+          git add .
+          git -c user.name=CI -c user.email=ci@example.invalid commit -qm snapshot
+          sf verify --check-drift
+          atlas migrate validate --dir file://schema/db/migrations
+          bash "$repo/scripts/smoke-api.sh"
+          bash "$repo/scripts/tx-http.sh"
+          bash "$repo/scripts/smoke-oci.sh"

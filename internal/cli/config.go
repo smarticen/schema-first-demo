@@ -87,7 +87,9 @@ func boolVal(b *bool, def bool) bool {
 	return *b
 }
 
-func (c *ProjectConfig) isReviewWorker() bool { return c.Template == "review-worker" }
+func (c *ProjectConfig) isReviewWorker() bool {
+	return c.Template == "review-worker" || c.Template == "go-review"
+}
 
 func (c *ProjectConfig) TSEnabled() bool {
 	return boolVal(c.Targets.TS.Enabled, c.Template != "api-only")

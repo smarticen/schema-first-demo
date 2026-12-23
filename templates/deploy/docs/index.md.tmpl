@@ -40,7 +40,7 @@ flowchart LR
 {{- if eq .Project.DB "sqlite"}}
 | `SQLITE_DSN` | built-in | no | SQLite database file path (`/app/data/{{.Project.Name}}.db`) |
 {{- else}}
-| `DB_DSN` | built-in | yes | PostgreSQL connection string |
+| `DATABASE_DSN` | built-in | yes | PostgreSQL connection string |
 {{- end}}
 | `SCHEMA_SQL` | built-in | no | Path to `schema/db/schema.sql` |
 | `OPENAPI_YAML` | built-in | no | Path to `gen/openapi/openapi.yaml` |

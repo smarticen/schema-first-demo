@@ -2,6 +2,7 @@ package main
 
 import (
  "log/slog"
+ {{if .HasDB}}"database/sql"{{end}}
  "connectrpc.com/connect/v2"
  sfgen "{{.SF}}"
  {{range .Nodes}}
@@ -10,11 +11,11 @@ import (
  {{end}}
 )
 
-func registerAdditional(srv *connect.Server, cache sfgen.CacheStore, limiter sfgen.RateLimiter, idem sfgen.IdempotencyStore, logger *slog.Logger) {
+func registerAdditional(srv *connect.Server, cache sfgen.CacheStore, limiter sfgen.RateLimiter, idem sfgen.IdempotencyStore, logger *slog.Logger{{if .HasDB}}, database *sql.DB{{end}}) {
  {{range .Nodes}}
- use{{.Key}} := &biz{{.Key}}.Biz{
+ use{{.Key}} := {{if .Tx}}biz{{.Key}}.NewUseCase(database, {{end}}&biz{{.Key}}.Biz{
  {{range .Ports}}{{.Service}}: use{{.Key}},
- {{end}}}
+ {{end}}}{{if .Tx}}){{end}}
  {{if .Private}}_ = use{{.Key}} // A module may have no consumers yet.
  {{else}}sf{{.Key}}.Register{{.Service}}(srv, use{{.Key}}, sf{{.Key}}.{{.Service}}Deps{
  Cache: cache, RateLimiter: limiter, Idempotency: idem, Logger: logger,

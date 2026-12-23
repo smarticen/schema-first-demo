@@ -1,5 +1,7 @@
 # sf 可以建模哪些软件结构？
 
+本轮新增能力见[执行覆盖图与实测](execution.md)。以下保留先前版本的 Commerce 审查基线。
+
 以合并后的 `e372ec11d3d0c33d98e28ace69af112e601b4369` 为基线，对照 `d5a80d660651880292e0d677cabe853caeab8214`。左侧是一套可在单进程内运行的应用，中央是独立工作负载，右侧是横向能力。按场景选择，CLI 工具不必引入 Web，内部模块不必拆成微服务。
 
 ![软件建模覆盖图](coverage.svg)
@@ -15,7 +17,7 @@
 | 客户端、UI、CLI | [Cobra 命令](../internal/cli/root.go) 驱动脚手架。Proto 经 ES、Connect Query 和 [sfts](../internal/plugin/sfts/gen.go) 生成 gen/ts，供 apps/web/src/App.tsx 使用 | sf 可运行，SDK 类型检查和 React 构建通过。页面交互与 CLI 命令仍手写，未测浏览器交互 |
 | 同步服务、内部调用 | schema/proto/{user,order} 经 [sfgo](../internal/plugin/sfgo/gen.go) 和 Connect 插件生成 Usecase、内部客户端、适配器。OpenAPI 插件输出 gen/openapi/openapi.yaml | [后端测试](../examples/commerce/backend/server_test.go) 执行 REST、Connect 和进程内调用。注册依赖及 backend/internal/biz 的业务规则手写 |
 | 异步事件 | [元数据](../proto/meta/v1/options.proto) 和方法注解生成发布接口与 gen/docs/specs/event-catalog.md | 端到端测试检查进程内总线主题。缺少外部订阅、投递保障和重放边界 |
-| 状态机、工作流、Actor | [review.proto](../templates/presets/review-worker/schema/review/v1/review.proto) 经 Buf 与 [cmd/xstate](../templates/presets/review-worker/cmd/xstate) 生成 TS 和 Mermaid | Node 运行 XState v5，验证真实异步调用与按键创建的子 Actor。算法在 business.ts。无分布式调度、持久化或吞吐量承诺 |
+| 状态机、工作流、Actor | [review.proto](../templates/modules/review-contract/schema/review/v1/review.proto) 经 Buf 与 [cmd/xstate](../templates/presets/review-worker/cmd/xstate) 生成 TS 和 Mermaid | Node 运行 XState v5，验证真实异步调用与按键创建的子 Actor。算法在 business.ts。无分布式调度、持久化或吞吐量承诺 |
 | 数据 | [schema/db](../examples/commerce/schema/db) 中 SQL、查询及 sqlc.yaml 经 sqlc 生成 gen/go/db，Atlas 管理迁移，tbls 生成字典 | 实测 SQLite 和事务路径。没有验证 PostgreSQL 迁移、备份或回滚 |
 | 配置、身份、可观测 | schema/proto/config 生成配置类型，gen/go/sf/runtime.go 注册 OTel，gen/docs/specs 提供权限、PII 和配置清单 | Demo 角色、幂等和缓存有测试。[服务入口](../examples/commerce/backend/cmd/server/main.go) 直接读环境变量。未验证 OIDC、配置加载一致性或追踪导出 |
 | 架构、外部依赖 | [sfdocs](../internal/plugin/sfdocs/gen.go) 输出 gen/arch/generated.c4、proto-ir.json，结合 schema/arch/*.c4 生成 LikeC4，Astro 构建文档 | 可看内部依赖。缺少第三方提供方、凭据引用、超时降级的统一实例和集成测试 |

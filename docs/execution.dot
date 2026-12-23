@@ -1,0 +1,32 @@
+digraph execution {
+  graph [bgcolor="#fbfcff", pad=0.35, ranksep=0.34, nodesep=0.28, splines=ortho,
+         fontname="Noto Sans CJK SC", fontcolor="#162840", fontsize=20,
+         label="可选执行路径    /    fd04e86 + ac71997     ·     蓝色为契约与生成，绿色为本地实测，橙色待验证\n ", labelloc=t]
+  node [shape=box, style="filled,rounded", color="#197562", fillcolor="#def6ef",
+        fontcolor="#142d49", fontname="Noto Sans CJK SC", fontsize=13,
+        width=3.45, height=0.77, margin="0.1,0.09"]
+  edge [color="#5b7593", arrowsize=0.65]
+  contract [label="API  /  Proto · SQL\n方法策略与服务依赖", color="#527cb2",fillcolor="#e2edfc"]
+  worker [label="工作负载  /  ReviewEvent\n状态 · 活动顺序 · 消息绑定",color="#527cb2",fillcolor="#e2edfc"]
+  config [label="运行  /  AppConfig · 环境变量\n部署模板按项目开启",color="#527cb2",fillcolor="#e2edfc"]
+  gen [label="sf generate  /  sqlc\n普通入口与 WithTx 共用 Biz",color="#527cb2",fillcolor="#e2edfc"]
+  bind [label="Buf  /  Go 接线\n沿用 TS 与 Go 共用的描述符",color="#527cb2",fillcolor="#e2edfc"]
+  check [label="Protovalidate\n无效拒绝启动 · 合法配置生效"]
+  api [label="POST /v1/checkout\n上层用例持有提交与回滚权"]
+  machine [label="Stateless\napproved → rejected"]
+  health [label="HTTP  /  OTLP → Collector\nhealthz · readyz · Prometheus"]
+  modules [label="Ledger + Stock  /  同一事务\n内部端口只接收 scope"]
+  flow [label="Temporal 本地服务\nX-ok → X-OK"]
+  deployment [label="Compose + Kustomize 渲染\n宿主机编译 · OCI 非 root 启动"]
+  db [label="SQLite 与 PostgreSQL\n失败 0 / 0 · 成功 1 / 1 · 并发 7 / 7"]
+  actor [label="Proto.Actor  /  A、A、B\n[1 2 1] → [1 0 1]"]
+  todo [label="待验证  /  远程 CI 与部署\n完整镜像构建 · 集群 · 恢复",color="#c36a1d",fillcolor="#fff1df"]
+  contract -> gen -> api -> modules -> db
+  worker -> bind -> machine
+  bind -> flow
+  bind -> actor
+  config -> check -> health -> deployment -> todo [style=dashed]
+  {rank=same;api;machine;health}
+  {rank=same;modules;flow;deployment}
+  {rank=same;db;actor;todo}
+}

@@ -29,10 +29,13 @@ func Verify(projectDir string, checkDrift bool) error {
 		return err
 	}
 	if checkDrift {
-		fmt.Printf("\n[%s] Checking zero drift on gen/...\n", cfg.Name)
+		fmt.Printf("\n[%s] Checking generated file drift...\n", cfg.Name)
 		if err := checkGenerated(absDir); err != nil {
 			return err
 		}
+	}
+	if cfg.Template == "go-review" {
+		return runCmd(absDir, env, "go", "test", "-v", "./...")
 	}
 	if cfg.isReviewWorker() {
 		return runCmd(absDir, env, "npm", "test")
@@ -82,7 +85,7 @@ func Verify(projectDir string, checkDrift bool) error {
 }
 
 func checkGenerated(dir string) error {
-	cmd := exec.Command("git", "status", "--porcelain=v1", "--untracked-files=all", "--", "gen/")
+	cmd := exec.Command("git", "status", "--porcelain=v1", "--untracked-files=all", "--", "gen/", ":(glob)backend/**/*.sf.go", "backend/internal/modules/", "backend/internal/biz/mapper/generated.go", "workloads.gen.go", "schema/db/migrations/", "schema/buf.lock", "go.mod", "go.sum")
 	cmd.Dir = dir
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()

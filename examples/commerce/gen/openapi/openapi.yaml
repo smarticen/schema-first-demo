@@ -432,12 +432,23 @@ components:
         aiHint:
           type: string
           title: ai_hint
+        transaction:
+          title: transaction
+          $ref: '#/components/schemas/meta.v1.MethodMeta.Transaction'
       title: MethodMeta
       additionalProperties: false
       description: |-
         Method-level policy metadata.
          Drives auth/RBAC middleware, response caching, rate limiting, idempotency,
          audit logging, scoped event publishers, and AI Context Pack hints.
+    meta.v1.MethodMeta.Transaction:
+      type: string
+      title: Transaction
+      enum:
+        - TRANSACTION_UNSPECIFIED
+        - TRANSACTION_NONE
+        - TRANSACTION_REQUIRED
+        - TRANSACTION_MANDATORY
     meta.v1.RateLimitPolicy:
       type: object
       properties:

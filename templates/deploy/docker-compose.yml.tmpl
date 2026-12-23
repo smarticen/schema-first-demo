@@ -14,12 +14,13 @@ services:
 {{- if eq .Project.DB "sqlite"}}
       SQLITE_DSN: "/app/data/{{.Project.Name}}.db"
 {{- else}}
-      DB_DSN: "postgres://{{.Project.Name}}:{{.Project.Name}}@db:5432/{{.Project.Name}}?sslmode=disable"
+      DATABASE_DSN: "postgres://{{.Project.Name}}@db:5432/{{.Project.Name}}?sslmode=disable"
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
 {{- end}}
       SCHEMA_SQL: "/app/schema/db/schema.sql"
       OPENAPI_YAML: "/app/gen/openapi/openapi.yaml"
 {{- range .ConfigFields}}
-{{- if and (ne .EnvKey "SERVER_LISTEN_ADDR") (ne .EnvKey "DATABASE_DSN")}}
+{{- if and (not .Secret) (ne .EnvKey "SERVER_LISTEN_ADDR") (ne .EnvKey "DATABASE_DSN") (ne .EnvKey "DATABASE_DRIVER") (ne .EnvKey "SERVER_REQUEST_TIMEOUT_SECONDS")}}
       {{.EnvKey}}: "${{"{"}}{{.EnvKey}}:-change-me{{"}"}}"
 {{- end}}
 {{- end}}
@@ -44,9 +45,10 @@ services:
     environment:
       POSTGRES_DB: {{.Project.Name}}
       POSTGRES_USER: {{.Project.Name}}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-{{.Project.Name}}}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
     volumes:
       - {{.Project.Name}}-pgdata:/var/lib/postgresql/data
+      - ../../schema/db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U {{.Project.Name}} -d {{.Project.Name}}"]
       interval: 10s

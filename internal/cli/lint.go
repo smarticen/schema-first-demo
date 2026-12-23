@@ -24,6 +24,15 @@ func Lint(projectDir string, checkBreaking bool) error {
 	if err != nil {
 		return err
 	}
+	if cfg.Template == "go-review" {
+		if err := runCmd(absDir, buildToolEnv(), "buf", "lint"); err != nil {
+			return err
+		}
+		if checkBreaking {
+			return runCmd(absDir, buildToolEnv(), "buf", "breaking", "--against", ".git#ref=HEAD")
+		}
+		return nil
+	}
 	if cfg.isReviewWorker() {
 		env := buildToolEnv()
 		if err := runCmd(absDir, env, "npm", "run", "lint"); err != nil {
@@ -46,9 +55,11 @@ func Lint(projectDir string, checkBreaking bool) error {
 	}
 	descPath := filepath.Join(sfTmp, "schema.binpb")
 
-	fmt.Printf("[%s] Running buf dep update & buf lint...\n", cfg.Name)
-	if err := runCmd(bufDir, env, "buf", "dep", "update"); err != nil {
-		return err
+	fmt.Printf("[%s] Running buf lint...\n", cfg.Name)
+	if !fileExists(filepath.Join(bufDir, "buf.lock")) {
+		if err := runCmd(bufDir, env, "buf", "dep", "update"); err != nil {
+			return err
+		}
 	}
 	if err := runCmd(bufDir, env, "buf", "lint"); err != nil {
 		return err
@@ -156,6 +167,10 @@ func checkCrossSchema(cfg *ProjectConfig, descPath, sqlPath string) error {
 			fmt.Fprintf(&b, "  - %s\n", v)
 		}
 		return fmt.Errorf("%s", b.String())
+	}
+	if cfg.DB == "postgres" {
+		fmt.Printf("[%s] sf lint PASSED (%d services verified, PostgreSQL column checks skipped)\n", cfg.Name, len(knownServices))
+		return nil
 	}
 	fmt.Printf("[%s] sf lint PASSED (%d tables, %d services verified)\n", cfg.Name, len(tables), len(knownServices))
 	return nil

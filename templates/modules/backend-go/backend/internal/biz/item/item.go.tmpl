@@ -40,10 +40,10 @@ func (b *Biz) GetHealthInfo(ctx context.Context, _ *itemv1.GetHealthInfoRequest)
 func (b *Biz) CreateItem(ctx context.Context, req *itemv1.CreateItemRequest) (*itemv1.CreateItemResponse, error) {
 	now := time.Now().UTC()
 	row, err := b.queries.InsertItem(ctx, gendb.InsertItemParams{
-		ID:         uuid.NewString(),
+		ID:         {{if eq .DB "postgres"}}uuid.New(){{else}}uuid.NewString(){{end}},
 		Title:      req.GetTitle(),
 		OwnerEmail: req.GetOwnerEmail(),
-		CreatedAt:  now.Format(time.RFC3339Nano),
+		CreatedAt:  {{if eq .DB "postgres"}}now{{else}}now.Format(time.RFC3339Nano){{end}},
 	})
 	if err != nil {
 		return nil, err
@@ -52,14 +52,20 @@ func (b *Biz) CreateItem(ctx context.Context, req *itemv1.CreateItemRequest) (*i
 		b.cache.InvalidatePrefix("/item.v1.ItemService/GetHealthInfo")
 	}
 	_ = b.events.PublishItemCreatedEvent(ctx, &itemv1.ItemCreatedEvent{
-		ItemId:     row.ID,
+		ItemId:     row.ID{{if eq .DB "postgres"}}.String(){{end}},
 		OccurredAt: timestamppb.New(now),
 	})
 	return &itemv1.CreateItemResponse{Item: b.mapper.ToProtoItem(row)}, nil
 }
 
 func (b *Biz) GetItem(ctx context.Context, req *itemv1.GetItemRequest) (*itemv1.GetItemResponse, error) {
-	row, err := b.queries.GetItemByID(ctx, req.GetItemId())
+	{{if eq .DB "postgres"}}
+    id,err:=uuid.Parse(req.GetItemId())
+    if err!=nil{return nil,err}
+    {{else}}
+    id:=req.GetItemId()
+    {{end}}
+    row, err := b.queries.GetItemByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, itemv1sf.ErrItemErrorNotFound(req.GetItemId())
@@ -70,9 +76,9 @@ func (b *Biz) GetItem(ctx context.Context, req *itemv1.GetItemRequest) (*itemv1.
 }
 
 func (b *Biz) ListItems(ctx context.Context, req *itemv1.ListItemsRequest) (*itemv1.ListItemsResponse, error) {
-	size := int64(20)
+	size := {{if eq .DB "postgres"}}int32{{else}}int64{{end}}(20)
 	if req.GetPage() != nil && req.GetPage().GetPageSize() > 0 {
-		size = int64(req.GetPage().GetPageSize())
+		size = {{if eq .DB "postgres"}}int32{{else}}int64{{end}}(req.GetPage().GetPageSize())
 	}
 	rows, err := b.queries.ListItems(ctx, gendb.ListItemsParams{Limit: size, Offset: 0})
 	if err != nil {

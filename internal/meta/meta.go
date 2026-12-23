@@ -56,6 +56,7 @@ type MethodMeta struct {
 	AuditLog    bool
 	EmitsEvents []string
 	AIHint      string
+	Transaction uint64
 }
 
 type FieldMeta struct {
@@ -235,6 +236,8 @@ func GetMethodMeta(mtd protoreflect.MethodDescriptor) (*MethodMeta, bool) {
 			m.EmitsEvents = append(m.EmitsEvents, asString(val))
 		case 7:
 			m.AIHint = asString(val)
+		case 8:
+			m.Transaction = asVarint(val)
 		}
 	})
 	return m, true
