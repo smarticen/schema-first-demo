@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"{{.GoModule}}/backend/internal/server"
 	itembiz "{{.GoModule}}/backend/internal/biz/item"
 	gendb "{{.GoModule}}/gen/go/db"
 	sfgen "{{.GoModule}}/gen/go/sf"
@@ -40,18 +41,11 @@ func TestStarterRBACAndE2E(t *testing.T) {
 	biz := itembiz.New(gendb.New(sqlDB), itemv1sf.NewItemServiceEventPublisher(bus), cacheStore)
 	itemv1sf.VerifyItemServiceRBACPolicy(t, biz)
 
-	srv, err := sfgen.NewConnectServer()
-	if err != nil {
-		t.Fatal(err)
-	}
-	itemv1sf.RegisterItemService(srv, biz, itemv1sf.ItemServiceDeps{
+	srv, rpc := server.New("127.0.0.1:0", "127.0.0.1:0", time.Second, sfgen.AuthMiddleware(sfgen.NewDemoAuthenticator()))
+	itemv1sf.RegisterItemService(srv, rpc, biz, itemv1sf.ItemServiceDeps{
 		Cache: cacheStore, RateLimiter: sfgen.NewTokenBucketLimiter(128), Idempotency: sfgen.NewLRUIdempotencyStore(128, time.Hour), Logger: logger,
 	})
-	handler, err := sfgen.BuildHTTPHandler(srv, "../gen/openapi/openapi.yaml", sfgen.NewDemoAuthenticator(), logger)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ts := httptest.NewServer(handler)
+	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 
 	resp, err := ts.Client().Get(ts.URL + "/v1/info")

@@ -82,9 +82,12 @@ plugins:
 	fmt.Fprintf(&bufGen, `  - local: protoc-gen-go
     out: %s
     opt: paths=source_relative
-  - local: protoc-gen-connect-go
+  - local: protoc-gen-go-http
     out: %s
     opt: paths=source_relative
+  - local: protoc-gen-go-grpc
+    out: %s
+    opt: [paths=source_relative, require_unimplemented_servers=false]
   - local: protoc-gen-connect-openapi
     out: %s
     strategy: all
@@ -97,6 +100,7 @@ plugins:
     strategy: all
     opt: paths=source_relative
 `,
+		filepath.ToSlash(filepath.Join(absDir, cfg.Targets.Go.ProtoOut)),
 		filepath.ToSlash(filepath.Join(absDir, cfg.Targets.Go.ProtoOut)),
 		filepath.ToSlash(filepath.Join(absDir, cfg.Targets.Go.ProtoOut)),
 		filepath.ToSlash(filepath.Join(absDir, cfg.Targets.Portal.OpenAPIOut)),
@@ -209,8 +213,10 @@ plugins:
 
 	// [4/7] goverter mappers
 	fmt.Printf("\n[%s] [4/7] goverter mappers...\n", cfg.Name)
-	if fileExists(filepath.Join(absDir, "go.mod")) && !fileExists(filepath.Join(absDir, "go.sum")) {
-		_ = runCmd(absDir, env, "go", "mod", "tidy")
+	if fileExists(filepath.Join(absDir, "go.mod")) {
+		if err := runCmd(absDir, env, "go", "mod", "tidy"); err != nil {
+			return err
+		}
 	}
 	mapperDir := filepath.Join(absDir, cfg.Targets.Go.MapperDir)
 	if info, err := os.Stat(mapperDir); err == nil && info.IsDir() {

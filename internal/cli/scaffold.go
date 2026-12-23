@@ -173,7 +173,7 @@ func registrations(file string) (map[string]bool, error) {
 				switch x := call.Fun.(type) {
 				case *ast.Ident:
 					calls[x.Name] = true
-					if x.Name == hook && len(call.Args) == 6 {
+					if x.Name == hook && len(call.Args) == 7 {
 						calls["hook.db"] = true
 					}
 				case *ast.SelectorExpr:
@@ -192,7 +192,15 @@ func planBusiness(root string, cfg *ProjectConfig, nodes []*contract) (edits, er
 	if err != nil {
 		return nil, err
 	}
+	if calls["NewConnectServer"] || calls["BuildHTTPHandler"] || (calls[hook] && !calls["hook.db"]) {
+		return nil, fmt.Errorf("legacy server detected: migrate backend/cmd/server/main.go in a separate project before regenerating (see scripts/kratos-pilot/README.md)")
+	}
 	var plan edits
+	if calls[hook] {
+		if err := plan.render(root, cfg, filepath.Join(root, "backend/internal/server/server.sf.go"), "kratos-server", nil); err != nil {
+			return nil, err
+		}
+	}
 	data := snippet{SQLite: cfg.DB == "sqlite", HasDB: calls["hook.db"], Module: cfg.GoModule, Biz: path.Join(cfg.GoModule, cfg.Targets.Go.BizDir), SF: path.Join(cfg.GoModule, cfg.Targets.Go.SFOut)}
 	for _, n := range nodes {
 		data.contract = n
@@ -208,7 +216,7 @@ func planBusiness(root string, cfg *ProjectConfig, nodes []*contract) (edits, er
 		}
 		if len(n.Tx) > 0 {
 			if manual || !data.HasDB || (cfg.DB != "sqlite" && cfg.DB != "postgres") {
-				return nil, fmt.Errorf("%s: transaction requires generated registration and database/sql registerAdditional(..., sqlDB)", n.Name)
+				return nil, fmt.Errorf("%s: transaction requires generated registration and database/sql registerAdditional(srv, rpc, ..., sqlDB)", n.Name)
 			}
 		}
 		if manual {
@@ -220,7 +228,7 @@ func planBusiness(root string, cfg *ProjectConfig, nodes []*contract) (edits, er
 				return nil, fmt.Errorf("%s: existing Biz requires explicit Register%s in main", dir, n.Service)
 			}
 			if !calls[hook] {
-				return nil, fmt.Errorf("add registerAdditional(srv, cacheStore, limiter, idemStore, logger) before BuildHTTPHandler in backend/cmd/server/main.go")
+				return nil, fmt.Errorf("add registerAdditional(srv, rpc, cacheStore, limiter, idemStore, logger, sqlDB) before app.Run in backend/cmd/server/main.go")
 			}
 			if err := plan.render(root, cfg, filepath.Join(dir, "ports.sf.go"), "ports", data); err != nil {
 				return nil, err
