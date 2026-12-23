@@ -4,7 +4,6 @@
 package commonv1sf
 
 import (
-	v2 "connectrpc.com/connect/v2"
 	sf "example.com/commerce/gen/go/sf"
 )
 
@@ -12,7 +11,6 @@ import (
 func ErrCommonErrorUnauthenticated(detail ...string) *sf.Error {
 	return sf.NewError(
 		"COMMON_ERROR_CODE_UNAUTHENTICATED",
-		v2.CodeUnauthenticated,
 		401,
 		false,
 		"err.common.unauthenticated",
@@ -25,7 +23,6 @@ func ErrCommonErrorUnauthenticated(detail ...string) *sf.Error {
 func ErrCommonErrorPermissionDenied(detail ...string) *sf.Error {
 	return sf.NewError(
 		"COMMON_ERROR_CODE_PERMISSION_DENIED",
-		v2.CodePermissionDenied,
 		403,
 		false,
 		"err.common.permission_denied",
@@ -38,7 +35,6 @@ func ErrCommonErrorPermissionDenied(detail ...string) *sf.Error {
 func ErrCommonErrorRateLimited(detail ...string) *sf.Error {
 	return sf.NewError(
 		"COMMON_ERROR_CODE_RATE_LIMITED",
-		v2.CodeResourceExhausted,
 		429,
 		true,
 		"err.common.rate_limited",
@@ -51,7 +47,6 @@ func ErrCommonErrorRateLimited(detail ...string) *sf.Error {
 func ErrCommonErrorValidationFailed(detail ...string) *sf.Error {
 	return sf.NewError(
 		"COMMON_ERROR_CODE_VALIDATION_FAILED",
-		v2.CodeInvalidArgument,
 		400,
 		false,
 		"err.common.validation_failed",
