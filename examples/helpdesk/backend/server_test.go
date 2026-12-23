@@ -3,6 +3,7 @@ package backend_test
 import (
 	"bytes"
 	"encoding/json"
+	"example.com/helpdesk/backend/internal/server"
 	"io"
 	"log/slog"
 	"net/http"
@@ -35,18 +36,11 @@ func setupTestServer(t *testing.T) (*httptest.Server, *sfgen.InProcessBus, *byte
 	bus := sfgen.NewInProcessBus(logger)
 
 	tBiz := ticketbiz.New(queries, ticketv1sf.NewTicketServiceEventPublisher(bus), cacheStore)
-	srv, err := sfgen.NewConnectServer()
-	if err != nil {
-		t.Fatalf("connect server: %v", err)
-	}
-	ticketv1sf.RegisterTicketService(srv, tBiz, ticketv1sf.TicketServiceDeps{
+	srv, rpc := server.New("127.0.0.1:0", "127.0.0.1:0", 30*time.Second, sfgen.AuthMiddleware(sfgen.NewDemoAuthenticator()))
+	ticketv1sf.RegisterTicketService(srv, rpc, tBiz, ticketv1sf.TicketServiceDeps{
 		Cache: cacheStore, RateLimiter: limiter, Idempotency: idemStore, Logger: logger,
 	})
-	handler, err := sfgen.BuildHTTPHandler(srv, "../gen/openapi/openapi.yaml", sfgen.NewDemoAuthenticator(), logger)
-	if err != nil {
-		t.Fatalf("build handler: %v", err)
-	}
-	ts := httptest.NewServer(handler)
+	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	return ts, bus, &logBuf, tBiz
 }
@@ -99,7 +93,11 @@ func TestHelpdesk_EndToEnd(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("create ticket failed: %d %s", resp.StatusCode, string(rawTicket))
 	}
-	var tr struct{ Ticket struct{ ID string `json:"id"` } `json:"ticket"` }
+	var tr struct {
+		Ticket struct {
+			ID string `json:"id"`
+		} `json:"ticket"`
+	}
 	_ = json.Unmarshal(rawTicket, &tr)
 
 	// 6. Verify PII masking in audit logs
