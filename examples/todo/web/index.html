@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>我的清单 · Todo</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f6ef;color:#203b34;font:16px/1.6 system-ui,sans-serif}
+main{width:min(92%,660px);margin:9vh auto}
+header,form,nav,li,label{display:flex;align-items:center;gap:10px}
+header{justify-content:space-between}
+h1{margin:6px 0 20px;font-size:36px;letter-spacing:-1px}
+small{letter-spacing:3px;font-weight:bold;color:#477568}
+progress{accent-color:#187458;width:100%;height:9px}
+form{background:white;padding:8px;border-radius:15px;border:1px solid #dce3d9;margin:24px 0}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:transparent;padding:7px 12px;border-radius:9px;white-space:nowrap}
+button:hover{background:#e5ece4}
+form button,button[aria-pressed=true]{background:#19614c;color:white}
+input[type=text]{min-width:0;flex:1;border:none;padding:8px}
+input[type=checkbox]{accent-color:#19614c;width:20px;height:20px;flex:none}
+nav{font-size:14px;gap:3px}
+#refresh{margin-left:auto}
+ul{list-style:none;padding:0}
+li{padding:15px 10px;border-bottom:1px solid #dbe1d8}
+label{flex:1;cursor:pointer;overflow-wrap:anywhere;min-width:0}
+:checked+span{text-decoration:line-through;color:#718078}
+li button{font-size:14px;padding:6px;color:#527065}
+li button:last-child:hover,#error{color:#a53526}
+#empty{text-align:center;margin:50px 0;color:#657970}
+</style>
+<main>
+<small>TODO / 工作台</small>
+<header><h1>我的清单</h1><output></output></header>
+<progress value="0" max="1" aria-label="完成进度"></progress>
+<form><input type="text" required maxlength="200" placeholder="添加一项任务…" aria-label="任务标题"><button>＋ 添加</button></form>
+<nav><button aria-pressed="true">全部</button><button>待完成</button><button>已完成</button><button id="refresh">刷新</button></nav>
+<p id="error" role="alert"></p>
+<ul></ul>
+<p id="empty"></p>
+<template><li><label><input type="checkbox"><span></span></label><button>编辑</button><button>删除</button></li></template>
+</main>
+<script>
+const $ = selector => document.querySelector(selector)
+const filters = [...document.querySelectorAll('nav button:not(#refresh)')]
+let items = [], filter = 0
+
+async function api(path, method = 'GET', data) {
+  const response = await fetch('/v1/todos/' + path, {
+    method, headers: {'Content-Type':'application/json'}, body: JSON.stringify(data)
+  })
+  const body = await response.text()
+  if (!response.ok) throw Error(body || response.statusText)
+  return body && JSON.parse(body)
+}
+
+async function load() {
+  const all = []
+  let token = ''
+  do {
+    const query = new URLSearchParams({page_size:100, order_by:'created_at desc', page_token:token})
+    const page = await api('list?' + query)
+    all.push(...(page.todos || []))
+    token = page.nextPageToken || page.next_page_token
+  } while (token)
+  items = all
+}
+
+async function run(action) {
+  $('main').inert = true
+  $('#error').textContent = ''
+  try {
+    await action()
+  } catch (err) {
+    $('#error').textContent = '操作失败，请刷新重试。' + err.message
+  } finally {
+    render()
+    $('main').inert = false
+  }
+}
+
+function update(item, field, value) {
+  return run(async () => {
+    const saved = await api('update?update_mask=' + field, 'PUT', {id:item.id, [field]:value})
+    items[items.indexOf(item)] = saved
+  })
+}
+
+function render() {
+  const done = items.filter(t => t.completed).length
+  $('output').textContent = '已完成 ' + done + ' / ' + items.length
+  $('progress').value = done / (items.length || 1)
+  filters.forEach((b,i) => b.setAttribute('aria-pressed', i === filter))
+  const list = $('ul')
+  list.replaceChildren()
+  for (const item of items) {
+    if (filter && Boolean(item.completed) !== (filter === 2)) continue
+    const row = $('template').content.firstElementChild.cloneNode(true)
+    row.querySelector('span').textContent = item.title
+    const box = row.querySelector('input')
+    box.checked = !!item.completed
+    box.onchange = () => update(item, 'completed', box.checked)
+    const [edit, remove] = row.querySelectorAll('button')
+    edit.onclick = () => {
+      const title = prompt('编辑任务标题', item.title)?.trim()
+      if (title && title !== item.title) update(item, 'title', title)
+    }
+    remove.onclick = () => {
+      if (confirm('删除“' + item.title + '”？')) run(async () => {
+        await api(encodeURIComponent(item.id), 'DELETE')
+        items = items.filter(t => t !== item)
+      })
+    }
+    list.append(row)
+  }
+  $('#empty').textContent = list.childElementCount || $('#error').textContent ? '' :
+    ['清单还是空的，添加第一项任务吧。','没有待完成的任务。','还没有完成的任务。'][filter]
+}
+
+$('form').onsubmit = async event => {
+  event.preventDefault()
+  const input = $('form input')
+  const title = input.value.trim()
+  if (!title) return
+  await run(async () => {
+    items.unshift(await api('create', 'POST', {title}))
+    input.value = ''
+    filter = 0
+  })
+  input.focus()
+}
+filters.forEach((b,i) => b.onclick = () => { filter = i; render() })
+$('#refresh').onclick = () => run(load)
+run(load)
+</script>
+</html>

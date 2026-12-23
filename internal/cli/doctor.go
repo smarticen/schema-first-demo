@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -13,52 +14,50 @@ func runDoctor() error {
 		opt  bool
 	}{
 		{"go", []string{"version"}, false},
-		{"node", []string{"--version"}, false},
-		{"pnpm", []string{"--version"}, false},
 		{"git", []string{"--version"}, true},
 		{"buf", []string{"--version"}, false},
 		{"sqlc", []string{"version"}, false},
-		{"tbls", []string{"version"}, false},
-		{"goverter", []string{"version"}, false},
+		{"wire", []string{"help"}, false},
 		{"protoc-gen-go", []string{"--version"}, false},
-		{"protoc-gen-go-http", []string{"--version"}, false},
 		{"protoc-gen-go-grpc", []string{"--version"}, false},
+		{"protoc-gen-go-http", []string{"--version"}, false},
 		{"protoc-gen-openapi", []string{"--help"}, false},
 	}
 
 	missing := 0
-	fmt.Println("Schema-First Toolchain Doctor")
-	fmt.Println("-----------------------------")
+	gb := goBinDir()
+	fmt.Println("Schema-First (kratos-layout v3) Toolchain Doctor")
+	fmt.Println("------------------------------------------------")
 	for _, t := range tools {
 		p, err := exec.LookPath(t.name)
+		if err != nil && gb != "" {
+			cand := filepath.Join(gb, exeName(t.name))
+			if fileExists(cand) {
+				p = cand
+				err = nil
+			}
+		}
 		if err != nil {
 			if t.opt {
-				fmt.Printf("  [WARN] %-28s missing (optional)\n", t.name)
+				fmt.Printf("  [WARN] %-24s missing (optional)\n", t.name)
 			} else {
-				fmt.Printf("  [MISS] %-28s missing (run `sf tools install`)\n", t.name)
+				fmt.Printf("  [MISS] %-24s missing (run `sf tools install`)\n", t.name)
 				missing++
 			}
 			continue
 		}
 		ver := ""
-		if out, err := exec.Command(t.name, t.args...).CombinedOutput(); err == nil {
+		if out, err := exec.Command(p, t.args...).CombinedOutput(); err == nil {
 			ver = strings.TrimSpace(strings.Split(string(out), "\n")[0])
 		}
-		fmt.Printf("  [OK]   %-28s %s (%s)\n", t.name, ver, p)
+		fmt.Printf("  [OK]   %-24s %s (%s)\n", t.name, ver, p)
 	}
 
 	if atlas := findAtlasBin(); atlas != "" {
-		fmt.Printf("  [OK]   %-28s %s\n", "atlas", atlas)
+		fmt.Printf("  [OK]   %-24s %s\n", "atlas", atlas)
 	} else {
-		fmt.Printf("  [MISS] %-28s missing (run `sf tools install`)\n", "atlas")
+		fmt.Printf("  [MISS] %-24s missing (run `sf tools install`)\n", "atlas")
 		missing++
-	}
-
-	if out, err := exec.Command("node", "--version").Output(); err == nil {
-		v := strings.TrimSpace(string(out))
-		if strings.HasPrefix(v, "v22.") {
-			fmt.Printf("  [NOTE] Node %s detected — templates pin astro@^5.18.0 + starlight@0.37.7 for compatibility.\n", v)
-		}
 	}
 
 	if missing > 0 {

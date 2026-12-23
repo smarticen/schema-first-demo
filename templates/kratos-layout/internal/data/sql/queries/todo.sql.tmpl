@@ -1,0 +1,23 @@
+-- name: GetTodoByID :one
+SELECT id, title, content, completed, status, created_at, updated_at
+FROM todos
+WHERE id = {{if eq .DB "postgres"}}$1{{else}}?{{end}} AND status = 1
+LIMIT 1;
+
+-- name: CreateTodo :exec
+INSERT INTO todos (id, title, content, completed, status, created_at, updated_at)
+VALUES ({{if eq .DB "postgres"}}$1, $2, $3, $4, $5, $6, $7{{else}}?, ?, ?, ?, ?, ?, ?{{end}});
+
+-- name: UpdateTodo :execrows
+UPDATE todos
+SET title = {{if eq .DB "postgres"}}$1{{else}}?{{end}},
+    content = {{if eq .DB "postgres"}}$2{{else}}?{{end}},
+    completed = {{if eq .DB "postgres"}}$3{{else}}?{{end}},
+    updated_at = {{if eq .DB "postgres"}}$4{{else}}?{{end}}
+WHERE id = {{if eq .DB "postgres"}}$5{{else}}?{{end}} AND status = 1;
+
+-- name: SoftDeleteTodo :execrows
+UPDATE todos
+SET status = 2,
+    updated_at = {{if eq .DB "postgres"}}$1{{else}}?{{end}}
+WHERE id = {{if eq .DB "postgres"}}$2{{else}}?{{end}} AND status = 1;

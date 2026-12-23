@@ -1,27 +1,48 @@
-# Dependencies
-node_modules/
-.pnpm-store/
-
-# Platform & build artifacts
+# Build & binary outputs
 bin/
 dist/
-.astro/
-.sf/
+out/
 *.exe
+*.dll
+*.so
+*.dylib
 *.test
+*.out
+*.prof
+coverage.*
 
-# Consumer project synced platform protos & runtime DBs
-examples/*/schema/.sf-proto/
-examples/*/.sf/
-examples/*/backend/data/
+# Tooling & runtime caches
+.sf/
+.cache/
+tmp/
+.tmp/
+node_modules/
+.pnpm-store/
+.astro/
+
+# Local databases
+/data/
 *.db
 *.db-shm
 *.db-wal
+*.sqlite
+*.sqlite3
+
+# Logs, secrets & local overrides
+*.log
+.env
+.env.*
+!.env.example
+configs/*.local.yaml
+configs/*secret*.yaml
 
 # IDE / OS
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
-*.log
-.env.local
+
+# Generated outputs inside example directories
+examples/*/out/
+examples/*/dist/
+examples/*/.sf/

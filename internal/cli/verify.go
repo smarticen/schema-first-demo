@@ -1,17 +1,23 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-
-	"schema-first-demo/internal/deploygen"
-	"schema-first-demo/internal/ir"
 )
 
+// Verify runs lint, generate, optional drift check, go vet, go test, and go build ./cmd/server.
+// For schema-only directories (containing schema/), it verifies inside a temporary workspace
+// so the source schema directory remains completely clean.
 func Verify(projectDir string, checkDrift bool) error {
+	return VerifyTo(projectDir, "", checkDrift)
+}
+
+// VerifyTo runs the full verification pipeline. For schema-only directories,
+// if outDir is empty an ephemeral temp directory is used and cleaned up afterward;
+// if outDir is provided the materialized runnable app is kept there.
+func VerifyTo(projectDir, outDir string, checkDrift bool) error {
 	absDir, err := filepath.Abs(projectDir)
 	if err != nil {
 		return err
@@ -20,13 +26,52 @@ func Verify(projectDir string, checkDrift bool) error {
 	if err != nil {
 		return err
 	}
+	if isSchemaOnlyDir(absDir) {
+		if outDir == "" {
+			tmpDir, err := os.MkdirTemp("", "sf-verify-"+cfg.Name+"-*")
+			if err != nil {
+				return err
+			}
+			defer func() { _ = os.RemoveAll(tmpDir) }()
+			fmt.Printf("[%s] Verifying schema-only directory in temporary workspace...\n", cfg.Name)
+			if err := materializeSchemaDir(absDir, tmpDir, cfg); err != nil {
+				return err
+			}
+			absDir = tmpDir
+			checkDrift = false
+		} else {
+			absOut, err := filepath.Abs(outDir)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("[%s] Materializing schema-only directory -> %s...\n", cfg.Name, absOut)
+			if err := materializeSchemaDir(absDir, absOut, cfg); err != nil {
+				return err
+			}
+			absDir = absOut
+		}
+	} else if outDir != "" {
+		return fmt.Errorf("--out is only supported when verifying a schema-only directory (containing schema/)")
+	}
 	env := buildToolEnv()
 
-	if err := Lint(absDir, false); err != nil {
-		return err
-	}
-	if err := Generate(absDir); err != nil {
-		return err
+	if !fileExists(filepath.Join(absDir, "cmd", "server", "wire_gen.go")) {
+		if err := Generate(absDir); err != nil {
+			return err
+		}
+		if err := Lint(absDir, false); err != nil {
+			return err
+		}
+	} else {
+		if err := Lint(absDir, false); err != nil {
+			return err
+		}
+		if err := Generate(absDir); err != nil {
+			return err
+		}
+		if err := Lint(absDir, false); err != nil {
+			return err
+		}
 	}
 	if checkDrift {
 		fmt.Printf("\n[%s] Checking generated file drift...\n", cfg.Name)
@@ -34,50 +79,22 @@ func Verify(projectDir string, checkDrift bool) error {
 			return err
 		}
 	}
-	if cfg.Template == "go-review" {
-		return runCmd(absDir, env, "go", "test", "-v", "./...")
-	}
-	if cfg.isReviewWorker() {
-		return runCmd(absDir, env, "npm", "test")
-	}
-	if cfg.DeployEnabled() {
-		fmt.Printf("\n[%s] Validating generated Docker, Compose & Kubernetes manifests...\n", cfg.Name)
-		irPath := filepath.Join(absDir, "gen", "ir", "schema-ir.json")
-		rawIR, err := os.ReadFile(irPath)
-		if err != nil {
-			return fmt.Errorf("read %s: %w", irPath, err)
-		}
-		var schemaIR ir.SchemaIR
-		if err := json.Unmarshal(rawIR, &schemaIR); err != nil {
-			return fmt.Errorf("parse %s: %w", irPath, err)
-		}
-		if err := deploygen.Validate(absDir, &schemaIR); err != nil {
-			return err
-		}
-	}
 
-	fmt.Printf("\n[%s] Running Go tests...\n", cfg.Name)
-	if err := runCmd(absDir, env, "go", "test", "-v", "./backend/..."); err != nil {
+	fmt.Printf("\n[%s] Running go vet...\n", cfg.Name)
+	if err := runCmd(absDir, env, "go", "vet", "./..."); err != nil {
 		return err
 	}
 
-	if cfg.TSEnabled() {
-		fmt.Printf("\n[%s] Running TS typecheck & web build...\n", cfg.Name)
-		if err := runCmd(absDir, env, "pnpm", "--filter", cfg.Targets.TS.SDKPkg, "typecheck"); err != nil {
-			return err
-		}
-		if err := runCmd(absDir, env, "pnpm", "--filter", cfg.Targets.TS.WebPkg, "typecheck"); err != nil {
-			return err
-		}
-		if err := runCmd(absDir, env, "pnpm", "--filter", cfg.Targets.TS.WebPkg, "build"); err != nil {
-			return err
-		}
+	fmt.Printf("\n[%s] Running go test...\n", cfg.Name)
+	if err := runCmd(absDir, env, "go", "test", "-v", "./..."); err != nil {
+		return err
 	}
-	if cfg.PortalEnabled() {
-		fmt.Printf("\n[%s] Building Astro Starlight docs portal...\n", cfg.Name)
-		if err := runCmd(absDir, env, "pnpm", "--filter", cfg.Targets.Portal.DocsPkg, "build"); err != nil {
-			return err
-		}
+
+	fmt.Printf("\n[%s] Building ./cmd/server...\n", cfg.Name)
+	tmpBin := filepath.Join(os.TempDir(), exeName("sf-verify-"+cfg.Name))
+	defer func() { _ = os.Remove(tmpBin) }()
+	if err := runCmd(absDir, env, "go", "build", "-o", tmpBin, "./cmd/server"); err != nil {
+		return err
 	}
 
 	fmt.Printf("\n[%s] ALL CHECKS PASSED!\n", cfg.Name)
@@ -85,7 +102,12 @@ func Verify(projectDir string, checkDrift bool) error {
 }
 
 func checkGenerated(dir string) error {
-	cmd := exec.Command("git", "status", "--porcelain=v1", "--untracked-files=all", "--", "gen/", ":(glob)backend/**/*.sf.go", "backend/internal/modules/", "backend/internal/biz/mapper/generated.go", "workloads.gen.go", "schema/db/migrations/", "schema/buf.lock", "go.mod", "go.sum")
+	cmd := exec.Command("git", "status", "--porcelain=v1", "--untracked-files=all", "--",
+		"api/", "internal/conf/", "internal/data/db/", "internal/data/aip_sql_gen.go",
+		"internal/data/provider_gen.go", "internal/biz/provider_gen.go",
+		"internal/service/provider_gen.go", "internal/server/register_gen.go",
+		"cmd/server/wire_gen.go", "openapi.yaml", "topology.mmd", "topology.json", "topology.c4",
+		"internal/data/sql/snapshot/")
 	cmd.Dir = dir
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()

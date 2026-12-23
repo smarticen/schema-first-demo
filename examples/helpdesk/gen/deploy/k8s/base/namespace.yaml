@@ -1,7 +1,0 @@
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: helpdesk
-  labels:
-    app.kubernetes.io/part-of: helpdesk
-    app.kubernetes.io/managed-by: sf-cli

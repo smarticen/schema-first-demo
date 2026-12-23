@@ -1,0 +1,68 @@
+package data
+
+import (
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"{{.GoModule}}/internal/conf"
+	"{{.GoModule}}/internal/data/db"
+
+	"github.com/go-kratos/kratos/v3/log"
+{{if eq .DB "postgres"}}	_ "github.com/jackc/pgx/v5/stdlib"
+{{end}}{{if eq .DB "mysql"}}	_ "github.com/go-sql-driver/mysql"
+{{end}}	_ "modernc.org/sqlite"
+)
+
+// Data holds the long-lived database pool and sqlc Queries shared by repos.
+type Data struct {
+	db      *sql.DB
+	queries *db.Queries
+	dialect string
+}
+
+// NewData opens the SQL database and returns a cleanup func.
+func NewData(c *conf.Data) (*Data, func(), error) {
+	dc := c.GetDatabase()
+	driver := dc.GetDriver()
+	source := dc.GetSource()
+	if driver == "" {
+		driver = "sqlite"
+	}
+	if driver == "sqlite" && source != ":memory:" && !strings.HasPrefix(source, "file:") {
+		if dir := filepath.Dir(source); dir != "" && dir != "." {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return nil, nil, fmt.Errorf("create sqlite dir: %w", err)
+			}
+		}
+	}
+	conn, err := sql.Open(driver, source)
+	if err != nil {
+		return nil, nil, err
+	}
+	if driver == "sqlite" {
+		conn.SetMaxOpenConns(1)
+		if _, err := conn.Exec("PRAGMA foreign_keys = ON;"); err != nil {
+			_ = conn.Close()
+			return nil, nil, err
+		}
+	}
+	if err := conn.Ping(); err != nil {
+		_ = conn.Close()
+		return nil, nil, err
+	}
+	cleanup := func() {
+		log.Info("closing the data resources")
+		if err := conn.Close(); err != nil {
+			log.Error("failed closing the database", "err", err)
+		}
+	}
+	return &Data{
+		db:      conn,
+		queries: db.New(conn),
+		dialect: driver,
+	}, cleanup, nil
+}
+

@@ -1,23 +1,32 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
-	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"regexp"
-	"strings"
 
-	"schema-first-demo/internal/dbsnapshot"
-	"schema-first-demo/internal/deploygen"
-	"schema-first-demo/internal/ir"
-	"schema-first-demo/internal/tmplpack"
+	"schema-first-demo/internal/codegen"
 
-	"go.yaml.in/yaml/v3"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/descriptorpb"
 )
 
+// Generate runs the full 6-stage kratos-layout v3 generation pipeline:
+//  1. Sync third_party/sf/v1/options.proto & run buf generate (pb, grpc, http, openapi, _plugin errors, _plugin policy, conf)
+//  2. descriptor-driven template codegen (SQL, AIP SQL, biz, data, service, server, tests, incremental stubs, custom templates)
+//  3. Replay versioned migrations and export the schema snapshot
+//  4. sqlc generate
+//  5. go mod tidy
+//  6. Google Wire (cmd/server/wire_gen.go)
 func Generate(projectDir string) error {
+	return GenerateTo(projectDir, "")
+}
+
+// GenerateTo runs the full 6-stage generation pipeline.
+// When projectDir is a schema-only directory (containing schema/), it materializes
+// into outDir (defaulting to ./out/<name>) without writing generated files into projectDir.
+func GenerateTo(projectDir, outDir string) error {
 	absDir, err := filepath.Abs(projectDir)
 	if err != nil {
 		return err
@@ -26,531 +35,166 @@ func Generate(projectDir string) error {
 	if err != nil {
 		return err
 	}
-	if cfg.Template == "go-review" {
-		if err := runCmd(absDir, buildToolEnv(), "buf", "generate"); err != nil {
+	if isSchemaOnlyDir(absDir) {
+		if outDir == "" {
+			outDir = filepath.Join("out", cfg.Name)
+		}
+		absOut, err := filepath.Abs(outDir)
+		if err != nil {
 			return err
 		}
-		return runCmd(absDir, buildToolEnv(), "go", "run", "./cmd/xstate")
+		fmt.Printf("[%s] Materializing schema-only directory -> %s...\n", cfg.Name, absOut)
+		if err := materializeSchemaDir(absDir, absOut, cfg); err != nil {
+			return err
+		}
+		absDir = absOut
+	} else if outDir != "" {
+		return fmt.Errorf("--out is only supported when generating from a schema-only directory (containing schema/)")
 	}
-	if cfg.isReviewWorker() {
-		return runCmd(absDir, buildToolEnv(), "npm", "run", "generate")
-	}
-	if err := SyncPlatformProtos(absDir, cfg); err != nil {
-		return err
-	}
-
+	env := buildToolEnv()
 	sfExe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("resolve sf executable path: %w", err)
 	}
 	sfExeSlash := filepath.ToSlash(sfExe)
-	env := buildToolEnv()
 	sfTmp := filepath.Join(absDir, ".sf")
 	if err := os.MkdirAll(sfTmp, 0o755); err != nil {
 		return err
 	}
 
-	nodes, err := discover(absDir, cfg)
-	if err != nil {
-		return err
+	if fileExists(filepath.Join(absDir, "buf.yaml")) {
+		if err := SyncSFOptionsProto(absDir, cfg.GoModule); err != nil {
+			return err
+		}
+		if err := BootstrapSkeleton(absDir, cfg); err != nil {
+			return err
+		}
 	}
-	plan, err := planBusiness(absDir, cfg, nodes)
-	if err != nil {
-		return err
+
+	// [1/6] buf generate (api + errors + policy + topology + internal/conf)
+	fmt.Printf("\n[%s] [1/6] buf generate (pb, grpc, http, openapi, errors, policy, topology, conf)...\n", cfg.Name)
+	if !fileExists(filepath.Join(absDir, "buf.lock")) {
+		if err := runCmd(absDir, env, "buf", "dep", "update"); err != nil {
+			return err
+		}
 	}
-	// [1/7] buf generate using single-binary multicall `sf _plugin go|ts|docs`
-	fmt.Printf("\n[%s] [1/7] buf generate (multicall sf _plugin)...\n", cfg.Name)
-	var bufGen strings.Builder
-	fmt.Fprintf(&bufGen, `version: v2
-clean: false
-managed:
-  enabled: true
-  override:
-    - file_option: go_package_prefix
-      value: %s/%s
-    - file_option: go_package_prefix
-      path: proto/%s
-      value: %s/backend
-  disable:
-    - file_option: go_package
-      module: buf.build/bufbuild/protovalidate
-    - file_option: go_package
-      module: buf.build/googleapis/googleapis
+	apiGenCfg := fmt.Sprintf(`version: v2
+inputs:
+  - directory: .
+    exclude_paths: [internal/conf]
 plugins:
-`, cfg.GoModule, filepath.ToSlash(cfg.Targets.Go.ProtoOut), privateRoot, cfg.GoModule)
-	managed := bufGen.String()
-	fmt.Fprintf(&bufGen, `  - local: protoc-gen-go
-    out: %s
-    opt: paths=source_relative
-  - local: protoc-gen-go-http
-    out: %s
+  - local: protoc-gen-go
+    out: api
     opt: paths=source_relative
   - local: protoc-gen-go-grpc
-    out: %s
-    opt: [paths=source_relative, require_unimplemented_servers=false]
+    out: api
+    opt: paths=source_relative
+  - local: protoc-gen-go-http
+    out: api
+    opt: paths=source_relative
   - local: protoc-gen-openapi
-    out: %s
+    out: .
     strategy: all
-    opt: [naming=json, enum_type=string, fq_schema_naming=true, default_response=false]
-  - local: [%q, "_plugin", "go"]
-    out: %s
+    opt:
+      - fq_schema_naming=true
+      - default_response=false
+  - local: [%q, "_plugin", "errors"]
+    out: api
+    opt: paths=source_relative
+  - local: [%q, "_plugin", "policy"]
+    out: api
+    opt: paths=source_relative
+  - local: [%q, "_plugin", "topology"]
+    out: .
     strategy: all
-    opt: paths=source_relative
-`,
-		filepath.ToSlash(filepath.Join(absDir, cfg.Targets.Go.ProtoOut)),
-		filepath.ToSlash(filepath.Join(absDir, cfg.Targets.Go.ProtoOut)),
-		filepath.ToSlash(filepath.Join(absDir, cfg.Targets.Go.ProtoOut)),
-		filepath.ToSlash(filepath.Join(absDir, cfg.Targets.Portal.OpenAPIOut)),
-		sfExeSlash, filepath.ToSlash(filepath.Join(absDir, cfg.Targets.Go.SFOut)),
-	)
+`, sfExeSlash, sfExeSlash, sfExeSlash)
+	apiGenPath := filepath.Join(sfTmp, "buf.gen.api.yaml")
+	if err := os.WriteFile(apiGenPath, []byte(apiGenCfg), 0o644); err != nil {
+		return err
+	}
+	if err := runCmd(absDir, env, "buf", "generate", "--template", apiGenPath); err != nil {
+		return err
+	}
+	if fileExists(filepath.Join(absDir, "buf.gen.config.yaml")) {
+		if err := runCmd(absDir, env, "buf", "generate", "--template", "buf.gen.config.yaml"); err != nil {
+			return err
+		}
+	}
 
-	if cfg.TSEnabled() {
-		fmt.Fprintf(&bufGen, "  - local: [%q, \"_plugin\", \"ts\"]\n    out: %q\n    strategy: all\n", sfExeSlash, filepath.ToSlash(filepath.Join(absDir, cfg.Targets.TS.SFOut)))
-	}
-	bufGenPath := filepath.Join(sfTmp, "buf.gen.yaml")
-	if err := os.WriteFile(bufGenPath, []byte(bufGen.String()), 0o644); err != nil {
+	// [2/6] Template-based Kratos layer code generation
+	fmt.Printf("\n[%s] [2/6] Generating kratos-layout layers (SQL, AIP SQL, biz, data, service, server, tests, custom)...\n", cfg.Name)
+	descPath := filepath.Join(sfTmp, "api.binpb")
+	if err := runCmd(absDir, env, "buf", "build", "api", "-o", descPath); err != nil {
 		return err
 	}
-	// Filter at Buf's input boundary, before *any* public transport or SDK plugin.
-	dir := filepath.Join(absDir, cfg.Schema.BufDir)
-	args := []string{"generate", "--template", bufGenPath}
-	privateDir := "proto/" + privateRoot
-	if dirExists(filepath.Join(dir, privateDir)) {
-		image, err := publicImage(sfTmp, nodes)
-		if err != nil {
-			return err
-		}
-		args = append(args, image)
-		// The backend/internal subtree is also a compiler-enforced Go boundary.
-		stage, err := os.MkdirTemp(sfTmp, "private-")
-		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(stage)
-		private := managed + fmt.Sprintf(`  - local: protoc-gen-go
-    out: %q
-    opt: paths=source_relative
-`, filepath.ToSlash(stage))
-		if err := runCmd(dir, env, "buf", "generate", "--template", private, "--path", privateDir); err != nil {
-			return err
-		}
-		if err := filepath.WalkDir(stage, func(file string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-			rel, err := filepath.Rel(stage, file)
-			if err != nil {
-				return err
-			}
-			body, err := os.ReadFile(file)
-			if err != nil {
-				return err
-			}
-			return plan.add(filepath.Join(absDir, "backend", rel), body, true)
-		}); err != nil {
-			return err
-		}
-	}
-	if err := runCmd(dir, env, "buf", args...); err != nil {
+	rawDesc, err := os.ReadFile(descPath)
+	if err != nil {
 		return err
 	}
-	if cfg.TSEnabled() {
-		spec := filepath.Join(absDir, cfg.Targets.Portal.OpenAPIOut, "openapi.yaml")
-		out := filepath.Join(absDir, cfg.Targets.TS.SFOut, "schema.d.ts")
-		if err := runCmd(absDir, env, "pnpm", "exec", "openapi-typescript", spec, "-o", out); err != nil {
-			return err
-		}
+	var fds descriptorpb.FileDescriptorSet
+	if err := proto.Unmarshal(rawDesc, &fds); err != nil {
+		return fmt.Errorf("unmarshal api.binpb: %w", err)
 	}
-	docs := managed + fmt.Sprintf("  - local: [%q, \"_plugin\", \"docs\"]\n    out: %q\n    strategy: all\n", sfExeSlash, filepath.ToSlash(filepath.Join(absDir, "gen")))
-	if err := runCmd(dir, env, "buf", "generate", "--template", docs); err != nil {
-		return err
+
+	var custom []codegen.CustomTemplate
+	for _, ct := range cfg.Codegen.Custom {
+		custom = append(custom, codegen.CustomTemplate{
+			Name:        ct.Name,
+			TemplateDir: ct.TemplateDir,
+			Out:         ct.Out,
+		})
 	}
-	if err := plan.apply(); err != nil {
+	overrideDir := filepath.Join(absDir, filepath.FromSlash(cfg.Codegen.TemplateDir))
+	if err := codegen.Generate(absDir, codegen.Options{
+		GoModule:    cfg.GoModule,
+		DB:          cfg.DB,
+		TemplateDir: overrideDir,
+		Custom:      custom,
+	}, &fds); err != nil {
 		return err
 	}
 
-	// [2/7] Atlas migrations
-	fmt.Printf("\n[%s] [2/7] Atlas migrate diff & hash...\n", cfg.Name)
-	dbDir := filepath.Join(absDir, cfg.Schema.DBDir)
-	_ = os.MkdirAll(filepath.Join(dbDir, "migrations"), 0o755)
-	if atlasBin := findAtlasBin(); atlasBin != "" && cfg.DB == "sqlite" {
-		if err := runCmd(dbDir, env, atlasBin, "migrate", "diff", "--env", "local", "sync_schema"); err != nil {
-			fmt.Printf("  (atlas diff note: %v)\n", err)
+	// [3/6] Only migrations define the schema. Never repair checksums here.
+	sqlDir := filepath.Join(absDir, "internal", "data", "sql")
+	if dirExists(sqlDir) {
+		fmt.Printf("\n[%s] [3/6] Replay migrations and export snapshot...\n", cfg.Name)
+		if err := writeSnapshot(migrationDir(absDir), cfg); err != nil {
+			return err
 		}
-		_ = runCmd(dbDir, env, atlasBin, "migrate", "hash", "--env", "local")
+
+		// [4/6] sqlc generate
+		fmt.Printf("\n[%s] [4/6] sqlc generate...\n", cfg.Name)
+		if err := runCmd(sqlDir, env, "sqlc", "generate"); err != nil {
+			return err
+		}
 	}
 
-	// [3/7] sqlc generate
-	fmt.Printf("\n[%s] [3/7] sqlc generate...\n", cfg.Name)
-	if err := runCmd(dbDir, env, "sqlc", "generate"); err != nil {
-		return err
-	}
-
-	// [4/7] goverter mappers
-	fmt.Printf("\n[%s] [4/7] goverter mappers...\n", cfg.Name)
+	// [5/6] go mod tidy
+	fmt.Printf("\n[%s] [5/6] go mod tidy...\n", cfg.Name)
 	if fileExists(filepath.Join(absDir, "go.mod")) {
 		if err := runCmd(absDir, env, "go", "mod", "tidy"); err != nil {
 			return err
 		}
 	}
-	mapperDir := filepath.Join(absDir, cfg.Targets.Go.MapperDir)
-	if info, err := os.Stat(mapperDir); err == nil && info.IsDir() {
-		if err := runCmd(absDir, env, "goverter", "gen", "./"+filepath.ToSlash(cfg.Targets.Go.MapperDir)+"/..."); err != nil {
-			return err
-		}
-	}
 
-	// [5/8] dbsnapshot + tbls doc (SQLite)
-	var dbSnap *dbsnapshot.Schema
-	if cfg.DB == "sqlite" {
-		fmt.Printf("\n[%s] [5/8] dbsnapshot + tbls doc...\n", cfg.Name)
-		sc, err := dbsnapshot.IntrospectSQLFile(cfg.Name, filepath.Join(absDir, cfg.Schema.DBFile))
-		if err != nil {
-			return err
-		}
-		dbSnap = sc
-		snapJSON := filepath.Join(sfTmp, "tbls-schema.json")
-		if err := sc.WriteTBLSJSON(snapJSON); err != nil {
-			return err
-		}
-		fmt.Printf("  introspected %d tables, %d relations\n", len(sc.Tables), len(sc.Relations))
-		tblsOut := filepath.Join(absDir, "gen", "docs", "db")
-		_ = os.RemoveAll(tblsOut)
-		_ = os.MkdirAll(tblsOut, 0o755)
-		tblsCfgPath := filepath.Join(sfTmp, "tbls.yml")
-		if err := os.WriteFile(tblsCfgPath, []byte(buildTBLSConfig(cfg, absDir, snapJSON, tblsOut)), 0o644); err != nil {
-			return err
-		}
-		if err := runCmd(absDir, env, "tbls", "doc", "--config", tblsCfgPath, "--force"); err != nil {
-			return err
-		}
-	}
-
-	// [6/8] Schema IR, Docker/Compose/K8s deploy artifacts & custom generators
-	fmt.Printf("\n[%s] [6/8] Schema IR, deploy artifacts & custom generators...\n", cfg.Name)
-	schemaIR, err := buildSchemaIR(absDir, cfg, dbSnap)
-	if err != nil {
-		return err
-	}
-	if cfg.DeployEnabled() {
-		overrideDir := filepath.Join(absDir, filepath.FromSlash(cfg.Templates.OverrideDir))
-		if err := deploygen.Generate(absDir, schemaIR, overrideDir); err != nil {
-			return err
-		}
-	}
-	irFilePath := filepath.Join(absDir, "gen", "ir", "schema-ir.json")
-	for _, g := range cfg.Generators {
-		label := g.Name
-		if label == "" {
-			label = g.TemplateDir
-		}
-		if g.TemplateDir != "" {
-			srcDir := filepath.Join(absDir, filepath.FromSlash(g.TemplateDir))
-			outDir := filepath.Join(absDir, filepath.FromSlash(g.Out))
-			fmt.Printf("  running custom template generator %q (%s -> %s)\n", label, g.TemplateDir, g.Out)
-			if err := tmplpack.RenderTree(os.DirFS(srcDir), ".", outDir, schemaIR, [2]string{}, true); err != nil {
-				return fmt.Errorf("custom generator %q: %w", label, err)
+	// [6/6] Google Wire
+	fmt.Printf("\n[%s] [6/6] wire ./cmd/server...\n", cfg.Name)
+	if fileExists(filepath.Join(absDir, "cmd", "server", "wire.go")) {
+		if _, err := exec.LookPath("wire"); err == nil {
+			if err := runCmd(absDir, env, "wire", "./cmd/server"); err != nil {
+				return err
 			}
-		}
-		if len(g.Command) > 0 {
-			fmt.Printf("  running custom command generator %q\n", label)
-			genEnv := append(append([]string(nil), env...),
-				"SF_IR_FILE="+irFilePath,
-				"SF_PROJECT_DIR="+absDir,
-			)
-			if err := runCmd(absDir, genEnv, g.Command[0], g.Command[1:]...); err != nil {
-				return fmt.Errorf("custom generator %q: %w", label, err)
+		} else if gb := goBinDir(); gb != "" && fileExists(filepath.Join(gb, exeName("wire"))) {
+			if err := runCmd(absDir, env, filepath.Join(gb, exeName("wire")), "./cmd/server"); err != nil {
+				return err
 			}
-		}
-	}
-
-	// [7/8] LikeC4 build & [8/8] Astro Starlight sync (when portal enabled)
-	if cfg.PortalEnabled() {
-		fmt.Printf("\n[%s] [7/8] LikeC4 interactive architecture build...\n", cfg.Name)
-		archStage := filepath.Join(sfTmp, "likec4-src")
-		_ = os.RemoveAll(archStage)
-		_ = os.MkdirAll(archStage, 0o755)
-		if err := copyGlob(filepath.Join(absDir, cfg.Schema.ArchDir), "*.c4", archStage); err != nil {
-			return err
-		}
-		if genC4 := filepath.Join(absDir, "gen", "arch", "generated.c4"); fileExists(genC4) {
-			if err := copyFile(genC4, filepath.Join(archStage, "generated.c4")); err != nil {
+		} else {
+			if err := runCmd(absDir, env, "go", "run", "github.com/google/wire/cmd/wire@v0.7.0", "./cmd/server"); err != nil {
 				return err
 			}
 		}
-		likec4Out := filepath.Join(absDir, cfg.Targets.Portal.LikeC4Out)
-		_ = os.MkdirAll(likec4Out, 0o755)
-		likec4Bin, err := findLikeC4(absDir)
-		if err != nil {
-			return err
-		}
-		if err := runCmd(filepath.Dir(filepath.Dir(filepath.Dir(likec4Bin))), env, likec4Bin, "build", archStage, "-o", likec4Out, "--base", "/likec4/", "--use-hash-history"); err != nil {
-			return err
-		}
-
-		fmt.Printf("\n[%s] [8/8] Syncing generated docs into Astro Starlight...\n", cfg.Name)
-		if err := syncStarlightDocs(absDir, cfg); err != nil {
-			return err
-		}
 	}
 
-	fmt.Printf("\n[%s] All schema-first artifacts generated successfully!\n", cfg.Name)
+	fmt.Printf("\n[%s] Generation completed successfully!\n", cfg.Name)
 	return nil
-}
-
-func findLikeC4(projectDir string) (string, error) {
-	for _, rel := range []string{filepath.Join(".bin", "likec4.CMD"), filepath.Join(".bin", "likec4")} {
-		if p, err := findInAncestorNodeModules(projectDir, rel); err == nil {
-			return p, nil
-		}
-	}
-	return "", fmt.Errorf("likec4 binary not found above %s (run pnpm install)", projectDir)
-}
-
-func buildTBLSConfig(cfg *ProjectConfig, absDir, snapJSON, tblsOut string) string {
-	header := fmt.Sprintf(`name: %s
-desc: Auto-generated database dictionary and ER diagram from %s
-dsn: json://%s
-docPath: %s
-format:
-  adjust: true
-  sort: true
-er:
-  format: mermaid
-  comment: true
-`, cfg.Name, filepath.ToSlash(cfg.Schema.DBFile), filepath.ToSlash(snapJSON), filepath.ToSlash(tblsOut))
-	if raw, err := os.ReadFile(filepath.Join(absDir, cfg.Schema.DBDir, ".tbls.yml")); err == nil {
-		if idx := strings.Index(string(raw), "comments:"); idx >= 0 {
-			header += string(raw)[idx:]
-		}
-	}
-	return header
-}
-
-func syncStarlightDocs(absDir string, cfg *ProjectConfig) error {
-	pubDir := filepath.Join(absDir, cfg.Targets.Portal.PublicDir)
-	genDocsDir := filepath.Join(absDir, cfg.Targets.Portal.DocsDir)
-	_ = os.MkdirAll(pubDir, 0o755)
-	_ = os.RemoveAll(genDocsDir)
-	_ = os.MkdirAll(genDocsDir, 0o755)
-
-	if openAPI := filepath.Join(absDir, cfg.Targets.Portal.OpenAPIOut, "openapi.yaml"); fileExists(openAPI) {
-		if err := copyAndEnrichOpenAPI(openAPI, filepath.Join(pubDir, "openapi.yaml"), cfg); err != nil {
-			return err
-		}
-	}
-	for _, sub := range []string{"services", "specs", "deploy"} {
-		if src := filepath.Join(absDir, "gen", "docs", sub); dirExists(src) {
-			if err := copyDir(src, filepath.Join(genDocsDir, sub)); err != nil {
-				return err
-			}
-		}
-	}
-	if dbSrc := filepath.Join(absDir, "gen", "docs", "db"); dirExists(dbSrc) {
-		dbDest := filepath.Join(genDocsDir, "db")
-		_ = os.MkdirAll(dbDest, 0o755)
-		mdLinkRe := regexp.MustCompile(`\]\(([^)#]+)\.md\)`)
-		entries, _ := os.ReadDir(dbSrc)
-		for _, e := range entries {
-			if e.IsDir() || filepath.Ext(e.Name()) != ".md" {
-				continue
-			}
-			raw, err := os.ReadFile(filepath.Join(dbSrc, e.Name()))
-			if err != nil {
-				return err
-			}
-			base := strings.TrimSuffix(e.Name(), ".md")
-			title, outName := "Table: "+base, e.Name()
-			if base == "README" {
-				title, outName = "Database Overview & ERD", "index.md"
-			}
-			body := mdLinkRe.ReplaceAllString(string(raw), "](/generated/db/$1/)")
-			body = strings.ReplaceAll(body, "/generated/db/README/", "/generated/db/")
-			fm := fmt.Sprintf("---\ntitle: %q\ndescription: \"Auto-generated by tbls from schema/db/schema.sql\"\n---\n\n", title)
-			if err := os.WriteFile(filepath.Join(dbDest, outName), []byte(fm+body), 0o644); err != nil {
-				return err
-			}
-		}
-	}
-	if aiSrc := filepath.Join(absDir, "gen", "ai-context"); dirExists(aiSrc) {
-		aiDest := filepath.Join(genDocsDir, "ai-context")
-		_ = os.MkdirAll(aiDest, 0o755)
-		entries, _ := os.ReadDir(aiSrc)
-		for _, e := range entries {
-			if e.IsDir() || filepath.Ext(e.Name()) != ".md" {
-				continue
-			}
-			raw, err := os.ReadFile(filepath.Join(aiSrc, e.Name()))
-			if err != nil {
-				return err
-			}
-			base := strings.TrimSuffix(e.Name(), ".md")
-			title, outName := "AI Spec: "+base, e.Name()
-			if base == "INDEX" {
-				title, outName = "AI Context Pack Index", "index.md"
-			}
-			fm := fmt.Sprintf("---\ntitle: %q\ndescription: \"Generated concise context for Vibe Coding\"\n---\n\n", title)
-			if err := os.WriteFile(filepath.Join(aiDest, outName), []byte(fm+string(raw)), 0o644); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func buildSchemaIR(absDir string, cfg *ProjectConfig, dbSnap *dbsnapshot.Schema) (*ir.SchemaIR, error) {
-	var protoIR ir.ProtoIR
-	protoIRPath := filepath.Join(absDir, "gen", "ir", "proto-ir.json")
-	if raw, err := os.ReadFile(protoIRPath); err == nil {
-		if err := json.Unmarshal(raw, &protoIR); err != nil {
-			return nil, fmt.Errorf("parse %s: %w", protoIRPath, err)
-		}
-	}
-	schemaIR := &ir.SchemaIR{
-		Project: ir.ProjectIR{
-			Name:     cfg.Name,
-			GoModule: cfg.GoModule,
-			DB:       cfg.DB,
-			Template: cfg.Template,
-		},
-		Deploy: ir.DeployIR{
-			Enabled:     cfg.DeployEnabled(),
-			OutDir:      cfg.Deploy.OutDir,
-			Registry:    cfg.Deploy.Registry,
-			Namespace:   cfg.Deploy.Namespace,
-			BackendPort: cfg.Deploy.BackendPort,
-			WebPort:     cfg.Deploy.WebPort,
-			DocsPort:    cfg.Deploy.DocsPort,
-			Replicas:    cfg.Deploy.Replicas,
-			ImageTag:    "latest",
-			Host:        cfg.Deploy.Host,
-		},
-		Targets: ir.TargetsIR{
-			TSEnabled:     cfg.TSEnabled(),
-			PortalEnabled: cfg.PortalEnabled(),
-			SDKPkg:        cfg.Targets.TS.SDKPkg,
-			WebPkg:        cfg.Targets.TS.WebPkg,
-			DocsPkg:       cfg.Targets.Portal.DocsPkg,
-		},
-		Services:     protoIR.Services,
-		Modules:      protoIR.Modules,
-		ConfigFields: protoIR.ConfigFields,
-		Errors:       protoIR.Errors,
-		Events:       protoIR.Events,
-		PIIFields:    protoIR.PIIFields,
-		Tables:       []ir.TableIR{},
-		Relations:    []ir.RelationIR{},
-	}
-	if dbSnap != nil {
-		for _, t := range dbSnap.Tables {
-			schemaIR.Tables = append(schemaIR.Tables, ir.TableIR{
-				Name:        t.Name,
-				ColumnCount: len(t.Columns),
-			})
-		}
-		for _, r := range dbSnap.Relations {
-			schemaIR.Relations = append(schemaIR.Relations, ir.RelationIR{
-				Table:         r.Table,
-				Columns:       append([]string(nil), r.Columns...),
-				ParentTable:   r.ParentTable,
-				ParentColumns: append([]string(nil), r.ParentColumns...),
-			})
-		}
-	}
-	return schemaIR, nil
-}
-
-func titleCaseWord(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
-}
-
-func copyAndEnrichOpenAPI(src, dst string, cfg *ProjectConfig) error {
-	raw, err := os.ReadFile(src)
-	if err != nil {
-		return err
-	}
-	var doc map[string]any
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		return copyFile(src, dst)
-	}
-	info, _ := doc["info"].(map[string]any)
-	if info == nil {
-		info = map[string]any{}
-		doc["info"] = info
-	}
-	title, _ := info["title"].(string)
-	if title == "" || title == "API" {
-		info["title"] = titleCaseWord(cfg.Name) + " API"
-		info["description"] = "Schema-First OpenAPI specification generated from Protobuf contracts."
-	}
-	if servers, ok := doc["servers"].([]any); !ok || len(servers) == 0 {
-		doc["servers"] = []map[string]any{
-			{
-				"url":         fmt.Sprintf("http://localhost:%d", cfg.Deploy.BackendPort),
-				"description": cfg.Name + " Local Server",
-			},
-		}
-	}
-	out, err := yaml.Marshal(doc)
-	if err != nil {
-		return copyFile(src, dst)
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(dst, out, 0o644)
-}
-
-func fileExists(p string) bool { st, err := os.Stat(p); return err == nil && !st.IsDir() }
-func dirExists(p string) bool  { st, err := os.Stat(p); return err == nil && st.IsDir() }
-
-func copyGlob(srcDir, pattern, destDir string) error {
-	matches, err := filepath.Glob(filepath.Join(srcDir, pattern))
-	if err != nil {
-		return err
-	}
-	for _, m := range matches {
-		if err := copyFile(m, filepath.Join(destDir, filepath.Base(m))); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func copyDir(src, dst string) error {
-	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, p)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		return copyFile(p, target)
-	})
-}
-
-func copyFile(src, dst string) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-	out, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = out.Close() }()
-	_, err = io.Copy(out, in)
-	return err
 }

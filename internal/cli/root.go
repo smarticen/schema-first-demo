@@ -3,13 +3,11 @@ package cli
 import (
 	"fmt"
 	"os"
-	"strings"
 
-	"schema-first-demo/internal/plugin/sfdocs"
-	"schema-first-demo/internal/plugin/sfgo"
-	"schema-first-demo/internal/plugin/sfts"
-	"schema-first-demo/internal/tmplpack"
-	"schema-first-demo/templates"
+	"schema-first-demo/internal/plugin/sferrors"
+	"schema-first-demo/internal/plugin/sfpolicy"
+	"schema-first-demo/internal/plugin/sftemplate"
+	"schema-first-demo/internal/plugin/sftopology"
 
 	"github.com/spf13/cobra"
 )
@@ -17,26 +15,26 @@ import (
 func NewRootCommand() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "sf",
-		Short: "Schema-First Framework CLI (pure open-source ecosystem orchestrator)",
-		Long:  "Single-binary Schema-First layout generator, linter, multicall protoc plugin, and project verifier.",
+		Short: "Schema-First Kratos Layout v3 CLI & protoc plugin suite",
+		Long:  "Single-binary CLI built on go-kratos/kratos-layout v3 (SQL + sqlc + Atlas + Wire) with sf.v1 Protobuf extensions, composable protoc plugins (errors, policy, template), custom layouts (-r/-b), and overridable templates.",
 	}
 
 	root.AddCommand(
 		&cobra.Command{
 			Use:   "doctor",
-			Short: "Check installed ecosystem tools and version compatibility",
+			Short: "Check installed ecosystem CLI tools",
 			RunE:  func(*cobra.Command, []string) error { return runDoctor() },
 		},
 		newToolsCmd(),
 		newNewCmd(),
 		newTemplateCmd(),
 		newAddCmd(),
+		newMigrateCmd(),
+		newDocsCmd(),
 		newLintCmd(),
 		newGenerateCmd(),
-		newScaffoldCmd(),
 		newDevCmd(),
 		newVerifyCmd(),
-		newUpgradeCmd(),
 		newPluginCmd(),
 	)
 	return root
@@ -49,14 +47,16 @@ func Execute() {
 		os.Args = []string{os.Args[0]}
 		var err error
 		switch target {
-		case "go":
-			err = sfgo.Run()
-		case "ts":
-			err = sfts.Run()
-		case "docs":
-			err = sfdocs.Run()
+		case "errors":
+			err = sferrors.Run()
+		case "policy":
+			err = sfpolicy.Run()
+		case "topology":
+			err = sftopology.Run()
+		case "template":
+			err = sftemplate.Run()
 		default:
-			err = fmt.Errorf("unknown internal plugin: %s", target)
+			err = fmt.Errorf("unknown internal plugin: %s (expected errors, policy, topology, or template)", target)
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -74,111 +74,90 @@ func newToolsCmd() *cobra.Command {
 	tools := &cobra.Command{Use: "tools", Short: "Manage external open-source CLI tools"}
 	tools.AddCommand(&cobra.Command{
 		Use:   "install",
-		Short: "Install buf, sqlc, tbls, task, protoc-gen-*, goverter, and atlas",
+		Short: "Install buf, sqlc, wire, protoc-gen-go, protoc-gen-go-grpc, protoc-gen-go-http, protoc-gen-openapi, and atlas",
 		RunE:  func(*cobra.Command, []string) error { return runToolsInstall() },
 	})
 	return tools
 }
 
 func newNewCmd() *cobra.Command {
-	var name, module, tmpl, db, modulesCSV string
-	var varPairs []string
+	var name, module, db, repo, branch string
 	cmd := &cobra.Command{
 		Use:   "new <dir>",
-		Short: "Scaffold a standalone Schema-First project from presets, modules, local dirs, or git URLs",
+		Short: "Scaffold a standalone project from the built-in kratos-layout v3 or a custom layout repo (-r/-b)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			var modules []string
-			if modulesCSV != "" {
-				for _, m := range strings.Split(modulesCSV, ",") {
-					if m = strings.TrimSpace(m); m != "" {
-						modules = append(modules, m)
-					}
-				}
-			}
-			vars := map[string]string{}
-			for _, kv := range varPairs {
-				k, v, ok := strings.Cut(kv, "=")
-				if !ok || strings.TrimSpace(k) == "" {
-					return fmt.Errorf("invalid --var %q (expected key=value)", kv)
-				}
-				vars[strings.TrimSpace(k)] = v
-			}
 			return NewWithOptions(NewOptions{
 				TargetDir: args[0],
 				Name:      name,
 				GoModule:  module,
-				Template:  tmpl,
-				Modules:   modules,
 				DB:        db,
-				Vars:      vars,
+				Repo:      repo,
+				Branch:    branch,
 			})
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "project name (defaults to directory name)")
 	cmd.Flags().StringVar(&module, "module", "", "Go module path (e.g. example.com/myapp)")
-	cmd.Flags().StringVar(&tmpl, "template", "fullstack", "preset name (fullstack|api-only|review-worker|go-review), local dir, or git URL")
-	cmd.Flags().StringVar(&modulesCSV, "modules", "", "comma-separated composable module list (e.g. base,backend-go,docs-starlight)")
-	cmd.Flags().StringVar(&db, "db", "sqlite", "database engine: sqlite | postgres")
-	cmd.Flags().StringArrayVar(&varPairs, "var", nil, "custom template variable (key=value, repeatable)")
+	cmd.Flags().StringVar(&db, "db", "sqlite", "database engine: sqlite | postgres | mysql")
+	cmd.Flags().StringVarP(&repo, "repo", "r", "", "custom layout Git URL or local directory (Kratos-style)")
+	cmd.Flags().StringVarP(&branch, "branch", "b", "", "branch or tag for custom Git layout repo")
 	return cmd
 }
 
 func newTemplateCmd() *cobra.Command {
 	tcmd := &cobra.Command{
 		Use:   "template",
-		Short: "List, scaffold, and export customizable layout and deployment templates",
+		Short: "Export built-in codegen/layout templates or initialize custom template dirs",
 	}
-	tcmd.AddCommand(&cobra.Command{
-		Use:   "list",
-		Short: "List built-in presets, composable modules, and ~/.sf/templates packs",
-		RunE:  func(*cobra.Command, []string) error { return runTemplateList() },
-	})
-	var initName string
-	initCmd := &cobra.Command{
-		Use:   "init <dir>",
-		Short: "Create a starter custom template pack directory with template.yaml",
-		Args:  cobra.ExactArgs(1),
-		RunE:  func(_ *cobra.Command, args []string) error { return tmplpack.InitPack(args[0], initName) },
+
+	var layout bool
+	exportCmd := &cobra.Command{
+		Use:   "export [dir]",
+		Short: "Export built-in codegen templates (default .sf/templates) or the full project layout (--layout)",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			out := ".sf/templates"
+			if layout {
+				out = "./custom-layout"
+			}
+			if len(args) == 1 {
+				out = args[0]
+			}
+			return ExportTemplates(out, layout)
+		},
 	}
-	initCmd.Flags().StringVar(&initName, "name", "", "template pack name (defaults to directory name)")
-	tcmd.AddCommand(initCmd)
+	exportCmd.Flags().BoolVar(&layout, "layout", false, "export the built-in kratos-layout project template instead of codegen templates")
+	tcmd.AddCommand(exportCmd)
 
 	tcmd.AddCommand(&cobra.Command{
-		Use:   "export <name|deploy|snippets> <dir>",
-		Short: "Export a built-in preset, module, deploy templates, or snippets for customization",
-		Args:  cobra.ExactArgs(2),
+		Use:   "init <dir>",
+		Short: "Scaffold a starter custom template directory driven by Protobuf descriptors and sf.v1 options",
+		Args:  cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			if err := tmplpack.ExportPack(templates.FS, args[0], args[1]); err != nil {
-				return err
-			}
-			fmt.Printf("Exported template pack %q to %s\n", args[0], args[1])
-			return nil
+			return InitCustomTemplate(args[0])
 		},
 	})
 	return tcmd
 }
 
 func newAddCmd() *cobra.Command {
-	add := &cobra.Command{Use: "add", Short: "Add schema-first building blocks to an existing project"}
-	var dir string
-	dom := &cobra.Command{
-		Use:   "domain <name>",
-		Short: "Generate starter <name>.proto and <name>.sql query files",
-		Args:  cobra.ExactArgs(1),
-		RunE:  func(_ *cobra.Command, args []string) error { return AddDomain(dir, args[0]) },
+	add := &cobra.Command{Use: "add", Short: "Add API resources to a kratos-layout project"}
+	var dir, fields string
+	var noSoftDelete bool
+	res := &cobra.Command{
+		Use:     "resource <name>",
+		Aliases: []string{"domain"},
+		Short:   "Generate api/<name>/v1/<name>.proto and error_reason.proto with sf.v1 options",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			return AddResource(dir, args[0], fields, !noSoftDelete)
+		},
 	}
-	dom.Flags().StringVarP(&dir, "dir", "d", ".", "project directory")
-	add.AddCommand(dom)
-	for _, kind := range []string{"service", "module"} {
-		cmd := &cobra.Command{
-			Use:   kind + " <name>",
-			Short: "Add a unary " + kind + " contract without SQL",
-			Args:  cobra.ExactArgs(1),
-			RunE:  func(_ *cobra.Command, args []string) error { return addContract(dir, args[0], kind) }}
-		cmd.Flags().StringVarP(&dir, "dir", "d", ".", "project directory")
-		add.AddCommand(cmd)
-	}
+	res.Flags().StringVarP(&dir, "dir", "d", ".", "project directory")
+	res.Flags().StringVar(&fields, "fields", "title:string,content:string", "comma-separated field definitions (name:type)")
+	res.Flags().BoolVar(&noSoftDelete, "no-soft-delete", false, "omit Status enum / soft-delete support")
+	add.AddCommand(res)
 	return add
 }
 
@@ -187,7 +166,7 @@ func newLintCmd() *cobra.Command {
 	var breaking bool
 	cmd := &cobra.Command{
 		Use:   "lint",
-		Short: "Run buf lint, optional buf breaking, and SQLite-backed cross-schema lint",
+		Short: "Run buf lint, optional buf breaking, SQLite migration replay, and Clean Architecture layer lint",
 		RunE:  func(*cobra.Command, []string) error { return Lint(dir, breaking) },
 	}
 	cmd.Flags().StringVarP(&dir, "dir", "d", ".", "project directory")
@@ -196,75 +175,58 @@ func newLintCmd() *cobra.Command {
 }
 
 func newGenerateCmd() *cobra.Command {
-	var dir string
+	var dir, out string
 	cmd := &cobra.Command{
 		Use:   "generate",
-		Short: "Run full generation pipeline (Go, TS, OpenAPI, Atlas, sqlc, goverter, tbls, LikeC4, Starlight)",
-		RunE:  func(*cobra.Command, []string) error { return Generate(dir) },
+		Short: "Generate proto stubs, errors, policy middleware, SQL, layers, custom templates, Atlas, sqlc & Wire",
+		RunE:  func(*cobra.Command, []string) error { return GenerateTo(dir, out) },
 	}
-	cmd.Flags().StringVarP(&dir, "dir", "d", ".", "project directory")
-	return cmd
-}
-
-func newScaffoldCmd() *cobra.Command {
-	var dir string
-	cmd := &cobra.Command{
-		Use:   "scaffold",
-		Short: "Safely generate missing internal/biz method stubs",
-		RunE:  func(*cobra.Command, []string) error { return Scaffold(dir) },
-	}
-	cmd.Flags().StringVarP(&dir, "dir", "d", ".", "project directory")
+	cmd.Flags().StringVarP(&dir, "dir", "d", ".", "project or schema-only directory")
+	cmd.Flags().StringVarP(&out, "out", "o", "", "output directory for schema-only sources (default ./out/<name>)")
 	return cmd
 }
 
 func newDevCmd() *cobra.Command {
-	var dir string
+	var dir, out string
 	cmd := &cobra.Command{
 		Use:   "dev",
-		Short: "Concurrently start server, web app, and docs portal",
-		RunE:  func(*cobra.Command, []string) error { return Dev(dir) },
+		Short: "Apply pending migrations and start the Kratos HTTP/gRPC server (go run ./cmd/server -conf ./configs)",
+		RunE:  func(*cobra.Command, []string) error { return DevTo(dir, out) },
 	}
-	cmd.Flags().StringVarP(&dir, "dir", "d", ".", "project directory")
+	cmd.Flags().StringVarP(&dir, "dir", "d", ".", "project or schema-only directory")
+	cmd.Flags().StringVarP(&out, "out", "o", "", "output directory for schema-only sources (default ./out/<name>)")
 	return cmd
 }
 
 func newVerifyCmd() *cobra.Command {
-	var dir string
+	var dir, out string
 	var checkDrift bool
 	cmd := &cobra.Command{
 		Use:   "verify",
-		Short: "Run lint, generate, optional drift check, Go tests, and TS/docs builds",
-		RunE:  func(*cobra.Command, []string) error { return Verify(dir, checkDrift) },
+		Short: "Run lint, generate, optional drift check, go vet, go test, and go build",
+		RunE:  func(*cobra.Command, []string) error { return VerifyTo(dir, out, checkDrift) },
 	}
-	cmd.Flags().StringVarP(&dir, "dir", "d", ".", "project directory")
-	cmd.Flags().BoolVar(&checkDrift, "check-drift", false, "fail on staged, unstaged or untracked changes under gen/")
-	return cmd
-}
-
-func newUpgradeCmd() *cobra.Command {
-	var dir string
-	cmd := &cobra.Command{
-		Use:   "upgrade",
-		Short: "Sync latest embedded .sf-proto schemas and missing governance files",
-		RunE:  func(*cobra.Command, []string) error { return Upgrade(dir) },
-	}
-	cmd.Flags().StringVarP(&dir, "dir", "d", ".", "project directory")
+	cmd.Flags().StringVarP(&dir, "dir", "d", ".", "project or schema-only directory")
+	cmd.Flags().StringVarP(&out, "out", "o", "", "keep generated app in this directory when verifying a schema-only source")
+	cmd.Flags().BoolVar(&checkDrift, "check-drift", false, "fail on modified or untracked generated files")
 	return cmd
 }
 
 func newPluginCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:    "_plugin <go|ts|docs>",
+		Use:    "_plugin <errors|policy|topology|template>",
 		Hidden: true,
 		Args:   cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			switch args[0] {
-			case "go":
-				return sfgo.Run()
-			case "ts":
-				return sfts.Run()
-			case "docs":
-				return sfdocs.Run()
+			case "errors":
+				return sferrors.Run()
+			case "policy":
+				return sfpolicy.Run()
+			case "topology":
+				return sftopology.Run()
+			case "template":
+				return sftemplate.Run()
 			default:
 				return fmt.Errorf("unknown internal plugin: %s", args[0])
 			}

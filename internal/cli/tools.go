@@ -17,19 +17,24 @@ func runToolsInstall() error {
 	}{
 		{"buf", "github.com/bufbuild/buf/cmd/buf@v1.76.0"},
 		{"sqlc", "github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1"},
-		{"tbls", "github.com/k1LoW/tbls@v1.97.0"},
-		{"task", "github.com/go-task/task/v3/cmd/task@v3.45.5"},
+		{"wire", "github.com/google/wire/cmd/wire@v0.7.0"},
 		{"protoc-gen-go", "google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12"},
+		{"protoc-gen-go-grpc", "google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2"},
 		{"protoc-gen-go-http", "github.com/go-kratos/kratos/cmd/protoc-gen-go-http/v3@v3.0.0-20261123032133-56cfd65deee9"},
-		{"protoc-gen-go-grpc", "google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.0"},
 		{"protoc-gen-openapi", "github.com/google/gnostic/cmd/protoc-gen-openapi@v0.7.1"},
-		{"goverter", "github.com/jmattheis/goverter/cmd/goverter@v1.11.1"},
 	}
 	env := buildToolEnv()
+	gb := goBinDir()
 	for _, p := range pkgs {
 		if path, err := exec.LookPath(p.bin); err == nil {
 			fmt.Printf("[OK] %s already installed: %s\n", p.bin, path)
 			continue
+		}
+		if gb != "" {
+			if cand := filepath.Join(gb, exeName(p.bin)); fileExists(cand) {
+				fmt.Printf("[OK] %s already installed: %s\n", p.bin, cand)
+				continue
+			}
 		}
 		fmt.Printf("[INSTALL] %s (%s)...\n", p.bin, p.mod)
 		if err := runCmd(".", env, "go", "install", p.mod); err != nil {
@@ -41,7 +46,6 @@ func runToolsInstall() error {
 		fmt.Printf("[OK] atlas already installed: %s\n", findAtlasBin())
 		return nil
 	}
-	gb := goBinDir()
 	if gb == "" {
 		return fmt.Errorf("could not determine GOPATH/bin for atlas installation")
 	}

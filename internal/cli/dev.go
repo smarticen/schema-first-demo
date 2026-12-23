@@ -1,74 +1,111 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
-	"golang.org/x/sync/errgroup"
+	"go.yaml.in/yaml/v3"
 )
 
-type devProc struct {
-	label string
-	dir   string
-	name  string
-	args  []string
+// Dev runs the Kratos HTTP/gRPC server from projectDir.
+func Dev(projectDir string) error {
+	return DevTo(projectDir, "")
 }
 
-// Dev concurrently launches Go server, web app, and docs portal with prefixed logs using errgroup.
-func Dev(projectDir string) error {
+// DevTo runs the Kratos HTTP/gRPC server. For schema-only directories,
+// it materializes into outDir (defaulting to ./out/<name>) before running.
+func DevTo(projectDir, outDir string) error {
 	absDir, err := filepath.Abs(projectDir)
 	if err != nil {
 		return err
 	}
-	cfg, err := LoadConfig(absDir)
+	if isSchemaOnlyDir(absDir) {
+		cfg, err := LoadConfig(absDir)
+		if err != nil {
+			return err
+		}
+		if outDir == "" {
+			outDir = filepath.Join("out", cfg.Name)
+		}
+		absOut, err := filepath.Abs(outDir)
+		if err != nil {
+			return err
+		}
+		if err := GenerateTo(absDir, absOut); err != nil {
+			return err
+		}
+		absDir = absOut
+	}
+	if err := migrateDev(absDir); err != nil {
+		return fmt.Errorf("development migration: %w", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	cmd := exec.CommandContext(ctx, "go", "run", "./cmd/server", "-conf", "./configs")
+	cmd.Dir = absDir
+	cmd.Env = buildToolEnv()
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.Stdin = os.Stdin
+	return cmd.Run()
+}
+
+// migrateDev uses the same project working directory and KRATOS_ placeholder
+// convention as the generated server. Never infer a baseline for an old DB.
+func migrateDev(root string) error {
+	dir := migrationDir(root)
+	if !dirExists(dir) {
+		return nil
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "configs", "config.yaml"))
 	if err != nil {
 		return err
 	}
-	env := buildToolEnv()
-
-	procs := []devProc{
-		{label: "server", dir: absDir, name: "go", args: []string{"run", "./backend/cmd/server"}},
+	var cfg struct {
+		Data struct {
+			Database struct{ Driver, Source string }
+		}
 	}
-	if cfg.TSEnabled() {
-		procs = append(procs, devProc{label: "web", dir: absDir, name: "pnpm", args: []string{"--filter", cfg.Targets.TS.WebPkg, "dev"}})
+	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+		return err
 	}
-	if cfg.PortalEnabled() {
-		procs = append(procs, devProc{label: "docs", dir: absDir, name: "pnpm", args: []string{"--filter", cfg.Targets.Portal.DocsPkg, "dev"}})
+	db := cfg.Data.Database
+	source := db.Source
+	if strings.HasPrefix(source, "${") && strings.HasSuffix(source, "}") {
+		key, fallback, _ := strings.Cut(source[2:len(source)-1], ":")
+		source = fallback
+		if v, ok := os.LookupEnv("KRATOS_" + key); ok {
+			source = v
+		}
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	g, gctx := errgroup.WithContext(ctx)
-
-	for _, p := range procs {
-		p := p
-		g.Go(func() error {
-			cmd := exec.CommandContext(gctx, p.name, p.args...)
-			cmd.Dir = p.dir
-			cmd.Env = env
-			stdout, _ := cmd.StdoutPipe()
-			stderr, _ := cmd.StderrPipe()
-			if err := cmd.Start(); err != nil {
-				return fmt.Errorf("[%s] start failed: %w", p.label, err)
-			}
-			go pipePrefix(p.label, stdout)
-			go pipePrefix(p.label, stderr)
-			return cmd.Wait()
-		})
+	if db.Driver != "sqlite" {
+		target := os.Getenv("ATLAS_DATABASE_URL")
+		if target == "" {
+			return fmt.Errorf("set ATLAS_DATABASE_URL for the %s development database", db.Driver)
+		}
+		return applyHistory(root, dir, target, "")
 	}
-	return g.Wait()
-}
-
-func pipePrefix(label string, r io.Reader) {
-	sc := bufio.NewScanner(r)
-	for sc.Scan() {
-		fmt.Printf("[%s] %s\n", label, sc.Text())
+	source = strings.TrimPrefix(source, "file:")
+	path, params, _ := strings.Cut(source, "?")
+	if path == "" || path == ":memory:" || strings.Contains(params, "mode=memory") || strings.Contains(source, "${") {
+		return fmt.Errorf("sf dev requires a file-backed SQLite source")
 	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(root, path)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	target := "sqlite://" + filepath.ToSlash(path) + "?_fk=1"
+	if params != "" {
+		target += "&" + params
+	}
+	return applyHistory(root, dir, target, "")
 }

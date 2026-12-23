@@ -1,0 +1,57 @@
+package data
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	{{quote (printf "%s/internal/biz" .Project.GoModule)}}
+
+	kratoserrors "github.com/go-kratos/kratos/v3/errors"
+	"github.com/google/uuid"
+)
+
+func Test{{.Service.Resource}}RepoCRUD(t *testing.T) {
+	ctx := context.Background()
+	repo := New{{.Service.Resource}}Repo(newTestData(t))
+
+	created, err := repo.Create{{.Service.Resource}}(ctx, &biz.{{.Service.Resource}}{
+{{- range .Service.DomainFields}}
+		{{.GoName}}: {{sampleBizValue . 1}},
+{{- end}}
+	})
+	if err != nil {
+		t.Fatalf("Create failed: %v", err)
+	}
+	if created.ID == uuid.Nil {
+		t.Fatal("expected generated UUID")
+	}
+
+	got, err := repo.FindByID(ctx, created.ID)
+	if err != nil || got.ID != created.ID {
+		t.Fatalf("FindByID failed: %v", err)
+	}
+
+	list, err := repo.List{{.Service.ResourcePlural}}(ctx, biz.ListLimit(10))
+	if err != nil || len(list) != 1 {
+		t.Fatalf("List got %d items, err=%v", len(list), err)
+	}
+
+	updated, err := repo.Update{{.Service.Resource}}(ctx, &biz.{{.Service.Resource}}{
+		ID: created.ID,
+{{- range .Service.DomainFields}}
+		{{.GoName}}: {{sampleBizValue . 2}},
+{{- end}}
+	})
+	if err != nil || updated.ID != created.ID {
+		t.Fatalf("Update failed: %v", err)
+	}
+
+	if err := repo.Delete{{.Service.Resource}}(ctx, created.ID); err != nil {
+		t.Fatalf("Delete failed: %v", err)
+	}
+	if _, err := repo.FindByID(ctx, created.ID); !kratoserrors.IsNotFound(err) {
+		t.Fatalf("expected not found after delete, got %v", err)
+	}
+	_ = time.Second
+}

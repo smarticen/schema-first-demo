@@ -1,0 +1,137 @@
+syntax = "proto3";
+
+package todo.v1;
+
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+import "sf/v1/options.proto";
+
+option go_package = "example.com/todo/api/todo/v1;v1";
+
+// TodoService is a public CRUD service demonstrating single-source-of-truth
+// dependencies, domain events, and sf.v1 declarative policies.
+service TodoService {
+  option (sf.v1.service) = {
+    domain: "todo"
+    owner: "core"
+    summary: "Todo item management service"
+    depends_on: ["db:todos", "audit.v1.AuditService"]
+    deployment_unit: "monolith"
+    resource: {
+      name: "Todo"
+      table: "todos"
+      soft_delete: true
+      generate_crud: true
+    }
+  };
+
+  rpc CreateTodo (CreateTodoRequest) returns (Todo) {
+    option (google.api.http) = {
+      post: "/v1/todos/create"
+      body: "todo"
+    };
+    option (sf.v1.method) = {
+      auth: { permissions: ["todo:write"] }
+      rate_limit: { requests_per_minute: 60, scope: "user" }
+      idempotent: true
+      audit_log: true
+      timeout_ms: 5000
+      emits_events: ["todo.v1.TodoCreatedEvent"]
+    };
+  }
+
+  rpc ListTodos (ListTodosRequest) returns (TodoSet) {
+    option (google.api.http) = {
+      get: "/v1/todos/list"
+    };
+    option (sf.v1.method) = {
+      auth: { public: true }
+      // Live list for the web UI. GetTodo demonstrates caching.
+    };
+  }
+
+  rpc GetTodo (GetTodoRequest) returns (Todo) {
+    option (google.api.http) = {
+      get: "/v1/todos/{id}"
+    };
+    option (sf.v1.method) = {
+      auth: { permissions: ["todo:read"] }
+      cache: { ttl_seconds: 30, key_fields: ["id"] }
+    };
+  }
+
+  rpc UpdateTodo (UpdateTodoRequest) returns (Todo) {
+    option (google.api.http) = {
+      put: "/v1/todos/update"
+      body: "todo"
+    };
+    option (sf.v1.method) = {
+      auth: { permissions: ["todo:write"] }
+      audit_log: true
+    };
+  }
+
+  rpc DeleteTodo (DeleteTodoRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      delete: "/v1/todos/{id}"
+    };
+    option (sf.v1.method) = {
+      auth: { permissions: ["todo:write"] }
+      audit_log: true
+    };
+  }
+}
+
+enum TodoStatus {
+  TODO_STATUS_UNSPECIFIED = 0;
+  TODO_STATUS_ACTIVE = 1;
+  TODO_STATUS_DELETED = 2;
+}
+
+message Todo {
+  string id = 1;
+  string title = 2 [(sf.v1.field) = { filterable: true, sortable: true, index: true }];
+  string content = 3 [(sf.v1.field) = { filterable: true }];
+  bool completed = 4 [(sf.v1.field) = { filterable: true }];
+  google.protobuf.Timestamp created_at = 5;
+  google.protobuf.Timestamp updated_at = 6;
+  TodoStatus status = 7;
+}
+
+message TodoCreatedEvent {
+  string id = 1;
+  string title = 2;
+  google.protobuf.Timestamp created_at = 3;
+}
+
+message TodoSet {
+  repeated Todo todos = 1;
+  string next_page_token = 2;
+}
+
+message CreateTodoRequest {
+  Todo todo = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetTodoRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListTodosRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+  string filter = 3;
+  string order_by = 4;
+}
+
+message UpdateTodoRequest {
+  Todo todo = 1 [(google.api.field_behavior) = REQUIRED];
+  google.protobuf.FieldMask update_mask = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message DeleteTodoRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}

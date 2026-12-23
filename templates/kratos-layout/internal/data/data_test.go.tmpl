@@ -1,0 +1,28 @@
+package data
+
+import (
+	stdsql "database/sql"
+	_ "embed"
+	"testing"
+
+	"{{.GoModule}}/internal/data/db"
+
+	_ "modernc.org/sqlite"
+)
+
+//go:embed sql/snapshot/schema.sql
+var testSchema string
+
+func newTestData(t *testing.T) *Data {
+	t.Helper()
+	conn, err := stdsql.Open("sqlite", "file:"+t.Name()+"?mode=memory&cache=shared&_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	conn.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = conn.Close() })
+	if _, err := conn.Exec(testSchema); err != nil {
+		t.Fatalf("apply schema: %v", err)
+	}
+	return &Data{db: conn, queries: db.New(conn), dialect: "sqlite"}
+}

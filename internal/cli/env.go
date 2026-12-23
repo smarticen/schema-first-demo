@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,7 +33,6 @@ func goBinDir() string {
 }
 
 // buildToolEnv adds GOPATH/bin and the directory containing the running sf binary to PATH.
-// Completely independent of any SF_ROOT repository!
 func buildToolEnv() []string {
 	sep := string(os.PathListSeparator)
 	var extra []string
@@ -74,25 +72,25 @@ func findAtlasBin() string {
 	return ""
 }
 
-// findInAncestorNodeModules resolves JS tooling upward from startDir (works for both standalone
-// projects and workspace examples without hardcoding any platform root).
-func findInAncestorNodeModules(startDir string, relPath string) (string, error) {
-	dir, err := filepath.Abs(startDir)
+// SyncSFOptionsProto writes the embedded sf/v1/options.proto into third_party/sf/v1/options.proto,
+// binding its go_package to <goModule>/api/sf/v1;sfv1 so generated Go code stays 100% self-contained.
+func SyncSFOptionsProto(projectDir, goModule string) error {
+	raw, err := sfproto.FS.ReadFile("sf/v1/options.proto")
 	if err != nil {
-		return "", err
+		return fmt.Errorf("read embedded sf/v1/options.proto: %w", err)
 	}
-	for {
-		cand := filepath.Join(dir, "node_modules", relPath)
-		if _, err := os.Stat(cand); err == nil {
-			return cand, nil
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
+	content := string(raw)
+	if goModule != "" {
+		content = strings.Replace(content, `option go_package = "sf/v1;sfv1";`, fmt.Sprintf(`option go_package = "%s/api/sf/v1;sfv1";`, goModule), 1)
 	}
-	return "", fmt.Errorf("missing node_modules/%s above %s (run pnpm install)", filepath.ToSlash(relPath), startDir)
+	dst := filepath.Join(projectDir, "third_party", "sf", "v1", "options.proto")
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	if existing, err := os.ReadFile(dst); err == nil && string(existing) == content {
+		return nil
+	}
+	return os.WriteFile(dst, []byte(content), 0o644)
 }
 
 func runCmd(dir string, env []string, name string, args ...string) error {
@@ -107,24 +105,12 @@ func runCmd(dir string, env []string, name string, args ...string) error {
 	return nil
 }
 
-// SyncPlatformProtos extracts embedded meta/v1 & common/v1 protos into <project>/<buf_dir>/.sf-proto.
-func SyncPlatformProtos(projectDir string, cfg *ProjectConfig) error {
-	destRoot := filepath.Join(projectDir, cfg.Schema.BufDir, ".sf-proto")
-	if err := os.RemoveAll(destRoot); err != nil {
-		return fmt.Errorf("clean %s: %w", destRoot, err)
-	}
-	return fs.WalkDir(sfproto.FS, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || filepath.Ext(p) != ".proto" {
-			return err
-		}
-		data, err := fs.ReadFile(sfproto.FS, p)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(destRoot, filepath.FromSlash(p))
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(target, data, 0o644)
-	})
+func fileExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
+}
+
+func dirExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
 }

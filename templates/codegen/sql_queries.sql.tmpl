@@ -1,0 +1,29 @@
+-- name: Get{{.Service.Resource}}ByID :one
+SELECT {{join (sqlSelectCols .Service) ", "}}
+FROM {{.Service.TableName}}
+WHERE id = {{sqlPlaceholder .Dialect 1}}{{if .Service.HasSoftDelete}} AND status = 1{{end}}
+LIMIT 1;
+
+-- name: Create{{.Service.Resource}} :exec
+INSERT INTO {{.Service.TableName}} ({{join (sqlSelectCols .Service) ", "}})
+VALUES ({{range $i, $_ := (sqlSelectCols .Service)}}{{if $i}}, {{end}}{{sqlPlaceholder $.Dialect (add $i 1)}}{{end}});
+
+-- name: Update{{.Service.Resource}} :execrows
+UPDATE {{.Service.TableName}}
+SET {{range $i, $f := .Service.MutableFields}}{{$f.ColumnName}} = {{sqlPlaceholder $.Dialect (add $i 1)}},
+    {{end}}updated_at = {{sqlPlaceholder .Dialect (add (len .Service.MutableFields) 1)}}
+WHERE id = {{sqlPlaceholder .Dialect (add (len .Service.MutableFields) 2)}}{{if .Service.HasSoftDelete}} AND status = 1{{end}};
+
+{{- if .Service.HasSoftDelete}}
+
+-- name: SoftDelete{{.Service.Resource}} :execrows
+UPDATE {{.Service.TableName}}
+SET status = 2,
+    updated_at = {{sqlPlaceholder .Dialect 1}}
+WHERE id = {{sqlPlaceholder .Dialect 2}} AND status = 1;
+{{- else}}
+
+-- name: Delete{{.Service.Resource}} :execrows
+DELETE FROM {{.Service.TableName}}
+WHERE id = {{sqlPlaceholder .Dialect 1}};
+{{- end}}

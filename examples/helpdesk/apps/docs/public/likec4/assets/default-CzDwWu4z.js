@@ -1,1 +1,0 @@
-import{Kn as e}from"./main-C2kqq5Q3.js";var t=e(),n={};function r({node:e,...r}){let i=n[e.icon??``];return i?t.jsx(i,r):null}export{r as IconRenderer};

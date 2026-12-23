@@ -1,7 +1,0 @@
-env "local" {
-  src = "file://schema.sql"
-  dev = {{if eq .DB "postgres"}}"docker://postgres/16/dev?search_path=public"{{else}}"sqlite://file?mode=memory&_fk=1"{{end}}
-  migration {
-    dir = "file://migrations"
-  }
-}

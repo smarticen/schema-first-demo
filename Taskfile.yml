@@ -8,66 +8,25 @@ tasks:
       - go build -o bin/sf.exe ./cmd/sf
 
   doctor:
-    desc: Check all ecosystem CLI tools and version compatibility
+    desc: Check all required ecosystem CLI tools
     deps: [build]
     cmds:
       - ./bin/sf.exe doctor
 
   test:framework:
-    desc: Run framework tests (including standalone sf new -> lint -> generate -> go test in TempDir)
+    desc: Run framework unit and end-to-end tests
     cmds:
-      - go test -v ./cmd/... ./internal/...
+      - go test -v ./...
 
-  verify:commerce:
-    deps: [build]
+  install:
+    desc: Install sf into the Go binary directory
     cmds:
-      - ./bin/sf.exe verify --dir examples/commerce
-
-  verify:helpdesk:
-    deps: [build]
-    cmds:
-      - ./bin/sf.exe verify --dir examples/helpdesk
+      - go install ./cmd/sf
 
   verify:all:
-    desc: Verify the framework CLI, standalone template generation, and both decoupled example projects
+    desc: Build sf, run doctor, run all tests, and verify examples/todo
     cmds:
       - task: build
       - task: doctor
       - task: test:framework
-      - ./bin/sf.exe verify --dir examples/commerce
-      - ./bin/sf.exe verify --dir examples/helpdesk
-
-  dev:commerce:
-    deps: [build]
-    cmds:
-      - ./bin/sf.exe dev --dir examples/commerce
-
-  dev:helpdesk:
-    deps: [build]
-    cmds:
-      - ./bin/sf.exe dev --dir examples/helpdesk
-
-  verify:modules:
-    desc: Exercise incremental Go modules and verify the fullstack SDK boundary
-    cmds:
-      - bash scripts/replay-modules.sh fullstack
-
-  verify:worker:
-    desc: Replay Proto workload changes and Go to TS interoperability (Bash, Go, Node, Git)
-    cmds:
-      - bash scripts/replay-worker.sh
-
-  verify:tx:
-    desc: Exercise generated SQLite transaction boundaries
-    cmds:
-      - bash scripts/replay-tx.sh
-
-  verify:native:
-    desc: Replay Go workload changes with optional TEMPORAL_ADDRESS
-    cmds:
-      - bash scripts/replay-native.sh
-
-  verify:postgres:
-    desc: Replay HTTP and transaction tests against disposable PostgreSQL
-    cmds:
-      - bash scripts/replay-postgres.sh
+      - ./bin/sf.exe verify --dir examples/todo

@@ -1,0 +1,270 @@
+package service
+
+import (
+	"context"
+	"io"
+	"testing"
+	"time"
+
+	v1 "{{.GoModule}}/api/todo/v1"
+	"{{.GoModule}}/internal/biz"
+
+	kratoserrors "github.com/go-kratos/kratos/v3/errors"
+	"github.com/google/uuid"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
+)
+
+func newTestTodoService() *TodoService {
+	uc := biz.NewTodoUsecase(newFakeTodoRepo())
+	return NewTodoService(uc)
+}
+
+type fakeTodoRepo struct {
+	order []uuid.UUID
+	todos map[uuid.UUID]*biz.Todo
+}
+
+func newFakeTodoRepo() biz.TodoRepo {
+	return &fakeTodoRepo{todos: make(map[uuid.UUID]*biz.Todo)}
+}
+
+func (r *fakeTodoRepo) FindByID(_ context.Context, id uuid.UUID) (*biz.Todo, error) {
+	todo, ok := r.todos[id]
+	if !ok {
+		return nil, biz.ErrTodoNotFound
+	}
+	return cloneTodo(todo), nil
+}
+
+func (r *fakeTodoRepo) ListTodos(_ context.Context, opts ...biz.ListOption) ([]*biz.Todo, error) {
+	options := biz.ListOptions{Limit: 20}
+	for _, opt := range opts {
+		opt(&options)
+	}
+	if options.Offset < 0 || options.Limit <= 0 {
+		return nil, biz.ErrTodoInvalidArgument
+	}
+	todos := make([]*biz.Todo, 0, len(r.todos))
+	for _, id := range r.order {
+		if todo, ok := r.todos[id]; ok {
+			todos = append(todos, cloneTodo(todo))
+		}
+	}
+	if options.Offset >= len(todos) {
+		return []*biz.Todo{}, nil
+	}
+	end := min(options.Offset+options.Limit, len(todos))
+	return todos[options.Offset:end], nil
+}
+
+func (r *fakeTodoRepo) CreateTodo(_ context.Context, todo *biz.Todo) (*biz.Todo, error) {
+	now := time.Now()
+	todo = cloneTodo(todo)
+	todo.ID = uuid.Must(uuid.NewV7())
+	todo.Status = biz.TodoStatusActive
+	todo.CreatedAt = now
+	todo.UpdatedAt = now
+	r.order = append(r.order, todo.ID)
+	r.todos[todo.ID] = cloneTodo(todo)
+	return cloneTodo(todo), nil
+}
+
+func (r *fakeTodoRepo) UpdateTodo(_ context.Context, todo *biz.Todo) (*biz.Todo, error) {
+	current, ok := r.todos[todo.ID]
+	if !ok {
+		return nil, biz.ErrTodoNotFound
+	}
+	updated := cloneTodo(todo)
+	updated.Status = current.Status
+	updated.CreatedAt = current.CreatedAt
+	updated.UpdatedAt = time.Now()
+	r.todos[updated.ID] = cloneTodo(updated)
+	return cloneTodo(updated), nil
+}
+
+func (r *fakeTodoRepo) DeleteTodo(_ context.Context, id uuid.UUID) error {
+	if _, ok := r.todos[id]; !ok {
+		return biz.ErrTodoNotFound
+	}
+	delete(r.todos, id)
+	return nil
+}
+
+func cloneTodo(todo *biz.Todo) *biz.Todo {
+	if todo == nil {
+		return nil
+	}
+	c := *todo
+	return &c
+}
+
+func TestTodoServiceCRUD(t *testing.T) {
+	ctx := context.Background()
+	svc := newTestTodoService()
+
+	created, err := svc.CreateTodo(ctx, &v1.CreateTodoRequest{
+		Todo: &v1.Todo{Title: "write tests", Content: "cover todo CRUD"},
+	})
+	if err != nil {
+		t.Fatalf("CreateTodo() error = %v", err)
+	}
+	if _, err := uuid.Parse(created.GetId()); err != nil {
+		t.Fatalf("CreateTodo() id = %q, want UUID", created.GetId())
+	}
+
+	got, err := svc.GetTodo(ctx, &v1.GetTodoRequest{Id: created.GetId()})
+	if err != nil {
+		t.Fatalf("GetTodo() error = %v", err)
+	}
+	if got.GetTitle() != "write tests" || got.GetContent() != "cover todo CRUD" {
+		t.Fatalf("GetTodo() = %+v", got)
+	}
+
+	updated, err := svc.UpdateTodo(ctx, &v1.UpdateTodoRequest{
+		Todo:       &v1.Todo{Id: created.GetId(), Title: "write service tests", Completed: true},
+		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"title", "completed"}},
+	})
+	if err != nil {
+		t.Fatalf("UpdateTodo() error = %v", err)
+	}
+	if updated.GetTitle() != "write service tests" || !updated.GetCompleted() || updated.GetContent() != "cover todo CRUD" {
+		t.Fatalf("UpdateTodo() = %+v", updated)
+	}
+
+	if _, err := svc.DeleteTodo(ctx, &v1.DeleteTodoRequest{Id: created.GetId()}); err != nil {
+		t.Fatalf("DeleteTodo() error = %v", err)
+	}
+	if _, err := svc.GetTodo(ctx, &v1.GetTodoRequest{Id: created.GetId()}); !kratoserrors.IsNotFound(err) {
+		t.Fatalf("GetTodo() after delete error = %v, want not found", err)
+	}
+}
+
+func TestTodoServiceListTodosPagination(t *testing.T) {
+	ctx := context.Background()
+	svc := newTestTodoService()
+
+	for _, title := range []string{"first", "second", "third"} {
+		if _, err := svc.CreateTodo(ctx, &v1.CreateTodoRequest{Todo: &v1.Todo{Title: title}}); err != nil {
+			t.Fatalf("CreateTodo(%q) error = %v", title, err)
+		}
+	}
+
+	p1, err := svc.ListTodos(ctx, &v1.ListTodosRequest{PageSize: 2})
+	if err != nil {
+		t.Fatalf("ListTodos(p1) error = %v", err)
+	}
+	if len(p1.GetTodos()) != 2 || p1.GetNextPageToken() == "" {
+		t.Fatalf("unexpected p1: %+v", p1)
+	}
+
+	p2, err := svc.ListTodos(ctx, &v1.ListTodosRequest{PageSize: 2, PageToken: p1.GetNextPageToken()})
+	if err != nil {
+		t.Fatalf("ListTodos(p2) error = %v", err)
+	}
+	if len(p2.GetTodos()) != 1 || p2.GetNextPageToken() != "" || p2.GetTodos()[0].GetTitle() != "third" {
+		t.Fatalf("unexpected p2: %+v", p2)
+	}
+}
+
+func TestTodoServiceValidation(t *testing.T) {
+	ctx := context.Background()
+	svc := newTestTodoService()
+	missingID := uuid.Must(uuid.NewV7()).String()
+
+	if _, err := svc.CreateTodo(ctx, &v1.CreateTodoRequest{Todo: &v1.Todo{Title: " "}}); !kratoserrors.IsBadRequest(err) {
+		t.Fatalf("expected bad request for empty title, got %v", err)
+	}
+	if _, err := svc.GetTodo(ctx, &v1.GetTodoRequest{Id: "not-a-uuid"}); !kratoserrors.IsBadRequest(err) {
+		t.Fatalf("expected bad request for malformed id, got %v", err)
+	}
+	if _, err := svc.UpdateTodo(ctx, &v1.UpdateTodoRequest{
+		Todo:       &v1.Todo{Id: missingID, Title: "missing mask"},
+		UpdateMask: &fieldmaskpb.FieldMask{},
+	}); !kratoserrors.IsBadRequest(err) {
+		t.Fatalf("expected bad request for empty mask, got %v", err)
+	}
+	if _, err := svc.ListTodos(ctx, &v1.ListTodosRequest{Filter: `unknown:"value"`}); err == nil {
+		t.Fatal("expected error for unsupported filter")
+	}
+	if _, err := svc.ListTodos(ctx, &v1.ListTodosRequest{OrderBy: "content"}); err == nil {
+		t.Fatal("expected error for unsupported order_by")
+	}
+	if _, err := svc.DeleteTodo(ctx, &v1.DeleteTodoRequest{Id: missingID}); !kratoserrors.IsNotFound(err) {
+		t.Fatalf("expected not found for missing id, got %v", err)
+	}
+}
+
+func TestTodoServiceWatchAndSync(t *testing.T) {
+	ctx := context.Background()
+	svc := newTestTodoService()
+
+	seeded, err := svc.CreateTodo(ctx, &v1.CreateTodoRequest{Todo: &v1.Todo{Title: "seeded"}})
+	if err != nil {
+		t.Fatalf("CreateTodo error = %v", err)
+	}
+
+	ws := &watchTodosStream{fakeServerStream: fakeServerStream{ctx: ctx}}
+	if err := svc.WatchTodos(&v1.WatchTodosRequest{PageSize: 10}, ws); err != nil {
+		t.Fatalf("WatchTodos error = %v", err)
+	}
+	if len(ws.events) != 1 || ws.events[0].GetAction() != "snapshot" {
+		t.Fatalf("unexpected watch events: %+v", ws.events)
+	}
+
+	ss := &syncTodosStream{
+		fakeServerStream: fakeServerStream{ctx: ctx},
+		requests: []*v1.SyncTodoRequest{
+			{Action: "create", Todo: &v1.Todo{Title: "streamed"}},
+			{Action: "update", Todo: &v1.Todo{Id: seeded.GetId(), Completed: true}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"completed"}}},
+			{Action: "delete", Id: seeded.GetId()},
+		},
+	}
+	if err := svc.SyncTodos(ss); err != nil {
+		t.Fatalf("SyncTodos error = %v", err)
+	}
+	if len(ss.events) != 3 {
+		t.Fatalf("expected 3 sync events, got %d", len(ss.events))
+	}
+}
+
+type fakeServerStream struct {
+	ctx context.Context
+}
+
+func (s fakeServerStream) SetHeader(metadata.MD) error  { return nil }
+func (s fakeServerStream) SendHeader(metadata.MD) error { return nil }
+func (s fakeServerStream) SetTrailer(metadata.MD)       {}
+func (s fakeServerStream) Context() context.Context     { return s.ctx }
+func (s fakeServerStream) SendMsg(any) error            { return nil }
+func (s fakeServerStream) RecvMsg(any) error            { return nil }
+
+type watchTodosStream struct {
+	fakeServerStream
+	events []*v1.TodoEvent
+}
+
+func (s *watchTodosStream) Send(event *v1.TodoEvent) error {
+	s.events = append(s.events, event)
+	return nil
+}
+
+type syncTodosStream struct {
+	fakeServerStream
+	requests []*v1.SyncTodoRequest
+	events   []*v1.TodoEvent
+}
+
+func (s *syncTodosStream) Recv() (*v1.SyncTodoRequest, error) {
+	if len(s.requests) == 0 {
+		return nil, io.EOF
+	}
+	req := s.requests[0]
+	s.requests = s.requests[1:]
+	return req, nil
+}
+
+func (s *syncTodosStream) Send(event *v1.TodoEvent) error {
+	s.events = append(s.events, event)
+	return nil
+}

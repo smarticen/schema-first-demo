@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package todo.v1;
+
+import "sf/v1/options.proto";
+
+option go_package = "{{.GoModule}}/api/todo/v1;v1";
+
+enum ErrorReason {
+  TODO_UNSPECIFIED = 0;
+  TODO_NOT_FOUND = 1 [(sf.v1.error) = {
+    http_status: 404
+    message: "todo not found"
+    i18n_key: "err.todo.not_found"
+  }];
+  TODO_INVALID_ARGUMENT = 2 [(sf.v1.error) = {
+    http_status: 400
+    message: "invalid todo argument"
+    i18n_key: "err.todo.invalid_argument"
+  }];
+}

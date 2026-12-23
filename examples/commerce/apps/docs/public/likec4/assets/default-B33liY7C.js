@@ -1,1 +1,0 @@
-import{Kn as e}from"./main-B_Q2PJ-S.js";var t=e(),n={};function r({node:e,...r}){let i=n[e.icon??``];return i?t.jsx(i,r):null}export{r as IconRenderer};

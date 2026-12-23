@@ -1,9 +1,0 @@
-//go:build !otel
-
-package main
-
-import "context"
-
-func configureTracing(context.Context) (func(context.Context) error, error) {
-	return nil, nil
-}

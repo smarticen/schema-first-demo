@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -105,6 +107,39 @@ func IntrospectSQLFile(name, schemaPath string) (*Schema, error) {
 	return IntrospectConn(name, conn)
 }
 
+// IntrospectSQLDir executes all *.sql files in schemaDir (sorted) inside an in-memory SQLite DB.
+func IntrospectSQLDir(name, schemaDir string) (*Schema, error) {
+	entries, err := os.ReadDir(schemaDir)
+	if err != nil {
+		return nil, fmt.Errorf("read schema dir %s: %w", schemaDir, err)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+
+	conn, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	conn.SetMaxOpenConns(1)
+	if _, err := conn.Exec("PRAGMA foreign_keys = ON;"); err != nil {
+		return nil, fmt.Errorf("enable foreign keys: %w", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
+			continue
+		}
+		p := filepath.Join(schemaDir, e.Name())
+		ddl, err := os.ReadFile(p)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", p, err)
+		}
+		if _, err := conn.Exec(string(ddl)); err != nil {
+			return nil, fmt.Errorf("exec %s: %w", p, err)
+		}
+	}
+	return IntrospectConn(name, conn)
+}
+
 // TableColumnMap converts an introspected Schema into table -> column -> exists for fast linting.
 func (s *Schema) TableColumnMap() map[string]map[string]bool {
 	out := make(map[string]map[string]bool, len(s.Tables))
@@ -133,10 +168,10 @@ func (s *Schema) WriteTBLSJSON(outJSONPath string) error {
 func IntrospectConn(name string, conn *sql.DB) (*Schema, error) {
 	sc := &Schema{
 		Name:   name,
-		Desc:   "Auto-generated database dictionary and ER diagram from schema/db/schema.sql",
+		Desc:   "Auto-generated database dictionary and ER diagram from migration replay",
 		Driver: Driver{Name: "sqlite", DatabaseVersion: "modernc.org/sqlite"},
 	}
-	rows, err := conn.Query(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
+	rows, err := conn.Query(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' AND name <> 'atlas_schema_revisions' ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -215,11 +250,13 @@ func IntrospectConn(name string, conn *sql.DB) (*Schema, error) {
 		}
 		for fRows.Next() {
 			var id, seq int
-			var parent, fromCol, toCol, onUpd, onDel, match string
-			if err := fRows.Scan(&id, &seq, &parent, &fromCol, &toCol, &onUpd, &onDel, &match); err != nil {
+			var parent, fromCol, onUpd, onDel, match string
+			var ref sql.NullString
+			if err := fRows.Scan(&id, &seq, &parent, &fromCol, &ref, &onUpd, &onDel, &match); err != nil {
 				_ = fRows.Close()
 				return nil, err
 			}
+			toCol := ref.String
 			def := fmt.Sprintf("FOREIGN KEY (%s) REFERENCES %s (%s) ON DELETE %s", fromCol, parent, toCol, onDel)
 			sc.Relations = append(sc.Relations, Relation{
 				Table:         tblName,
@@ -243,4 +280,26 @@ func IntrospectConn(name string, conn *sql.DB) (*Schema, error) {
 		sc.Tables = append(sc.Tables, t)
 	}
 	return sc, nil
+}
+
+// SQLiteDDL exports persisted definitions only. SQLite owns implicit indexes,
+// and the Atlas revision ledger belongs to the migration tool.
+func SQLiteDDL(conn *sql.DB) ([]byte, error) {
+	rows, err := conn.Query(`SELECT sql FROM sqlite_schema
+ WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*' AND tbl_name <> 'atlas_schema_revisions'
+ ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 ELSE 3 END, rowid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ddl strings.Builder
+	ddl.WriteString("-- Generated from migrations. DO NOT EDIT.\n")
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		ddl.WriteString(s + ";\n")
+	}
+	return []byte(ddl.String()), rows.Err()
 }

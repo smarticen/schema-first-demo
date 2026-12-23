@@ -1,0 +1,50 @@
+GOHOSTOS:=$(shell go env GOHOSTOS)
+GOPATH:=$(shell go env GOPATH)
+VERSION=$(shell git describe --tags --always 2>/dev/null || echo dev)
+
+.PHONY: init
+# init env
+init:
+	go install github.com/google/wire/cmd/wire@v0.7.0
+	go install github.com/bufbuild/buf/cmd/buf@v1.76.0
+	go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+
+.PHONY: config
+# generate internal proto
+config:
+	buf generate --template buf.gen.config.yaml
+
+.PHONY: api
+# generate api proto
+api:
+	buf generate --template buf.gen.yaml
+
+.PHONY: sql
+# generate sqlc database code
+sql:
+	sf generate
+
+.PHONY: wire
+# generate wire dependency injection code
+wire:
+	wire ./cmd/server
+
+.PHONY: build
+# build
+build:
+	mkdir -p bin/ && go build -ldflags "-X main.Version=$(VERSION)" -o ./bin/ ./...
+
+.PHONY: all
+# generate all
+all:
+	sf generate
+
+.PHONY: test
+# run tests
+test:
+	go test -v ./...
+
+.PHONY: verify
+# lint, generate, test and build
+verify:
+	sf verify

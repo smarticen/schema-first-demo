@@ -1,0 +1,27 @@
+package service
+
+import (
+{{- if not .Method.ClientStream}}
+	"context"
+{{- end}}
+	"errors"
+
+	{{.Service.PkgAlias}} {{quote .Service.PkgImportPath}}
+)
+{{if and .Method.ClientStream .Method.ServerStream}}
+func (s *{{.Service.GoName}}) {{.Method.GoName}}(stream {{.Service.PkgAlias}}.{{.Service.GoName}}_{{.Method.GoName}}Server) error {
+	return errors.New("not implemented: {{.Method.GoName}}")
+}
+{{- else if .Method.ServerStream}}
+func (s *{{.Service.GoName}}) {{.Method.GoName}}(req *{{.Service.PkgAlias}}.{{.Method.InputGoName}}, stream {{.Service.PkgAlias}}.{{.Service.GoName}}_{{.Method.GoName}}Server) error {
+	return errors.New("not implemented: {{.Method.GoName}}")
+}
+{{- else if .Method.ClientStream}}
+func (s *{{.Service.GoName}}) {{.Method.GoName}}(stream {{.Service.PkgAlias}}.{{.Service.GoName}}_{{.Method.GoName}}Server) error {
+	return errors.New("not implemented: {{.Method.GoName}}")
+}
+{{- else}}
+func (s *{{.Service.GoName}}) {{.Method.GoName}}(ctx context.Context, req *{{.Service.PkgAlias}}.{{.Method.InputGoName}}) (*{{.Service.PkgAlias}}.{{.Method.OutputGoName}}, error) {
+	return nil, errors.New("not implemented: {{.Method.GoName}}")
+}
+{{- end}}

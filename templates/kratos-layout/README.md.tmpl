@@ -1,0 +1,31 @@
+# {{.Name}}
+
+Built with `sf` using the official **kratos-layout v3** structure (`api/`, `cmd/server/`, `configs/`, `internal/{conf,server,service,biz,data}`) with **SQL + sqlc + Atlas + Google Wire**.
+
+## Quick start
+
+```bash
+# Review the schema derived from handwritten SQL
+sf migrate validate
+sf migrate inspect
+
+# Generate proto stubs, Kratos error helpers, schema snapshot and queries, biz/data/service/tests, server registrar, sqlc, Atlas & Wire
+sf generate
+
+# Lint (buf lint + SQLite migration replay + Clean Architecture import boundaries)
+sf lint
+
+# Full verification (lint + generate + vet + test + build)
+sf verify
+
+# Run the server (HTTP :8000, gRPC :9000)
+sf dev
+```
+
+## Optional documentation server
+
+Run `sf docs build --out ./out/docs` to generate Markdown pages from the schema, build them with Astro Starlight (requires Node.js and pnpm), and compile a standalone documentation server.
+Launch `./out/docs/docs` (Windows: `./out/docs/docs.exe`) and open http://127.0.0.1:8081/.
+Deploy the binary or the generated static files separately. The Astro `dist/` output is embedded in the binary.
+The generated Markdown site includes the API and model reference, service and AI-context pages,
+governance catalogs (RBAC, errors, events, config and PII), the database dictionary and topology diagrams.

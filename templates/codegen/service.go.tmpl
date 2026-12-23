@@ -1,0 +1,202 @@
+package service
+
+import (
+	"context"
+{{- if .Service.HasCustomMethods}}
+	"errors"
+{{- end}}
+
+	{{.Service.PkgAlias}} {{quote .Service.PkgImportPath}}
+	{{quote (printf "%s/internal/biz" .Project.GoModule)}}
+
+	"github.com/google/uuid"
+{{- if .Service.HasUpdateMask}}
+	"go.einride.tech/aip/fieldmask"
+{{- end}}
+	"go.einride.tech/aip/filtering"
+	"go.einride.tech/aip/ordering"
+	"go.einride.tech/aip/pagination"
+	"google.golang.org/protobuf/types/known/emptypb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+const default{{.Service.Resource}}PageSize = 20
+
+// {{.Service.GoName}} implements {{.Service.PkgAlias}}.{{.Service.GoName}}Server.
+type {{.Service.GoName}} struct {
+	{{.Service.PkgAlias}}.Unimplemented{{.Service.GoName}}Server
+
+	uc *biz.{{.Service.Resource}}Usecase
+}
+
+// New{{.Service.GoName}} creates a {{.Service.GoName}}.
+func New{{.Service.GoName}}(uc *biz.{{.Service.Resource}}Usecase) *{{.Service.GoName}} {
+	return &{{.Service.GoName}}{uc: uc}
+}
+
+func (s *{{.Service.GoName}}) {{.Service.CreateMethod.GoName}}(ctx context.Context, req *{{.Service.PkgAlias}}.{{.Service.CreateMethod.InputGoName}}) (*{{.Service.PkgAlias}}.{{.Service.CreateMethod.OutputGoName}}, error) {
+	item, err := s.uc.Create{{.Service.Resource}}(ctx, convert{{.Service.Resource}}({{if .Service.CreateInField}}req.Get{{.Service.CreateInField}}(){{else}}req{{end}}))
+	if err != nil {
+		return nil, err
+	}
+	return convert{{.Service.Resource}}Reply(item), nil
+}
+
+func (s *{{.Service.GoName}}) {{.Service.GetMethod.GoName}}(ctx context.Context, req *{{.Service.PkgAlias}}.{{.Service.GetMethod.InputGoName}}) (*{{.Service.PkgAlias}}.{{.Service.GetMethod.OutputGoName}}, error) {
+	id, err := parse{{.Service.Resource}}ID(req.Get{{.Service.IDFieldName}}())
+	if err != nil {
+		return nil, err
+	}
+	item, err := s.uc.Get{{.Service.Resource}}(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return convert{{.Service.Resource}}Reply(item), nil
+}
+
+func (s *{{.Service.GoName}}) {{.Service.ListMethod.GoName}}(ctx context.Context, req *{{.Service.PkgAlias}}.{{.Service.ListMethod.InputGoName}}) (*{{.Service.PkgAlias}}.{{.Service.ListMethod.OutputGoName}}, error) {
+	declarations, err := filtering.NewDeclarations(
+		filtering.DeclareStandardFunctions(),
+{{- range .Service.FilterableFields}}
+		filtering.DeclareIdent({{quote .ProtoName}}, {{.AIPType}}),
+{{- end}}
+	)
+	if err != nil {
+		return nil, err
+	}
+	filter, err := filtering.ParseFilter(req, declarations)
+	if err != nil {
+		return nil, err
+	}
+	pageToken, err := pagination.ParsePageToken(req)
+	if err != nil {
+		return nil, err
+	}
+	orderBy, err := ordering.ParseOrderBy(req)
+	if err != nil {
+		return nil, err
+	}
+	if err := orderBy.ValidateForPaths({{range $i, $f := .Service.SortableFields}}{{if $i}}, {{end}}{{quote $f.ProtoName}}{{end}}); err != nil {
+		return nil, err
+	}
+	if req.PageSize <= 0 {
+		req.PageSize = default{{.Service.Resource}}PageSize
+	}
+	items, err := s.uc.List{{.Service.ResourcePlural}}(ctx, biz.ListFilter(filter), biz.ListOrderBy(orderBy), biz.ListLimit(int(req.PageSize)), biz.ListOffset(int(pageToken.Offset)))
+	if err != nil {
+		return nil, err
+	}
+	resp := &{{.Service.PkgAlias}}.{{.Service.ListRespMsg}}{
+		{{.Service.ListItemsField}}: make([]*{{.Service.PkgAlias}}.{{.Service.Resource}}, 0, len(items)),
+	}
+	if len(items) >= int(req.PageSize) {
+		resp.NextPageToken = pageToken.Next(req).String()
+	}
+	for _, item := range items {
+		resp.{{.Service.ListItemsField}} = append(resp.{{.Service.ListItemsField}}, convert{{.Service.Resource}}Reply(item))
+	}
+	return resp, nil
+}
+
+func (s *{{.Service.GoName}}) {{.Service.UpdateMethod.GoName}}(ctx context.Context, req *{{.Service.PkgAlias}}.{{.Service.UpdateMethod.InputGoName}}) (*{{.Service.PkgAlias}}.{{.Service.UpdateMethod.OutputGoName}}, error) {
+{{- if .Service.HasUpdateMask}}
+	in := {{if .Service.UpdateInField}}req.Get{{.Service.UpdateInField}}(){{else}}req{{end}}
+	if in.GetId() == "" || req.GetUpdateMask() == nil || len(req.GetUpdateMask().GetPaths()) == 0 {
+		return nil, biz.Err{{.Service.Resource}}InvalidArgument
+	}
+	current, err := s.Get{{.Service.Resource}}(ctx, &{{.Service.PkgAlias}}.{{.Service.GetMethod.InputGoName}}{ {{- .Service.IDFieldName}}: in.GetId()})
+	if err != nil {
+		return nil, err
+	}
+	fieldmask.Update(req.GetUpdateMask(), current, in)
+	item, err := s.uc.Update{{.Service.Resource}}(ctx, convert{{.Service.Resource}}(current))
+{{- else}}
+	item, err := s.uc.Update{{.Service.Resource}}(ctx, convert{{.Service.Resource}}({{if .Service.UpdateInField}}req.Get{{.Service.UpdateInField}}(){{else}}req{{end}}))
+{{- end}}
+	if err != nil {
+		return nil, err
+	}
+	return convert{{.Service.Resource}}Reply(item), nil
+}
+
+func (s *{{.Service.GoName}}) {{.Service.DeleteMethod.GoName}}(ctx context.Context, req *{{.Service.PkgAlias}}.{{.Service.DeleteMethod.InputGoName}}) (*emptypb.Empty, error) {
+	id, err := parse{{.Service.Resource}}ID(req.Get{{.Service.IDFieldName}}())
+	if err != nil {
+		return nil, err
+	}
+	if err := s.uc.Delete{{.Service.Resource}}(ctx, id); err != nil {
+		return nil, err
+	}
+	return &emptypb.Empty{}, nil
+}
+{{range .Service.Methods}}
+{{- if eq .CRUDRole ""}}
+{{- if and .ClientStream .ServerStream}}
+func (s *{{$.Service.GoName}}) {{.GoName}}(stream {{$.Service.PkgAlias}}.{{$.Service.GoName}}_{{.GoName}}Server) error {
+	return errors.New("not implemented: {{.GoName}}")
+}
+{{- else if .ServerStream}}
+func (s *{{$.Service.GoName}}) {{.GoName}}(req *{{$.Service.PkgAlias}}.{{.InputGoName}}, stream {{$.Service.PkgAlias}}.{{$.Service.GoName}}_{{.GoName}}Server) error {
+	return errors.New("not implemented: {{.GoName}}")
+}
+{{- else if .ClientStream}}
+func (s *{{$.Service.GoName}}) {{.GoName}}(stream {{$.Service.PkgAlias}}.{{$.Service.GoName}}_{{.GoName}}Server) error {
+	return errors.New("not implemented: {{.GoName}}")
+}
+{{- else}}
+func (s *{{$.Service.GoName}}) {{.GoName}}(ctx context.Context, req *{{$.Service.PkgAlias}}.{{.InputGoName}}) (*{{$.Service.PkgAlias}}.{{.OutputGoName}}, error) {
+	return nil, errors.New("not implemented: {{.GoName}}")
+}
+{{- end}}
+{{- end}}
+{{- end}}
+
+func parse{{.Service.Resource}}ID(id string) (uuid.UUID, error) {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return uuid.Nil, biz.Err{{.Service.Resource}}InvalidArgument
+	}
+	return parsed, nil
+}
+
+func convert{{.Service.Resource}}(in *{{.Service.PkgAlias}}.{{.Service.Resource}}) *biz.{{.Service.Resource}} {
+	if in == nil {
+		return nil
+	}
+	id, _ := uuid.Parse(in.GetId())
+	return &biz.{{.Service.Resource}}{
+		ID: id,
+{{- range .Service.DomainFields}}
+{{- if .IsTimestamp}}
+		{{.GoName}}: in.Get{{.GoName}}().AsTime(),
+{{- else if .IsEnum}}
+		{{.GoName}}: int32(in.Get{{.GoName}}()),
+{{- else}}
+		{{.GoName}}: in.Get{{.GoName}}(),
+{{- end}}
+{{- end}}
+	}
+}
+
+func convert{{.Service.Resource}}Reply(in *biz.{{.Service.Resource}}) *{{.Service.PkgAlias}}.{{.Service.Resource}} {
+	if in == nil {
+		return nil
+	}
+	return &{{.Service.PkgAlias}}.{{.Service.Resource}}{
+		Id: in.ID.String(),
+{{- range .Service.DomainFields}}
+{{- if .IsTimestamp}}
+		{{.GoName}}: timestamppb.New(in.{{.GoName}}),
+{{- else if .IsEnum}}
+		{{.GoName}}: {{$.Service.PkgAlias}}.{{.EnumGoName}}(in.{{.GoName}}),
+{{- else}}
+		{{.GoName}}: in.{{.GoName}},
+{{- end}}
+{{- end}}
+{{- if .Service.HasSoftDelete}}
+		Status: {{.Service.PkgAlias}}.{{.Service.StatusEnum.GoName}}(in.Status),
+{{- end}}
+		CreatedAt: timestamppb.New(in.CreatedAt),
+		UpdatedAt: timestamppb.New(in.UpdatedAt),
+	}
+}

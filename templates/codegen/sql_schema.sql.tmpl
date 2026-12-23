@@ -1,0 +1,21 @@
+CREATE TABLE {{.Service.TableName}} (
+    id {{sqlIDType .Dialect}} PRIMARY KEY,
+{{- range .Service.DomainFields}}
+    {{.ColumnName}} {{sqlColumnDef $.Dialect .}},
+{{- end}}
+{{- if .Service.HasSoftDelete}}
+    status {{sqlIntType .Dialect}} NOT NULL DEFAULT 1,
+{{- end}}
+    created_at {{sqlTimestampType .Dialect}} NOT NULL,
+    updated_at {{sqlTimestampType .Dialect}} NOT NULL
+);
+
+{{- if .Service.HasSoftDelete}}
+CREATE INDEX idx_{{.Service.TableName}}_status ON {{.Service.TableName}} (status);
+{{- end}}
+{{- range .Service.DomainFields}}
+{{- if .Index}}
+CREATE INDEX idx_{{$.Service.TableName}}_{{.ColumnName}} ON {{$.Service.TableName}} ({{.ColumnName}});
+{{- end}}
+{{- end}}
+CREATE INDEX idx_{{.Service.TableName}}_updated_at ON {{.Service.TableName}} (updated_at);

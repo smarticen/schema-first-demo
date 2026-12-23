@@ -1,0 +1,393 @@
+package cli
+
+import (
+	"bytes"
+	"embed"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"schema-first-demo/internal/dbsnapshot"
+	"schema-first-demo/internal/plugin/sftopology"
+
+	"github.com/spf13/cobra"
+	"go.yaml.in/yaml/v3"
+)
+
+//go:embed docsassets/server.go.txt
+var docsServer []byte
+
+//go:embed docsassets/starlight
+var starlightAssets embed.FS
+
+func newDocsCmd() *cobra.Command {
+	var dir, out string
+	var public bool
+	docs := &cobra.Command{Use: "docs", Short: "Build an optional documentation service"}
+	build := &cobra.Command{Use: "build", Short: "Generate Markdown and build the Astro Starlight documentation site", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error { return buildDocs(dir, out, public) }}
+	build.Flags().StringVarP(&dir, "dir", "d", ".", "project or schema source directory")
+	build.Flags().StringVarP(&out, "out", "o", "", "dedicated output directory (default out/<name>-docs)")
+	build.Flags().BoolVar(&public, "public", false, "publish only explicitly public Markdown pages (default out/<name>-public)")
+	docs.AddCommand(build)
+	return docs
+}
+
+// Generate Markdown pages from the API contract, topology and database
+// metadata, build them with Astro Starlight, and embed the static result in
+// the optional documentation server. The business server, live database and
+// generated application are not inputs.
+func buildDocs(dir, out string, public bool) error {
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	cfg, err := LoadConfig(root)
+	if err != nil {
+		return err
+	}
+	if out == "" {
+		suffix := "-docs"
+		if public {
+			suffix = "-public"
+		}
+		out = filepath.Join("out", cfg.Name+suffix)
+	}
+	dest, err := filepath.Abs(out)
+	if err != nil {
+		return err
+	}
+	if dest == root {
+		return fmt.Errorf("use a dedicated docs output directory")
+	}
+	tmp, err := os.MkdirTemp("", "sf-docs-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	site, err := readSite(root, cfg.Name, public)
+	if err != nil {
+		return err
+	}
+	if !public {
+		ref, err := buildReference(root, tmp, cfg)
+		if err != nil {
+			return err
+		}
+		site.Reference = ref
+	}
+	return site.write(tmp, dest)
+}
+
+type reference struct {
+	API     map[string]any
+	DB      *dbsnapshot.Schema
+	Graph   *sftopology.Graph
+	Mermaid string
+	Docs    *richDocs
+}
+
+func buildReference(root, tmp string, cfg *ProjectConfig) (*reference, error) {
+	if isSchemaOnlyDir(root) {
+		project := filepath.Join(tmp, "project")
+		if err := materializeSchemaDir(root, project, cfg); err != nil {
+			return nil, err
+		}
+		root = project
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	plan := fmt.Sprintf(`version: v2
+plugins:
+  - local: protoc-gen-openapi
+    out: .
+    strategy: all
+    opt: [fq_schema_naming=true, default_response=false]
+  - local: [%q, "_plugin", "topology"]
+    out: .
+    strategy: all
+`, filepath.ToSlash(exe))
+	env := buildToolEnv()
+	if err := runCmd(root, env, "buf", "generate", "api", "--template", plan, "--output", tmp); err != nil {
+		return nil, err
+	}
+	spec, err := os.ReadFile(filepath.Join(tmp, "openapi.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	var api map[string]any
+	if err := yaml.Unmarshal(spec, &api); err != nil {
+		return nil, err
+	}
+	graphRaw, err := os.ReadFile(filepath.Join(tmp, "topology.json"))
+	if err != nil {
+		return nil, err
+	}
+	var graph sftopology.Graph
+	if err := json.Unmarshal(graphRaw, &graph); err != nil {
+		return nil, err
+	}
+	ref := &reference{API: api, Graph: &graph}
+	if raw, err := os.ReadFile(filepath.Join(tmp, "topology.mmd")); err == nil {
+		ref.Mermaid = string(raw)
+	}
+	if migrations := migrationDir(root); dirExists(migrations) {
+		_, meta, err := inspectHistory(migrations, cfg)
+		if err != nil {
+			return nil, err
+		}
+		var schema dbsnapshot.Schema
+		if err = json.Unmarshal(meta, &schema); err != nil {
+			return nil, err
+		}
+		ref.DB = &schema
+	}
+	// Resolve the full descriptor set for service docs, policy matrices,
+	// config reference and PII inventory. buf build keeps source comments.
+	descPath := filepath.Join(tmp, "docs.binpb")
+	if err := runCmd(root, env, "buf", "build", "-o", descPath); err != nil {
+		return nil, err
+	}
+	descRaw, err := os.ReadFile(descPath)
+	if err != nil {
+		return nil, err
+	}
+	rich, err := buildRichDocs(descRaw)
+	if err != nil {
+		return nil, err
+	}
+	ref.Docs = rich
+	return ref, nil
+}
+
+type docPage struct {
+	Slug, Group, Title, Summary string
+	Public                      bool
+	Markdown                    string `yaml:"-"`
+}
+
+type docSite struct {
+	Name, Headline, Intro string
+	Pages                 []docPage
+	Reference             *reference `yaml:"-"`
+}
+
+// validDocSlug accepts one or more lowercase path segments, matching the
+// existing name rules while allowing grouped pages such as services/todo.
+func validDocSlug(slug string) bool {
+	if slug == "" || strings.HasPrefix(slug, "/") || strings.HasSuffix(slug, "/") {
+		return false
+	}
+	for _, seg := range strings.Split(slug, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+		if !validNameRe.MatchString(strings.ReplaceAll(seg, "-", "_")) {
+			return false
+		}
+	}
+	return true
+}
+
+func readSite(root, name string, public bool) (docSite, error) {
+	site := docSite{Name: name}
+	dir := filepath.Join(root, "docs")
+	config := filepath.Join(dir, "site.yaml")
+	if !fileExists(config) && !public {
+		return site, nil
+	}
+	raw, err := os.ReadFile(config)
+	if err != nil {
+		return site, err
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(raw))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&site); err != nil {
+		return site, err
+	}
+	pages := site.Pages
+	site.Pages = nil
+	seen := map[string]bool{"index": true}
+	for _, p := range pages {
+		if public && !p.Public {
+			continue
+		}
+		if !validDocSlug(p.Slug) || seen[p.Slug] || p.Title == "" {
+			return site, fmt.Errorf("invalid or duplicate docs page %q", p.Slug)
+		}
+		seen[p.Slug] = true
+		raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(p.Slug)+".md"))
+		if err != nil {
+			return site, err
+		}
+		p.Markdown = string(raw)
+		site.Pages = append(site.Pages, p)
+	}
+	if public && len(site.Pages) == 0 {
+		return site, fmt.Errorf("no pages marked public in %s", config)
+	}
+	return site, nil
+}
+
+// stripLeadingH1 removes the generator's markdown title because Starlight
+// already renders the title from front matter metadata.
+func stripLeadingH1(md string) string {
+	md = strings.TrimLeft(md, "\n")
+	if !strings.HasPrefix(md, "# ") {
+		return md
+	}
+	i := strings.IndexByte(md, '\n')
+	if i < 0 {
+		return ""
+	}
+	return strings.TrimLeft(md[i+1:], "\n")
+}
+
+func (ref *reference) pages() []docPage {
+	var out []docPage
+	add := func(slug, group, title, summary, body string) {
+		out = append(out, docPage{Slug: slug, Group: group, Title: title, Summary: summary, Markdown: stripLeadingH1(body)})
+	}
+	const (
+		groupRef   = "开发参考"
+		groupArch  = "架构"
+		groupSvc   = "服务"
+		groupGov   = "治理"
+		groupDB    = "数据库"
+		groupAICtx = "AI 上下文"
+	)
+	add("reference/models", groupRef, "数据模型", "接口使用的消息模式与字段", ref.modelsMarkdown())
+	add("architecture/topology", groupArch, "服务拓扑", "服务、模块、数据库与事件的依赖关系", ref.topologyMarkdown())
+	if ref.Docs != nil {
+		for _, svc := range ref.Docs.Services {
+			add("services/"+svc.Slug, groupSvc, svc.Name, svc.Summary, svc.markdown())
+		}
+		add("specs/rbac-matrix", groupGov, "RBAC 与策略矩阵", "鉴权、缓存、限流、幂等与审计声明", ref.Docs.rbacMarkdown())
+		add("specs/error-catalog", groupGov, "错误目录", "错误码、HTTP 状态与 i18n key", ref.Docs.errorMarkdown())
+		add("specs/event-catalog", groupGov, "领域事件目录", "事件生产者与消费者", ref.Docs.eventMarkdown())
+		add("specs/config-reference", groupGov, "配置参考", "配置 Proto 字段说明", ref.Docs.configMarkdown())
+		add("specs/pii-inventory", groupGov, "PII 数据治理清单", "标记为 PII 的字段与脱敏策略", ref.Docs.piiMarkdown())
+	}
+	if ref.DB != nil && len(ref.DB.Tables) > 0 {
+		tables := append([]dbsnapshot.Table(nil), ref.DB.Tables...)
+		for i := range tables {
+			for j := i + 1; j < len(tables); j++ {
+				if tables[j].Name < tables[i].Name {
+					tables[i], tables[j] = tables[j], tables[i]
+				}
+			}
+		}
+		add("database/overview", groupDB, "数据库总览", "迁移回放后的数据库表与结构", ref.databaseMarkdown(func(name string) string {
+			return "[" + name + "](/database/" + name + "/)"
+		}))
+		for _, t := range tables {
+			var relations []dbsnapshot.Relation
+			if ref.DB.Relations != nil {
+				for _, r := range ref.DB.Relations {
+					if r.Table == t.Name {
+						relations = append(relations, r)
+					}
+				}
+			}
+			add("database/"+t.Name, groupDB, t.Name+" 表", "数据表结构与索引", tableMarkdown(t, relations))
+		}
+	} else {
+		add("database/overview", groupDB, "数据库总览", "迁移回放后的数据库表与结构", ref.databaseMarkdown(func(name string) string { return name }))
+	}
+	if ref.Docs != nil {
+		add("ai-context/overview", groupAICtx, "AI 上下文索引", "按服务索引的 AI 上下文包", ref.Docs.aiIndexMarkdown())
+		for _, svc := range ref.Docs.Services {
+			add("ai-context/"+svc.Slug, groupAICtx, svc.Name+" · AI 上下文", "服务职责、可编辑范围与实现约束", svc.aiContextMarkdown())
+		}
+	}
+	return out
+}
+
+func (site docSite) write(tmp, dest string) error {
+	var pages []docPage
+	pages = append(pages, site.Pages...)
+	if site.Reference != nil {
+		pages = append(pages, site.Reference.pages()...)
+	}
+	seen := map[string]bool{"index": true}
+	for _, p := range pages {
+		if !validDocSlug(p.Slug) || seen[p.Slug] {
+			return fmt.Errorf("invalid or duplicate docs page %q", p.Slug)
+		}
+		seen[p.Slug] = true
+		if p.Title == "" {
+			return fmt.Errorf("docs page %q has no title", p.Slug)
+		}
+	}
+
+	var openapi []byte
+	if site.Reference != nil {
+		raw, err := os.ReadFile(filepath.Join(tmp, "openapi.yaml"))
+		if err != nil {
+			return err
+		}
+		openapi = raw
+	}
+	siteDir := filepath.Join(tmp, "site")
+	if err := writeStarlightProject(siteDir, site, pages, openapi); err != nil {
+		return err
+	}
+	env := buildToolEnv()
+	fmt.Printf("Building documentation site with Astro Starlight (%d Markdown pages)...\n", len(pages)+1)
+	if err := runPnpm(siteDir, env, "install", "--frozen-lockfile", "--prefer-offline", "--ignore-scripts"); err != nil {
+		return err
+	}
+	if err := runPnpm(siteDir, env, "run", "build"); err != nil {
+		return err
+	}
+	dist := filepath.Join(siteDir, "dist")
+	if !dirExists(dist) {
+		return fmt.Errorf("Astro build did not produce %s", dist)
+	}
+
+	serverDir := filepath.Join(tmp, "server")
+	if err := copyDirRecursive(dist, filepath.Join(serverDir, "dist")); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(serverDir, "main.go"), docsServer, 0o644); err != nil {
+		return err
+	}
+	binaryTmp := filepath.Join(tmp, exeName("docs"))
+	if err := runCmd(serverDir, env, "go", "build", "-trimpath", "-o", binaryTmp, "main.go"); err != nil {
+		return err
+	}
+
+	if entries, err := os.ReadDir(dest); err == nil && len(entries) > 0 {
+		if !fileExists(filepath.Join(dest, docsOutputMarker)) {
+			return fmt.Errorf("docs output %s is not empty and was not generated by sf docs: choose a clean --out directory", dest)
+		}
+		for _, entry := range entries {
+			if err := os.RemoveAll(filepath.Join(dest, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		return err
+	}
+	if err := copyDirRecursive(dist, dest); err != nil {
+		return err
+	}
+	binary, err := os.ReadFile(binaryTmp)
+	if err != nil {
+		return err
+	}
+	binaryDest := filepath.Join(dest, exeName("docs"))
+	if err := os.WriteFile(binaryDest, binary, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dest, docsOutputMarker), []byte("generated by sf docs build\n"), 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("Documentation site: %s (%d Markdown pages, Astro Starlight)\n", dest, len(pages)+1)
+	return nil
+}

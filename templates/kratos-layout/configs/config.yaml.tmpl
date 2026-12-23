@@ -1,0 +1,20 @@
+server:
+  http:
+    addr: 0.0.0.0:8000
+    timeout: 5s
+  grpc:
+    addr: 0.0.0.0:9000
+    timeout: 5s
+data:
+  database:
+{{if eq .DB "postgres"}}    driver: pgx
+    source: ${DATABASE_SOURCE:postgres://postgres:postgres@127.0.0.1:5432/{{.Name}}?sslmode=disable}
+{{else if eq .DB "mysql"}}    driver: mysql
+    source: ${DATABASE_SOURCE:root:root@tcp(127.0.0.1:3306)/{{.Name}}?timeout=5s&parseTime=True&loc=Local&charset=utf8mb4}
+{{else}}    driver: sqlite
+    source: ${DATABASE_SOURCE:./data/{{.Name}}.db}
+{{end}}    debug: false
+  redis:
+    addr: ${REDIS_ADDR:127.0.0.1:6379}
+    read_timeout: 0.2s
+    write_timeout: 0.2s

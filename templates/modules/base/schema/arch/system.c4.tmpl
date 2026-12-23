@@ -1,8 +1,0 @@
-model {
-  user = actor 'User'
-  web = webapp '{{.Name}} Web'
-  gateway = service 'Kratos HTTP + gRPC'
-  bus = eventbus 'Domain Event Bus'
-  user -> web 'Uses'
-  web -> gateway 'HTTP JSON'
-}

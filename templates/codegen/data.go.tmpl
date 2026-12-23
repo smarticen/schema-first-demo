@@ -1,0 +1,195 @@
+package data
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	{{quote (printf "%s/internal/biz" .Project.GoModule)}}
+	{{quote (printf "%s/internal/data/db" .Project.GoModule)}}
+
+	"github.com/google/uuid"
+)
+
+func toBiz{{.Service.Resource}}(po {{.Service.POType}}) (*biz.{{.Service.Resource}}, error) {
+	id, err := uuid.Parse(po.ID)
+	if err != nil {
+		return nil, err
+	}
+	createdAt, _ := time.Parse(time.RFC3339Nano, po.CreatedAt)
+	updatedAt, _ := time.Parse(time.RFC3339Nano, po.UpdatedAt)
+{{- range .Service.DomainFields}}
+{{- if .IsTimestamp}}
+	{{lowerFirst .GoName}}Val, _ := time.Parse(time.RFC3339Nano, po.{{.GoName}})
+{{- end}}
+{{- end}}
+	return &biz.{{.Service.Resource}}{
+		ID: id,
+{{- range .Service.DomainFields}}
+		{{.GoName}}: {{sqlToDomain $.Dialect .}},
+{{- end}}
+{{- if .Service.HasSoftDelete}}
+		Status: biz.{{.Service.Resource}}Status(po.Status),
+{{- end}}
+		CreatedAt: createdAt,
+		UpdatedAt: updatedAt,
+	}, nil
+}
+
+var {{lowerFirst .Service.Resource}}AIPColumns = map[string]aipColumnSpec{
+{{- range .Service.FilterableFields}}
+	{{quote .ProtoName}}: {Column: {{quote .ColumnName}}, Kind: {{.AIPColKind}}},
+{{- end}}
+}
+
+type {{lowerFirst .Service.Resource}}Repo struct {
+	data *Data
+}
+
+// New{{.Service.Resource}}Repo creates a {{.Service.Resource}}Repo backed by sqlc and parameterized AIP SQL.
+func New{{.Service.Resource}}Repo(data *Data) biz.{{.Service.Resource}}Repo {
+	return &{{lowerFirst .Service.Resource}}Repo{data: data}
+}
+
+func (r *{{lowerFirst .Service.Resource}}Repo) FindByID(ctx context.Context, id uuid.UUID) (*biz.{{.Service.Resource}}, error) {
+	po, err := r.data.queries.Get{{.Service.Resource}}ByID(ctx, id.String())
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, biz.Err{{.Service.Resource}}NotFound
+		}
+		return nil, err
+	}
+	return toBiz{{.Service.Resource}}(po)
+}
+
+func (r *{{lowerFirst .Service.Resource}}Repo) List{{.Service.ResourcePlural}}(ctx context.Context, opts ...biz.ListOption) ([]*biz.{{.Service.Resource}}, error) {
+	options := biz.ListOptions{Limit: 20}
+	for _, opt := range opts {
+		opt(&options)
+	}
+	if options.Offset < 0 || options.Limit <= 0 {
+		return nil, biz.Err{{.Service.Resource}}InvalidArgument
+	}
+	query, args, err := buildAIPListQuery(
+		r.data.dialect,
+		{{quote .Service.TableName}},
+		[]string{ {{- join (quoteAll (sqlSelectCols .Service)) ", " -}} },
+		{{if .Service.HasSoftDelete}}[]string{"status = 1"}{{else}}nil{{end}},
+		nil,
+		{{lowerFirst .Service.Resource}}AIPColumns,
+		options.Filter,
+		options.OrderBy,
+		options.Limit,
+		options.Offset,
+	)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.data.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := make([]*biz.{{.Service.Resource}}, 0)
+	for rows.Next() {
+		var po {{.Service.POType}}
+		if err := rows.Scan(&po.ID{{range .Service.DomainFields}}, &po.{{.GoName}}{{end}}{{if .Service.HasSoftDelete}}, &po.Status{{end}}, &po.CreatedAt, &po.UpdatedAt); err != nil {
+			return nil, err
+		}
+		item, err := toBiz{{.Service.Resource}}(po)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func (r *{{lowerFirst .Service.Resource}}Repo) Create{{.Service.Resource}}(ctx context.Context, item *biz.{{.Service.Resource}}) (*biz.{{.Service.Resource}}, error) {
+	now := time.Now().UTC()
+	id := uuid.Must(uuid.NewV7())
+	ts := now.Format(time.RFC3339Nano)
+{{- range .Service.DomainFields}}
+{{- if and .IsBool (eq $.Dialect "sqlite")}}
+	var {{lowerFirst .GoName}}DB int64
+	if item.{{.GoName}} {
+		{{lowerFirst .GoName}}DB = 1
+	}
+{{- end}}
+{{- end}}
+	err := r.data.queries.Create{{.Service.Resource}}(ctx, db.Create{{.Service.Resource}}Params{
+		ID: id.String(),
+{{- range .Service.DomainFields}}
+		{{.GoName}}: {{domainToSQL $.Dialect "item" .}},
+{{- end}}
+{{- if .Service.HasSoftDelete}}
+		Status: {{if eq .Dialect "sqlite"}}int64{{else}}int32{{end}}(biz.{{.Service.Resource}}StatusActive),
+{{- end}}
+		CreatedAt: ts,
+		UpdatedAt: ts,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &biz.{{.Service.Resource}}{
+		ID: id,
+{{- range .Service.DomainFields}}
+		{{.GoName}}: item.{{.GoName}},
+{{- end}}
+{{- if .Service.HasSoftDelete}}
+		Status: biz.{{.Service.Resource}}StatusActive,
+{{- end}}
+		CreatedAt: now,
+		UpdatedAt: now,
+	}, nil
+}
+
+func (r *{{lowerFirst .Service.Resource}}Repo) Update{{.Service.Resource}}(ctx context.Context, item *biz.{{.Service.Resource}}) (*biz.{{.Service.Resource}}, error) {
+	now := time.Now().UTC()
+{{- range .Service.MutableFields}}
+{{- if and .IsBool (eq $.Dialect "sqlite")}}
+	var {{lowerFirst .GoName}}DB int64
+	if item.{{.GoName}} {
+		{{lowerFirst .GoName}}DB = 1
+	}
+{{- end}}
+{{- end}}
+	affected, err := r.data.queries.Update{{.Service.Resource}}(ctx, db.Update{{.Service.Resource}}Params{
+{{- range .Service.MutableFields}}
+		{{.GoName}}: {{domainToSQL $.Dialect "item" .}},
+{{- end}}
+		UpdatedAt: now.Format(time.RFC3339Nano),
+		ID: item.ID.String(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if affected == 0 {
+		return nil, biz.Err{{.Service.Resource}}NotFound
+	}
+	return r.FindByID(ctx, item.ID)
+}
+
+func (r *{{lowerFirst .Service.Resource}}Repo) Delete{{.Service.Resource}}(ctx context.Context, id uuid.UUID) error {
+{{- if .Service.HasSoftDelete}}
+	now := time.Now().UTC()
+	affected, err := r.data.queries.SoftDelete{{.Service.Resource}}(ctx, db.SoftDelete{{.Service.Resource}}Params{
+		UpdatedAt: now.Format(time.RFC3339Nano),
+		ID: id.String(),
+	})
+{{- else}}
+	affected, err := r.data.queries.Delete{{.Service.Resource}}(ctx, id.String())
+{{- end}}
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return biz.Err{{.Service.Resource}}NotFound
+	}
+	return nil
+}

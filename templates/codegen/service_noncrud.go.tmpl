@@ -1,0 +1,39 @@
+package service
+
+import (
+	"context"
+	"errors"
+
+	{{.Service.PkgAlias}} {{quote .Service.PkgImportPath}}
+	{{quote (printf "%s/internal/biz" .Project.GoModule)}}
+)
+
+type {{.Service.GoName}} struct {
+	{{.Service.PkgAlias}}.Unimplemented{{.Service.GoName}}Server
+	uc *biz.{{.Service.Resource}}Usecase
+}
+
+func New{{.Service.GoName}}(uc *biz.{{.Service.Resource}}Usecase) *{{.Service.GoName}} {
+	return &{{.Service.GoName}}{uc: uc}
+}
+{{range .Service.Methods}}
+{{- if and .ClientStream .ServerStream}}
+func (s *{{$.Service.GoName}}) {{.GoName}}(stream {{$.Service.PkgAlias}}.{{$.Service.GoName}}_{{.GoName}}Server) error {
+	return errors.New("not implemented: {{.GoName}}")
+}
+{{- else if .ServerStream}}
+func (s *{{$.Service.GoName}}) {{.GoName}}(req *{{$.Service.PkgAlias}}.{{.InputGoName}}, stream {{$.Service.PkgAlias}}.{{$.Service.GoName}}_{{.GoName}}Server) error {
+	return errors.New("not implemented: {{.GoName}}")
+}
+{{- else if .ClientStream}}
+func (s *{{$.Service.GoName}}) {{.GoName}}(stream {{$.Service.PkgAlias}}.{{$.Service.GoName}}_{{.GoName}}Server) error {
+	return errors.New("not implemented: {{.GoName}}")
+}
+{{- else}}
+func (s *{{$.Service.GoName}}) {{.GoName}}(ctx context.Context, req *{{$.Service.PkgAlias}}.{{.InputGoName}}) (*{{$.Service.PkgAlias}}.{{.OutputGoName}}, error) {
+	return nil, errors.New("not implemented: {{.GoName}}")
+}
+{{- end}}
+{{- end}}
+
+var _ = context.Background

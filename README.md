@@ -1,84 +1,86 @@
-# Schema-First Framework CLI (`sf`)
+# Schema-First CLI (`sf`) — Protobuf Extensions, `protoc` Plugins & Custom Kratos Layout
 
-[Kratos v3 迁移、实测和旧项目升级](scripts/kratos-pilot/README.md) · [架构对照图](scripts/kratos-pilot/boundary.svg)
+本项目参考 **go-kratos** 的设计理念，提供一套 **零自研运行时锁定** 的 Schema-First 工具链：
 
-新建 Go API 项目后，在 `schema/proto` 定义服务和 HTTP 注解，在 `schema/db` 编写 SQL。用 `sf add service` 或 `sf add module` 扩展，运行 `sf generate` 后在 `backend/internal/biz` 补充业务回调。生成的注册位于 `backend/cmd/server/wiring.sf.go`，双协议服务位于 `backend/internal/server`，公开 SDK 类型位于 `gen/ts/sf/schema.d.ts`。演示身份信任请求头，仅用于本地开发。
+- **默认最佳实践**：内置官方 `go-kratos/kratos-layout` v3 结构（`api/`、`cmd/server/`、`configs/`、`internal/{conf,server,service,biz,data}`），数据层采用 **SQL + sqlc + Atlas**（`sqlite` / `postgres` / `mysql`），依赖注入采用 **Google Wire**。
+- **自定义 Layout（Kratos 风格）**：支持 `sf new my-app -r <git-url|local-dir> -b <branch>` 拉取任意自定义布局仓库，自动重写 Go 模块路径；也可用 `sf template export --layout` 导出内置布局作为自定义起点。
+- **自定义代码生成模板**：内置代码生成全部基于 Go `*.tmpl`（`templates/codegen/`）。通过 `sf template export` 导出到 `.sf/templates/` 即可覆盖任意生成文件；通过 `sf template init` 创建自定义模板目录，或在 `sf.yaml` 的 `codegen.custom` / `buf.gen.yaml` 中调用 `sf _plugin template`。
+- **Protobuf 扩展与 `protoc` 插件**：提供 `third_party/sf/v1/options.proto`（随项目编译为自有的 `api/sf/v1/options.pb.go`，仅依赖 `google.golang.org/protobuf`，零依赖本仓库）：
+  - `(sf.v1.service)`：domain、owner、summary、resource（自定义表名、软删除）、**`depends_on`**（服务/模块/数据库/外部存储）、**`deployment_unit`**、**`internal`**（进程内模块，禁暴露 HTTP/gRPC）、**`consumes_events`**
+  - `(sf.v1.method)`：auth（public/permissions/roles）、rate_limit、cache、idempotent、audit_log、timeout_ms、**`emits_events`**
+  - `(sf.v1.field)`：pii、filterable、sortable、immutable、column、sql_type、unique、index
+  - `(sf.v1.error)`：http_status、message、retryable、i18n_key
 
-[本轮执行覆盖图、运行对照与验收命令](docs/execution.md) · [本地终端记录](docs/execution.log)
+## 内置 Multicall `protoc` 插件（可独立接入任意 `buf.gen.yaml`）
 
-一个**单二进制、零运行时锁定、100% 组装成熟开源生态**的 Schema-First 框架与 Layout 脚手架工具。
+| 插件 | 作用 | 生成物 |
+| :--- | :--- | :--- |
+| `sf _plugin errors` | 读取 `(sf.v1.error)` 与枚举后缀 | `*_errors.pb.go`（`Error*`、`DefaultError*`、`Is*`，含 `i18n_key`/`retryable` metadata） |
+| `sf _plugin policy` | 读取 `(sf.v1.method)` 与 `(sf.v1.field).pii` | `*_policy.pb.go`（自包含 Kratos 中间件：Auth/RBAC、限流、幂等重放、LRU+singleflight 缓存、超时、PII 脱敏审计日志） |
+| `sf _plugin topology` | 读取 `depends_on`/`internal`/`deployment_unit`/事件 | `topology.mmd`（Mermaid）、`topology.json`（图与拓扑序）、`topology.c4`（LikeC4） |
+| `sf _plugin template` | 读取 `opt: dir=<tmpl_dir>,go_module=...,db=...` | 按用户模板渲染项目级或 `__service__` 级代码/文档 |
 
-- **无自研运行时依赖**：所有生成的项目（以及 `examples/` 下的独立示例）直接依赖官方/社区流行开源库（Kratos v3.0.0、HTTP/gRPC、Kratos contrib/otel、Protovalidate、`rs/cors`、`hashicorp/golang-lru/v2`、`x/time/rate`、`x/sync/singleflight`、`modernc.org/sqlite`、`sqlc`、`Atlas`、`goverter`、`tbls`、`openapi-fetch`、`Astro Starlight`、`Scalar`、`LikeC4`）。
-- **单二进制 Multicall**：`sf` 内嵌规范 `proto/`、完整 Layout `templates/`（`fullstack` / `api-only` / `review-worker` / `go-review` / `snippets`）与 3 个内置 `protogen` 插件（`sf _plugin go|ts|docs`），可在电脑任意目录独立运行。
+## 体验 Todo 全栈示例（`examples/todo`）
 
-[软件架构覆盖与优先缺口](docs/architecture.md) · [Proto 工作负载回放](docs/workload-replay.md)
+[Todo](examples/todo/README.md) 作为独立应用使用已安装的 `sf`。在框架仓库根目录执行一次 `task install`（等价于 `go install ./cmd/sf`），确保 Go 的二进制目录在 PATH 中。更新框架源码后重新安装即可。
 
-用 `task verify:all` 验证两个完整示例，`task verify:postgres` 在独立容器中检查跨模块事务。可选 OTLP 与 Prometheus 的[回放步骤](docs/execution.md#运行与交付)使用生成的 API 项目。
+```powershell
+cd examples/todo
+sf doctor             # 按需执行 sf tools install
+task generate
+task dev              # http://localhost:8000/
+```
 
-![可选执行路径](docs/execution.svg)
-
-[历史全链路覆盖图](docs/coverage.svg) · [重绘源文件](docs/execution.dot)
-
-## 初始化后继续生成
-
-用 `sf add service quote` 新增公开服务，用 `sf add module price` 新增进程内 Go 包。在 QuoteService 的服务选项中加入 `depends_on: "internal.modules.price.v1.PriceService"`，运行 `sf generate`。已有手写 Biz 方法会保留。
-
-[增量生成、旧项目迁移和真实 HTTP 回放](docs/incremental.md) · [LikeC4 结构图](docs/modules.svg)
+另开终端进入同一应用目录，执行 `task docs:dev` 启动独立文档服务，或执行 `task docs:open` 查看离线文档。生成结果和开发数据库位于应用自己的 `out/` 下。旧版根目录的 `out/todo/data/todo.db` 不会自动同步。
 
 ## 快速开始
 
 ```powershell
-# 1. 构建单二进制 sf CLI
-task build
+# 1. 构建单二进制 CLI 并检查/安装工具链
+task install
+sf tools install
+sf doctor
 
-# 2. 检查/安装外部开源 CLI 工具（buf / atlas / sqlc / tbls / goverter / protoc-gen-*）
-./bin/sf.exe doctor
-./bin/sf.exe tools install   # 仅在有缺失工具时执行（跨平台纯 Go）
+# 2. 使用默认最佳实践创建项目
+sf new ../my-app --name my-app --module example.com/my-app --db sqlite
 
-# 3. 在任意目录创建完全独立的项目（支持 --template fullstack|api-only, --db sqlite|postgres）
-./bin/sf.exe new ../my-app --name myapp --module example.com/myapp --template fullstack --db sqlite
+# 3. 或者参考 kratos 方式使用自定义 Layout 仓库/本地目录
+sf template export --layout ../my-layout
+sf new ../custom-app -r ../my-layout --module example.com/custom-app
+
+# 4. 覆盖内置生成模板或创建自定义模板
 cd ../my-app
+sf template export                  # 导出内置 *.tmpl 到 .sf/templates/
+sf template init .sf/custom-docs    # 初始化自定义模板目录
+
+# 5. 新增资源、生成与验收
+sf add resource article --fields "title:string,body:string,published:bool,views:int64"
+sf migrate new create_articles
+# 编辑 internal/data/sql/migrations/ 下新建的 SQL，定义 articles 表
+sf migrate hash
+sf migrate validate
+sf generate
 sf verify
-
-# 4. 可选，追加 SQL 业务域模板，并自行在 schema/db/schema.sql 建立 billings 表
-sf add domain billing
-
-# 5. 一键并发启动 Go Server + React Web + Astro Starlight Docs（带彩色日志前缀）
-sf dev
 ```
 
-## 验证本仓库（CLI + 临时目录独立新建项目 + 两个独立示例项目）
+## 可选的独立文档服务
+
+应用目录中的 `task dev` 和 `sf generate` 不编译或启动文档站。需要文档时单独运行 `task docs:dev`，访问 [开发文档](http://127.0.0.1:8081/)。只构建可执行文件可运行 `task docs:build`。
+
+`sf docs build` 先根据项目 Schema 生成带 frontmatter 的 Markdown 页面和 `openapi.yaml`，再生成 Astro Starlight 工程并执行 `pnpm install` + `astro build`，最后由 Astro 的 `starlight-openapi`（接口文档）和 `astro-mermaid`（拓扑图）等主流静态站点生态插件完成构建。生成的 Markdown 覆盖：API 接口与数据模型、服务文档与 AI 上下文（Protobuf 描述符、`sf.v1` 选项与拓扑）、RBAC 策略矩阵、错误目录、领域事件目录、配置参考、PII 治理清单、数据库总览与逐表结构（隔离回放 Atlas 迁移）、服务拓扑。可在项目 `docs/site.yaml` 中声明自定义 Markdown 页面并指定分组。
+
+其他项目使用 `sf docs build --dir <项目目录> --out <独立输出目录>`。构建时使用 Go、Buf、OpenAPI 插件、迁移回放工具以及 Node.js 22 + pnpm（Astro Starlight 依赖由随模板提供的 `pnpm-lock.yaml` 锁定；无缓存首次构建会安装依赖）。构建结果既写出静态站点，也把 Astro 的 `dist/` 嵌入独立 Go 文档服务，部署时只需要目标平台的 `docs` 或 `docs.exe`。默认仅监听本机，使用 `-addr` 修改监听地址。服务包含内部拓扑和表结构，无内置鉴权，请按访问范围部署。更新契约或迁移后重新构建。
+
+## 数据库版本管理
+
+数据库结构和数据变更统一手写在 `migrations/` 中，业务查询放在 `queries/` 中。独立项目使用 `internal/data/sql/`，Todo 示例使用 `examples/todo/schema/sql/`。已执行的迁移保持不变。新增脚本可以在同一版本内完成建表、历史数据转换和索引调整。
+
+`sf generate` 在隔离库回放迁移，导出 `internal/data/sql/snapshot/schema.sql` 和 `schema.json`，sqlc 读取 SQL 快照。生成和校验均不更新迁移或校验和。SQLite 使用临时文件，PostgreSQL 和 MySQL 的快照需要 Atlas 可用的 Docker 开发库。
+
+`sf dev` 启动前应用待执行版本。SQLite 默认使用配置文件中的数据库，支持 `KRATOS_DATABASE_SOURCE` 覆盖。其他数据库需将 `ATLAS_DATABASE_URL` 指向与应用相同的开发库。生产部署独立运行 `sf migrate status` 和 `sf migrate apply`，通过 `--url` 或 `ATLAS_DATABASE_URL` 指定数据库。应用本身不会修改数据库结构。旧库接入步骤见 [Todo 说明](examples/todo/README.md)。
+
+## 验证本仓库
 
 ```powershell
 task verify:all
 ```
-
-## 启动示例项目（单命令并发起全部服务）
-
-```powershell
-task dev:commerce   # :8080 (API) / :5173 (Web) / :4321 (Starlight+Scalar+LikeC4)
-task dev:helpdesk   # :8081 (API) / :5174 (Web) / :4322 (Starlight+Scalar+LikeC4)
-```
-
-## 内部模块示例 · review-worker
-
-在 [review.proto](templates/modules/review-contract/schema/review/v1/review.proto) 定义事件、状态转移、异步步骤与按 ID 分发的 Actor。生成 Go 和 TS 消息、可执行 XState 接线、事件字段表与 Mermaid 图。无需安装数据库、前端或全局 Buf。使用 Go 1.26、Node 22+、npm 和 Git。
-
-```sh
-go build -o bin/sf ./cmd/sf
-./bin/sf new ../review --template review-worker --module example.org/review
-(cd ../review && npm ci --ignore-scripts)
-./bin/sf verify --dir ../review
-# Linux / Bash，在临时目录重放三次结构变更、字段互操作及失败用例
-task verify:worker  # 或 bash scripts/replay-worker.sh
-```
-
-[模板说明](templates/presets/review-worker/README.md)包含业务修改位置、升级方式和边界。导出定制时同时保留 review-contract 模块。只需在 business.ts 编写守卫、活动与处理函数。CLI 没有引入业务运行时依赖。
-
-| 使用位置 | 锁定版本与上游许可 |
-|---|---|
-| 生成 | [Buf](https://github.com/bufbuild/buf) 1.76.0（Apache-2.0），[Go protobuf](https://github.com/protocolbuffers/protobuf-go) 1.36.12（BSD-3-Clause） |
-| TS 事件 | [Protobuf-ES](https://github.com/bufbuild/protobuf-es) 2.17.0（插件 Apache-2.0，运行库 Apache-2.0 AND BSD-3-Clause） |
-| TS 工作负载 | [XState](https://github.com/statelyai/xstate) 5.33.5（MIT） |
-
-[查看三类运行差异及生成代码](docs/workload-replay.md) · [上一版消息互操作记录](docs/review-worker-replay.md)。

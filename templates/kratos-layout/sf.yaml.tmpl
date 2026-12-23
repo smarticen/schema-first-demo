@@ -1,0 +1,12 @@
+name: {{.Name}}
+go_module: {{.GoModule}}
+db: {{.DB}}
+codegen:
+  # Override any built-in codegen template by placing a file with the same name here
+  # (run `sf template export` to copy defaults into .sf/templates).
+  template_dir: .sf/templates
+  # Optional custom template directories rendered during `sf generate` (supports __service__ expansion).
+  # custom:
+  #   - name: docs
+  #     template_dir: .sf/custom-docs
+  #     out: docs/generated

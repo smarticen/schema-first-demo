@@ -1,0 +1,17 @@
+package biz
+
+// {{.Service.Resource}}Usecase coordinates {{.Service.Resource}} business logic.
+type {{.Service.Resource}}Usecase struct {
+{{- range .Service.ServiceDeps}}
+	{{.Slug}} *{{.Resource}}Usecase
+{{- end}}
+}
+
+// New{{.Service.Resource}}Usecase creates a {{.Service.Resource}}Usecase.
+func New{{.Service.Resource}}Usecase({{range $i, $d := .Service.ServiceDeps}}{{if $i}}, {{end}}{{$d.Slug}} *{{$d.Resource}}Usecase{{end}}) *{{.Service.Resource}}Usecase {
+	return &{{.Service.Resource}}Usecase{
+{{- range .Service.ServiceDeps}}
+		{{.Slug}}: {{.Slug}},
+{{- end}}
+	}
+}
