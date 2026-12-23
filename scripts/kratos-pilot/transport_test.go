@@ -2,29 +2,21 @@ package pilot
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
-	"buf.build/go/protovalidate"
 	item "example.org/pilot/gen/go/proto/item/v1"
+	"example.org/pilot/internal/server"
 	"github.com/go-kratos/kratos/v3"
 	kerrors "github.com/go-kratos/kratos/v3/errors"
-	"github.com/go-kratos/kratos/v3/middleware/metadata"
-	"github.com/go-kratos/kratos/v3/middleware/recovery"
-	"github.com/go-kratos/kratos/v3/middleware/validate"
 	"github.com/go-kratos/kratos/v3/transport"
-	kg "github.com/go-kratos/kratos/v3/transport/grpc"
-	kh "github.com/go-kratos/kratos/v3/transport/http"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
 )
 
 // Test fixture only. No database or production identity provider.
@@ -49,32 +41,8 @@ func TestTransports(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	valid := validate.Validator(func(v any) error {
-		if protovalidate.Validate(v.(proto.Message)) != nil {
-			return errors.New("invalid request")
-		}
-		return nil
-	})
 	const bind = "127.0.0.1:0"
-	h := kh.NewServer(kh.Address(bind), kh.Timeout(3*time.Second),
-		kh.Middleware(recovery.Recovery(), metadata.Server(), valid),
-		kh.NotFoundHandler(http.NotFoundHandler()),
-		kh.RequestDecoder(func(r *http.Request, v any) error {
-			b, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 1<<20))
-			if err != nil || protojson.Unmarshal(b, v.(proto.Message)) != nil {
-				return kerrors.BadRequest("BAD_JSON", "invalid JSON")
-			}
-			return nil
-		}), kh.ResponseEncoder(func(w http.ResponseWriter, _ *http.Request, v any) error {
-			b, err := protojson.Marshal(v.(proto.Message))
-			if err != nil {
-				return err
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, err = w.Write(b)
-			return err
-		}))
-	g := kg.NewServer(kg.Address(bind), kg.Timeout(3*time.Second), kg.Middleware(recovery.Recovery(), metadata.Server(), valid))
+	h, g := server.New(bind, bind, 3*time.Second)
 	svc := fixture{}
 	item.RegisterItemServiceHTTPServer(h, svc)
 	item.RegisterItemServiceServer(g, svc)

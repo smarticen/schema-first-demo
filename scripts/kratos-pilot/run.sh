@@ -6,7 +6,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 export GOBIN="$work/bin" PATH="$work/bin:$PATH" GOWORK=off
-mkdir -p bin schema/item/v1
+mkdir -p bin schema/item/v1 internal/server
+cp "$root/templates/snippets/kratos-server.go.tmpl" internal/server/server.go
 cp "$src"/{go.mod,go.sum,buf.gen.yaml,transport_test.go} .
 cp -R "$root"/proto/{common,meta} schema/
 cp "$root/templates/modules/base/schema/proto/item/v1/item.proto.tmpl" schema/item/v1/item.proto
