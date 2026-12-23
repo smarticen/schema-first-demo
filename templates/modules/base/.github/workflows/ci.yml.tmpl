@@ -1,10 +1,47 @@
 name: CI
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    env:
+      SF_URL: ${{ "{{" }} vars.SF_LINUX_AMD64_URL }}
+      SF_SHA: ${{ "{{" }} vars.SF_LINUX_AMD64_SHA256 }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
-        with: { go-version: "1.25" }
-      - run: go test -v ./backend/...
+        with:
+          go-version-file: go.mod
+      - name: Test committed Go artifacts
+        run: go test -mod=readonly ./backend/...
+      - uses: pnpm/action-setup@v4
+        if: hashFiles('pnpm-lock.yaml') != ''
+        with:
+          version: 10.15.0
+      - uses: actions/setup-node@v4
+        if: hashFiles('pnpm-lock.yaml') != ''
+        with:
+          node-version: 22
+      - if: hashFiles('pnpm-lock.yaml') != ''
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm -r --if-present run typecheck
+          pnpm -r --if-present run build
+      - name: Regenerate with the project-pinned CLI
+        if: env.SF_URL != ''
+        run: |
+          curl --proto '=https' -fsSL "$SF_URL" -o "$RUNNER_TEMP/sf"
+          echo "$SF_SHA  $RUNNER_TEMP/sf" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/sf"
+          export PATH="$RUNNER_TEMP:$PATH"
+          sf tools install
+          sf verify --check-drift
+      - name: Render optional deployment
+        if: hashFiles('gen/deploy/docker-compose.yml') != ''
+        run: |
+          docker compose -f gen/deploy/docker-compose.yml config --quiet
+          kubectl kustomize gen/deploy/k8s/base >/dev/null
+          docker build -f gen/deploy/docker/Dockerfile.backend .

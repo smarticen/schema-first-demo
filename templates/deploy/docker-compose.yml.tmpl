@@ -19,7 +19,7 @@ services:
       SCHEMA_SQL: "/app/schema/db/schema.sql"
       OPENAPI_YAML: "/app/gen/openapi/openapi.yaml"
 {{- range .ConfigFields}}
-{{- if and (ne .EnvKey "SERVER_LISTEN_ADDR") (ne .EnvKey "DATABASE_DSN")}}
+{{- if and (not .Secret) (ne .EnvKey "SERVER_LISTEN_ADDR") (ne .EnvKey "DATABASE_DSN") (ne .EnvKey "DATABASE_DRIVER") (ne .EnvKey "SERVER_REQUEST_TIMEOUT_SECONDS")}}
       {{.EnvKey}}: "${{"{"}}{{.EnvKey}}:-change-me{{"}"}}"
 {{- end}}
 {{- end}}
