@@ -3,16 +3,16 @@ model {
     description 'Triages and resolves tickets via Helpdesk console'
   }
   web = webapp 'Helpdesk Board (React + Vite)' {
-    description 'Type-safe ticket console built on generated Connect-Query SDK (@helpdesk/sdk)'
-    technology 'React 19, TypeScript, Connect-Query'
+    description 'Type-safe ticket console built on generated openapi-fetch SDK (@helpdesk/sdk)'
+    technology 'React 19, TypeScript, openapi-fetch'
   }
   docs = portal 'Helpdesk Docs (Astro Starlight)' {
     description 'Scalar OpenAPI 3.1, LikeC4 views, tbls ERD, specs, and AI Context'
     technology 'Astro Starlight, Scalar, LikeC4'
   }
-  gateway = service 'Connect + Vanguard Gateway' {
-    description 'Exposes ConnectRPC v2, gRPC, gRPC-Web, and REST/JSON on :8081'
-    technology 'Go, connect-go v2, vanguard'
+  gateway = service 'Kratos HTTP + gRPC' {
+    description 'Exposes HTTP JSON and native gRPC on separate listeners'
+    technology 'Go, Kratos v3'
   }
   bus = eventbus 'Domain Event Bus' {
     description 'In-process bus locally; swappable via sfgen.EventPublisher interface'
@@ -21,6 +21,6 @@ model {
 
   agent -> web 'Triages tickets & replies'
   agent -> docs 'Reads API & schema specs'
-  web -> gateway 'ConnectRPC / REST + Protovalidate'
+  web -> gateway 'HTTP JSON + Protovalidate'
   docs -> gateway 'Scalar Try-It-Out REST calls'
 }

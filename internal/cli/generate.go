@@ -484,7 +484,7 @@ func copyAndEnrichOpenAPI(src, dst string, cfg *ProjectConfig) error {
 	title, _ := info["title"].(string)
 	if title == "" || title == "API" {
 		info["title"] = titleCaseWord(cfg.Name) + " API"
-		info["description"] = "Schema-First OpenAPI 3.1 specification generated from Protobuf contracts."
+		info["description"] = "Schema-First OpenAPI specification generated from Protobuf contracts."
 	}
 	if servers, ok := doc["servers"].([]any); !ok || len(servers) == 0 {
 		doc["servers"] = []map[string]any{

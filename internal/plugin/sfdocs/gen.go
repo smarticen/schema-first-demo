@@ -270,7 +270,7 @@ func generateServiceDoc(gen *protogen.Plugin, si svcInfo) {
 	g.P()
 	g.P("```mermaid")
 	g.P("flowchart LR")
-	g.P("  Client[\"Client (Web / gRPC / REST)\"] --> GW[\"Connect + Vanguard Gateway\"]")
+	g.P("  Client[\"Client (Web / gRPC / REST)\"] --> GW[\"Kratos HTTP + gRPC\"]")
 	g.P(fmt.Sprintf("  GW --> SVC[\"%s\"]", svc.Desc.Name()))
 	for _, dep := range sm.DependsOn {
 		g.P(fmt.Sprintf("  SVC --> %s[\"%s\"]", c4ID(dep), dep))
@@ -299,9 +299,9 @@ func generateServiceDoc(gen *protogen.Plugin, si svcInfo) {
 			g.P(c)
 			g.P()
 		}
-		g.P("- **ConnectRPC**: `POST /", svc.Desc.FullName(), "/", m.Desc.Name(), "`")
+		g.P("- **gRPC**: `/", svc.Desc.FullName(), "/", m.Desc.Name(), "`")
 		if hr != nil {
-			g.P("- **REST (Vanguard)**: `", hr.Method, " ", hr.Path, "`")
+			g.P("- **HTTP (Kratos)**: `", hr.Method, " ", hr.Path, "`")
 		}
 		g.P("- **Request**: `", m.Input.Desc.FullName(), "` -> **Response**: `", m.Output.Desc.FullName(), "`")
 		if mm != nil {
@@ -386,7 +386,7 @@ func generateAIContextPack(gen *protogen.Plugin, si svcInfo) {
 	g.P("- Authentication & RBAC permission checks")
 	g.P("- Token-bucket rate limiting (`golang.org/x/time/rate`), idempotency replay, LRU+singleflight caching")
 	g.P("- PII log masking & structured audit logging")
-	g.P("- Typed error -> ConnectRPC v2 / HTTP status mapping")
+	g.P("- Typed error -> gRPC / HTTP status mapping")
 	g.P()
 	g.P("## Method Implementation Hints")
 	for _, m := range svc.Methods {
@@ -514,7 +514,7 @@ func generateLikeC4(gen *protogen.Plugin, services []svcInfo, c4Services map[str
 func generateMermaidTopology(gen *protogen.Plugin, services []svcInfo) {
 	g := gen.NewGeneratedFile("arch/topology.mmd", "")
 	g.P("flowchart LR")
-	g.P("  Client[\"Client (Web / API)\"] --> GW[\"Connect + Vanguard Gateway\"]")
+	g.P("  Client[\"Client (Web / API)\"] --> GW[\"Kratos HTTP + gRPC\"]")
 	for _, si := range services {
 		id := c4ID(string(si.svc.Desc.FullName()))
 		if si.sm.Internal {
