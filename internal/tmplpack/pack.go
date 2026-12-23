@@ -397,12 +397,11 @@ variables:
 // ExportPack extracts a built-in preset, module, or deploy templates directory into outDir for customization.
 func ExportPack(embedded fs.FS, target, outDir string) error {
 	var srcRoot string
-	for _, candidate := range []string{"deploy", "presets/" + target, "modules/" + target} {
-		if target == "deploy" && candidate == "deploy" {
-			srcRoot = "deploy"
-			break
-		}
-		if target != "deploy" && candidate != "deploy" {
+	switch target {
+	case "deploy", "snippets":
+		srcRoot = target
+	default:
+		for _, candidate := range []string{"presets/" + target, "modules/" + target} {
 			if _, err := fs.Stat(embedded, candidate); err == nil {
 				srcRoot = candidate
 				break
@@ -410,7 +409,7 @@ func ExportPack(embedded fs.FS, target, outDir string) error {
 		}
 	}
 	if srcRoot == "" {
-		return fmt.Errorf("cannot export unknown built-in pack %q (try: deploy, fullstack, api-only, base, backend-go, frontend-react, docs-starlight, docs-scalar)", target)
+		return fmt.Errorf("cannot export unknown built-in pack %q (try: snippets, deploy, fullstack, api-only, base, backend-go, frontend-react, docs-starlight, docs-scalar)", target)
 	}
 	return fs.WalkDir(embedded, srcRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -424,6 +423,17 @@ func ExportPack(embedded fs.FS, target, outDir string) error {
 		raw, err := fs.ReadFile(embedded, p)
 		if err != nil {
 			return err
+		}
+		if target == "snippets" {
+			f, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+			if err != nil {
+				return err
+			}
+			if _, err = f.Write(raw); err != nil {
+				_ = f.Close()
+				return err
+			}
+			return f.Close()
 		}
 		return os.WriteFile(dst, raw, 0o644)
 	})

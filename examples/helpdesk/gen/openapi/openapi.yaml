@@ -412,6 +412,10 @@ components:
         slo:
           title: slo
           $ref: '#/components/schemas/meta.v1.SloSpec'
+        internal:
+          type: boolean
+          title: internal
+          description: In-process port in internal/modules/. Never expose to transport plugins.
       title: ServiceMeta
       additionalProperties: false
       description: |-

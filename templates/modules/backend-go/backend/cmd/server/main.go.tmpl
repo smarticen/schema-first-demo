@@ -40,6 +40,7 @@ func main() {
 		Cache: cacheStore, RateLimiter: limiter, Idempotency: idemStore, Logger: logger,
 	})
 
+	registerAdditional(srv, cacheStore, limiter, idemStore, logger)
 	handler, err := sfgen.BuildHTTPHandler(srv, "gen/openapi/openapi.yaml", sfgen.NewDemoAuthenticator(), logger)
 	if err != nil {
 		logger.Error("build handler failed", "err", err)

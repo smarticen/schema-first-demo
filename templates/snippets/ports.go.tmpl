@@ -1,0 +1,26 @@
+package {{.Key}}
+
+{{if or .Private .Ports}}
+import (
+ {{if .Private}}
+ "context"
+ pb "{{.Proto}}"
+ {{end}}
+ {{range .Ports}}biz{{.Key}} "{{$.Biz}}/{{.Key}}"
+ {{end}}
+)
+{{end}}
+
+{{if .Private}}
+type Port interface {
+ {{range .Methods}}{{.GoName}}(context.Context, *pb.{{.Input.GoIdent.GoName}}) (*pb.{{.Output.GoIdent.GoName}}, error)
+ {{end}}
+}
+
+var _ Port = (*Biz)(nil)
+{{end}}
+
+type Biz struct {
+ {{range .Ports}}{{.Service}} biz{{.Key}}.Port
+ {{end}}
+}

@@ -44,9 +44,30 @@ func TestNewStandaloneAPIOnly_LintGenerateTest(t *testing.T) {
 		t.Fatalf("missing added invoice.proto: %v", err)
 	}
 
-	// Remove invoice snippet before running starter item tests (invoice biz isn't implemented yet)
-	_ = os.RemoveAll(filepath.Join(projDir, "schema", "proto", "invoice"))
-	_ = os.Remove(filepath.Join(projDir, "schema", "db", "queries", "invoice.sql"))
+	// The SQL domain uses application-owned DDL. Keep the added domain through
+	// generation and compilation, alongside a dependency on a private Go port.
+	ddl, err := os.OpenFile(filepath.Join(projDir, "schema/db/schema.sql"), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ddl.WriteString("\nCREATE TABLE invoices(id TEXT PRIMARY KEY,title TEXT NOT NULL,created_at TEXT NOT NULL);\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ddl.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runBin(projDir, sfBin, "add", "module", "price"); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	contract := filepath.Join(projDir, "schema/proto/invoice/v1/invoice.proto")
+	raw, err := os.ReadFile(contract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := strings.Replace(string(raw), `"db:invoices"`, `"db:invoices","internal.modules.price.v1.PriceService"`, 1)
+	if err := os.WriteFile(contract, []byte(changed), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	// Run full standalone lint + generate + go mod tidy + go test!
 	if out, err := runBin(projDir, sfBin, "lint"); err != nil {
@@ -56,6 +77,19 @@ func TestNewStandaloneAPIOnly_LintGenerateTest(t *testing.T) {
 		t.Fatalf("sf generate failed: %v\n%s", err, out)
 	}
 
+	for _, file := range []string{"gen/openapi/openapi.yaml", "gen/go/proto/invoice/v1/invoice.pb.go", ".sf/public.binpb"} {
+		b, err := os.ReadFile(filepath.Join(projDir, file))
+		if err != nil || strings.Contains(string(b), "PriceService") || !strings.Contains(string(b), "InvoiceService") {
+			t.Fatalf("public projection %s: %v", file, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(projDir, "gen/go/proto/internal")); !os.IsNotExist(err) {
+		t.Fatal("private package in public API")
+	}
+	wiring, err := os.ReadFile(filepath.Join(projDir, "backend/cmd/server/wiring.sf.go"))
+	if err != nil || !strings.Contains(string(wiring), "RegisterInvoiceService") || !strings.Contains(string(wiring), "PriceService: useprice") {
+		t.Fatalf("missing wiring: %v\n%s", err, wiring)
+	}
 	// Assert Schema IR + Docker/Compose/K8s + Deploy docs were generated and validated.
 	for _, rel := range []string{
 		"gen/ir/schema-ir.json",

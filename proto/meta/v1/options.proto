@@ -13,6 +13,8 @@ message ServiceMeta {
   repeated string depends_on = 4;
   string deployment_unit = 5;
   SloSpec slo = 6;
+  // In-process port in internal/modules/. Never expose to transport plugins.
+  bool internal = 7;
 }
 
 message SloSpec {

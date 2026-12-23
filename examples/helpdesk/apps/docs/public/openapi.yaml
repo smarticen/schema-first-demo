@@ -198,6 +198,10 @@ components:
                 domain:
                     title: domain
                     type: string
+                internal:
+                    description: In-process port in internal/modules/. Never expose to transport plugins.
+                    title: internal
+                    type: boolean
                 owner:
                     title: owner
                     type: string

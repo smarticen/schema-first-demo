@@ -1,6 +1,11 @@
 {
   "services": [
     {
+      "depends_on": [
+        "user.v1.UserService",
+        "db:orders",
+        "db:order_items"
+      ],
       "name": "OrderService",
       "full_name": "order.v1.OrderService",
       "domain": "order",
@@ -57,6 +62,9 @@
       ]
     },
     {
+      "depends_on": [
+        "db:users"
+      ],
       "name": "UserService",
       "full_name": "user.v1.UserService",
       "domain": "user",

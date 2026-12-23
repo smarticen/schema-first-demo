@@ -1,0 +1,23 @@
+package main
+
+import (
+ "log/slog"
+ "connectrpc.com/connect/v2"
+ sfgen "{{.SF}}"
+ {{range .Nodes}}
+ biz{{.Key}} "{{$.Biz}}/{{.Key}}"
+ {{if not .Private}}sf{{.Key}} "{{$.SF}}/{{.Dir}}"{{end}}
+ {{end}}
+)
+
+func registerAdditional(srv *connect.Server, cache sfgen.CacheStore, limiter sfgen.RateLimiter, idem sfgen.IdempotencyStore, logger *slog.Logger) {
+ {{range .Nodes}}
+ use{{.Key}} := &biz{{.Key}}.Biz{
+ {{range .Ports}}{{.Service}}: use{{.Key}},
+ {{end}}}
+ {{if .Private}}_ = use{{.Key}} // A module may have no consumers yet.
+ {{else}}sf{{.Key}}.Register{{.Service}}(srv, use{{.Key}}, sf{{.Key}}.{{.Service}}Deps{
+ Cache: cache, RateLimiter: limiter, Idempotency: idem, Logger: logger,
+ })
+ {{end}}{{end}}
+}

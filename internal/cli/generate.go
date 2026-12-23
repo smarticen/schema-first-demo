@@ -44,6 +44,14 @@ func Generate(projectDir string) error {
 		return err
 	}
 
+	nodes, err := discover(absDir, cfg)
+	if err != nil {
+		return err
+	}
+	plan, err := planBusiness(absDir, cfg, nodes)
+	if err != nil {
+		return err
+	}
 	// [1/7] buf generate using single-binary multicall `sf _plugin go|ts|docs`
 	fmt.Printf("\n[%s] [1/7] buf generate (multicall sf _plugin)...\n", cfg.Name)
 	var bufGen strings.Builder
@@ -54,13 +62,18 @@ managed:
   override:
     - file_option: go_package_prefix
       value: %s/%s
+    - file_option: go_package_prefix
+      path: proto/%s
+      value: %s/backend
   disable:
     - file_option: go_package
       module: buf.build/bufbuild/protovalidate
     - file_option: go_package
       module: buf.build/googleapis/googleapis
 plugins:
-  - local: protoc-gen-go
+`, cfg.GoModule, filepath.ToSlash(cfg.Targets.Go.ProtoOut), privateRoot, cfg.GoModule)
+	managed := bufGen.String()
+	fmt.Fprintf(&bufGen, `  - local: protoc-gen-go
     out: %s
     opt: paths=source_relative
   - local: protoc-gen-connect-go
@@ -77,16 +90,11 @@ plugins:
     out: %s
     strategy: all
     opt: paths=source_relative
-  - local: [%q, "_plugin", "docs"]
-    out: %s
-    strategy: all
 `,
-		cfg.GoModule, filepath.ToSlash(cfg.Targets.Go.ProtoOut),
 		filepath.ToSlash(filepath.Join(absDir, cfg.Targets.Go.ProtoOut)),
 		filepath.ToSlash(filepath.Join(absDir, cfg.Targets.Go.ProtoOut)),
 		filepath.ToSlash(filepath.Join(absDir, cfg.Targets.Portal.OpenAPIOut)),
 		sfExeSlash, filepath.ToSlash(filepath.Join(absDir, cfg.Targets.Go.SFOut)),
-		sfExeSlash, filepath.ToSlash(filepath.Join(absDir, "gen")),
 	)
 
 	if cfg.TSEnabled() {
@@ -125,7 +133,54 @@ plugins:
 	if err := os.WriteFile(bufGenPath, []byte(bufGen.String()), 0o644); err != nil {
 		return err
 	}
-	if err := runCmd(filepath.Join(absDir, cfg.Schema.BufDir), env, "buf", "generate", "--template", bufGenPath); err != nil {
+	// Filter at Buf's input boundary, before *any* public transport or SDK plugin.
+	dir := filepath.Join(absDir, cfg.Schema.BufDir)
+	args := []string{"generate", "--template", bufGenPath}
+	privateDir := "proto/" + privateRoot
+	if dirExists(filepath.Join(dir, privateDir)) {
+		image, err := publicImage(sfTmp, nodes)
+		if err != nil {
+			return err
+		}
+		args = append(args, image)
+		// The backend/internal subtree is also a compiler-enforced Go boundary.
+		stage, err := os.MkdirTemp(sfTmp, "private-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(stage)
+		private := managed + fmt.Sprintf(`  - local: protoc-gen-go
+    out: %q
+    opt: paths=source_relative
+`, filepath.ToSlash(stage))
+		if err := runCmd(dir, env, "buf", "generate", "--template", private, "--path", privateDir); err != nil {
+			return err
+		}
+		if err := filepath.WalkDir(stage, func(file string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel, err := filepath.Rel(stage, file)
+			if err != nil {
+				return err
+			}
+			body, err := os.ReadFile(file)
+			if err != nil {
+				return err
+			}
+			return plan.add(filepath.Join(absDir, "backend", rel), body, true)
+		}); err != nil {
+			return err
+		}
+	}
+	if err := runCmd(dir, env, "buf", args...); err != nil {
+		return err
+	}
+	docs := managed + fmt.Sprintf("  - local: [%q, \"_plugin\", \"docs\"]\n    out: %q\n    strategy: all\n", sfExeSlash, filepath.ToSlash(filepath.Join(absDir, "gen")))
+	if err := runCmd(dir, env, "buf", "generate", "--template", docs); err != nil {
+		return err
+	}
+	if err := plan.apply(); err != nil {
 		return err
 	}
 
@@ -391,6 +446,7 @@ func buildSchemaIR(absDir string, cfg *ProjectConfig, dbSnap *dbsnapshot.Schema)
 			DocsPkg:       cfg.Targets.Portal.DocsPkg,
 		},
 		Services:     protoIR.Services,
+		Modules:      protoIR.Modules,
 		ConfigFields: protoIR.ConfigFields,
 		Errors:       protoIR.Errors,
 		Events:       protoIR.Events,

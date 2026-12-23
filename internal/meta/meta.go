@@ -24,6 +24,7 @@ type SloSpec struct {
 }
 
 type ServiceMeta struct {
+	Internal       bool
 	Domain         string
 	Owner          string
 	Summary        string
@@ -175,6 +176,8 @@ func GetServiceMeta(svc protoreflect.ServiceDescriptor) (*ServiceMeta, bool) {
 				}
 			})
 			m.SLO = slo
+		case 7:
+			m.Internal = asVarint(val) != 0
 		}
 	})
 	if m.DeploymentUnit == "" {

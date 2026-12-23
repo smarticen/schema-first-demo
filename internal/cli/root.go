@@ -145,8 +145,8 @@ func newTemplateCmd() *cobra.Command {
 	tcmd.AddCommand(initCmd)
 
 	tcmd.AddCommand(&cobra.Command{
-		Use:   "export <name|deploy> <dir>",
-		Short: "Export a built-in preset, module, or deploy templates directory for customization",
+		Use:   "export <name|deploy|snippets> <dir>",
+		Short: "Export a built-in preset, module, deploy templates, or snippets for customization",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(_ *cobra.Command, args []string) error {
 			if err := tmplpack.ExportPack(templates.FS, args[0], args[1]); err != nil {
@@ -170,6 +170,15 @@ func newAddCmd() *cobra.Command {
 	}
 	dom.Flags().StringVarP(&dir, "dir", "d", ".", "project directory")
 	add.AddCommand(dom)
+	for _, kind := range []string{"service", "module"} {
+		cmd := &cobra.Command{
+			Use:   kind + " <name>",
+			Short: "Add a unary " + kind + " contract without SQL",
+			Args:  cobra.ExactArgs(1),
+			RunE:  func(_ *cobra.Command, args []string) error { return addContract(dir, args[0], kind) }}
+		cmd.Flags().StringVarP(&dir, "dir", "d", ".", "project directory")
+		add.AddCommand(cmd)
+	}
 	return add
 }
 
