@@ -26,6 +26,12 @@ func Generate(projectDir string) error {
 	if err != nil {
 		return err
 	}
+	if cfg.Template == "go-review" {
+		if err := runCmd(absDir, buildToolEnv(), "buf", "generate"); err != nil {
+			return err
+		}
+		return runCmd(absDir, buildToolEnv(), "go", "run", "./cmd/xstate")
+	}
 	if cfg.isReviewWorker() {
 		return runCmd(absDir, buildToolEnv(), "npm", "run", "generate")
 	}

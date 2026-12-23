@@ -81,6 +81,10 @@ func NewWithOptions(opts NewOptions) error {
 	if err != nil {
 		return err
 	}
+	if cfg.Template == "go-review" {
+		fmt.Printf("Created go-review at %s. Run sf verify there.\n", absTarget)
+		return nil
+	}
 	if cfg.isReviewWorker() {
 		fmt.Printf("[%s] Created review-worker at %s. Run npm ci and sf verify there.\n", cfg.Name, absTarget)
 		return nil

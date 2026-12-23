@@ -18,6 +18,9 @@ func Upgrade(projectDir string) error {
 	if err != nil {
 		return err
 	}
+	if cfg.Template == "go-review" {
+		return fmt.Errorf("export go-review and review-contract to compare manually")
+	}
 	if cfg.isReviewWorker() {
 		return fmt.Errorf("review-worker has no platform schemas; export the new preset with sf template export review-worker and review changes manually")
 	}

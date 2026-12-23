@@ -1,0 +1,18 @@
+package review
+
+import (
+	"context"
+	"strings"
+	pb "{{.GoModule}}/gen/go/review/v1"
+)
+
+type Event = pb.ReviewEvent
+
+func guard_hasReason(_ context.Context, args ...any) bool {
+	return args[0].(*Event).GetReject().GetReason() != ""
+}
+func activity_normalize(_ context.Context, s string) (string, error) { return strings.ToUpper(s), nil }
+func activity_stamp(_ context.Context, s string) (string, error)     { return s + "-ok", nil }
+func handle_increment(n int, _ *Event) int                           { return n + 1 }
+func handle_double(n int, _ *Event) int                              { return n * 2 }
+func handle_clear(n int, _ *Event) int                               { return 0 }

@@ -52,7 +52,7 @@ task dev:helpdesk   # :8081 (API) / :5174 (Web) / :4322 (Starlight+Scalar+LikeC4
 
 ## 内部模块示例 · review-worker
 
-在 [review.proto](templates/presets/review-worker/schema/review/v1/review.proto) 定义事件、状态转移、异步步骤与按 ID 分发的 Actor。生成 Go 和 TS 消息、可执行 XState 接线、事件字段表与 Mermaid 图。无需安装数据库、前端或全局 Buf。使用 Go 1.26、Node 22+、npm 和 Git。
+在 [review.proto](templates/modules/review-contract/schema/review/v1/review.proto) 定义事件、状态转移、异步步骤与按 ID 分发的 Actor。生成 Go 和 TS 消息、可执行 XState 接线、事件字段表与 Mermaid 图。无需安装数据库、前端或全局 Buf。使用 Go 1.26、Node 22+、npm 和 Git。
 
 ```sh
 go build -o bin/sf ./cmd/sf

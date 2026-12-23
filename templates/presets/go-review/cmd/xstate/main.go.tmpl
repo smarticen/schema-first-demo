@@ -1,0 +1,32 @@
+package main
+
+import (
+	"bytes"
+	_ "embed"
+	"go/format"
+	"log"
+	"os"
+	"text/template"
+	review "{{.GoModule}}/gen/go/review/v1"
+)
+
+//go:embed workloads.gotmpl
+var source string
+
+func main() {
+	m, err := inspect((&review.ReviewEvent{}).ProtoReflect().Descriptor())
+	if err != nil {
+		log.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := template.Must(template.New("go").Parse(source)).Execute(&out, m); err != nil {
+		log.Fatal(err)
+	}
+	b, err := format.Source(out.Bytes())
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := os.WriteFile("workloads.gen.go", b, 0644); err != nil {
+		log.Fatal(err)
+	}
+}

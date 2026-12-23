@@ -2,7 +2,7 @@
 
 基线 `e372ec11d3d0c33d98e28ace69af112e601b4369`，工作负载代码 [d5a80d6](https://github.com/smarticen/schema-first-demo/commit/d5a80d660651880292e0d677cabe853caeab8214)。在 Linux 云工作区运行，未使用远程 CI、消息代理或集群。
 
-在仓库根目录运行 `task verify:worker` 或 `bash scripts/replay-worker.sh`。脚本从零构建 sf，创建独立项目并锁定安装。每轮都从同一份 [review.proto](../templates/presets/review-worker/schema/review/v1/review.proto) 出发，只修改一个选项，执行 `sf lint --breaking`、`sf generate` 和 `npm run probe`。检查生成的 TS 与 Markdown 差异，并用 Git 核对业务函数和探针没有变化。
+在仓库根目录运行 `task verify:worker` 或 `bash scripts/replay-worker.sh`。脚本从零构建 sf，创建独立项目并锁定安装。每轮都从同一份 [review.proto](../templates/modules/review-contract/schema/review/v1/review.proto) 出发，只修改一个选项，执行 `sf lint --breaking`、`sf generate` 和 `npm run probe`。检查生成的 TS 与 Markdown 差异，并用 Git 核对业务函数和探针没有变化。
 
 | 单次编辑 | 编辑前 | 编辑后 |
 |---|---|---|

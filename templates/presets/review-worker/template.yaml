@@ -2,3 +2,4 @@ apiVersion: sf/v1
 kind: preset
 name: review-worker
 description: Proto-defined XState machine, workflow and keyed actors with Go to TS events
+modules: [review-contract]

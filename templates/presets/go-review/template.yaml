@@ -1,0 +1,5 @@
+apiVersion: sf/v1
+kind: preset
+name: go-review
+description: Stateless, Temporal and Proto.Actor on Go
+modules: [review-contract]

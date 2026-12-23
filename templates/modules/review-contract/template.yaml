@@ -1,0 +1,4 @@
+apiVersion: sf/v1
+kind: module
+name: review-contract
+description: Shared Protobuf workload descriptors and validation
