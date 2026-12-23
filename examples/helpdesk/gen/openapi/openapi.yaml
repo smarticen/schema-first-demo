@@ -1,696 +1,281 @@
-openapi: 3.1.0
+# Generated with protoc-gen-openapi
+# https://github.com/google/gnostic/tree/master/cmd/protoc-gen-openapi
+
+openapi: 3.0.3
 info:
-  title: API
-  description: API documentation for API
-  version: 1.0.0
-paths:
-  /v1/status:
-    get:
-      tags:
-        - ticket.v1.TicketService
-      summary: GetPublicStatus
-      description: Public health/status summary (explicitly anonymous via auth.public = true).
-      operationId: ticket.v1.TicketService.GetPublicStatus
-      responses:
-        default:
-          description: An unexpected error response.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/google.rpc.Status'
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ticket.v1.GetPublicStatusResponse'
-  /v1/tickets:
-    get:
-      tags:
-        - ticket.v1.TicketService
-      summary: ListTickets
-      description: List tickets with optional status filter.
-      operationId: ticket.v1.TicketService.ListTickets
-      parameters:
-        - name: status
-          in: query
-          schema:
-            title: status
-            $ref: '#/components/schemas/ticket.v1.TicketStatus'
-        - name: page.pageSize
-          in: query
-          schema:
-            type: integer
-            title: page_size
-            maximum: 100
-            minimum: 1
-            format: int32
-        - name: page.pageToken
-          in: query
-          schema:
-            type: string
-            title: page_token
-            maxLength: 256
-      responses:
-        default:
-          description: An unexpected error response.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/google.rpc.Status'
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ticket.v1.ListTicketsResponse'
-    post:
-      tags:
-        - ticket.v1.TicketService
-      summary: CreateTicket
-      description: Open a new support ticket.
-      operationId: ticket.v1.TicketService.CreateTicket
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ticket.v1.CreateTicketRequest'
-        required: true
-      responses:
-        default:
-          description: An unexpected error response.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/google.rpc.Status'
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ticket.v1.CreateTicketResponse'
-  /v1/tickets/{ticketId}:
-    get:
-      tags:
-        - ticket.v1.TicketService
-      summary: GetTicket
-      description: Retrieve a single ticket with its comments.
-      operationId: ticket.v1.TicketService.GetTicket
-      parameters:
-        - name: ticketId
-          in: path
-          required: true
-          schema:
-            type: string
-            title: ticket_id
-            format: uuid
-      responses:
-        default:
-          description: An unexpected error response.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/google.rpc.Status'
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ticket.v1.GetTicketResponse'
-  /v1/tickets/{ticketId}/comments:
-    post:
-      tags:
-        - ticket.v1.TicketService
-      summary: AddComment
-      description: Append a comment to an existing ticket.
-      operationId: ticket.v1.TicketService.AddComment
-      parameters:
-        - name: ticketId
-          in: path
-          required: true
-          schema:
-            type: string
-            title: ticket_id
-            format: uuid
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                author:
-                  type: string
-                  title: author
-                  maxLength: 64
-                  minLength: 2
-                body:
-                  type: string
-                  title: body
-                  maxLength: 1000
-                  minLength: 1
-              title: AddCommentRequest
-              additionalProperties: false
-        required: true
-      responses:
-        default:
-          description: An unexpected error response.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/google.rpc.Status'
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ticket.v1.AddCommentResponse'
-  /v1/tickets/{ticketId}/transition:
-    post:
-      tags:
-        - ticket.v1.TicketService
-      summary: TransitionTicket
-      description: 'Transition a ticket along the state machine: OPEN -> IN_PROGRESS -> RESOLVED -> CLOSED.'
-      operationId: ticket.v1.TicketService.TransitionTicket
-      parameters:
-        - name: ticketId
-          in: path
-          required: true
-          schema:
-            type: string
-            title: ticket_id
-            format: uuid
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                targetStatus:
-                  not:
-                    enum:
-                      - TICKET_STATUS_UNSPECIFIED
-                  title: target_status
-                  $ref: '#/components/schemas/ticket.v1.TicketStatus'
-              title: TransitionTicketRequest
-              additionalProperties: false
-        required: true
-      responses:
-        default:
-          description: An unexpected error response.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/google.rpc.Status'
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ticket.v1.TransitionTicketResponse'
-components:
-  schemas:
-    common.v1.CommonErrorCode:
-      type: string
-      title: CommonErrorCode
-      enum:
-        - COMMON_ERROR_CODE_UNSPECIFIED
-        - COMMON_ERROR_CODE_UNAUTHENTICATED
-        - COMMON_ERROR_CODE_PERMISSION_DENIED
-        - COMMON_ERROR_CODE_RATE_LIMITED
-        - COMMON_ERROR_CODE_VALIDATION_FAILED
-      description: Global error codes shared across all domains.
-    common.v1.PageInfo:
-      type: object
-      properties:
-        nextPageToken:
-          type: string
-          title: next_page_token
-        totalCount:
-          type: integer
-          title: total_count
-          format: int32
-      title: PageInfo
-      additionalProperties: false
-      description: Standard pagination response metadata.
-    common.v1.PageRequest:
-      type: object
-      properties:
-        pageSize:
-          type: integer
-          title: page_size
-          maximum: 100
-          minimum: 1
-          format: int32
-        pageToken:
-          type: string
-          title: page_token
-          maxLength: 256
-      title: PageRequest
-      additionalProperties: false
-      description: Standard pagination request embedded in list endpoints.
-    google.protobuf.Any:
-      type: object
-      properties:
-        '@type':
-          type: string
-          description: A URL/resource name that uniquely identifies the type of the serialized message.
-      additionalProperties: true
-      description: Contains an arbitrary serialized message along with a @type that describes the type of the serialized message.
-    google.protobuf.Timestamp:
-      type: string
-      examples:
-        - "2023-01-15T01:30:15.01Z"
-        - "2024-12-25T12:00:00Z"
-      format: date-time
-      description: A point in time in RFC 3339 format, with up to nanosecond precision. Output uses UTC (`Z`); input may use an offset from UTC.
-    google.rpc.Status:
-      type: object
-      properties:
-        code:
-          type: integer
-          format: int32
-          description: The status code, which should be an enum value of google.rpc.Code.
-        message:
-          type: string
-          description: A developer-facing error message.
-        details:
-          type: array
-          items:
-            $ref: '#/components/schemas/google.protobuf.Any'
-          description: A list of messages that carry the error details.
-      description: The Status type defines a logical error model suitable for gRPC and REST APIs.
-    meta.v1.AuthPolicy:
-      type: object
-      properties:
-        public:
-          type: boolean
-          title: public
-          description: Must be explicitly set to true for anonymous endpoints (default-deny baseline).
-        permissions:
-          type: array
-          items:
-            type: string
-          title: permissions
-      title: AuthPolicy
-      additionalProperties: false
-    meta.v1.CachePolicy:
-      type: object
-      properties:
-        ttlSeconds:
-          type: integer
-          title: ttl_seconds
-          minimum: 0
-        keyFields:
-          type: array
-          items:
-            type: string
-          title: key_fields
-      title: CachePolicy
-      additionalProperties: false
-    meta.v1.ErrorMeta:
-      type: object
-      properties:
-        httpStatus:
-          type: integer
-          title: http_status
-          minimum: 0
-        connectCode:
-          type: string
-          title: connect_code
-        retryable:
-          type: boolean
-          title: retryable
-        defaultMessage:
-          type: string
-          title: default_message
-        i18nKey:
-          type: string
-          title: i18n_key
-      title: ErrorMeta
-      additionalProperties: false
-      description: |-
-        Enum-value error metadata.
-         Drives unified Go/TS error constructors, HTTP/Connect mapping, retry flags, and i18n.
-    meta.v1.FieldMeta:
-      type: object
-      properties:
-        pii:
-          type: boolean
-          title: pii
-        dbRef:
-          type: string
-          title: db_ref
-      title: FieldMeta
-      additionalProperties: false
-      description: |-
-        Field-level data governance metadata.
-         Drives automatic PII log redaction and cross-schema DB column verification.
-    meta.v1.MethodMeta:
-      type: object
-      properties:
-        auth:
-          title: auth
-          $ref: '#/components/schemas/meta.v1.AuthPolicy'
-        cache:
-          title: cache
-          $ref: '#/components/schemas/meta.v1.CachePolicy'
-        rateLimit:
-          title: rate_limit
-          $ref: '#/components/schemas/meta.v1.RateLimitPolicy'
-        idempotent:
-          type: boolean
-          title: idempotent
-        auditLog:
-          type: boolean
-          title: audit_log
-        emitsEvents:
-          type: array
-          items:
-            type: string
-          title: emits_events
-        aiHint:
-          type: string
-          title: ai_hint
-        transaction:
-          title: transaction
-          $ref: '#/components/schemas/meta.v1.MethodMeta.Transaction'
-      title: MethodMeta
-      additionalProperties: false
-      description: |-
-        Method-level policy metadata.
-         Drives auth/RBAC middleware, response caching, rate limiting, idempotency,
-         audit logging, scoped event publishers, and AI Context Pack hints.
-    meta.v1.MethodMeta.Transaction:
-      type: string
-      title: Transaction
-      enum:
-        - TRANSACTION_UNSPECIFIED
-        - TRANSACTION_NONE
-        - TRANSACTION_REQUIRED
-        - TRANSACTION_MANDATORY
-    meta.v1.RateLimitPolicy:
-      type: object
-      properties:
-        requestsPerMinute:
-          type: integer
-          title: requests_per_minute
-          minimum: 0
-        scope:
-          type: string
-          title: scope
-      title: RateLimitPolicy
-      additionalProperties: false
-    meta.v1.ServiceMeta:
-      type: object
-      properties:
-        domain:
-          type: string
-          title: domain
-        owner:
-          type: string
-          title: owner
-        summary:
-          type: string
-          title: summary
-        dependsOn:
-          type: array
-          items:
-            type: string
-          title: depends_on
-        deploymentUnit:
-          type: string
-          title: deployment_unit
-        slo:
-          title: slo
-          $ref: '#/components/schemas/meta.v1.SloSpec'
-        internal:
-          type: boolean
-          title: internal
-          description: In-process port in internal/modules/. Never expose to transport plugins.
-      title: ServiceMeta
-      additionalProperties: false
-      description: |-
-        Service-level architecture metadata.
-         Drives LikeC4 topology, Mermaid dependency graphs, SLO metrics, docs ownership,
-         and monolith-to-microservice deployment switching.
-    meta.v1.SloSpec:
-      type: object
-      properties:
-        p99Ms:
-          type: integer
-          title: p99_ms
-          minimum: 0
-        availability:
-          type: string
-          title: availability
-      title: SloSpec
-      additionalProperties: false
-    ticket.v1.AddCommentRequest:
-      type: object
-      properties:
-        ticketId:
-          type: string
-          title: ticket_id
-          format: uuid
-        author:
-          type: string
-          title: author
-          maxLength: 64
-          minLength: 2
-        body:
-          type: string
-          title: body
-          maxLength: 1000
-          minLength: 1
-      title: AddCommentRequest
-      additionalProperties: false
-    ticket.v1.AddCommentResponse:
-      type: object
-      properties:
-        comment:
-          title: comment
-          $ref: '#/components/schemas/ticket.v1.TicketComment'
-      title: AddCommentResponse
-      additionalProperties: false
-    ticket.v1.CreateTicketRequest:
-      type: object
-      properties:
-        title:
-          type: string
-          title: title
-          maxLength: 120
-          minLength: 3
-        description:
-          type: string
-          title: description
-          maxLength: 1000
-          minLength: 3
-        reporterEmail:
-          type: string
-          title: reporter_email
-          format: email
-        priority:
-          type: string
-          title: priority
-          minLength: 3
-      title: CreateTicketRequest
-      additionalProperties: false
-      description: |
-        priority must be LOW, MEDIUM, HIGH, or URGENT
-    ticket.v1.CreateTicketResponse:
-      type: object
-      properties:
-        ticket:
-          title: ticket
-          $ref: '#/components/schemas/ticket.v1.Ticket'
-      title: CreateTicketResponse
-      additionalProperties: false
-    ticket.v1.GetPublicStatusRequest:
-      type: object
-      title: GetPublicStatusRequest
-      additionalProperties: false
-    ticket.v1.GetPublicStatusResponse:
-      type: object
-      properties:
-        openCount:
-          type: integer
-          title: open_count
-          format: int32
-        inProgressCount:
-          type: integer
-          title: in_progress_count
-          format: int32
-        resolvedCount:
-          type: integer
-          title: resolved_count
-          format: int32
-        serviceHealth:
-          type: string
-          title: service_health
-      title: GetPublicStatusResponse
-      additionalProperties: false
-    ticket.v1.GetTicketRequest:
-      type: object
-      properties:
-        ticketId:
-          type: string
-          title: ticket_id
-          format: uuid
-      title: GetTicketRequest
-      additionalProperties: false
-    ticket.v1.GetTicketResponse:
-      type: object
-      properties:
-        ticket:
-          title: ticket
-          $ref: '#/components/schemas/ticket.v1.Ticket'
-      title: GetTicketResponse
-      additionalProperties: false
-    ticket.v1.ListTicketsRequest:
-      type: object
-      properties:
-        status:
-          title: status
-          $ref: '#/components/schemas/ticket.v1.TicketStatus'
-        page:
-          title: page
-          $ref: '#/components/schemas/common.v1.PageRequest'
-      title: ListTicketsRequest
-      additionalProperties: false
-    ticket.v1.ListTicketsResponse:
-      type: object
-      properties:
-        tickets:
-          type: array
-          items:
-            $ref: '#/components/schemas/ticket.v1.Ticket'
-          title: tickets
-        pageInfo:
-          title: page_info
-          $ref: '#/components/schemas/common.v1.PageInfo'
-      title: ListTicketsResponse
-      additionalProperties: false
-    ticket.v1.Ticket:
-      type: object
-      properties:
-        id:
-          type: string
-          title: id
-        title:
-          type: string
-          title: title
-        description:
-          type: string
-          title: description
-        reporterEmail:
-          type: string
-          title: reporter_email
-        priority:
-          type: string
-          title: priority
-        status:
-          title: status
-          $ref: '#/components/schemas/ticket.v1.TicketStatus'
-        comments:
-          type: array
-          items:
-            $ref: '#/components/schemas/ticket.v1.TicketComment'
-          title: comments
-        createdAt:
-          title: created_at
-          $ref: '#/components/schemas/google.protobuf.Timestamp'
-        updatedAt:
-          title: updated_at
-          $ref: '#/components/schemas/google.protobuf.Timestamp'
-      title: Ticket
-      additionalProperties: false
-    ticket.v1.TicketComment:
-      type: object
-      properties:
-        id:
-          type: string
-          title: id
-        ticketId:
-          type: string
-          title: ticket_id
-        author:
-          type: string
-          title: author
-        body:
-          type: string
-          title: body
-        createdAt:
-          title: created_at
-          $ref: '#/components/schemas/google.protobuf.Timestamp'
-      title: TicketComment
-      additionalProperties: false
-    ticket.v1.TicketErrorCode:
-      type: string
-      title: TicketErrorCode
-      enum:
-        - TICKET_ERROR_CODE_UNSPECIFIED
-        - TICKET_ERROR_CODE_NOT_FOUND
-        - TICKET_ERROR_CODE_INVALID_TRANSITION
-    ticket.v1.TicketOpenedEvent:
-      type: object
-      properties:
-        ticketId:
-          type: string
-          title: ticket_id
-        priority:
-          type: string
-          title: priority
-        occurredAt:
-          title: occurred_at
-          $ref: '#/components/schemas/google.protobuf.Timestamp'
-      title: TicketOpenedEvent
-      additionalProperties: false
-    ticket.v1.TicketResolvedEvent:
-      type: object
-      properties:
-        ticketId:
-          type: string
-          title: ticket_id
-        occurredAt:
-          title: occurred_at
-          $ref: '#/components/schemas/google.protobuf.Timestamp'
-      title: TicketResolvedEvent
-      additionalProperties: false
-    ticket.v1.TicketStatus:
-      type: string
-      title: TicketStatus
-      enum:
-        - TICKET_STATUS_UNSPECIFIED
-        - TICKET_STATUS_OPEN
-        - TICKET_STATUS_IN_PROGRESS
-        - TICKET_STATUS_RESOLVED
-        - TICKET_STATUS_CLOSED
-    ticket.v1.TransitionTicketRequest:
-      type: object
-      properties:
-        ticketId:
-          type: string
-          title: ticket_id
-          format: uuid
-        targetStatus:
-          not:
-            enum:
-              - TICKET_STATUS_UNSPECIFIED
-          title: target_status
-          $ref: '#/components/schemas/ticket.v1.TicketStatus'
-      title: TransitionTicketRequest
-      additionalProperties: false
-    ticket.v1.TransitionTicketResponse:
-      type: object
-      properties:
-        ticket:
-          title: ticket
-          $ref: '#/components/schemas/ticket.v1.Ticket'
-      title: TransitionTicketResponse
-      additionalProperties: false
-security: []
-tags:
-  - name: ticket.v1.TicketService
+    title: TicketService API
     description: |-
-      Support ticket lifecycle and public status service.
-       Demonstrates building a totally new domain on the Schema-First platform with zero platform changes.
+        Support ticket lifecycle and public status service.
+         Demonstrates building a totally new domain on the Schema-First platform with zero platform changes.
+    version: 0.0.1
+paths:
+    /v1/status:
+        get:
+            tags:
+                - TicketService
+            description: Public health/status summary (explicitly anonymous via auth.public = true).
+            operationId: TicketService_GetPublicStatus
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ticket.v1.GetPublicStatusResponse'
+    /v1/tickets:
+        get:
+            tags:
+                - TicketService
+            description: List tickets with optional status filter.
+            operationId: TicketService_ListTickets
+            parameters:
+                - name: status
+                  in: query
+                  schema:
+                    enum:
+                        - TICKET_STATUS_UNSPECIFIED
+                        - TICKET_STATUS_OPEN
+                        - TICKET_STATUS_IN_PROGRESS
+                        - TICKET_STATUS_RESOLVED
+                        - TICKET_STATUS_CLOSED
+                    type: string
+                    format: enum
+                - name: page.pageSize
+                  in: query
+                  schema:
+                    type: integer
+                    format: int32
+                - name: page.pageToken
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ticket.v1.ListTicketsResponse'
+        post:
+            tags:
+                - TicketService
+            description: Open a new support ticket.
+            operationId: TicketService_CreateTicket
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/ticket.v1.CreateTicketRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ticket.v1.CreateTicketResponse'
+    /v1/tickets/{ticketId}:
+        get:
+            tags:
+                - TicketService
+            description: Retrieve a single ticket with its comments.
+            operationId: TicketService_GetTicket
+            parameters:
+                - name: ticketId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ticket.v1.GetTicketResponse'
+    /v1/tickets/{ticketId}/comments:
+        post:
+            tags:
+                - TicketService
+            description: Append a comment to an existing ticket.
+            operationId: TicketService_AddComment
+            parameters:
+                - name: ticketId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/ticket.v1.AddCommentRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ticket.v1.AddCommentResponse'
+    /v1/tickets/{ticketId}/transition:
+        post:
+            tags:
+                - TicketService
+            description: 'Transition a ticket along the state machine: OPEN -> IN_PROGRESS -> RESOLVED -> CLOSED.'
+            operationId: TicketService_TransitionTicket
+            parameters:
+                - name: ticketId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/ticket.v1.TransitionTicketRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ticket.v1.TransitionTicketResponse'
+components:
+    schemas:
+        common.v1.PageInfo:
+            type: object
+            properties:
+                nextPageToken:
+                    type: string
+                totalCount:
+                    type: integer
+                    format: int32
+            description: Standard pagination response metadata.
+        ticket.v1.AddCommentRequest:
+            type: object
+            properties:
+                ticketId:
+                    type: string
+                author:
+                    type: string
+                body:
+                    type: string
+        ticket.v1.AddCommentResponse:
+            type: object
+            properties:
+                comment:
+                    $ref: '#/components/schemas/ticket.v1.TicketComment'
+        ticket.v1.CreateTicketRequest:
+            type: object
+            properties:
+                title:
+                    type: string
+                description:
+                    type: string
+                reporterEmail:
+                    type: string
+                priority:
+                    type: string
+        ticket.v1.CreateTicketResponse:
+            type: object
+            properties:
+                ticket:
+                    $ref: '#/components/schemas/ticket.v1.Ticket'
+        ticket.v1.GetPublicStatusResponse:
+            type: object
+            properties:
+                openCount:
+                    type: integer
+                    format: int32
+                inProgressCount:
+                    type: integer
+                    format: int32
+                resolvedCount:
+                    type: integer
+                    format: int32
+                serviceHealth:
+                    type: string
+        ticket.v1.GetTicketResponse:
+            type: object
+            properties:
+                ticket:
+                    $ref: '#/components/schemas/ticket.v1.Ticket'
+        ticket.v1.ListTicketsResponse:
+            type: object
+            properties:
+                tickets:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ticket.v1.Ticket'
+                pageInfo:
+                    $ref: '#/components/schemas/common.v1.PageInfo'
+        ticket.v1.Ticket:
+            type: object
+            properties:
+                id:
+                    type: string
+                title:
+                    type: string
+                description:
+                    type: string
+                reporterEmail:
+                    type: string
+                priority:
+                    type: string
+                status:
+                    enum:
+                        - TICKET_STATUS_UNSPECIFIED
+                        - TICKET_STATUS_OPEN
+                        - TICKET_STATUS_IN_PROGRESS
+                        - TICKET_STATUS_RESOLVED
+                        - TICKET_STATUS_CLOSED
+                    type: string
+                    format: enum
+                comments:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ticket.v1.TicketComment'
+                createdAt:
+                    type: string
+                    format: date-time
+                updatedAt:
+                    type: string
+                    format: date-time
+        ticket.v1.TicketComment:
+            type: object
+            properties:
+                id:
+                    type: string
+                ticketId:
+                    type: string
+                author:
+                    type: string
+                body:
+                    type: string
+                createdAt:
+                    type: string
+                    format: date-time
+        ticket.v1.TransitionTicketRequest:
+            type: object
+            properties:
+                ticketId:
+                    type: string
+                targetStatus:
+                    enum:
+                        - TICKET_STATUS_UNSPECIFIED
+                        - TICKET_STATUS_OPEN
+                        - TICKET_STATUS_IN_PROGRESS
+                        - TICKET_STATUS_RESOLVED
+                        - TICKET_STATUS_CLOSED
+                    type: string
+                    format: enum
+        ticket.v1.TransitionTicketResponse:
+            type: object
+            properties:
+                ticket:
+                    $ref: '#/components/schemas/ticket.v1.Ticket'
+tags:
+    - name: TicketService

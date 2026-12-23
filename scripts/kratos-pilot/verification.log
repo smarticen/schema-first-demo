@@ -1,0 +1,56 @@
+Generated SQLite smoke
+{"time":"2026-12-23T18:47:45.285410423+08:00","level":"ERROR","msg":"invalid AppConfig"}
+curl: (7) Failed to connect to 127.0.0.1 port 18788 after 0 ms: Could not connect to server
+{"status":"ok","protocol":"kratos-v3"}
+readyz 200
+{"service":"demo","itemCount":0}
+go_goroutines 16
+{"time":"2026-12-23T18:47:45.308138672+08:00","level":"INFO","msg":"starting API","addr":"127.0.0.1:18788","timeout_seconds":7}
+api_requests_total{code="200",method="get"} 1
+curl: (7) Failed to connect to 127.0.0.1 port 18788 after 0 ms: Could not connect to server
+Stopped server fails health probe
+gRPC GetHealthInfo, anonymous CreateItem
+demo 0
+Unauthenticated
+Module replay
+Repeat generation byte-identical (backend, gen/go, OpenAPI, arch, IR)
+Error: internal.modules.price.v1.PriceService: unknown dependency missing.v1.MissingService
+Error: internal dependency cycle: internal.modules.price.v1.PriceService -> internal.modules.tax.v1.TaxService -> internal.modules.price.v1.PriceService
+Error: internal.modules.tax.v1.TaxService: duplicate dependency internal.modules.price.v1.PriceService
+POST /v1/quote -> {"value":"quote(tax(price(42)))"}
+POST /internal.modules.price.v1.PriceService/RunPrice -> 404
+POST /internal.modules.tax.v1.TaxService/RunTax -> 404
+Transaction tests
+    checkout_test.go:31: rollback ledger=0 stock=0
+    checkout_test.go:31: panic ledger=0 stock=0
+    checkout_test.go:31: cancel ledger=0 stock=0
+    checkout_test.go:31: commit ledger=1 stock=1
+    checkout_test.go:31: concurrent ledger=7 stock=7
+    checkout_test.go:108: constraint failed: FOREIGN KEY constraint failed (787)
+    checkout_test.go:31: commit failure ledger=7 stock=7
+--- PASS: TestBoundary (0.03s)
+PASS
+ok  	example.com/shop/backend/internal/biz/checkout	0.042s
+Workloads
+PASS: trace_id=trace-42, Go -> TS, clean regeneration
+    review_test.go:51: state=rejected harness=X-OK actor(A,A,B)=[1 2 1]
+    review_test.go:51: state=rejected harness=X-OK actor(A,A,B)=[1 0 1]
+    review_test.go:51: state=rejected harness=X-OK actor(A,A,B)=[1 0 1]
+task verify:all
+ok  	schema-first-demo/internal/cli	9.307s
+18:52:22 [build] 30 page(s) built in 17.57s
+[commerce] ALL CHECKS PASSED!
+18:52:58 [build] 24 page(s) built in 19.38s
+[helpdesk] ALL CHECKS PASSED!
+task verify:postgres
+task: [verify:postgres] bash scripts/replay-postgres.sh
+scripts/replay-postgres.sh: line 8: docker: command not found
+task: Failed to run task "verify:postgres": exit status 127
+Compose and Kustomize
+ 150 dev.yaml
+ 150 prod.yaml
+ 300 total
+18:54:56 [build] 25 page(s) built in 16.98s
+18:54:56 [build] Complete!
+
+[full] ALL CHECKS PASSED!

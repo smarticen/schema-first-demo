@@ -4,7 +4,6 @@
 package userv1sf
 
 import (
-	v2 "connectrpc.com/connect/v2"
 	sf "example.com/commerce/gen/go/sf"
 )
 
@@ -12,7 +11,6 @@ import (
 func ErrUserErrorNotFound(detail ...string) *sf.Error {
 	return sf.NewError(
 		"USER_ERROR_CODE_NOT_FOUND",
-		v2.CodeNotFound,
 		404,
 		false,
 		"err.user.not_found",
@@ -25,7 +23,6 @@ func ErrUserErrorNotFound(detail ...string) *sf.Error {
 func ErrUserErrorEmailTaken(detail ...string) *sf.Error {
 	return sf.NewError(
 		"USER_ERROR_CODE_EMAIL_TAKEN",
-		v2.CodeAlreadyExists,
 		409,
 		false,
 		"err.user.email_taken",

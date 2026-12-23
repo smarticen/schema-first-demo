@@ -1,6 +1,6 @@
 apiVersion: sf/v1
 name: api-only
-description: Standalone Go + ConnectRPC + SQLite/Postgres + Schema-to-Deploy API service
+description: Standalone Go + Kratos v3 + SQLite/Postgres + Schema-to-Deploy API service
 kind: preset
 modules:
   - base

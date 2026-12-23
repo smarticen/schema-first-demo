@@ -1,6 +1,8 @@
 package main
 
 import (
+	"example.com/helpdesk/backend/internal/server"
+	"github.com/go-kratos/kratos/v3"
 	"log/slog"
 	"net/http"
 	"os"
@@ -33,22 +35,15 @@ func main() {
 	eventBus := sfgen.NewInProcessBus(logger)
 
 	ticketUsecase := ticketbiz.New(queries, ticketv1sf.NewTicketServiceEventPublisher(eventBus), cacheStore)
-	srv, err := sfgen.NewConnectServer()
-	if err != nil {
-		logger.Error("connect server init failed", "err", err)
-		os.Exit(1)
-	}
-	ticketv1sf.RegisterTicketService(srv, ticketUsecase, ticketv1sf.TicketServiceDeps{
+	srv, rpc := server.New(addr, envOr("GRPC_LISTEN_ADDR", "127.0.0.1:9090"), 30*time.Second, sfgen.AuthMiddleware(sfgen.NewDemoAuthenticator()))
+	ticketv1sf.RegisterTicketService(srv, rpc, ticketUsecase, ticketv1sf.TicketServiceDeps{
 		Cache: cacheStore, RateLimiter: limiter, Idempotency: idemStore, Logger: logger,
 	})
 
-	handler, err := sfgen.BuildHTTPHandler(srv, openAPIPath, sfgen.NewDemoAuthenticator(), logger)
-	if err != nil {
-		logger.Error("build http handler failed", "err", err)
-		os.Exit(1)
-	}
-	logger.Info("helpdesk server listening", "addr", addr, "db", dsn)
-	if err := http.ListenAndServe(addr, handler); err != nil {
+	srv.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
+	srv.HandleFunc("/openapi.yaml", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, openAPIPath) })
+	logger.Warn("development demo auth accepts unverified headers")
+	if err := kratos.New(kratos.Name("helpdesk"), kratos.Server(srv, rpc), kratos.StopTimeout(10*time.Second)).Run(); err != nil {
 		logger.Error("server exited", "err", err)
 		os.Exit(1)
 	}

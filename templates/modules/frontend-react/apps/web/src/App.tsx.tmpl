@@ -1,21 +1,22 @@
-import { useMemo } from "react";
-import { TransportProvider, useQuery } from "@connectrpc/connect-query";
-import { createApiTransport, getHealthInfo } from "@{{.Name}}/sdk";
+import { useQuery } from "@tanstack/react-query";
+import { createApiClient } from "@{{.Name}}/sdk";
 
-function Status() {
-  const q = useQuery(getHealthInfo, {});
-  return <p>Service: {q.data?.service ?? "..."} | Items: {q.data?.itemCount ?? 0}</p>;
-}
+const api = createApiClient("/api-proxy");
 
 export default function App() {
-  const transport = useMemo(() => createApiTransport({ baseUrl: "/api-proxy" }), []);
-  const mainStyle = { fontFamily: "system-ui", padding: 32 };
+  const q = useQuery({
+    queryKey: ["info"],
+    queryFn: async () => {
+      const { data, response } = await api.GET("/v1/info");
+      if (!data) throw new Error("HTTP " + response.status);
+      return data;
+    },
+  });
   return (
-    <TransportProvider transport={transport}>
-      <main style={mainStyle}>
-        <h1>{{.Name}}</h1>
-        <Status />
-      </main>
-    </TransportProvider>
+    <main>
+      <h1>{{.Name}}</h1>
+      {q.isError ? <p role="alert">{q.error.message}</p> :
+        <p>Service: {q.data?.service ?? "..."} | Items: {q.data?.itemCount ?? 0}</p>}
+    </main>
   );
 }

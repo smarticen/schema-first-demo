@@ -3,6 +3,7 @@ package backend_test
 import (
 	"bytes"
 	"encoding/json"
+	"example.com/commerce/backend/internal/server"
 	"io"
 	"log/slog"
 	"net/http"
@@ -40,22 +41,15 @@ func setupTestServer(t *testing.T) (*httptest.Server, *sfgen.InProcessBus, *byte
 	uClient := userv1sf.NewInProcessUserServiceInternalClient(uBiz)
 	oBiz := orderbiz.New(sqlDB, queries, uClient, orderv1sf.NewOrderServiceEventPublisher(bus), cacheStore)
 
-	srv, err := sfgen.NewConnectServer()
-	if err != nil {
-		t.Fatalf("connect server: %v", err)
-	}
-	userv1sf.RegisterUserService(srv, uBiz, userv1sf.UserServiceDeps{
+	srv, rpc := server.New("127.0.0.1:0", "127.0.0.1:0", 30*time.Second, sfgen.AuthMiddleware(sfgen.NewDemoAuthenticator()))
+	userv1sf.RegisterUserService(srv, rpc, uBiz, userv1sf.UserServiceDeps{
 		Cache: cacheStore, RateLimiter: limiter, Idempotency: idemStore, Logger: logger,
 	})
-	orderv1sf.RegisterOrderService(srv, oBiz, orderv1sf.OrderServiceDeps{
+	orderv1sf.RegisterOrderService(srv, rpc, oBiz, orderv1sf.OrderServiceDeps{
 		Cache: cacheStore, RateLimiter: limiter, Idempotency: idemStore, Logger: logger,
 	})
 
-	handler, err := sfgen.BuildHTTPHandler(srv, "../gen/openapi/openapi.yaml", sfgen.NewDemoAuthenticator(), logger)
-	if err != nil {
-		t.Fatalf("build handler: %v", err)
-	}
-	ts := httptest.NewServer(handler)
+	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	return ts, bus, &logBuf, uBiz, oBiz
 }
@@ -95,7 +89,11 @@ func TestCommerce_EndToEnd(t *testing.T) {
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("create user failed: %v %d %s", err, resp.StatusCode, string(rawUser))
 	}
-	var userResp struct{ User struct{ ID string `json:"id"` } `json:"user"` }
+	var userResp struct {
+		User struct {
+			ID string `json:"id"`
+		} `json:"user"`
+	}
 	_ = json.Unmarshal(rawUser, &userResp)
 
 	// Replay returns X-Idempotency-Replay: true
@@ -112,13 +110,13 @@ func TestCommerce_EndToEnd(t *testing.T) {
 		t.Fatalf("PII masking failed: %s", logBuf.String())
 	}
 
-	// Create order over ConnectRPC JSON
+	// Create order over HTTP JSON
 	orderBody, _ := json.Marshal(map[string]any{
 		"userId": userResp.User.ID, "customerEmail": "buyer@example.com", "currency": "USD", "note": "first order",
 		"items": []map[string]any{{"skuId": "SKU-1", "skuName": "Pro Plan", "quantity": 2, "unitPriceCents": "2900"}},
 	})
-	resp, _ = doJSON(client, http.MethodPost, ts.URL+"/order.v1.OrderService/CreateOrder", string(orderBody), map[string]string{
-		"X-Demo-Role": "operator", "Connect-Protocol-Version": "1",
+	resp, _ = doJSON(client, http.MethodPost, ts.URL+"/v1/orders", string(orderBody), map[string]string{
+		"X-Demo-Role": "operator",
 	})
 	rawOrder, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()

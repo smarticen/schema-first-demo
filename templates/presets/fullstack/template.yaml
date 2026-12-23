@@ -1,6 +1,6 @@
 apiVersion: sf/v1
 name: fullstack
-description: Go API + React/Vite/Connect-Query web app + unified Astro Starlight docs + Schema-to-Deploy
+description: Go API + React/Vite/openapi-fetch web app + unified Astro Starlight docs + Schema-to-Deploy
 kind: preset
 modules:
   - base

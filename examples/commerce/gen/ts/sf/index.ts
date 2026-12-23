@@ -2,5 +2,3 @@
 export * from './permissions';
 export * from './errors';
 export * from './metadata';
-export * from './runtime';
-export * from './proto_exports';

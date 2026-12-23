@@ -1,4 +1,4 @@
 apiVersion: sf/v1
 name: frontend-react
-description: pnpm workspace, TypeScript Connect-Query SDK package, and React/Vite web app
+description: pnpm workspace, TypeScript openapi-fetch SDK package, and React/Vite web app
 kind: module

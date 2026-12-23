@@ -4,7 +4,6 @@
 package ticketv1sf
 
 import (
-	v2 "connectrpc.com/connect/v2"
 	sf "example.com/helpdesk/gen/go/sf"
 )
 
@@ -12,7 +11,6 @@ import (
 func ErrTicketErrorNotFound(detail ...string) *sf.Error {
 	return sf.NewError(
 		"TICKET_ERROR_CODE_NOT_FOUND",
-		v2.CodeNotFound,
 		404,
 		false,
 		"err.ticket.not_found",
@@ -25,7 +23,6 @@ func ErrTicketErrorNotFound(detail ...string) *sf.Error {
 func ErrTicketErrorInvalidTransition(detail ...string) *sf.Error {
 	return sf.NewError(
 		"TICKET_ERROR_CODE_INVALID_TRANSITION",
-		v2.CodeFailedPrecondition,
 		409,
 		false,
 		"err.ticket.invalid_transition",

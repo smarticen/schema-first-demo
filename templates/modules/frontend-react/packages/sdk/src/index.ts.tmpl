@@ -1,1 +1,4 @@
-export * from "../../../gen/ts/sf";
+import createClient from "openapi-fetch";
+import type { paths } from "../../../gen/ts/sf/schema";
+export type { paths, components } from "../../../gen/ts/sf/schema";
+export const createApiClient = (baseUrl: string) => createClient<paths>({ baseUrl });

@@ -1,847 +1,309 @@
-openapi: 3.1.0
+# Generated with protoc-gen-openapi
+# https://github.com/google/gnostic/tree/master/cmd/protoc-gen-openapi
+
+openapi: 3.0.3
 info:
-  title: API
-  description: API documentation for API
-  version: 1.0.0
+    title: ""
+    version: 0.0.1
 paths:
-  /v1/orders:
-    get:
-      tags:
-        - order.v1.OrderService
-      summary: ListOrders
-      operationId: order.v1.OrderService.ListOrders
-      parameters:
-        - name: status
-          in: query
-          schema:
-            title: status
-            $ref: '#/components/schemas/order.v1.OrderStatus'
-        - name: page.pageSize
-          in: query
-          schema:
-            type: integer
-            title: page_size
-            maximum: 100
-            minimum: 1
-            format: int32
-        - name: page.pageToken
-          in: query
-          schema:
-            type: string
-            title: page_token
-            maxLength: 256
-      responses:
-        default:
-          description: An unexpected error response.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/google.rpc.Status'
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/order.v1.ListOrdersResponse'
-    post:
-      tags:
-        - order.v1.OrderService
-      summary: CreateOrder
-      operationId: order.v1.OrderService.CreateOrder
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/order.v1.CreateOrderRequest'
-        required: true
-      responses:
-        default:
-          description: An unexpected error response.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/google.rpc.Status'
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/order.v1.CreateOrderResponse'
-  /v1/orders/{orderId}:
-    get:
-      tags:
-        - order.v1.OrderService
-      summary: GetOrder
-      operationId: order.v1.OrderService.GetOrder
-      parameters:
-        - name: orderId
-          in: path
-          required: true
-          schema:
-            type: string
-            title: order_id
-            format: uuid
-      responses:
-        default:
-          description: An unexpected error response.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/google.rpc.Status'
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/order.v1.GetOrderResponse'
-  /v1/orders/{orderId}/cancel:
-    post:
-      tags:
-        - order.v1.OrderService
-      summary: CancelOrder
-      operationId: order.v1.OrderService.CancelOrder
-      parameters:
-        - name: orderId
-          in: path
-          required: true
-          schema:
-            type: string
-            title: order_id
-            format: uuid
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                reason:
-                  type: string
-                  title: reason
-                  maxLength: 200
-                  minLength: 2
-              title: CancelOrderRequest
-              additionalProperties: false
-        required: true
-      responses:
-        default:
-          description: An unexpected error response.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/google.rpc.Status'
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/order.v1.CancelOrderResponse'
-  /v1/users:
-    get:
-      tags:
-        - user.v1.UserService
-      summary: ListUsers
-      operationId: user.v1.UserService.ListUsers
-      parameters:
-        - name: page.pageSize
-          in: query
-          schema:
-            type: integer
-            title: page_size
-            maximum: 100
-            minimum: 1
-            format: int32
-        - name: page.pageToken
-          in: query
-          schema:
-            type: string
-            title: page_token
-            maxLength: 256
-      responses:
-        default:
-          description: An unexpected error response.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/google.rpc.Status'
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/user.v1.ListUsersResponse'
-    post:
-      tags:
-        - user.v1.UserService
-      summary: CreateUser
-      operationId: user.v1.UserService.CreateUser
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/user.v1.CreateUserRequest'
-        required: true
-      responses:
-        default:
-          description: An unexpected error response.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/google.rpc.Status'
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/user.v1.CreateUserResponse'
-  /v1/users/{userId}:
-    get:
-      tags:
-        - user.v1.UserService
-      summary: GetUser
-      operationId: user.v1.UserService.GetUser
-      parameters:
-        - name: userId
-          in: path
-          required: true
-          schema:
-            type: string
-            title: user_id
-            format: uuid
-      responses:
-        default:
-          description: An unexpected error response.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/google.rpc.Status'
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/user.v1.GetUserResponse'
+    /v1/orders:
+        get:
+            tags:
+                - OrderService
+            operationId: OrderService_ListOrders
+            parameters:
+                - name: status
+                  in: query
+                  schema:
+                    enum:
+                        - ORDER_STATUS_UNSPECIFIED
+                        - ORDER_STATUS_PENDING
+                        - ORDER_STATUS_PAID
+                        - ORDER_STATUS_CANCELLED
+                    type: string
+                    format: enum
+                - name: page.pageSize
+                  in: query
+                  schema:
+                    type: integer
+                    format: int32
+                - name: page.pageToken
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/order.v1.ListOrdersResponse'
+        post:
+            tags:
+                - OrderService
+            operationId: OrderService_CreateOrder
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/order.v1.CreateOrderRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/order.v1.CreateOrderResponse'
+    /v1/orders/{orderId}:
+        get:
+            tags:
+                - OrderService
+            operationId: OrderService_GetOrder
+            parameters:
+                - name: orderId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/order.v1.GetOrderResponse'
+    /v1/orders/{orderId}/cancel:
+        post:
+            tags:
+                - OrderService
+            operationId: OrderService_CancelOrder
+            parameters:
+                - name: orderId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/order.v1.CancelOrderRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/order.v1.CancelOrderResponse'
+    /v1/users:
+        get:
+            tags:
+                - UserService
+            operationId: UserService_ListUsers
+            parameters:
+                - name: page.pageSize
+                  in: query
+                  schema:
+                    type: integer
+                    format: int32
+                - name: page.pageToken
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/user.v1.ListUsersResponse'
+        post:
+            tags:
+                - UserService
+            operationId: UserService_CreateUser
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/user.v1.CreateUserRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/user.v1.CreateUserResponse'
+    /v1/users/{userId}:
+        get:
+            tags:
+                - UserService
+            operationId: UserService_GetUser
+            parameters:
+                - name: userId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/user.v1.GetUserResponse'
 components:
-  schemas:
-    common.v1.CommonErrorCode:
-      type: string
-      title: CommonErrorCode
-      enum:
-        - COMMON_ERROR_CODE_UNSPECIFIED
-        - COMMON_ERROR_CODE_UNAUTHENTICATED
-        - COMMON_ERROR_CODE_PERMISSION_DENIED
-        - COMMON_ERROR_CODE_RATE_LIMITED
-        - COMMON_ERROR_CODE_VALIDATION_FAILED
-      description: Global error codes shared across all domains.
-    common.v1.PageInfo:
-      type: object
-      properties:
-        nextPageToken:
-          type: string
-          title: next_page_token
-        totalCount:
-          type: integer
-          title: total_count
-          format: int32
-      title: PageInfo
-      additionalProperties: false
-      description: Standard pagination response metadata.
-    common.v1.PageRequest:
-      type: object
-      properties:
-        pageSize:
-          type: integer
-          title: page_size
-          maximum: 100
-          minimum: 1
-          format: int32
-        pageToken:
-          type: string
-          title: page_token
-          maxLength: 256
-      title: PageRequest
-      additionalProperties: false
-      description: Standard pagination request embedded in list endpoints.
-    config.v1.AppConfig:
-      type: object
-      properties:
-        server:
-          title: server
-          $ref: '#/components/schemas/config.v1.ServerConfig'
-        database:
-          title: database
-          $ref: '#/components/schemas/config.v1.DatabaseConfig'
-      title: AppConfig
-      required:
-        - server
-        - database
-      additionalProperties: false
-      description: Declarative server configuration schema for the Commerce example.
-    config.v1.DatabaseConfig:
-      type: object
-      properties:
-        driver:
-          type: string
-          title: driver
-          enum:
-            - sqlite
-            - postgres
-          description: 'Driver name: "sqlite" (local) or "postgres" (prod).'
-        dsn:
-          type: string
-          title: dsn
-          minLength: 1
-          description: DSN or file path.
-      title: DatabaseConfig
-      additionalProperties: false
-    config.v1.ServerConfig:
-      type: object
-      properties:
-        listenAddr:
-          type: string
-          title: listen_addr
-          minLength: 2
-          description: HTTP listen address, e.g. ":8080".
-        requestTimeoutSeconds:
-          type: integer
-          title: request_timeout_seconds
-          maximum: 120
-          minimum: 1
-          description: Request timeout in seconds.
-      title: ServerConfig
-      additionalProperties: false
-    google.protobuf.Any:
-      type: object
-      properties:
-        '@type':
-          type: string
-          description: A URL/resource name that uniquely identifies the type of the serialized message.
-      additionalProperties: true
-      description: Contains an arbitrary serialized message along with a @type that describes the type of the serialized message.
-    google.protobuf.Timestamp:
-      type: string
-      examples:
-        - "2023-01-15T01:30:15.01Z"
-        - "2024-12-25T12:00:00Z"
-      format: date-time
-      description: A point in time in RFC 3339 format, with up to nanosecond precision. Output uses UTC (`Z`); input may use an offset from UTC.
-    google.rpc.Status:
-      type: object
-      properties:
-        code:
-          type: integer
-          format: int32
-          description: The status code, which should be an enum value of google.rpc.Code.
-        message:
-          type: string
-          description: A developer-facing error message.
-        details:
-          type: array
-          items:
-            $ref: '#/components/schemas/google.protobuf.Any'
-          description: A list of messages that carry the error details.
-      description: The Status type defines a logical error model suitable for gRPC and REST APIs.
-    meta.v1.AuthPolicy:
-      type: object
-      properties:
-        public:
-          type: boolean
-          title: public
-          description: Must be explicitly set to true for anonymous endpoints (default-deny baseline).
-        permissions:
-          type: array
-          items:
-            type: string
-          title: permissions
-      title: AuthPolicy
-      additionalProperties: false
-    meta.v1.CachePolicy:
-      type: object
-      properties:
-        ttlSeconds:
-          type: integer
-          title: ttl_seconds
-          minimum: 0
-        keyFields:
-          type: array
-          items:
-            type: string
-          title: key_fields
-      title: CachePolicy
-      additionalProperties: false
-    meta.v1.ErrorMeta:
-      type: object
-      properties:
-        httpStatus:
-          type: integer
-          title: http_status
-          minimum: 0
-        connectCode:
-          type: string
-          title: connect_code
-        retryable:
-          type: boolean
-          title: retryable
-        defaultMessage:
-          type: string
-          title: default_message
-        i18nKey:
-          type: string
-          title: i18n_key
-      title: ErrorMeta
-      additionalProperties: false
-      description: |-
-        Enum-value error metadata.
-         Drives unified Go/TS error constructors, HTTP/Connect mapping, retry flags, and i18n.
-    meta.v1.FieldMeta:
-      type: object
-      properties:
-        pii:
-          type: boolean
-          title: pii
-        dbRef:
-          type: string
-          title: db_ref
-      title: FieldMeta
-      additionalProperties: false
-      description: |-
-        Field-level data governance metadata.
-         Drives automatic PII log redaction and cross-schema DB column verification.
-    meta.v1.MethodMeta:
-      type: object
-      properties:
-        auth:
-          title: auth
-          $ref: '#/components/schemas/meta.v1.AuthPolicy'
-        cache:
-          title: cache
-          $ref: '#/components/schemas/meta.v1.CachePolicy'
-        rateLimit:
-          title: rate_limit
-          $ref: '#/components/schemas/meta.v1.RateLimitPolicy'
-        idempotent:
-          type: boolean
-          title: idempotent
-        auditLog:
-          type: boolean
-          title: audit_log
-        emitsEvents:
-          type: array
-          items:
-            type: string
-          title: emits_events
-        aiHint:
-          type: string
-          title: ai_hint
-        transaction:
-          title: transaction
-          $ref: '#/components/schemas/meta.v1.MethodMeta.Transaction'
-      title: MethodMeta
-      additionalProperties: false
-      description: |-
-        Method-level policy metadata.
-         Drives auth/RBAC middleware, response caching, rate limiting, idempotency,
-         audit logging, scoped event publishers, and AI Context Pack hints.
-    meta.v1.MethodMeta.Transaction:
-      type: string
-      title: Transaction
-      enum:
-        - TRANSACTION_UNSPECIFIED
-        - TRANSACTION_NONE
-        - TRANSACTION_REQUIRED
-        - TRANSACTION_MANDATORY
-    meta.v1.RateLimitPolicy:
-      type: object
-      properties:
-        requestsPerMinute:
-          type: integer
-          title: requests_per_minute
-          minimum: 0
-        scope:
-          type: string
-          title: scope
-      title: RateLimitPolicy
-      additionalProperties: false
-    meta.v1.ServiceMeta:
-      type: object
-      properties:
-        domain:
-          type: string
-          title: domain
-        owner:
-          type: string
-          title: owner
-        summary:
-          type: string
-          title: summary
-        dependsOn:
-          type: array
-          items:
-            type: string
-          title: depends_on
-        deploymentUnit:
-          type: string
-          title: deployment_unit
-        slo:
-          title: slo
-          $ref: '#/components/schemas/meta.v1.SloSpec'
-        internal:
-          type: boolean
-          title: internal
-          description: In-process port in internal/modules/. Never expose to transport plugins.
-      title: ServiceMeta
-      additionalProperties: false
-      description: |-
-        Service-level architecture metadata.
-         Drives LikeC4 topology, Mermaid dependency graphs, SLO metrics, docs ownership,
-         and monolith-to-microservice deployment switching.
-    meta.v1.SloSpec:
-      type: object
-      properties:
-        p99Ms:
-          type: integer
-          title: p99_ms
-          minimum: 0
-        availability:
-          type: string
-          title: availability
-      title: SloSpec
-      additionalProperties: false
-    order.v1.CancelOrderRequest:
-      type: object
-      properties:
-        orderId:
-          type: string
-          title: order_id
-          format: uuid
-        reason:
-          type: string
-          title: reason
-          maxLength: 200
-          minLength: 2
-      title: CancelOrderRequest
-      additionalProperties: false
-    order.v1.CancelOrderResponse:
-      type: object
-      properties:
-        order:
-          title: order
-          $ref: '#/components/schemas/order.v1.Order'
-      title: CancelOrderResponse
-      additionalProperties: false
-    order.v1.CreateOrderRequest:
-      type: object
-      properties:
-        userId:
-          type: string
-          title: user_id
-          format: uuid
-        customerEmail:
-          type: string
-          title: customer_email
-          format: email
-        currency:
-          type: string
-          title: currency
-          maxLength: 3
-          minLength: 3
-        note:
-          type: string
-          title: note
-          maxLength: 280
-        items:
-          type: array
-          items:
-            $ref: '#/components/schemas/order.v1.OrderItem'
-          title: items
-          maxItems: 50
-          minItems: 1
-      title: CreateOrderRequest
-      additionalProperties: false
-      description: |
-        currency must be one of USD, CNY, or EUR
-    order.v1.CreateOrderResponse:
-      type: object
-      properties:
-        order:
-          title: order
-          $ref: '#/components/schemas/order.v1.Order'
-      title: CreateOrderResponse
-      additionalProperties: false
-    order.v1.GetOrderRequest:
-      type: object
-      properties:
-        orderId:
-          type: string
-          title: order_id
-          format: uuid
-      title: GetOrderRequest
-      additionalProperties: false
-    order.v1.GetOrderResponse:
-      type: object
-      properties:
-        order:
-          title: order
-          $ref: '#/components/schemas/order.v1.Order'
-      title: GetOrderResponse
-      additionalProperties: false
-    order.v1.ListOrdersRequest:
-      type: object
-      properties:
-        status:
-          title: status
-          $ref: '#/components/schemas/order.v1.OrderStatus'
-        page:
-          title: page
-          $ref: '#/components/schemas/common.v1.PageRequest'
-      title: ListOrdersRequest
-      additionalProperties: false
-    order.v1.ListOrdersResponse:
-      type: object
-      properties:
-        orders:
-          type: array
-          items:
-            $ref: '#/components/schemas/order.v1.Order'
-          title: orders
-        pageInfo:
-          title: page_info
-          $ref: '#/components/schemas/common.v1.PageInfo'
-      title: ListOrdersResponse
-      additionalProperties: false
-    order.v1.Order:
-      type: object
-      properties:
-        id:
-          type: string
-          title: id
-        userId:
-          type: string
-          title: user_id
-        customerEmail:
-          type: string
-          title: customer_email
-        status:
-          title: status
-          $ref: '#/components/schemas/order.v1.OrderStatus'
-        totalCents:
-          type: string
-          title: total_cents
-          format: int64
-        currency:
-          type: string
-          title: currency
-        note:
-          type: string
-          title: note
-        items:
-          type: array
-          items:
-            $ref: '#/components/schemas/order.v1.OrderItem'
-          title: items
-        createdAt:
-          title: created_at
-          $ref: '#/components/schemas/google.protobuf.Timestamp'
-        updatedAt:
-          title: updated_at
-          $ref: '#/components/schemas/google.protobuf.Timestamp'
-      title: Order
-      additionalProperties: false
-    order.v1.OrderCancelledEvent:
-      type: object
-      properties:
-        orderId:
-          type: string
-          title: order_id
-        reason:
-          type: string
-          title: reason
-        occurredAt:
-          title: occurred_at
-          $ref: '#/components/schemas/google.protobuf.Timestamp'
-      title: OrderCancelledEvent
-      additionalProperties: false
-    order.v1.OrderCreatedEvent:
-      type: object
-      properties:
-        orderId:
-          type: string
-          title: order_id
-        userId:
-          type: string
-          title: user_id
-        totalCents:
-          type: string
-          title: total_cents
-          format: int64
-        currency:
-          type: string
-          title: currency
-        occurredAt:
-          title: occurred_at
-          $ref: '#/components/schemas/google.protobuf.Timestamp'
-      title: OrderCreatedEvent
-      additionalProperties: false
-    order.v1.OrderErrorCode:
-      type: string
-      title: OrderErrorCode
-      enum:
-        - ORDER_ERROR_CODE_UNSPECIFIED
-        - ORDER_ERROR_CODE_NOT_FOUND
-        - ORDER_ERROR_CODE_USER_NOT_FOUND
-        - ORDER_ERROR_CODE_INVALID_STATE
-        - ORDER_ERROR_CODE_INVALID_AMOUNT
-    order.v1.OrderItem:
-      type: object
-      properties:
-        skuId:
-          type: string
-          title: sku_id
-          maxLength: 64
-          minLength: 1
-        skuName:
-          type: string
-          title: sku_name
-          maxLength: 120
-          minLength: 1
-        quantity:
-          type: integer
-          title: quantity
-          maximum: 99
-          minimum: 1
-        unitPriceCents:
-          type: string
-          title: unit_price_cents
-          format: int64
-          description: |
-            int64.gt = 0
-      title: OrderItem
-      additionalProperties: false
-    order.v1.OrderStatus:
-      type: string
-      title: OrderStatus
-      enum:
-        - ORDER_STATUS_UNSPECIFIED
-        - ORDER_STATUS_PENDING
-        - ORDER_STATUS_PAID
-        - ORDER_STATUS_CANCELLED
-    user.v1.CreateUserRequest:
-      type: object
-      properties:
-        displayName:
-          type: string
-          title: display_name
-          maxLength: 64
-          minLength: 2
-        email:
-          type: string
-          title: email
-          format: email
-        phone:
-          type: string
-          title: phone
-          maxLength: 32
-        role:
-          type: string
-          title: role
-          enum:
-            - viewer
-            - operator
-            - admin
-      title: CreateUserRequest
-      additionalProperties: false
-    user.v1.CreateUserResponse:
-      type: object
-      properties:
-        user:
-          title: user
-          $ref: '#/components/schemas/user.v1.User'
-      title: CreateUserResponse
-      additionalProperties: false
-    user.v1.GetUserRequest:
-      type: object
-      properties:
-        userId:
-          type: string
-          title: user_id
-          format: uuid
-      title: GetUserRequest
-      additionalProperties: false
-    user.v1.GetUserResponse:
-      type: object
-      properties:
-        user:
-          title: user
-          $ref: '#/components/schemas/user.v1.User'
-      title: GetUserResponse
-      additionalProperties: false
-    user.v1.ListUsersRequest:
-      type: object
-      properties:
-        page:
-          title: page
-          $ref: '#/components/schemas/common.v1.PageRequest'
-      title: ListUsersRequest
-      additionalProperties: false
-    user.v1.ListUsersResponse:
-      type: object
-      properties:
-        users:
-          type: array
-          items:
-            $ref: '#/components/schemas/user.v1.User'
-          title: users
-        pageInfo:
-          title: page_info
-          $ref: '#/components/schemas/common.v1.PageInfo'
-      title: ListUsersResponse
-      additionalProperties: false
-    user.v1.User:
-      type: object
-      properties:
-        id:
-          type: string
-          title: id
-        displayName:
-          type: string
-          title: display_name
-        email:
-          type: string
-          title: email
-        phone:
-          type: string
-          title: phone
-        role:
-          type: string
-          title: role
-        createdAt:
-          title: created_at
-          $ref: '#/components/schemas/google.protobuf.Timestamp'
-      title: User
-      additionalProperties: false
-    user.v1.UserCreatedEvent:
-      type: object
-      properties:
-        userId:
-          type: string
-          title: user_id
-        role:
-          type: string
-          title: role
-        occurredAt:
-          title: occurred_at
-          $ref: '#/components/schemas/google.protobuf.Timestamp'
-      title: UserCreatedEvent
-      additionalProperties: false
-    user.v1.UserErrorCode:
-      type: string
-      title: UserErrorCode
-      enum:
-        - USER_ERROR_CODE_UNSPECIFIED
-        - USER_ERROR_CODE_NOT_FOUND
-        - USER_ERROR_CODE_EMAIL_TAKEN
-security: []
+    schemas:
+        common.v1.PageInfo:
+            type: object
+            properties:
+                nextPageToken:
+                    type: string
+                totalCount:
+                    type: integer
+                    format: int32
+            description: Standard pagination response metadata.
+        order.v1.CancelOrderRequest:
+            type: object
+            properties:
+                orderId:
+                    type: string
+                reason:
+                    type: string
+        order.v1.CancelOrderResponse:
+            type: object
+            properties:
+                order:
+                    $ref: '#/components/schemas/order.v1.Order'
+        order.v1.CreateOrderRequest:
+            type: object
+            properties:
+                userId:
+                    type: string
+                customerEmail:
+                    type: string
+                currency:
+                    type: string
+                note:
+                    type: string
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/order.v1.OrderItem'
+        order.v1.CreateOrderResponse:
+            type: object
+            properties:
+                order:
+                    $ref: '#/components/schemas/order.v1.Order'
+        order.v1.GetOrderResponse:
+            type: object
+            properties:
+                order:
+                    $ref: '#/components/schemas/order.v1.Order'
+        order.v1.ListOrdersResponse:
+            type: object
+            properties:
+                orders:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/order.v1.Order'
+                pageInfo:
+                    $ref: '#/components/schemas/common.v1.PageInfo'
+        order.v1.Order:
+            type: object
+            properties:
+                id:
+                    type: string
+                userId:
+                    type: string
+                customerEmail:
+                    type: string
+                status:
+                    enum:
+                        - ORDER_STATUS_UNSPECIFIED
+                        - ORDER_STATUS_PENDING
+                        - ORDER_STATUS_PAID
+                        - ORDER_STATUS_CANCELLED
+                    type: string
+                    format: enum
+                totalCents:
+                    type: string
+                currency:
+                    type: string
+                note:
+                    type: string
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/order.v1.OrderItem'
+                createdAt:
+                    type: string
+                    format: date-time
+                updatedAt:
+                    type: string
+                    format: date-time
+        order.v1.OrderItem:
+            type: object
+            properties:
+                skuId:
+                    type: string
+                skuName:
+                    type: string
+                quantity:
+                    type: integer
+                    format: uint32
+                unitPriceCents:
+                    type: string
+        user.v1.CreateUserRequest:
+            type: object
+            properties:
+                displayName:
+                    type: string
+                email:
+                    type: string
+                phone:
+                    type: string
+                role:
+                    type: string
+        user.v1.CreateUserResponse:
+            type: object
+            properties:
+                user:
+                    $ref: '#/components/schemas/user.v1.User'
+        user.v1.GetUserResponse:
+            type: object
+            properties:
+                user:
+                    $ref: '#/components/schemas/user.v1.User'
+        user.v1.ListUsersResponse:
+            type: object
+            properties:
+                users:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/user.v1.User'
+                pageInfo:
+                    $ref: '#/components/schemas/common.v1.PageInfo'
+        user.v1.User:
+            type: object
+            properties:
+                id:
+                    type: string
+                displayName:
+                    type: string
+                email:
+                    type: string
+                phone:
+                    type: string
+                role:
+                    type: string
+                createdAt:
+                    type: string
+                    format: date-time
 tags:
-  - name: order.v1.OrderService
-    description: Core commerce order lifecycle management service.
-  - name: user.v1.UserService
-    description: Core identity and customer profile service.
+    - name: OrderService
+      description: Core commerce order lifecycle management service.
+    - name: UserService
+      description: Core identity and customer profile service.

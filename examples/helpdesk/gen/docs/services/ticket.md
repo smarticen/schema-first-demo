@@ -20,7 +20,7 @@ description: 客户工单生命周期与公开服务状态查询服务
 
 ```mermaid
 flowchart LR
-  Client["Client (Web / gRPC / REST)"] --> GW["Connect + Vanguard Gateway"]
+  Client["Client (Web / gRPC / REST)"] --> GW["Kratos HTTP + gRPC"]
   GW --> SVC["TicketService"]
   SVC --> db_tickets["db:tickets"]
   SVC --> db_ticket_comments["db:ticket_comments"]
@@ -34,8 +34,8 @@ flowchart LR
 
 Public health/status summary (explicitly anonymous via auth.public = true).
 
-- **ConnectRPC**: `POST /ticket.v1.TicketService/GetPublicStatus`
-- **REST (Vanguard)**: `GET /v1/status`
+- **gRPC**: `/ticket.v1.TicketService/GetPublicStatus`
+- **HTTP (Kratos)**: `GET /v1/status`
 - **Request**: `ticket.v1.GetPublicStatusRequest` -> **Response**: `ticket.v1.GetPublicStatusResponse`
 - **Auth**: Public
 - **Cache**: 30s (key: ``)
@@ -46,8 +46,8 @@ Public health/status summary (explicitly anonymous via auth.public = true).
 
 Open a new support ticket.
 
-- **ConnectRPC**: `POST /ticket.v1.TicketService/CreateTicket`
-- **REST (Vanguard)**: `POST /v1/tickets`
+- **gRPC**: `/ticket.v1.TicketService/CreateTicket`
+- **HTTP (Kratos)**: `POST /v1/tickets`
 - **Request**: `ticket.v1.CreateTicketRequest` -> **Response**: `ticket.v1.CreateTicketResponse`
 - **Permissions**: `ticket:write`
 - **Rate Limit**: 40 req/min per `user`
@@ -67,8 +67,8 @@ Open a new support ticket.
 
 Retrieve a single ticket with its comments.
 
-- **ConnectRPC**: `POST /ticket.v1.TicketService/GetTicket`
-- **REST (Vanguard)**: `GET /v1/tickets/{ticket_id}`
+- **gRPC**: `/ticket.v1.TicketService/GetTicket`
+- **HTTP (Kratos)**: `GET /v1/tickets/{ticket_id}`
 - **Request**: `ticket.v1.GetTicketRequest` -> **Response**: `ticket.v1.GetTicketResponse`
 - **Permissions**: `ticket:read`
 - **Cache**: 30s (key: `ticket_id`)
@@ -83,8 +83,8 @@ Retrieve a single ticket with its comments.
 
 List tickets with optional status filter.
 
-- **ConnectRPC**: `POST /ticket.v1.TicketService/ListTickets`
-- **REST (Vanguard)**: `GET /v1/tickets`
+- **gRPC**: `/ticket.v1.TicketService/ListTickets`
+- **HTTP (Kratos)**: `GET /v1/tickets`
 - **Request**: `ticket.v1.ListTicketsRequest` -> **Response**: `ticket.v1.ListTicketsResponse`
 - **Permissions**: `ticket:read`
 
@@ -99,8 +99,8 @@ List tickets with optional status filter.
 
 Transition a ticket along the state machine: OPEN -> IN_PROGRESS -> RESOLVED -> CLOSED.
 
-- **ConnectRPC**: `POST /ticket.v1.TicketService/TransitionTicket`
-- **REST (Vanguard)**: `POST /v1/tickets/{ticket_id}/transition`
+- **gRPC**: `/ticket.v1.TicketService/TransitionTicket`
+- **HTTP (Kratos)**: `POST /v1/tickets/{ticket_id}/transition`
 - **Request**: `ticket.v1.TransitionTicketRequest` -> **Response**: `ticket.v1.TransitionTicketResponse`
 - **Permissions**: `ticket:write`
 - **Emits Events**: `ticket.v1.TicketResolvedEvent`
@@ -116,8 +116,8 @@ Transition a ticket along the state machine: OPEN -> IN_PROGRESS -> RESOLVED -> 
 
 Append a comment to an existing ticket.
 
-- **ConnectRPC**: `POST /ticket.v1.TicketService/AddComment`
-- **REST (Vanguard)**: `POST /v1/tickets/{ticket_id}/comments`
+- **gRPC**: `/ticket.v1.TicketService/AddComment`
+- **HTTP (Kratos)**: `POST /v1/tickets/{ticket_id}/comments`
 - **Request**: `ticket.v1.AddCommentRequest` -> **Response**: `ticket.v1.AddCommentResponse`
 - **Permissions**: `ticket:write`
 

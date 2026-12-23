@@ -64,6 +64,10 @@ func TestIncrementalPlan(t *testing.T) {
 		t.Fatalf("missing hook: %v", err)
 	}
 	write(main, "package main; func main(){registerAdditional(srv,cache,limiter,idem,logger)}")
+	if _, err := plan(); err == nil || !strings.Contains(err.Error(), "legacy server") {
+		t.Fatalf("expected legacy registration rejection: %v", err)
+	}
+	write(main, "package main; func main(){registerAdditional(srv,rpc,cache,limiter,idem,logger,db)}")
 	write(".sf/templates/snippets/callback.go.tmpl", `package {{.Key}}
 // custom implementation
 func (b *Biz) {{.Method.GoName}}() {}

@@ -1,27 +1,13 @@
-import { useMemo, useRef, useState } from "react";
-import { TransportProvider } from "@connectrpc/connect-query";
-import { createApiTransport, DEMO_ROLE_PERMISSIONS, type DemoRole } from "@helpdesk/sdk";
+import { useState } from "react";
+import { DEMO_ROLE_PERMISSIONS, type DemoRole } from "@helpdesk/sdk";
 import { TicketsBoard } from "./features/ticket/TicketsBoard";
 
 export default function App() {
   const [role, setRole] = useState<DemoRole>("operator");
-  const roleRef = useRef<DemoRole>(role);
-  roleRef.current = role;
-
-  const transport = useMemo(
-    () =>
-      createApiTransport({
-        baseUrl: "/api-proxy",
-        getRole: () => roleRef.current,
-        getUserId: () => `agent-${roleRef.current}`,
-      }),
-    [],
-  );
-
   const perms = DEMO_ROLE_PERMISSIONS[role];
 
   return (
-    <TransportProvider transport={transport}>
+    <>
       <div className="shell">
         <header className="topbar">
           <div>
@@ -53,6 +39,6 @@ export default function App() {
         </div>
         <TicketsBoard role={role} />
       </div>
-    </TransportProvider>
+    </>
   );
 }

@@ -13,6 +13,12 @@ import (
 	"time"
 
 	"buf.build/go/protovalidate"
+	"github.com/go-kratos/kratos/v3"
+	"github.com/go-kratos/kratos/contrib/otel/v3/tracing"
+	kconfig "github.com/go-kratos/kratos/v3/config"
+	"github.com/go-kratos/kratos/v3/config/env"
+	"github.com/rs/cors"
+	"{{.GoModule}}/backend/internal/server"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
     "github.com/prometheus/client_golang/prometheus"
 	config "{{.GoModule}}/gen/go/proto/config/v1"
@@ -25,6 +31,22 @@ import (
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	slog.SetDefault(logger)
+	source := kconfig.New(kconfig.WithSource(env.NewSource("SF_")))
+	if err := source.Load(); err != nil {
+		logger.Error("load configuration failed")
+		os.Exit(1)
+	}
+	defer source.Close()
+	envOr := func(key, fallback string) string {
+		if value, err := source.Value(key).String(); err == nil && value != "" {
+			return value
+		}
+		if value := os.Getenv(key); value != "" {
+			return value
+		}
+		return fallback
+	}
 	seconds, err := strconv.ParseUint(envOr("SERVER_REQUEST_TIMEOUT_SECONDS", "30"), 10, 32)
 	cfg := &config.AppConfig{
 		Server:   &config.ServerConfig{ListenAddr: envOr("SERVER_LISTEN_ADDR", envOr("LISTEN_ADDR", ":8080")), RequestTimeoutSeconds: uint32(seconds)},
@@ -57,22 +79,26 @@ func main() {
 	shutdown,err:=configureTracing(context.Background())
     if err!=nil{logger.Error("configure OTLP failed");os.Exit(1)}
     if shutdown!=nil{defer shutdown(context.Background())}
-    srv, err := sfgen.NewConnectServer()
-	if err != nil {
-		logger.Error("connect server failed", "err", err)
-		os.Exit(1)
+	var auth sfgen.Authenticator
+	if envOr("AUTH_MODE", "demo") == "demo" {
+		logger.Warn("demo authentication accepts unverified headers; use only in development")
+		auth = sfgen.NewDemoAuthenticator()
 	}
-	itemv1sf.RegisterItemService(srv, itemBiz, itemv1sf.ItemServiceDeps{
+	srv, rpc := server.New(addr, envOr("GRPC_LISTEN_ADDR", "127.0.0.1:9090"), time.Duration(seconds)*time.Second, tracing.Server(), sfgen.AuthMiddleware(auth))
+	itemv1sf.RegisterItemService(srv, rpc, itemBiz, itemv1sf.ItemServiceDeps{
 		Cache: cacheStore, RateLimiter: limiter, Idempotency: idemStore, Logger: logger,
 	})
 
-	registerAdditional(srv, cacheStore, limiter, idemStore, logger, sqlDB)
-	handler, err := sfgen.BuildHTTPHandler(srv, envOr("OPENAPI_YAML", "gen/openapi/openapi.yaml"), sfgen.NewDemoAuthenticator(), logger)
-	if err != nil {
-		logger.Error("build handler failed", "err", err)
-		os.Exit(1)
-	}
+	registerAdditional(srv, rpc, cacheStore, limiter, idemStore, logger, sqlDB)
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok","protocol":"kratos-v3"}`))
+	})
+	mux.HandleFunc("GET /openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, envOr("OPENAPI_YAML", "gen/openapi/openapi.yaml"))
+	})
+	handler := srv.Handler
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		if sqlDB.PingContext(r.Context()) != nil {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
@@ -87,17 +113,16 @@ func main() {
         mux.Handle("GET /metrics", promhttp.Handler())
 	}
 	mux.Handle("/", handler)
-	handler = http.TimeoutHandler(mux, time.Duration(seconds)*time.Second, "request timeout")
-	logger.Info("{{.Name}} listening", "addr", addr, "timeout_seconds", seconds)
-	if err := http.ListenAndServe(addr, handler); err != nil {
+	srv.Handler = cors.New(cors.Options{
+		AllowedOrigins: []string{"*"},
+		AllowedMethods: []string{"GET","POST","PUT","PATCH","DELETE","OPTIONS"},
+		AllowedHeaders: []string{"Content-Type","Authorization","X-Demo-Role","X-Demo-User-Id","Idempotency-Key"},
+		ExposedHeaders: []string{"X-Cache","X-Idempotency-Replay","X-Error-Code","X-Error-I18n-Key","X-Error-Retryable"},
+	}).Handler(mux)
+	app := kratos.New(kratos.Name("{{.Name}}"), kratos.Server(srv,rpc), kratos.StopTimeout(10*time.Second))
+	logger.Info("starting API", "addr", addr, "timeout_seconds", seconds)
+	if err := app.Run(); err != nil {
 		logger.Error("server exited", "err", err)
 		os.Exit(1)
 	}
-}
-
-func envOr(k, fallback string) string {
-	if v := os.Getenv(k); v != "" {
-		return v
-	}
-	return fallback
 }

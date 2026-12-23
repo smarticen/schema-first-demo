@@ -3,16 +3,16 @@ model {
     description 'Manages users and orders via the Commerce web console'
   }
   web = webapp 'Commerce Console (React + Vite)' {
-    description 'Type-safe frontend built on generated Connect-Query SDK (@commerce/sdk)'
-    technology 'React 19, TypeScript, Connect-Query'
+    description 'Type-safe frontend built on generated openapi-fetch SDK (@commerce/sdk)'
+    technology 'React 19, TypeScript, openapi-fetch'
   }
   docs = portal 'Commerce Docs (Astro Starlight)' {
     description 'Scalar OpenAPI 3.1, LikeC4 views, tbls ERD, specs, and AI Context'
     technology 'Astro Starlight, Scalar, LikeC4'
   }
-  gateway = service 'Connect + Vanguard Gateway' {
-    description 'Exposes ConnectRPC v2, gRPC, gRPC-Web, and REST/JSON on :8080'
-    technology 'Go, connect-go v2, vanguard'
+  gateway = service 'Kratos HTTP + gRPC' {
+    description 'Exposes HTTP JSON and native gRPC on separate listeners'
+    technology 'Go, Kratos v3'
   }
   bus = eventbus 'Domain Event Bus' {
     description 'In-process bus locally; swappable via sfgen.EventPublisher interface'
@@ -21,6 +21,6 @@ model {
 
   user -> web 'Manages users & orders'
   user -> docs 'Explores API & architecture docs'
-  web -> gateway 'ConnectRPC / REST + Protovalidate'
+  web -> gateway 'HTTP JSON + Protovalidate'
   docs -> gateway 'Scalar Try-It-Out REST calls'
 }

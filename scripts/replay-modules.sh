@@ -114,13 +114,7 @@ if [[ ${1:-} == fullstack ]]; then
   sed -i '/internal: false/a\    depends_on: "internal.modules.check.v1.CheckService"' schema/proto/status/v1/status.proto
   pnpm install
   sf verify
-  grep -q 'StatusService' gen/ts/sf/proto_exports.ts
+  grep -q 'StatusService' gen/ts/sf/schema.d.ts
   if grep -ER 'CheckService|RunCheck' gen/ts gen/openapi apps/docs/public/openapi.yaml; then exit 1; fi
-  node <<'JS'
-const fs = require('node:fs')
-const src = fs.readFileSync('gen/ts/proto/status/v1/status_pb.ts', 'utf8')
-const desc = Buffer.from(src.match(/fileDesc\("([^"]+)"/)[1], 'base64').toString()
-if (!desc.includes('StatusService') || desc.includes('CheckService')) throw Error('unexpected TS descriptor')
-console.log('SDK and OpenAPI contain no CheckService, including the decoded StatusService descriptor')
-JS
+  grep -q '/v1/status' gen/ts/sf/schema.d.ts
 fi

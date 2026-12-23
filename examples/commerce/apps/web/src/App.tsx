@@ -1,28 +1,14 @@
-import { useMemo, useRef, useState } from "react";
-import { TransportProvider } from "@connectrpc/connect-query";
-import { createApiTransport, DEMO_ROLE_PERMISSIONS, type DemoRole } from "@commerce/sdk";
+import { useState } from "react";
+import { DEMO_ROLE_PERMISSIONS, type DemoRole } from "@commerce/sdk";
 import { UsersPanel } from "./features/user/UsersPanel";
 import { OrdersPanel } from "./features/order/OrdersPanel";
 
 export default function App() {
   const [role, setRole] = useState<DemoRole>("admin");
-  const roleRef = useRef<DemoRole>(role);
-  roleRef.current = role;
-
-  const transport = useMemo(
-    () =>
-      createApiTransport({
-        baseUrl: "/api-proxy",
-        getRole: () => roleRef.current,
-        getUserId: () => `web-${roleRef.current}`,
-      }),
-    [],
-  );
-
   const perms = DEMO_ROLE_PERMISSIONS[role];
 
   return (
-    <TransportProvider transport={transport}>
+    <>
       <div className="shell">
         <header className="topbar">
           <div>
@@ -60,6 +46,6 @@ export default function App() {
           <OrdersPanel role={role} />
         </main>
       </div>
-    </TransportProvider>
+    </>
   );
 }

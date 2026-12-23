@@ -4,7 +4,6 @@
 package orderv1sf
 
 import (
-	v2 "connectrpc.com/connect/v2"
 	sf "example.com/commerce/gen/go/sf"
 )
 
@@ -12,7 +11,6 @@ import (
 func ErrOrderErrorNotFound(detail ...string) *sf.Error {
 	return sf.NewError(
 		"ORDER_ERROR_CODE_NOT_FOUND",
-		v2.CodeNotFound,
 		404,
 		false,
 		"err.order.not_found",
@@ -25,7 +23,6 @@ func ErrOrderErrorNotFound(detail ...string) *sf.Error {
 func ErrOrderErrorUserNotFound(detail ...string) *sf.Error {
 	return sf.NewError(
 		"ORDER_ERROR_CODE_USER_NOT_FOUND",
-		v2.CodeNotFound,
 		404,
 		false,
 		"err.order.user_not_found",
@@ -38,7 +35,6 @@ func ErrOrderErrorUserNotFound(detail ...string) *sf.Error {
 func ErrOrderErrorInvalidState(detail ...string) *sf.Error {
 	return sf.NewError(
 		"ORDER_ERROR_CODE_INVALID_STATE",
-		v2.CodeFailedPrecondition,
 		409,
 		false,
 		"err.order.invalid_state",
@@ -51,7 +47,6 @@ func ErrOrderErrorInvalidState(detail ...string) *sf.Error {
 func ErrOrderErrorInvalidAmount(detail ...string) *sf.Error {
 	return sf.NewError(
 		"ORDER_ERROR_CODE_INVALID_AMOUNT",
-		v2.CodeInvalidArgument,
 		400,
 		false,
 		"err.order.invalid_amount",

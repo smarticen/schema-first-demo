@@ -9,7 +9,5 @@ linters:
           deny:
             - pkg: "net/http"
               desc: "Business logic must stay framework-agnostic."
-            - pkg: "connectrpc.com/connect/v2"
-              desc: "Implement generated Usecase interfaces only."
-            - pkg: "connectrpc.com/vanguard"
-              desc: "Business logic must not depend on Vanguard."
+            - pkg: "github.com/go-kratos/kratos/v3/transport"
+              desc: "Keep transport binding in the generated service adapter."

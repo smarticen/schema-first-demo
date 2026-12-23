@@ -20,7 +20,7 @@ description: 核心用户档案与身份查询服务
 
 ```mermaid
 flowchart LR
-  Client["Client (Web / gRPC / REST)"] --> GW["Connect + Vanguard Gateway"]
+  Client["Client (Web / gRPC / REST)"] --> GW["Kratos HTTP + gRPC"]
   GW --> SVC["UserService"]
   SVC --> db_users["db:users"]
   SVC -. emits .-> user_v1_usercreatedevent(("UserCreatedEvent"))
@@ -30,8 +30,8 @@ flowchart LR
 
 ### `CreateUser`
 
-- **ConnectRPC**: `POST /user.v1.UserService/CreateUser`
-- **REST (Vanguard)**: `POST /v1/users`
+- **gRPC**: `/user.v1.UserService/CreateUser`
+- **HTTP (Kratos)**: `POST /v1/users`
 - **Request**: `user.v1.CreateUserRequest` -> **Response**: `user.v1.CreateUserResponse`
 - **Permissions**: `user:write`
 - **Rate Limit**: 30 req/min per `ip`
@@ -49,8 +49,8 @@ flowchart LR
 
 ### `GetUser`
 
-- **ConnectRPC**: `POST /user.v1.UserService/GetUser`
-- **REST (Vanguard)**: `GET /v1/users/{user_id}`
+- **gRPC**: `/user.v1.UserService/GetUser`
+- **HTTP (Kratos)**: `GET /v1/users/{user_id}`
 - **Request**: `user.v1.GetUserRequest` -> **Response**: `user.v1.GetUserResponse`
 - **Permissions**: `user:read`
 - **Cache**: 60s (key: `user_id`)
@@ -63,8 +63,8 @@ flowchart LR
 
 ### `ListUsers`
 
-- **ConnectRPC**: `POST /user.v1.UserService/ListUsers`
-- **REST (Vanguard)**: `GET /v1/users`
+- **gRPC**: `/user.v1.UserService/ListUsers`
+- **HTTP (Kratos)**: `GET /v1/users`
 - **Request**: `user.v1.ListUsersRequest` -> **Response**: `user.v1.ListUsersResponse`
 - **Permissions**: `user:read`
 - **Cache**: 15s (key: `page.page_size`)

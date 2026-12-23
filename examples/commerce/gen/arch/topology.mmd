@@ -1,5 +1,5 @@
 flowchart LR
-  Client["Client (Web / API)"] --> GW["Connect + Vanguard Gateway"]
+  Client["Client (Web / API)"] --> GW["Kratos HTTP + gRPC"]
   GW --> order_v1_orderservice["OrderService (monolith)"]
   order_v1_orderservice --> user_v1_userservice
   order_v1_orderservice --> db_orders[("db:orders")]
