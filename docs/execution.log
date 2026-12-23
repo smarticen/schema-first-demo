@@ -93,3 +93,98 @@ ok  	example.com/audit	0.257s
 business.go: OK
 review_test.go: OK
 7c97e081c2f9ca1c5f07d65f30d9f1dcec44d1f2e23c3e7de96756bee67e1f95  workloads.gen.go
+
+# Second local replay: ac71997617ed7f5f6f5846f98786844f9365d520 (Linux, selected terminal lines)
+# OUT=/tmp/sqlfinal bash scripts/replay-tx.sh
+backend/internal/biz/ledger/run_ledger.go: OK
+backend/internal/biz/stock/run_stock.go: OK
+=== RUN   TestBoundary
+    checkout_test.go:31: rollback ledger=0 stock=0
+    checkout_test.go:31: panic ledger=0 stock=0
+    checkout_test.go:31: cancel ledger=0 stock=0
+    checkout_test.go:31: commit ledger=1 stock=1
+    checkout_test.go:31: concurrent ledger=7 stock=7
+    checkout_test.go:108: constraint failed: FOREIGN KEY constraint failed (787)
+    checkout_test.go:31: commit failure ledger=7 stock=7
+--- PASS: TestBoundary (0.18s)
+PASS
+ok  	example.com/shop/backend/internal/biz/checkout	0.193s
+# In shop, after committing snapshot: sf verify --check-drift
+[shop] Checking generated file drift...
+[shop] ALL CHECKS PASSED!
+# In shop: bash /workspace/repo/scripts/smoke-otel.sh
+otelcol version 0.140.1
+{"service":"shop","itemCount":0}
+api_requests_total{code="200",method="get"} 1
+     -> service.name: Str(sf-replay)
+    Trace ID       : df7cb9d03decff392b79fdef81e78339
+    Name           : item.v1.ItemService/GetHealthInfo
+     -> rpc.method: Str(item.v1.ItemService/GetHealthInfo)
+# OUT=/tmp/pgfinal task verify:postgres
+PostgreSQL 16.16 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit
+[shop] sf lint PASSED (4 services verified, PostgreSQL column checks skipped)
+=== RUN   TestStarterRBACAndE2E
+=== RUN   TestStarterRBACAndE2E/deny_anonymous_CreateItem
+=== RUN   TestStarterRBACAndE2E/deny_anonymous_GetItem
+=== RUN   TestStarterRBACAndE2E/deny_anonymous_ListItems
+--- PASS: TestStarterRBACAndE2E (0.13s)
+    --- PASS: TestStarterRBACAndE2E/deny_anonymous_CreateItem (0.00s)
+    --- PASS: TestStarterRBACAndE2E/deny_anonymous_GetItem (0.00s)
+    --- PASS: TestStarterRBACAndE2E/deny_anonymous_ListItems (0.00s)
+[shop] ALL CHECKS PASSED!
+backend/internal/biz/checkout/run_checkout.go: OK
+backend/internal/biz/ledger/run_ledger.go: OK
+backend/internal/biz/stock/run_stock.go: OK
+    checkout_test.go:31: rollback ledger=0 stock=0
+    checkout_test.go:31: panic ledger=0 stock=0
+    checkout_test.go:31: cancel ledger=0 stock=0
+    checkout_test.go:31: commit ledger=1 stock=1
+    checkout_test.go:31: concurrent ledger=7 stock=7
+    checkout_test.go:108: ERROR: insert or update on table "stock" violates foreign key constraint "stock_id_fkey" (SQLSTATE 23503)
+    checkout_test.go:31: commit failure ledger=7 stock=7
+--- PASS: TestBoundary (0.53s)
+POST /v1/checkout fail -> 500 {"code":13, "message":"forced after both writes", "details":[]} ledger|stock=0|0
+POST /v1/checkout ok -> 200 {"value":"ok"} ledger|stock=1|1
+HTTP cancel during stock INSERT, PgSleep 1 -> 0, ledger|stock=1|1
+6 concurrent POSTs ledger|stock|matching=7|7|7
+# /workspace/clean, detached ac71997, GOFLAGS=-buildvcs=false ASTRO_TELEMETRY_DISABLED=1 task verify:all
+  [OK]   go                           go version go1.26.0 linux/amd64 (/workspace/go/bin/go)
+  [OK]   node                         v24.22.3 (/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node)
+  [OK]   pnpm                         10.15.0 (/workspace/ci/pnpm)
+=== RUN   TestNewStandaloneAPIOnly_LintGenerateTest
+[billing] Created standalone project (api-only, db=sqlite) using [module:base, module:backend-go, preset:api-only] at /tmp/TestNewStandaloneAPIOnly_LintGenerateTest3540195272/002/billing
+--- PASS: TestNewStandaloneAPIOnly_LintGenerateTest (14.55s)
+ok  	schema-first-demo/internal/cli	(cached)
+[commerce] sf lint PASSED (3 tables, 2 services verified)
+05:43:46.428 INF likec4·c4:build ✓ built in 5.16s
+--- PASS: TestCommerce_EndToEnd (0.08s)
+> @commerce/sdk@0.1.0 typecheck /workspace/clean/examples/commerce/packages/sdk
+> @commerce/web@0.1.0 typecheck /workspace/clean/examples/commerce/apps/web
+> @commerce/web@0.1.0 build /workspace/clean/examples/commerce/apps/web
+> @commerce/docs@0.1.0 build /workspace/clean/examples/commerce/apps/docs
+05:45:01 [build] 30 page(s) built in 48.60s
+[commerce] ALL CHECKS PASSED!
+[helpdesk] sf lint PASSED (2 tables, 1 services verified)
+05:45:21.527 INF likec4·c4:build ✓ built in 3.95s
+--- PASS: TestHelpdesk_EndToEnd (0.05s)
+> @helpdesk/sdk@0.1.0 typecheck /workspace/clean/examples/helpdesk/packages/sdk
+> @helpdesk/web@0.1.0 typecheck /workspace/clean/examples/helpdesk/apps/web
+> @helpdesk/web@0.1.0 build /workspace/clean/examples/helpdesk/apps/web
+> @helpdesk/docs@0.1.0 build /workspace/clean/examples/helpdesk/apps/docs
+05:46:52 [build] 25 page(s) built in 57.77s
+[helpdesk] ALL CHECKS PASSED!
+# git diff --exit-code -- examples/*/gen examples/*/backend examples/*/apps/docs/public/openapi.yaml && echo clean
+clean
+# git ls-files -z -- examples/*/gen examples/*/backend examples/*/apps/docs/public/openapi.yaml | xargs -0 sha256sum | sha256sum
+78bc8301efc8672890e103d9a168c260d840dc23b0f70100342df5d3bf004621  -
+# git status --porcelain | grep -v /likec4/ | wc -l
+0
+# Docker build - generated shop, standard multi-stage
+#10 65.41 go: buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go@v1.36.12-20260825204119-511051f7f437.2: Get "https://proxy.golang.org/buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/@v/v1.36.12-20260825204119-511051f7f437.2.mod": dial tcp 192.178.142.141:443: connect: connection refused
+ERROR: failed to build: failed to solve: process "/bin/sh -c go mod download" did not complete successfully: exit code: 1
+# OFFLINE_BUILDER=1 bash /workspace/repo/scripts/smoke-oci.sh
+#13 writing image sha256:3c99786b39eca765a434f9540368552f2337083531712a494f081dee7d84a24c 0.0s done
+#13 naming to docker.io/library/sf-smoke 0.0s done
+#13 DONE 1.1s
+{"status":"ok","protocol":"connect-v2+vanguard"}{"service":"shop","itemCount":0}
+runtime user=app

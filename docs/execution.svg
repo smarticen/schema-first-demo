@@ -9,7 +9,7 @@
 <g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(25.2 448.2)">
 <title>execution</title>
 <polygon fill="#fbfcff" stroke="transparent" points="-25.2,25.2 -25.2,-448.2 1119.2,-448.2 1119.2,25.2 -25.2,25.2"/>
-<text text-anchor="middle" x="547" y="-403" font-family="Noto Sans CJK SC" font-size="20.00" fill="#162840">可选执行路径 &#160;&#160;&#160;/ &#160;&#160;&#160;fd04e86 &#160;&#160;&#160;&#160;· &#160;&#160;&#160;&#160;蓝色为契约与生成，绿色为本地实测，橙色待验证</text>
+<text text-anchor="middle" x="547" y="-403" font-family="Noto Sans CJK SC" font-size="20.00" fill="#162840">可选执行路径 &#160;&#160;&#160;/ &#160;&#160;&#160;fd04e86 + ac71997 &#160;&#160;&#160;&#160;· &#160;&#160;&#160;&#160;蓝色为契约与生成，绿色为本地实测，橙色待验证</text>
 <text text-anchor="middle" x="547" y="-381" font-family="Noto Sans CJK SC" font-size="20.00" fill="#162840"> </text>
 <!-- contract -->
 <g id="node1" class="node">
@@ -127,7 +127,7 @@
 <g id="node9" class="node">
 <title>health</title>
 <path fill="#def6ef" stroke="#197562" d="M1082,-213C1082,-213 858,-213 858,-213 852,-213 846,-207 846,-201 846,-201 846,-170 846,-170 846,-164 852,-158 858,-158 858,-158 1082,-158 1082,-158 1088,-158 1094,-164 1094,-170 1094,-170 1094,-201 1094,-201 1094,-207 1088,-213 1082,-213"/>
-<text text-anchor="middle" x="970" y="-189.1" font-family="Noto Sans CJK SC" font-size="13.00" fill="#142d49">HTTP &#160;/ &#160;日志与指标</text>
+<text text-anchor="middle" x="970" y="-189.1" font-family="Noto Sans CJK SC" font-size="13.00" fill="#142d49">HTTP &#160;/ &#160;OTLP → Collector</text>
 <text text-anchor="middle" x="970" y="-175.1" font-family="Noto Sans CJK SC" font-size="13.00" fill="#142d49">healthz · readyz · Prometheus</text>
 </g>
 <!-- check&#45;&gt;health -->
@@ -166,8 +166,8 @@
 <g id="node13" class="node">
 <title>db</title>
 <path fill="#def6ef" stroke="#197562" d="M236,-55C236,-55 12,-55 12,-55 6,-55 0,-49 0,-43 0,-43 0,-12 0,-12 0,-6 6,0 12,0 12,0 236,0 236,0 242,0 248,-6 248,-12 248,-12 248,-43 248,-43 248,-49 242,-55 236,-55"/>
-<text text-anchor="middle" x="124" y="-31.1" font-family="Noto Sans CJK SC" font-size="13.00" fill="#142d49">SQLite 两表行数</text>
-<text text-anchor="middle" x="124" y="-17.1" font-family="Noto Sans CJK SC" font-size="13.00" fill="#142d49">失败 0 / 0 &#160;&#160;&#160;&#160;成功 1 / 1</text>
+<text text-anchor="middle" x="124" y="-31.1" font-family="Noto Sans CJK SC" font-size="13.00" fill="#142d49">SQLite 与 PostgreSQL</text>
+<text text-anchor="middle" x="124" y="-17.1" font-family="Noto Sans CJK SC" font-size="13.00" fill="#142d49">失败 0 / 0 · 成功 1 / 1 · 并发 7 / 7</text>
 </g>
 <!-- modules&#45;&gt;db -->
 <g id="edge4" class="edge">

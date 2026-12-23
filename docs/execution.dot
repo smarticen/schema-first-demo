@@ -1,7 +1,7 @@
 digraph execution {
   graph [bgcolor="#fbfcff", pad=0.35, ranksep=0.34, nodesep=0.28, splines=ortho,
          fontname="Noto Sans CJK SC", fontcolor="#162840", fontsize=20,
-         label="可选执行路径    /    fd04e86     ·     蓝色为契约与生成，绿色为本地实测，橙色待验证\n ", labelloc=t]
+         label="可选执行路径    /    fd04e86 + ac71997     ·     蓝色为契约与生成，绿色为本地实测，橙色待验证\n ", labelloc=t]
   node [shape=box, style="filled,rounded", color="#197562", fillcolor="#def6ef",
         fontcolor="#142d49", fontname="Noto Sans CJK SC", fontsize=13,
         width=3.45, height=0.77, margin="0.1,0.09"]
@@ -14,11 +14,11 @@ digraph execution {
   check [label="Protovalidate\n无效拒绝启动 · 合法配置生效"]
   api [label="POST /v1/checkout\n上层用例持有提交与回滚权"]
   machine [label="Stateless\napproved → rejected"]
-  health [label="HTTP  /  日志与指标\nhealthz · readyz · Prometheus"]
+  health [label="HTTP  /  OTLP → Collector\nhealthz · readyz · Prometheus"]
   modules [label="Ledger + Stock  /  同一事务\n内部端口只接收 scope"]
   flow [label="Temporal 本地服务\nX-ok → X-OK"]
   deployment [label="Compose + Kustomize 渲染\n宿主机编译 · OCI 非 root 启动"]
-  db [label="SQLite 两表行数\n失败 0 / 0     成功 1 / 1"]
+  db [label="SQLite 与 PostgreSQL\n失败 0 / 0 · 成功 1 / 1 · 并发 7 / 7"]
   actor [label="Proto.Actor  /  A、A、B\n[1 2 1] → [1 0 1]"]
   todo [label="待验证  /  远程 CI 与部署\n完整镜像构建 · 集群 · 恢复",color="#c36a1d",fillcolor="#fff1df"]
   contract -> gen -> api -> modules -> db

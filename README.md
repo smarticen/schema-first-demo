@@ -9,6 +9,8 @@
 
 [软件架构覆盖与优先缺口](docs/architecture.md) · [Proto 工作负载回放](docs/workload-replay.md)
 
+用 `task verify:all` 验证两个完整示例，`task verify:postgres` 在独立容器中检查跨模块事务。可选 OTLP 与 Prometheus 的[回放步骤](docs/execution.md#运行与交付)使用生成的 API 项目。
+
 ![可选执行路径](docs/execution.svg)
 
 [历史全链路覆盖图](docs/coverage.svg) · [重绘源文件](docs/execution.dot)
