@@ -14,6 +14,7 @@ import (
 
 	"buf.build/go/protovalidate"
 	"github.com/go-kratos/kratos/v3"
+	"github.com/go-kratos/kratos/contrib/otel/v3/tracing"
 	kconfig "github.com/go-kratos/kratos/v3/config"
 	"github.com/go-kratos/kratos/v3/config/env"
 	"github.com/rs/cors"
@@ -83,7 +84,7 @@ func main() {
 		logger.Warn("demo authentication accepts unverified headers; use only in development")
 		auth = sfgen.NewDemoAuthenticator()
 	}
-	srv, rpc := server.New(addr, envOr("GRPC_LISTEN_ADDR", "127.0.0.1:9090"), time.Duration(seconds)*time.Second, sfgen.AuthMiddleware(auth))
+	srv, rpc := server.New(addr, envOr("GRPC_LISTEN_ADDR", "127.0.0.1:9090"), time.Duration(seconds)*time.Second, tracing.Server(), sfgen.AuthMiddleware(auth))
 	itemv1sf.RegisterItemService(srv, rpc, itemBiz, itemv1sf.ItemServiceDeps{
 		Cache: cacheStore, RateLimiter: limiter, Idempotency: idemStore, Logger: logger,
 	})
@@ -119,6 +120,7 @@ func main() {
 		ExposedHeaders: []string{"X-Cache","X-Idempotency-Replay","X-Error-Code","X-Error-I18n-Key","X-Error-Retryable"},
 	}).Handler(mux)
 	app := kratos.New(kratos.Name("{{.Name}}"), kratos.Server(srv,rpc), kratos.StopTimeout(10*time.Second))
+	logger.Info("starting API", "addr", addr, "timeout_seconds", seconds)
 	if err := app.Run(); err != nil {
 		logger.Error("server exited", "err", err)
 		os.Exit(1)

@@ -17,7 +17,13 @@ echo
 curl -fsS "http://$addr/metrics" >"$out/metrics"
 grep '^go_goroutines ' "$out/metrics"
 grep '"timeout_seconds":7' "$out/log"
-grep 'http_request.*v1/info' "$out/log"
+grep '^api_requests_total{code="200",method="get"} 1
+test -s "$out/demo.db"
+kill "$pid"
+wait "$pid" || true
+if curl -fsS "http://$addr/healthz"; then exit 1; fi
+echo 'Stopped server fails health probe'
+ "$out/metrics"
 test -s "$out/demo.db"
 kill "$pid"
 wait "$pid" || true
