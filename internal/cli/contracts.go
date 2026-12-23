@@ -21,12 +21,21 @@ import (
 
 const privateRoot = "internal/modules"
 
+// Wire values of meta.v1.MethodMeta.Transaction.
+const (
+	txDefault uint64 = iota
+	txRequired
+	txMandatory
+	txNone
+)
+
 type contract struct {
 	Name, Key, Service, Dir string
 	Private                 bool
 	Methods                 []*protogen.Method
 	deps                    []string
 	Ports                   []*contract
+	Tx                      map[string]string
 }
 
 // Use protoc's Go name mapping, including nested messages. Only the names are
@@ -74,8 +83,28 @@ func contracts(fds *descriptorpb.FileDescriptorSet) ([]*contract, error) {
 				if m.Desc.IsStreamingClient() || m.Desc.IsStreamingServer() || m.Input.GoIdent.GoImportPath != f.GoImportPath || m.Output.GoIdent.GoImportPath != f.GoImportPath {
 					return nil, fmt.Errorf("%s: only unary methods with local request/response types supported", m.Desc.FullName())
 				}
+				if policy, ok := meta.GetMethodMeta(m.Desc); ok && policy.Transaction != txDefault && policy.Transaction != txNone {
+					if policy.Transaction > txMandatory || (!private && policy.Transaction == txMandatory) || len(policy.EmitsEvents) > 0 {
+						return nil, fmt.Errorf("%s: unsupported transaction policy (MANDATORY requires private port, publish events after commit)", m.Desc.FullName())
+					}
+					if n.Tx == nil {
+						n.Tx = map[string]string{}
+					}
+					n.Tx[m.GoName] = "Required"
+					if policy.Transaction == txMandatory {
+						n.Tx[m.GoName] = "Mandatory"
+					}
+				}
 				if _, http := meta.GetHTTPRule(m.Desc); private && http {
 					return nil, fmt.Errorf("private method %s cannot have HTTP binding", m.Desc.FullName())
+				}
+			}
+			if n.Tx != nil {
+				for _, m := range n.Methods {
+					base, suffix := strings.CutSuffix(m.GoName, "WithTx")
+					if (suffix && n.Tx[base] != "") || m.GoName == "Scope" || m.GoName == "Queries" {
+						return nil, fmt.Errorf("%s: transaction name collision", m.Desc.FullName())
+					}
 				}
 			}
 			nodes = append(nodes, n)

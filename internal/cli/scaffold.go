@@ -141,9 +141,10 @@ func (p *edits) add(file string, body []byte, generated bool) error {
 
 type snippet struct {
 	*contract
-	Biz, SF, Proto string
-	Method         *protogen.Method
-	Nodes          []*contract
+	Biz, SF, Proto, Module string
+	HasDB                  bool
+	Method                 *protogen.Method
+	Nodes                  []*contract
 }
 
 const hook = "registerAdditional"
@@ -172,6 +173,9 @@ func registrations(file string) (map[string]bool, error) {
 				switch x := call.Fun.(type) {
 				case *ast.Ident:
 					calls[x.Name] = true
+					if x.Name == hook && len(call.Args) == 6 {
+						calls["hook.db"] = true
+					}
 				case *ast.SelectorExpr:
 					calls[x.Sel.Name] = true
 				}
@@ -189,7 +193,7 @@ func planBusiness(root string, cfg *ProjectConfig, nodes []*contract) (edits, er
 		return nil, err
 	}
 	var plan edits
-	data := snippet{Biz: path.Join(cfg.GoModule, cfg.Targets.Go.BizDir), SF: path.Join(cfg.GoModule, cfg.Targets.Go.SFOut)}
+	data := snippet{HasDB: calls["hook.db"], Module: cfg.GoModule, Biz: path.Join(cfg.GoModule, cfg.Targets.Go.BizDir), SF: path.Join(cfg.GoModule, cfg.Targets.Go.SFOut)}
 	for _, n := range nodes {
 		data.contract = n
 		dir := filepath.Join(root, cfg.Targets.Go.BizDir, n.Key)
@@ -201,6 +205,11 @@ func planBusiness(root string, cfg *ProjectConfig, nodes []*contract) (edits, er
 		methods, hasBiz, err := existing(dir, n.Key, n.Private)
 		if err != nil {
 			return nil, err
+		}
+		if len(n.Tx) > 0 {
+			if manual || !data.HasDB || cfg.DB != "sqlite" {
+				return nil, fmt.Errorf("%s: transaction requires generated registration and SQLite registerAdditional(..., sqlDB)", n.Name)
+			}
 		}
 		if manual {
 			if !hasBiz || n.Private || len(n.Ports) > 0 || fileExists(filepath.Join(dir, "ports.sf.go")) {
@@ -229,6 +238,14 @@ func planBusiness(root string, cfg *ProjectConfig, nodes []*contract) (edits, er
 			if err := plan.render(root, cfg, filepath.Join(dir, camelToSnake(m.GoName)+".go"), "callback", data); err != nil {
 				return nil, err
 			}
+		}
+	}
+	for _, n := range data.Nodes {
+		if len(n.Tx) > 0 {
+			if err := plan.render(root, cfg, filepath.Join(root, "backend/internal/txscope/scope.sf.go"), "scope", data); err != nil {
+				return nil, err
+			}
+			break
 		}
 	}
 	if calls[hook] {

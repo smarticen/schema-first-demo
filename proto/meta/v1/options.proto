@@ -33,6 +33,13 @@ message MethodMeta {
   bool audit_log = 5;
   repeated string emits_events = 6;
   string ai_hint = 7;
+  enum Transaction {
+    TRANSACTION_UNSPECIFIED = 0; // Defaults to NONE.
+    TRANSACTION_NONE = 3;
+    TRANSACTION_REQUIRED = 1;
+    TRANSACTION_MANDATORY = 2;
+  }
+  Transaction transaction = 8;
 }
 
 message AuthPolicy {
