@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -62,6 +64,13 @@ func TestTransports(t *testing.T) {
 			t.Fatal("shutdown timeout")
 		}
 	}()
+	if os.Getenv("SF_PILOT_SDK") == "1" {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		output, err := exec.CommandContext(ctx, "node", "smoke.js", hu.String()).CombinedOutput()
+		t.Log(string(output))
+		check(err)
+	}
 	client := &http.Client{Timeout: 5 * time.Second}
 	const good = `{"title":"test","ownerEmail":"pilot@example.org"}`
 	for _, tc := range []struct {
