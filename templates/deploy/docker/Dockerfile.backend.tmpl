@@ -9,7 +9,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/server ./backend/cmd/server
 
 FROM alpine:3.21
-RUN adduser -D -u 10001 app && mkdir -p /app/data && chown -R app:app /app
+RUN adduser -D -u 10001 app && mkdir -p /app/data /app/gen/openapi /app/schema/db && chown -R app:app /app
 WORKDIR /app
 
 COPY --chmod=0555 --from=builder /out/server /app/server

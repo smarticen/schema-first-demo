@@ -13,8 +13,8 @@ if [[ ${OFFLINE_BUILDER:-0} == 1 ]]; then
 else
   docker build -f "$file" -t sf-smoke .
 fi
-id=$(docker run -d --rm -p 127.0.0.1::8080 sf-smoke)
-trap 'docker stop "$id" >/dev/null || true' EXIT
-addr=$(docker port "$id" 8080/tcp)
+id=$(docker run -d -p 127.0.0.1::8080 sf-smoke)
+trap 'docker rm -f "$id" >/dev/null || true' EXIT
+addr=$(docker port "$id" 8080/tcp) || { docker logs "$id"; exit 1; }
 curl -fsS --retry 6 --retry-all-errors "http://$addr/healthz"
 curl -fsS "http://$addr/v1/info"
