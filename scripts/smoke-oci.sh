@@ -16,5 +16,5 @@ fi
 id=$(docker run -d --rm -p 127.0.0.1::8080 sf-smoke)
 trap 'docker stop "$id" >/dev/null || true' EXIT
 addr=$(docker port "$id" 8080/tcp)
-curl -fsS --retry 6 --retry-connrefused "http://$addr/healthz"
+curl -fsS --retry 6 --retry-all-errors "http://$addr/healthz"
 curl -fsS "http://$addr/v1/info"

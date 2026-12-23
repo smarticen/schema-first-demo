@@ -12,9 +12,9 @@ FROM alpine:3.21
 RUN adduser -D -u 10001 app && mkdir -p /app/data && chown -R app:app /app
 WORKDIR /app
 
-COPY --from=builder /out/server /app/server
-COPY schema/db/schema.sql /app/schema/db/schema.sql
-COPY gen/openapi/openapi.yaml /app/gen/openapi/openapi.yaml
+COPY --chmod=0555 --from=builder /out/server /app/server
+COPY --chmod=0444 schema/db/schema.sql /app/schema/db/schema.sql
+COPY --chmod=0444 gen/openapi/openapi.yaml /app/gen/openapi/openapi.yaml
 
 ENV LISTEN_ADDR=":{{.Deploy.BackendPort}}"
 {{- if eq .Project.DB "sqlite"}}

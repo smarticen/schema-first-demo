@@ -117,7 +117,7 @@ func newNewCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&name, "name", "", "project name (defaults to directory name)")
 	cmd.Flags().StringVar(&module, "module", "", "Go module path (e.g. example.com/myapp)")
-	cmd.Flags().StringVar(&tmpl, "template", "fullstack", "preset name (fullstack|api-only|review-worker), local dir, or git URL")
+	cmd.Flags().StringVar(&tmpl, "template", "fullstack", "preset name (fullstack|api-only|review-worker|go-review), local dir, or git URL")
 	cmd.Flags().StringVar(&modulesCSV, "modules", "", "comma-separated composable module list (e.g. base,backend-go,docs-starlight)")
 	cmd.Flags().StringVar(&db, "db", "sqlite", "database engine: sqlite | postgres")
 	cmd.Flags().StringArrayVar(&varPairs, "var", nil, "custom template variable (key=value, repeatable)")
