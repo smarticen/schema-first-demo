@@ -11,6 +11,7 @@
     "@astrojs/starlight": "0.37.7",
     "astro": "^5.18.0",
     "astro-mermaid": "^2.2.2",
+    "likec4": "1.62.0",
     "mermaid": "^11.12.0",
     "starlight-openapi": "0.22.1"
   }

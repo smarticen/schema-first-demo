@@ -381,7 +381,8 @@ func TestSchemaOnlyExampleGenerateAndVerify(t *testing.T) {
 		"api/index.html": {"TodoService", "ListTodos"},
 		"api/operations/todoservice_listtodos/index.html": {"/v1/todos/list", "TodoService_ListTodos"},
 		"reference/models/index.html":                     {"todo.v1.Todo", "todo.v1.TodoSet"},
-		"architecture/topology/index.html":                {"audit.v1.AuditService", "todo.v1.TodoCreatedEvent", "mermaid"},
+		"architecture/topology/index.html":                {"sf-likec4-frame", "likec4/index.html#/view/index", "架构拓扑"},
+		"likec4/index.html":                               {"likec4-root"},
 		"database/overview/index.html":                    {"todos", "sqlite"},
 		"database/todos/index.html":                       {"idx_todos_active_created"},
 		"services/todo/index.html":                        {"TodoService", "todo:write", "CreateTodo"},
@@ -403,6 +404,9 @@ func TestSchemaOnlyExampleGenerateAndVerify(t *testing.T) {
 				t.Errorf("%s missing %s", file, want)
 			}
 		}
+	}
+	if _, err := os.Stat(filepath.Join(docs, "likec4", "likec4-views.js")); err != nil {
+		t.Fatalf("missing built LikeC4 application: %v", err)
 	}
 	for src, dst := range map[string]string{
 		"web/index.html":                  "internal/server/index.html",

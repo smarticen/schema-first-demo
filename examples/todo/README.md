@@ -24,7 +24,7 @@ task dev            # sf dev，自动生成并执行待应用的迁移
 | `task docs:open` | 构建文档服务并在默认浏览器打开 http://127.0.0.1:8081/ |
 | `task docs:dev` | 构建并启动 [独立文档服务](http://127.0.0.1:8081/) |
 
-在第二个终端进入本目录运行 `task docs:dev`，即可同时使用业务和文档服务。也可以仅运行 `sf docs build` 并单独部署生成的 `docs.exe` 或 `docs`。`sf docs build` 会从 Schema 生成 Markdown 页面和 `openapi.yaml`，使用 Astro Starlight（`starlight-openapi`、`astro-mermaid`）经 `pnpm` 依赖构建出静态站点，再把 Astro `dist/` 内嵌到独立 Go 文档服务；内容覆盖 API 接口、数据模型、服务文档、治理矩阵（RBAC、错误、事件、配置与 PII）、数据库总览与逐表结构、服务拓扑和 AI 上下文，默认仅供本机访问。构建文档需要 Node.js 22 与 pnpm；部署产物只依赖生成的二进制或静态文件。修改契约、迁移或拓扑后重新构建文档。
+在第二个终端进入本目录运行 `task docs:dev`，即可同时使用业务和文档服务。也可以仅运行 `sf docs build` 并单独部署生成的 `docs.exe` 或 `docs`。`sf docs build` 会从 Schema 生成 Markdown 页面、`openapi.yaml` 和分层 LikeC4 架构模型，使用 Astro Starlight（`starlight-openapi`、`astro-mermaid`）与 LikeC4 CLI 经 `pnpm` 依赖构建出静态站点，再把 `dist/` 内嵌到独立 Go 文档服务；内容覆盖 API 接口、数据模型、服务文档、治理矩阵（RBAC、错误、事件、配置与 PII）、数据库总览与逐表结构、交互式 LikeC4 架构图和 AI 上下文，默认仅供本机访问。架构图从 Proto 选项自动生成并按部署单元分层，点击元素可查看详情与文档链接，无需手写 `.c4`。构建文档需要 Node.js 22 与 pnpm；部署产物只依赖生成的二进制或静态文件。修改契约、迁移或拓扑后重新构建文档。
 
 ## 本地数据
 

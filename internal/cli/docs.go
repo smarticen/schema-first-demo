@@ -86,6 +86,7 @@ type reference struct {
 	DB      *dbsnapshot.Schema
 	Graph   *sftopology.Graph
 	Mermaid string
+	C4      string
 	Docs    *richDocs
 }
 
@@ -134,6 +135,9 @@ plugins:
 	ref := &reference{API: api, Graph: &graph}
 	if raw, err := os.ReadFile(filepath.Join(tmp, "topology.mmd")); err == nil {
 		ref.Mermaid = string(raw)
+	}
+	if raw, err := os.ReadFile(filepath.Join(tmp, "topology.c4")); err == nil {
+		ref.C4 = string(raw)
 	}
 	if migrations := migrationDir(root); dirExists(migrations) {
 		_, meta, err := inspectHistory(migrations, cfg)
@@ -261,7 +265,7 @@ func (ref *reference) pages() []docPage {
 		groupAICtx = "AI 上下文"
 	)
 	add("reference/models", groupRef, "数据模型", "接口使用的消息模式与字段", ref.modelsMarkdown())
-	add("architecture/topology", groupArch, "服务拓扑", "服务、模块、数据库与事件的依赖关系", ref.topologyMarkdown())
+	add("architecture/topology", groupArch, "架构拓扑", "由 Protobuf (sf.v1) 自动生成的分层、可交互 LikeC4 架构图", ref.architectureMarkdown())
 	if ref.Docs != nil {
 		for _, svc := range ref.Docs.Services {
 			add("services/"+svc.Slug, groupSvc, svc.Name, svc.Summary, svc.markdown())
@@ -340,6 +344,16 @@ func (site docSite) write(tmp, dest string) error {
 	fmt.Printf("Building documentation site with Astro Starlight (%d Markdown pages)...\n", len(pages)+1)
 	if err := runPnpm(siteDir, env, "install", "--frozen-lockfile", "--prefer-offline", "--ignore-scripts"); err != nil {
 		return err
+	}
+	if site.Reference != nil && strings.TrimSpace(site.Reference.C4) != "" {
+		fmt.Println("Building LikeC4 architecture views...")
+		if err := runPnpm(siteDir, env, "exec", "likec4", "build",
+			"--use-hash-history", "--base", "/likec4/",
+			"--title", site.Name+" 架构图",
+			"--output", "public/likec4",
+			"likec4"); err != nil {
+			return err
+		}
 	}
 	if err := runPnpm(siteDir, env, "run", "build"); err != nil {
 		return err

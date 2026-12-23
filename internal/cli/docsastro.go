@@ -71,6 +71,15 @@ func writeStarlightProject(siteDir string, site docSite, pages []docPage, openap
 		if err := os.WriteFile(filepath.Join(publicDir, "openapi.yaml"), openapi, 0o644); err != nil {
 			return err
 		}
+		if strings.TrimSpace(site.Reference.C4) != "" {
+			c4Dir := filepath.Join(siteDir, "likec4")
+			if err := os.MkdirAll(c4Dir, 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(c4Dir, "topology.c4"), []byte(site.Reference.C4), 0o644); err != nil {
+				return err
+			}
+		}
 	}
 
 	sidebar, err := buildAstroSidebar(pages, hasReference)

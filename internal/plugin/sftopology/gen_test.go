@@ -125,7 +125,21 @@ func TestGenerateTopology(t *testing.T) {
 	if !strings.Contains(files["topology.mmd"], "flowchart LR") || !strings.Contains(files["topology.mmd"], "in-process") || !strings.Contains(files["topology.mmd"], "emits") || !strings.Contains(files["topology.mmd"], "consumes") {
 		t.Errorf("unexpected topology.mmd:\n%s", files["topology.mmd"])
 	}
-	if !strings.Contains(files["topology.c4"], "element module") || !strings.Contains(files["topology.c4"], "todo_v1_todoservice -> audit_v1_auditservice") {
-		t.Errorf("unexpected topology.c4:\n%s", files["topology.c4"])
+	c4 := files["topology.c4"]
+	for _, want := range []string{
+		"element deploymentUnit",
+		"unit_core = deploymentUnit 'core'",
+		"client -> unit_core.todo_v1_todoservice 'HTTP / gRPC'",
+		"unit_core.todo_v1_todoservice -> unit_core.audit_v1_auditservice 'in-process'",
+		"view index",
+		"view unit_core of unit_core",
+		"link /services/todo/ '服务文档'",
+	} {
+		if !strings.Contains(c4, want) {
+			t.Errorf("topology.c4 missing %q:\n%s", want, c4)
+		}
+	}
+	if strings.Contains(c4, "todo_v1_todoservice -> audit_v1_auditservice") {
+		t.Errorf("topology.c4 should nest services under deployment units:\n%s", c4)
 	}
 }

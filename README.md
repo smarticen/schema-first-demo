@@ -67,7 +67,7 @@ sf verify
 
 应用目录中的 `task dev` 和 `sf generate` 不编译或启动文档站。需要文档时单独运行 `task docs:dev`，访问 [开发文档](http://127.0.0.1:8081/)。只构建可执行文件可运行 `task docs:build`。
 
-`sf docs build` 先根据项目 Schema 生成带 frontmatter 的 Markdown 页面和 `openapi.yaml`，再生成 Astro Starlight 工程并执行 `pnpm install` + `astro build`，最后由 Astro 的 `starlight-openapi`（接口文档）和 `astro-mermaid`（拓扑图）等主流静态站点生态插件完成构建。生成的 Markdown 覆盖：API 接口与数据模型、服务文档与 AI 上下文（Protobuf 描述符、`sf.v1` 选项与拓扑）、RBAC 策略矩阵、错误目录、领域事件目录、配置参考、PII 治理清单、数据库总览与逐表结构（隔离回放 Atlas 迁移）、服务拓扑。可在项目 `docs/site.yaml` 中声明自定义 Markdown 页面并指定分组。
+`sf docs build` 先根据项目 Schema 生成带 frontmatter 的 Markdown 页面、`openapi.yaml` 和分层 LikeC4 架构模型，再生成 Astro Starlight 工程并执行 `pnpm install`、LikeC4 静态构建与 `astro build`，最后由 Astro 的 `starlight-openapi`（接口文档）、`astro-mermaid` 和 LikeC4（交互式架构图）完成构建。生成的 Markdown 覆盖：API 接口与数据模型、服务文档与 AI 上下文（Protobuf 描述符、`sf.v1` 选项与拓扑）、RBAC 策略矩阵、错误目录、领域事件目录、配置参考、PII 治理清单、数据库总览与逐表结构（隔离回放 Atlas 迁移）、架构拓扑。LikeC4 模型完全由 `(sf.v1.service)` / `(sf.v1.method)` 的 `deployment_unit`、`depends_on`、`internal`、`emits_events` 等选项生成，按部署单元分层并提供 System Context 与各部署单元内部视图，支持点击元素查看详情/文档链接和视图切换，无需手写 `.c4`。可在项目 `docs/site.yaml` 中声明自定义 Markdown 页面并指定分组。
 
 其他项目使用 `sf docs build --dir <项目目录> --out <独立输出目录>`。构建时使用 Go、Buf、OpenAPI 插件、迁移回放工具以及 Node.js 22 + pnpm（Astro Starlight 依赖由随模板提供的 `pnpm-lock.yaml` 锁定；无缓存首次构建会安装依赖）。构建结果既写出静态站点，也把 Astro 的 `dist/` 嵌入独立 Go 文档服务，部署时只需要目标平台的 `docs` 或 `docs.exe`。默认仅监听本机，使用 `-addr` 修改监听地址。服务包含内部拓扑和表结构，无内置鉴权，请按访问范围部署。更新契约或迁移后重新构建。
 

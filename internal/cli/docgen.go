@@ -854,6 +854,20 @@ func (ref *reference) topologyMarkdown() string {
 	return b.String()
 }
 
+// architectureMarkdown renders the generated LikeC4 model in the docs site.
+// The LikeC4 static app is built under public/likec4 and served by the same
+// embedded documentation server as the Starlight pages.
+func (ref *reference) architectureMarkdown() string {
+	if strings.TrimSpace(ref.C4) == "" {
+		return ref.topologyMarkdown()
+	}
+	return "> 交互式 LikeC4 架构图由 Protobuf 的 `(sf.v1.service)` 与 `(sf.v1.method)` 选项生成：点击元素查看详情与文档链接，使用左上角视图切换或展开部署单元查看内部拓扑。\n\n" +
+		"<div class=\"sf-wide-canvas sf-likec4-frame\">\n" +
+		"  <iframe src=\"/likec4/index.html#/view/index\" title=\"架构拓扑 (LikeC4)\" style=\"width: 100%; height: 100%; border: 0;\" loading=\"lazy\"></iframe>\n" +
+		"</div>\n\n" +
+		"[在新窗口打开 LikeC4 架构图](/likec4/index.html#/view/index)\n"
+}
+
 func (d *richDocs) rbacMarkdown() string {
 	var b strings.Builder
 	b.WriteString("# RBAC 与策略矩阵\n\n")
