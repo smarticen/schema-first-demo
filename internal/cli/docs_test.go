@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -83,6 +84,120 @@ func (s docSite) publicCopyForTest() docSite {
 	cp.Reference = s.Reference.publicView()
 	return cp
 }
+
+func TestMdxEscapeTextAndExamples(t *testing.T) {
+	raw := "> 引用说明\n路径 /v1/spaces/{space_id} 支持 map<string, int> 和中文，但 `{keep_brace}` 与 <keep> 应保留:\n```sh\ncurl http://x/{id} <out>\n```\n结尾 {ok}"
+	got := mdxEscapeText(raw)
+	for _, want := range []string{
+		"> 引用说明\n",
+		"&#123;space_id&#125;",
+		"map&lt;string, int&gt;",
+		"`{keep_brace}`",
+		"curl http://x/{id} <out>",
+		"结尾 &#123;ok&#125;",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("mdxEscapeText missing %q in:\n%s", want, got)
+		}
+	}
+	if !strings.Contains(got, "&lt;keep&gt;") {
+		t.Errorf("expected prose <keep> to be escaped in:\n%s", got)
+	}
+
+	m := richMethod{
+		Name:       "CreateSpace",
+		HTTPMethod: "POST",
+		HTTPPath:   "/v1/spaces/{space_id}",
+		Request: []richField{
+			{Name: "space_id", Type: "string"},
+			{Name: "slug", Type: "string"},
+			{Name: "email", Type: "string"},
+			{Name: "version", Type: "int64"},
+		},
+	}
+	curl := buildCurlExample(m)
+	for _, want := range []string{`curl -X POST "http://127.0.0.1:8000/v1/spaces/demo_01"`, `Authorization: Bearer <token>`, `"slug": "engineering"`, `"email": "dev@example.com"`} {
+		if !strings.Contains(curl, want) {
+			t.Errorf("buildCurlExample missing %q:\n%s", want, curl)
+		}
+	}
+	if strings.Contains(curl, `"space_id"`) {
+		t.Errorf("path param should be omitted from JSON body:\n%s", curl)
+	}
+	grpc := buildGrpcurlExample("space.v1.SpaceService", m)
+	if !strings.Contains(grpc, "grpcurl -plaintext") || !strings.Contains(grpc, "space.v1.SpaceService/CreateSpace") {
+		t.Errorf("unexpected grpcurl output:\n%s", grpc)
+	}
+}
+
+func TestWriteStarlightProjectArtifactsAndPublicIsolation(t *testing.T) {
+	baseSite := docSite{
+		Name:     "Space Wiki",
+		Headline: "Schema-first docs",
+		Intro:    "Intro text",
+		Modules:  []docModule{{ID: "space", Name: "Space", Phase: "P1", Summary: "Isolation", Services: []string{"space.v1.SpaceService"}}},
+		Reference: &reference{
+			API: map[string]any{"openapi": "3.0.3", "components": map[string]any{"schemas": map[string]any{"Space": map[string]any{}}}},
+			DB:  &dbsnapshot.Schema{Tables: []dbsnapshot.Table{{Name: "spaces", Columns: []dbsnapshot.Column{{Name: "id", Type: "TEXT"}}}}},
+			Docs: &richDocs{
+				Services: []*richService{
+					{
+						FullName: "space.v1.SpaceService", Name: "SpaceService", Slug: "space", Domain: "space",
+						Methods: []richMethod{{Name: "GetSpace", HTTPMethod: "GET", HTTPPath: "/v1/spaces/{id}", HasAuth: true, Public: true}},
+					},
+					{
+						FullName: "audit.v1.AuditService", Name: "AuditService", Slug: "audit", Domain: "audit", Internal: true,
+						Methods: []richMethod{{Name: "Record", HasAuth: true}},
+					},
+					{
+						FullName: "compiler.v1.CompilerService", Name: "CompilerService", Slug: "compiler", Domain: "compiler", Internal: true,
+						Methods: []richMethod{{Name: "CompileSpace", HasAuth: true}},
+					},
+				},
+				Errors: []richError{{Code: "SPACE_NOT_FOUND", HTTPStatus: 404, Message: "missing", I18nKey: "err.space.not_found"}},
+			},
+		},
+	}
+
+	fullDir := t.TempDir()
+	fullPages := baseSite.Reference.pagesForSite(baseSite)
+	if err := writeStarlightProject(fullDir, baseSite, fullPages, []byte("openapi: 3.0.3\n")); err != nil {
+		t.Fatalf("writeStarlightProject full failed: %v", err)
+	}
+	for _, rel := range []string{
+		"astro.config.mjs",
+		"src/data/site-meta.json",
+		"public/llms.txt",
+		"public/llms-full.txt",
+		"public/raw/services/space.md",
+		"public/raw/ai-context/space.md",
+		"src/content/docs/services/space.mdx",
+		"src/content/docs/index.mdx",
+	} {
+		if _, err := os.Stat(filepath.Join(fullDir, filepath.FromSlash(rel))); err != nil {
+			t.Errorf("missing expected generated file %s: %v", rel, err)
+		}
+	}
+
+	pubSite := baseSite.publicCopyForTest()
+	pubDir := t.TempDir()
+	pubPages := pubSite.Reference.pagesForSite(pubSite)
+	if err := writeStarlightProject(pubDir, pubSite, pubPages, []byte("openapi: 3.0.3\n")); err != nil {
+		t.Fatalf("writeStarlightProject public failed: %v", err)
+	}
+	for _, rel := range []string{"src/data/site-meta.json", "public/llms.txt", "public/llms-full.txt", "src/content/docs/index.mdx"} {
+		raw, err := os.ReadFile(filepath.Join(pubDir, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("read public %s: %v", rel, err)
+		}
+		for _, forbid := range []string{"AuditService", "CompilerService", "product/overview", "database/overview"} {
+			if strings.Contains(string(raw), forbid) {
+				t.Errorf("public artifact %s leaked %q", rel, forbid)
+			}
+		}
+	}
+}
+
 func TestDocsServe(t *testing.T) {
 	for public, name := range map[bool]string{false: "wiki-docs", true: "wiki-public"} {
 		if got := docsOutputDir("wiki", public); got != filepath.Join("out", name) {

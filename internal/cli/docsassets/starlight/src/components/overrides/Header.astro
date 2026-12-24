@@ -1,0 +1,25 @@
+---
+import Search from "virtual:starlight/components/Search";
+import SiteTitle from "virtual:starlight/components/SiteTitle";
+import ThemeSelect from "virtual:starlight/components/ThemeSelect";
+import siteMeta from "../../data/site-meta.json";
+---
+
+<div class="sf-header">
+  <div class="sf-header-left">
+    <SiteTitle />
+  </div>
+
+  <div class="sf-header-center">
+    <Search />
+  </div>
+
+  <div class="sf-header-right">
+    {siteMeta.hasLLMs && (
+      <a class="sf-header-ghost-link" href="/llms.txt" target="_blank" rel="noopener noreferrer" title="打开 AI / Agent 文档索引 llms.txt">
+        <span>llms.txt</span>
+      </a>
+    )}
+    <ThemeSelect />
+  </div>
+</div>

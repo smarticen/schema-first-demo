@@ -1,0 +1,56 @@
+---
+interface Persona {
+  name: string;
+  role: string;
+  description?: string;
+  permissions?: string[];
+}
+
+interface Props {
+  personas: Persona[];
+}
+
+const { personas = [] } = Astro.props;
+const MAX_VISIBLE_PERMS = 10;
+---
+
+{personas.length > 0 && (
+  <div class="sf-card-grid-2 not-content">
+    {personas.map((p) => {
+      const perms = p.permissions ?? [];
+      const extraCount = Math.max(0, perms.length - MAX_VISIBLE_PERMS);
+      return (
+        <article class="sf-editorial-card" data-sf-chips-card>
+          <div class="sf-card-topline">
+            <h3 class="sf-card-title">{p.name}</h3>
+            <span class="sf-role-tag">{p.role}</span>
+          </div>
+          {p.description && <p class="sf-card-desc">{p.description}</p>}
+          {perms.length > 0 && (
+            <div class="sf-chip-wrap">
+              {perms.map((perm, idx) => (
+                <code
+                  class:list={["sf-chip", idx >= MAX_VISIBLE_PERMS && "is-hidden"]}
+                  data-sf-extra-chip={idx >= MAX_VISIBLE_PERMS ? "1" : undefined}
+                >
+                  {perm}
+                </code>
+              ))}
+            </div>
+          )}
+          {extraCount > 0 && (
+            <button
+              type="button"
+              class="sf-chip-more-btn"
+              data-sf-toggle-chips
+              data-sf-closed-label={`+${extraCount} 项权限`}
+              aria-expanded="false"
+            >
+              <span data-sf-toggle-label>+{extraCount} 项权限</span>
+            </button>
+          )}
+        </article>
+      );
+    })}
+  </div>
+)}

@@ -1,0 +1,87 @@
+---
+import siteMeta from "../../data/site-meta.json";
+
+const hero = Astro.locals.starlightRoute?.entry?.data?.hero;
+const actions = (hero?.actions ?? []) as Array<{ text: string; link: string; variant?: string }>;
+const featured = (siteMeta.featuredRoutes ?? []) as Array<{ method: string; path: string; label: string; href: string }>;
+const metrics = (siteMeta.metrics ?? []) as Array<{ label: string; value: string | number; hint?: string }>;
+
+function methodClass(method: string): string {
+  const m = (method || "POST").toUpperCase();
+  if (["GET", "POST", "PUT", "PATCH", "DELETE"].includes(m)) return `sf-mini-${m.toLowerCase()}`;
+  return "sf-mini-grpc";
+}
+---
+
+<section class="sf-hero not-content">
+  <div class="sf-hero-grid">
+    <div class="sf-hero-copy">
+      <h1 id="_top" class="sf-hero-title">{siteMeta.name}</h1>
+      <p class="sf-hero-tagline">{siteMeta.headline}</p>
+      {siteMeta.intro && <p class="sf-hero-intro">{siteMeta.intro}</p>}
+      {actions.length > 0 && (
+        <div class="sf-hero-actions">
+          {actions.map((action) => (
+            <a
+              href={action.link}
+              class={
+                action.variant === "primary"
+                  ? "sf-btn-primary"
+                  : action.variant === "secondary"
+                    ? "sf-btn-secondary"
+                    : "sf-btn-ghost"
+              }
+            >
+              <span>{action.text}</span>
+              {action.variant === "primary" && <span aria-hidden="true">→</span>}
+            </a>
+          ))}
+        </div>
+      )}
+      {metrics.length > 0 && (
+        <div class="sf-hero-stats" aria-label="文档统计">
+          {metrics.map((m, idx) => (
+            <>
+              {idx > 0 && <span class="sf-stat-dot" aria-hidden="true">·</span>}
+              <span class="sf-hero-stat">
+                <strong>{m.value}</strong>
+                <span>{m.label}</span>
+              </span>
+            </>
+          ))}
+        </div>
+      )}
+    </div>
+
+    <aside class="sf-contract-card" aria-label="契约接口速览">
+      <div class="sf-contract-head">
+        <span class="sf-contract-title">{siteMeta.hasOpenAPI ? "API 契约速览" : "Schema 概览"}</span>
+        <span class="sf-contract-sub">{siteMeta.isPublic ? "openapi.yaml" : "Single Source of Truth"}</span>
+      </div>
+      <div class="sf-contract-list">
+        {featured.length > 0 ? (
+          featured.map((item) => (
+            <a class="sf-contract-row" href={item.href}>
+              <span class="sf-bp-left">
+                <span class:list={["sf-mini-badge", methodClass(item.method)]}>{item.method}</span>
+                <code class="sf-bp-path">{item.path}</code>
+              </span>
+              <span class="sf-bp-tag">{item.label}</span>
+            </a>
+          ))
+        ) : (
+          <div class="sf-contract-row">
+            <span class="sf-bp-path">由 Protobuf 与 SQL 迁移自动构建</span>
+            <span class="sf-bp-tag">Static</span>
+          </div>
+        )}
+      </div>
+      <div class="sf-contract-foot">
+        {siteMeta.hasOpenAPI && <a href="/openapi.yaml" target="_blank" rel="noopener noreferrer">OpenAPI</a>}
+        {siteMeta.hasC4 && <a href="/architecture/topology/">LikeC4</a>}
+        <a href="/llms.txt" target="_blank" rel="noopener noreferrer">llms.txt</a>
+        <a href="/llms-full.txt" target="_blank" rel="noopener noreferrer">llms-full.txt</a>
+      </div>
+    </aside>
+  </div>
+</section>

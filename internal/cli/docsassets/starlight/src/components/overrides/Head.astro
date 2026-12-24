@@ -1,0 +1,301 @@
+---
+import Default from "@astrojs/starlight/components/Head.astro";
+import siteMeta from "../../data/site-meta.json";
+
+const routeId = String(Astro.locals.starlightRoute?.id ?? "").replace(/^\/+|\/+$/g, "");
+const normalizedSlug = routeId.replace(/\.(md|mdx)$/i, "");
+const rawMap = (siteMeta.rawPages ?? {}) as Record<string, string>;
+const rawUrl = rawMap[normalizedSlug] || "";
+---
+
+<Default><slot /></Default>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link
+  rel="stylesheet"
+  href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600&display=swap"
+/>
+<link rel="describedby" type="text/markdown" href="/llms.txt" />
+{rawUrl && <link rel="alternate" type="text/markdown" href={rawUrl} />}
+
+<script is:inline>
+  (() => {
+    const COPY_OK_MS = 1800;
+
+    async function writeClipboard(text) {
+      if (navigator.clipboard && window.isSecureContext) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch {}
+      }
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.top = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try {
+        ok = document.execCommand("copy");
+      } catch {}
+      document.body.removeChild(ta);
+      return ok;
+    }
+
+    function flashCopied(btn) {
+      const label = btn.querySelector(".sf-copy-label");
+      const prev = label ? label.textContent : "";
+      btn.classList.add("is-copied");
+      if (label) label.textContent = "已复制";
+      clearTimeout(btn._sfTimer);
+      btn._sfTimer = setTimeout(() => {
+        btn.classList.remove("is-copied");
+        if (label) label.textContent = prev;
+      }, COPY_OK_MS);
+    }
+
+    document.addEventListener("click", async (ev) => {
+      const chipsToggle = ev.target.closest("[data-sf-toggle-chips]");
+      if (chipsToggle) {
+        const container = chipsToggle.closest("[data-sf-chips-card]");
+        if (!container) return;
+        const expanded = chipsToggle.getAttribute("aria-expanded") === "true";
+        const next = !expanded;
+        chipsToggle.setAttribute("aria-expanded", String(next));
+        container.querySelectorAll("[data-sf-extra-chip]").forEach((el) => {
+          el.classList.toggle("is-hidden", !next);
+        });
+        const label = chipsToggle.querySelector("[data-sf-toggle-label]");
+        if (label) {
+          label.textContent = next ? "收起权限" : chipsToggle.getAttribute("data-sf-closed-label") || "展开";
+        }
+        return;
+      }
+
+      const copyUrlBtn = ev.target.closest("[data-sf-copy-url]");
+      if (copyUrlBtn) {
+        ev.preventDefault();
+        const url = copyUrlBtn.getAttribute("data-sf-copy-url");
+        if (!url) return;
+        try {
+          const res = await fetch(url);
+          if (!res.ok) return;
+          const text = await res.text();
+          if (await writeClipboard(text)) flashCopied(copyUrlBtn);
+        } catch {}
+        return;
+      }
+
+      const copyTextBtn = ev.target.closest("[data-sf-copy-text]");
+      if (copyTextBtn) {
+        ev.preventDefault();
+        const text = copyTextBtn.getAttribute("data-sf-copy-text") || "";
+        if (await writeClipboard(text)) flashCopied(copyTextBtn);
+        return;
+      }
+
+      const copyDomBtn = ev.target.closest("[data-sf-copy-dom]");
+      if (copyDomBtn) {
+        ev.preventDefault();
+        const selector = copyDomBtn.getAttribute("data-sf-copy-dom") || ".sl-markdown-content";
+        const el = document.querySelector(selector);
+        const title = document.querySelector("#_top")?.textContent?.trim() || "";
+        const body = el ? el.innerText.trim() : "";
+        const payload = title ? `# ${title}\n\n${body}` : body;
+        if (await writeClipboard(payload)) flashCopied(copyDomBtn);
+        return;
+      }
+
+      const fsBtn = ev.target.closest("[data-sf-fullscreen]");
+      if (fsBtn) {
+        const id = fsBtn.getAttribute("data-sf-fullscreen");
+        const target = id ? document.getElementById(id) : null;
+        if (!target) return;
+        if (document.fullscreenElement === target) {
+          document.exitFullscreen?.();
+        } else {
+          target.requestFullscreen?.();
+        }
+      }
+    });
+
+    // Shared fullscreen lightbox for Mermaid diagrams
+    let lightbox = null;
+    let lightboxBody = null;
+    let lightboxZoom = 1;
+
+    function ensureLightbox() {
+      if (lightbox) return lightbox;
+      lightbox = document.createElement("div");
+      lightbox.className = "sf-lightbox";
+      lightbox.hidden = true;
+      lightbox.setAttribute("role", "dialog");
+      lightbox.setAttribute("aria-modal", "true");
+      lightbox.setAttribute("aria-label", "图表全屏预览");
+      lightbox.innerHTML = `
+        <div class="sf-lightbox-panel">
+          <div class="sf-canvas-toolbar">
+            <span class="sf-canvas-title">图表全屏预览</span>
+            <div class="sf-canvas-actions">
+              <button type="button" class="sf-tool-btn" data-sf-lb="out" aria-label="缩小">−</button>
+              <button type="button" class="sf-tool-btn" data-sf-lb="reset" aria-label="重置缩放">100%</button>
+              <button type="button" class="sf-tool-btn" data-sf-lb="in" aria-label="放大">+</button>
+              <button type="button" class="sf-tool-btn" data-sf-lb="close" aria-label="关闭">关闭 Esc</button>
+            </div>
+          </div>
+          <div class="sf-lightbox-body"></div>
+        </div>
+      `;
+      lightboxBody = lightbox.querySelector(".sf-lightbox-body");
+
+      const applyLbZoom = () => {
+        const svg = lightboxBody.querySelector("svg");
+        if (svg) svg.style.transform = `scale(${lightboxZoom})`;
+        const resetBtn = lightbox.querySelector('[data-sf-lb="reset"]');
+        if (resetBtn) resetBtn.textContent = `${Math.round(lightboxZoom * 100)}%`;
+      };
+
+      lightbox.addEventListener("click", (e) => {
+        if (e.target === lightbox) {
+          lightbox.hidden = true;
+          return;
+        }
+        const act = e.target.closest("[data-sf-lb]")?.getAttribute("data-sf-lb");
+        if (!act) return;
+        if (act === "close") lightbox.hidden = true;
+        if (act === "in") {
+          lightboxZoom = Math.min(3, +(lightboxZoom + 0.2).toFixed(2));
+          applyLbZoom();
+        }
+        if (act === "out") {
+          lightboxZoom = Math.max(0.4, +(lightboxZoom - 0.2).toFixed(2));
+          applyLbZoom();
+        }
+        if (act === "reset") {
+          lightboxZoom = 1;
+          applyLbZoom();
+        }
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && lightbox && !lightbox.hidden) {
+          lightbox.hidden = true;
+        }
+      });
+
+      document.body.appendChild(lightbox);
+      return lightbox;
+    }
+
+    function openLightbox(diagramEl) {
+      const svg = diagramEl.querySelector("svg");
+      if (!svg) return;
+      const modal = ensureLightbox();
+      lightboxBody.innerHTML = "";
+      const clone = svg.cloneNode(true);
+      clone.style.maxWidth = "none";
+      clone.style.transform = "scale(1)";
+      lightboxBody.appendChild(clone);
+      lightboxZoom = 1;
+      const resetBtn = modal.querySelector('[data-sf-lb="reset"]');
+      if (resetBtn) resetBtn.textContent = "100%";
+      modal.hidden = false;
+    }
+
+    function wrapMermaid() {
+      const diagrams = document.querySelectorAll(".sl-markdown-content pre.mermaid, .sl-markdown-content .mermaid");
+      diagrams.forEach((el) => {
+        if (el.closest(".sf-diagram-shell")) return;
+        if (!el.parentNode) return;
+        const shell = document.createElement("div");
+        shell.className = "sf-diagram-shell not-content";
+        shell.dataset.sfZoom = "1";
+
+        const toolbar = document.createElement("div");
+        toolbar.className = "sf-canvas-toolbar";
+        toolbar.innerHTML = `
+          <span class="sf-canvas-title">Mermaid 图表</span>
+          <div class="sf-canvas-actions">
+            <button type="button" class="sf-tool-btn" data-sf-d="out" aria-label="缩小">−</button>
+            <button type="button" class="sf-tool-btn" data-sf-d="reset" aria-label="重置缩放">100%</button>
+            <button type="button" class="sf-tool-btn" data-sf-d="in" aria-label="放大">+</button>
+            <button type="button" class="sf-tool-btn" data-sf-d="open" aria-label="全屏查看">全屏</button>
+          </div>
+        `;
+
+        const viewport = document.createElement("div");
+        viewport.className = "sf-diagram-viewport";
+        const inner = document.createElement("div");
+        inner.className = "sf-diagram-inner";
+
+        el.parentNode.insertBefore(shell, el);
+        inner.appendChild(el);
+        viewport.appendChild(inner);
+        shell.appendChild(toolbar);
+        shell.appendChild(viewport);
+
+        const applyZoom = (z) => {
+          const clamped = Math.max(0.5, Math.min(2.6, +z.toFixed(2)));
+          shell.dataset.sfZoom = String(clamped);
+          inner.style.transform = clamped === 1 ? "" : `scale(${clamped})`;
+          const resetBtn = toolbar.querySelector('[data-sf-d="reset"]');
+          if (resetBtn) resetBtn.textContent = `${Math.round(clamped * 100)}%`;
+        };
+
+        toolbar.addEventListener("click", (e) => {
+          const act = e.target.closest("[data-sf-d]")?.getAttribute("data-sf-d");
+          if (!act) return;
+          const cur = parseFloat(shell.dataset.sfZoom || "1");
+          if (act === "in") applyZoom(cur + 0.2);
+          if (act === "out") applyZoom(cur - 0.2);
+          if (act === "reset") applyZoom(1);
+          if (act === "open") openLightbox(el);
+        });
+      });
+    }
+
+    function wrapTables() {
+      document.querySelectorAll(".sl-markdown-content table").forEach((tbl) => {
+        if (tbl.closest(".sf-table-wrap") || !tbl.parentNode) return;
+        const wrap = document.createElement("div");
+        wrap.className = "sf-table-wrap";
+        tbl.parentNode.insertBefore(wrap, tbl);
+        wrap.appendChild(tbl);
+      });
+    }
+
+    function annotateSidebarTitles() {
+      document.querySelectorAll(".sidebar-content a").forEach((a) => {
+        const text = (a.textContent || "").trim();
+        if (text && !a.title) a.title = text;
+      });
+    }
+
+    let rafId = 0;
+    const scheduleScan = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        wrapMermaid();
+        wrapTables();
+        annotateSidebarTitles();
+      });
+    };
+
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", scheduleScan, { once: true });
+    } else {
+      scheduleScan();
+    }
+    document.addEventListener("astro:page-load", scheduleScan);
+    if (document.body) {
+      new MutationObserver(scheduleScan).observe(document.body, { childList: true, subtree: true });
+    } else {
+      document.addEventListener("DOMContentLoaded", () => {
+        new MutationObserver(scheduleScan).observe(document.body, { childList: true, subtree: true });
+      }, { once: true });
+    }
+  })();
+</script>

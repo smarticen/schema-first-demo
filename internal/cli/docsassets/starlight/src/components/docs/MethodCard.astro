@@ -1,0 +1,91 @@
+---
+interface Props {
+  name: string;
+  httpMethod?: string;
+  httpPath?: string;
+  grpcPath?: string;
+  auth?: string;
+  authKind?: "public" | "rbac" | "undeclared";
+  idempotent?: boolean;
+  audit?: boolean;
+  rateLimit?: string;
+  cache?: string;
+  transaction?: string;
+  timeout?: string;
+  emits?: string[];
+  summary?: string;
+}
+
+const {
+  name,
+  httpMethod = "",
+  httpPath = "",
+  grpcPath = "",
+  auth = "",
+  authKind = "undeclared",
+  idempotent = false,
+  audit = false,
+  rateLimit = "",
+  cache = "",
+  transaction = "",
+  timeout = "",
+  emits = [],
+  summary = "",
+} = Astro.props;
+
+const methodUpper = (httpMethod || (httpPath ? "HTTP" : "gRPC")).toUpperCase();
+const methodClass = ["GET", "POST", "PUT", "PATCH", "DELETE"].includes(methodUpper)
+  ? `sf-method-${methodUpper.toLowerCase()}`
+  : "sf-method-grpc";
+
+const routeText = httpPath || grpcPath || name;
+const hasMeta =
+  Boolean(auth) || idempotent || audit || Boolean(rateLimit) || Boolean(cache) || Boolean(transaction) || Boolean(timeout) || emits.length > 0;
+---
+
+<div class="sf-endpoint not-content">
+  <div class="sf-endpoint-bar">
+    <span class:list={["sf-method-badge", methodClass]}>{methodUpper}</span>
+    <code class="sf-endpoint-route">{routeText}</code>
+    <button
+      type="button"
+      class="sf-icon-copy"
+      data-sf-copy-text={routeText}
+      aria-label={`复制路径 ${routeText}`}
+      title="复制路径"
+    >
+      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+        <rect x="5.5" y="5.5" width="8" height="8" rx="1.6" />
+        <path d="M10.5 5.5V3.9A1.4 1.4 0 0 0 9.1 2.5H3.9A1.4 1.4 0 0 0 2.5 3.9v5.2a1.4 1.4 0 0 0 1.4 1.4h1.6" />
+      </svg>
+      <span class="sf-copy-label sr-only">复制</span>
+    </button>
+  </div>
+
+  {summary && <p class="sf-endpoint-summary">{summary}</p>}
+
+  {(hasMeta || (httpPath && grpcPath)) && (
+    <div class="sf-endpoint-meta">
+      {httpPath && grpcPath && (
+        <span class="sf-grpc-inline">
+          <span class="sf-kv-key">gRPC</span>
+          <code>{grpcPath}</code>
+        </span>
+      )}
+      {auth && (
+        <span class:list={["sf-pill", authKind === "public" ? "sf-pill-emerald" : authKind === "rbac" ? "sf-pill-accent" : "sf-pill-muted"]}>
+          {authKind === "public" ? "公开访问" : authKind === "rbac" ? auth : auth}
+        </span>
+      )}
+      {idempotent && <span class="sf-pill sf-pill-muted">幂等</span>}
+      {audit && <span class="sf-pill sf-pill-muted">审计日志</span>}
+      {rateLimit && <span class="sf-pill sf-pill-muted">限流 {rateLimit}</span>}
+      {cache && <span class="sf-pill sf-pill-muted">缓存 {cache}</span>}
+      {transaction && <span class="sf-pill sf-pill-muted">事务 {transaction}</span>}
+      {timeout && <span class="sf-pill sf-pill-muted">超时 {timeout}</span>}
+      {emits.map((ev) => (
+        <span class="sf-pill sf-pill-amber">事件 {ev}</span>
+      ))}
+    </div>
+  )}
+</div>

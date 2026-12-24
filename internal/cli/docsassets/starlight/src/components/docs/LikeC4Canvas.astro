@@ -1,0 +1,38 @@
+---
+interface Props {
+  title?: string;
+  src?: string;
+}
+
+const {
+  title = "交互式架构拓扑 (LikeC4)",
+  src = "/likec4/index.html#/view/index",
+} = Astro.props;
+const frameId = "sf-likec4-shell";
+---
+
+<div id={frameId} class="sf-wide-canvas sf-likec4-shell not-content">
+  <div class="sf-canvas-toolbar">
+    <div class="sf-canvas-info">
+      <strong class="sf-canvas-title">{title}</strong>
+      <span class="sf-canvas-hint">点击节点查看详情与文档链接，左上角切换部署单元视图</span>
+    </div>
+    <div class="sf-canvas-actions">
+      <button type="button" class="sf-tool-btn" data-sf-fullscreen={frameId} title="全屏查看">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <path d="M2.5 6V3a.5.5 0 0 1 .5-.5h3M10 2.5h3a.5.5 0 0 1 .5.5v3M13.5 10v3a.5.5 0 0 1-.5.5h-3M6 13.5H3a.5.5 0 0 1-.5-.5v-3" />
+        </svg>
+        <span>全屏</span>
+      </button>
+      <a class="sf-tool-btn" href={src} target="_blank" rel="noopener noreferrer">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <path d="M9.5 2.5h4v4M13.5 2.5l-6 6M6.5 3.5H3.5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V9.5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>新窗口打开</span>
+      </a>
+    </div>
+  </div>
+  <div class="sf-likec4-frame">
+    <iframe src={src} title={title} loading="lazy" allow="fullscreen"></iframe>
+  </div>
+</div>
