@@ -12,6 +12,7 @@ import (
 
 	"google.golang.org/protobuf/compiler/protogen"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/pluginpb"
 )
 
 // Run executes the plugin over stdin/stdout via protogen.
@@ -26,6 +27,7 @@ func Run() error {
 
 // Generate emits <file>_policy.pb.go for any proto file containing sf.v1.method or sf.v1.field.pii options.
 func Generate(gen *protogen.Plugin) error {
+	gen.SupportedFeatures = uint64(pluginpb.CodeGeneratorResponse_FEATURE_PROTO3_OPTIONAL)
 	for _, f := range gen.Files {
 		if !f.Generate {
 			continue
@@ -39,7 +41,7 @@ func Generate(gen *protogen.Plugin) error {
 			}
 		}
 
-		var needAuth, needRL, needCache, needIdem, needAudit, needTimeout bool
+		var needAuth, needScope, needRL, needCache, needIdem, needAudit, needTimeout bool
 		for _, svc := range f.Services {
 			sp := servicePolicy{svc: svc}
 			for _, m := range svc.Methods {
@@ -55,6 +57,9 @@ func Generate(gen *protogen.Plugin) error {
 				}
 				if mo.Auth != nil {
 					needAuth = true
+					if mo.Auth.ScopeField != "" {
+						needScope = true
+					}
 				}
 				if mo.RateLimit != nil && mo.RateLimit.RequestsPerMinute > 0 {
 					needRL = true
@@ -160,6 +165,22 @@ func Generate(gen *protogen.Plugin) error {
 			g.P("\tID          string")
 			g.P("\tRoles       []string")
 			g.P("\tPermissions []string")
+			g.P("\tScopes      []string")
+			g.P("\tMetadata    map[string]string")
+			g.P("}")
+			g.P()
+			ctxKeyType := "ctxKey" + svcName + "Principal"
+			g.P("type ", ctxKeyType, " struct{}")
+			g.P()
+			g.P("// ContextWith", svcName, "Principal stores the authenticated principal in ctx.")
+			g.P("func ContextWith", svcName, "Principal(ctx ", g.QualifiedGoIdent(contextPkg.Ident("Context")), ", p ", principalType, ") ", g.QualifiedGoIdent(contextPkg.Ident("Context")), " {")
+			g.P("\treturn ", g.QualifiedGoIdent(contextPkg.Ident("WithValue")), "(ctx, ", ctxKeyType, "{}, p)")
+			g.P("}")
+			g.P()
+			g.P("// ", svcName, "PrincipalFromContext retrieves the authenticated principal from ctx.")
+			g.P("func ", svcName, "PrincipalFromContext(ctx ", g.QualifiedGoIdent(contextPkg.Ident("Context")), ") (", principalType, ", bool) {")
+			g.P("\tp, ok := ctx.Value(", ctxKeyType, "{}).(", principalType, ")")
+			g.P("\treturn p, ok")
 			g.P("}")
 			g.P()
 			g.P("// ", authFuncType, " authenticates a Kratos transport request.")
@@ -170,6 +191,7 @@ func Generate(gen *protogen.Plugin) error {
 			g.P("\tPublic             bool")
 			g.P("\tPermissions        []string")
 			g.P("\tRoles              []string")
+			g.P("\tScopeField         string")
 			g.P("\tRateLimitPerMinute int")
 			g.P("\tRateLimitScope     string")
 			g.P("\tCacheTTL           ", g.QualifiedGoIdent(timePkg.Ident("Duration")))
@@ -186,6 +208,7 @@ func Generate(gen *protogen.Plugin) error {
 			for _, mp := range sp.methods {
 				var pub bool
 				var perms, roles []string
+				var scopeField string
 				var rlPM int
 				var rlScope string
 				var cacheTTL uint32
@@ -194,6 +217,7 @@ func Generate(gen *protogen.Plugin) error {
 					pub = mp.opts.Auth.Public
 					perms = mp.opts.Auth.Permissions
 					roles = mp.opts.Auth.Roles
+					scopeField = mp.opts.Auth.ScopeField
 				}
 				if mp.opts.RateLimit != nil {
 					rlPM = int(mp.opts.RateLimit.RequestsPerMinute)
@@ -210,6 +234,9 @@ func Generate(gen *protogen.Plugin) error {
 				}
 				if len(roles) > 0 {
 					g.P(fmt.Sprintf("\t\tRoles: %#v,", roles))
+				}
+				if scopeField != "" {
+					g.P(fmt.Sprintf("\t\tScopeField: %q,", scopeField))
 				}
 				if rlPM > 0 {
 					g.P(fmt.Sprintf("\t\tRateLimitPerMinute: %d,", rlPM))
@@ -241,6 +268,7 @@ func Generate(gen *protogen.Plugin) error {
 			g.P("// ", cfgType, " configures the generated ", svcName, " policy middleware.")
 			g.P("type ", cfgType, " struct {")
 			g.P("\tAuth                ", authFuncType)
+			g.P("\tAuthorizeScope      func(ctx ", g.QualifiedGoIdent(contextPkg.Ident("Context")), ", principal ", principalType, ", scope string, roles, permissions []string) error")
 			g.P("\tLogger              *", g.QualifiedGoIdent(slogPkg.Ident("Logger")))
 			g.P("\tMaxCacheEntries     int")
 			g.P("\tMaxRateLimitKeys    int")
@@ -248,6 +276,24 @@ func Generate(gen *protogen.Plugin) error {
 			g.P("\tIdempotencyTTL      ", g.QualifiedGoIdent(timePkg.Ident("Duration")))
 			g.P("}")
 			g.P()
+
+			if needScope {
+				g.P("func extractScope", svcName, "(req any, fieldPath string) string {")
+				g.P("\tpm, ok := req.(", g.QualifiedGoIdent(protoPkg.Ident("Message")), ")")
+				g.P("\tif !ok || fieldPath == \"\" { return \"\" }")
+				g.P("\tcur := pm.ProtoReflect()")
+				g.P("\tparts := ", g.QualifiedGoIdent(stringsPkg.Ident("Split")), "(fieldPath, \".\")")
+				g.P("\tfor i, part := range parts {")
+				g.P("\t\tfd := cur.Descriptor().Fields().ByName(", g.QualifiedGoIdent(reflectPkg.Ident("Name")), "(part))")
+				g.P("\t\tif fd == nil { return \"\" }")
+				g.P("\t\tif i == len(parts)-1 { return ", g.QualifiedGoIdent(fmtPkg.Ident("Sprint")), "(cur.Get(fd).Interface()) }")
+				g.P("\t\tif fd.Kind() != ", g.QualifiedGoIdent(reflectPkg.Ident("MessageKind")), " || !cur.Has(fd) { return \"\" }")
+				g.P("\t\tcur = cur.Get(fd).Message()")
+				g.P("\t}")
+				g.P("\treturn \"\"")
+				g.P("}")
+				g.P()
+			}
 
 			g.P("// New", svcName, "Middleware returns a Kratos middleware enforcing ", svcName, "Policies.")
 			g.P("func New", svcName, "Middleware(cfg ", cfgType, ") ", g.QualifiedGoIdent(middlewarePkg.Ident("Middleware")), " {")
@@ -278,7 +324,11 @@ func Generate(gen *protogen.Plugin) error {
 			g.P("\t\treturn func(ctx ", g.QualifiedGoIdent(contextPkg.Ident("Context")), ", req any) (any, error) {")
 			g.P("\t\t\ttr, ok := ", g.QualifiedGoIdent(transportPkg.Ident("FromServerContext")), "(ctx)")
 			g.P("\t\t\tif !ok { return next(ctx, req) }")
-			g.P("\t\t\tpolicy, ok := ", svcName, "Policies[tr.Operation()]")
+			if !needAuth && !needRL && !needCache && !needIdem && !needAudit && !needTimeout && !needScope {
+				g.P("\t\t\t_, ok = ", svcName, "Policies[tr.Operation()]")
+			} else {
+				g.P("\t\t\tpolicy, ok := ", svcName, "Policies[tr.Operation()]")
+			}
 			g.P("\t\t\tif !ok { return next(ctx, req) }")
 
 			if needAudit {
@@ -288,7 +338,11 @@ func Generate(gen *protogen.Plugin) error {
 				g.P("\t\t\tvar principal ", principalType)
 			}
 
-			// Auth / RBAC
+			// Auth / RBAC / Scope isolation
+			if needScope {
+				g.P("\t\t\tvar scopeVal string")
+				g.P("\t\t\tif policy.ScopeField != \"\" { scopeVal = extractScope", svcName, "(req, policy.ScopeField) }")
+			}
 			if needAuth {
 				g.P("\t\t\tif !policy.Public && cfg.Auth != nil {")
 				g.P("\t\t\t\tp, err := cfg.Auth(ctx, tr.RequestHeader())")
@@ -296,6 +350,7 @@ func Generate(gen *protogen.Plugin) error {
 				g.P("\t\t\t\t\treturn nil, ", g.QualifiedGoIdent(kerrorsPkg.Ident("Unauthorized")), `("UNAUTHENTICATED", "authentication required")`)
 				g.P("\t\t\t\t}")
 				g.P("\t\t\t\tprincipal = p")
+				g.P("\t\t\t\tctx = ContextWith", svcName, "Principal(ctx, principal)")
 				g.P("\t\t\t\tfor _, perm := range policy.Permissions {")
 				g.P("\t\t\t\t\tif !", g.QualifiedGoIdent(slicesPkg.Ident("Contains")), "(p.Permissions, perm) {")
 				g.P("\t\t\t\t\t\treturn nil, ", g.QualifiedGoIdent(kerrorsPkg.Ident("Forbidden")), `("PERMISSION_DENIED", "missing permission: "+perm)`)
@@ -310,6 +365,13 @@ func Generate(gen *protogen.Plugin) error {
 				g.P("\t\t\t\t\t\treturn nil, ", g.QualifiedGoIdent(kerrorsPkg.Ident("Forbidden")), `("ROLE_DENIED", "missing required role")`)
 				g.P("\t\t\t\t\t}")
 				g.P("\t\t\t\t}")
+				if needScope {
+					g.P("\t\t\t\tif policy.ScopeField != \"\" && cfg.AuthorizeScope != nil {")
+					g.P("\t\t\t\t\tif err := cfg.AuthorizeScope(ctx, principal, scopeVal, policy.Roles, policy.Permissions); err != nil {")
+					g.P("\t\t\t\t\t\treturn nil, ", g.QualifiedGoIdent(kerrorsPkg.Ident("Forbidden")), `("SCOPE_DENIED", err.Error())`)
+					g.P("\t\t\t\t\t}")
+					g.P("\t\t\t\t}")
+				}
 				g.P("\t\t\t}")
 			}
 
@@ -367,6 +429,9 @@ func Generate(gen *protogen.Plugin) error {
 			if needCache {
 				g.P("\t\t\tif policy.CacheTTL > 0 {")
 				g.P("\t\t\t\tvar keyParts []string")
+				if needScope {
+					g.P("\t\t\t\tif scopeVal != \"\" { keyParts = append(keyParts, \"scope=\"+scopeVal) }")
+				}
 				g.P("\t\t\t\tif pm, isMsg := req.(", g.QualifiedGoIdent(protoPkg.Ident("Message")), "); isMsg && len(policy.CacheKeyFields) > 0 {")
 				g.P("\t\t\t\t\tmr := pm.ProtoReflect()")
 				g.P("\t\t\t\t\tfor _, kf := range policy.CacheKeyFields {")

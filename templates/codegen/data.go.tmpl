@@ -3,12 +3,18 @@ package data
 import (
 	"context"
 	"database/sql"
+{{- if .Service.HasRawJSONFields}}
+	"encoding/json"
+{{- end}}
 	"errors"
 	"time"
 
 	{{quote (printf "%s/internal/biz" .Project.GoModule)}}
 	{{quote (printf "%s/internal/data/db" .Project.GoModule)}}
 
+{{- if .Service.HasVersionLock}}
+	kratoserrors "github.com/go-kratos/kratos/v3/errors"
+{{- end}}
 	"github.com/google/uuid"
 )
 
@@ -21,7 +27,10 @@ func toBiz{{.Service.Resource}}(po {{.Service.POType}}) (*biz.{{.Service.Resourc
 	updatedAt, _ := time.Parse(time.RFC3339Nano, po.UpdatedAt)
 {{- range .Service.DomainFields}}
 {{- if .IsTimestamp}}
-	{{lowerFirst .GoName}}Val, _ := time.Parse(time.RFC3339Nano, po.{{.GoName}})
+	{{lowerFirst .GoName}}Val, _ := time.Parse(time.RFC3339Nano, po.{{.SQLGoName}})
+{{- else if .IsJSON}}
+	var {{lowerFirst .GoName}}Val {{.GoType}}
+	_ = decodeJSON(po.{{.SQLGoName}}, &{{lowerFirst .GoName}}Val)
 {{- end}}
 {{- end}}
 	return &biz.{{.Service.Resource}}{
@@ -53,7 +62,7 @@ func New{{.Service.Resource}}Repo(data *Data) biz.{{.Service.Resource}}Repo {
 }
 
 func (r *{{lowerFirst .Service.Resource}}Repo) FindByID(ctx context.Context, id uuid.UUID) (*biz.{{.Service.Resource}}, error) {
-	po, err := r.data.queries.Get{{.Service.Resource}}ByID(ctx, id.String())
+	po, err := r.data.Q(ctx).Get{{.Service.Resource}}ByID(ctx, id.String())
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, biz.Err{{.Service.Resource}}NotFound
@@ -71,12 +80,23 @@ func (r *{{lowerFirst .Service.Resource}}Repo) List{{.Service.ResourcePlural}}(c
 	if options.Offset < 0 || options.Limit <= 0 {
 		return nil, biz.Err{{.Service.Resource}}InvalidArgument
 	}
+	var baseWhere []string
+	var baseArgs []any
+{{- if .Service.HasSoftDelete}}
+	baseWhere = append(baseWhere, "status = 1")
+{{- end}}
+{{- if .Service.ScopeField}}
+	if options.ScopeValue != "" {
+		baseWhere = append(baseWhere, {{quote (printf "%s = %s" .Service.ScopeColumn (sqlPlaceholder .Dialect 1))}})
+		baseArgs = append(baseArgs, options.ScopeValue)
+	}
+{{- end}}
 	query, args, err := buildAIPListQuery(
 		r.data.dialect,
 		{{quote .Service.TableName}},
 		[]string{ {{- join (quoteAll (sqlSelectCols .Service)) ", " -}} },
-		{{if .Service.HasSoftDelete}}[]string{"status = 1"}{{else}}nil{{end}},
-		nil,
+		baseWhere,
+		baseArgs,
 		{{lowerFirst .Service.Resource}}AIPColumns,
 		options.Filter,
 		options.OrderBy,
@@ -86,7 +106,7 @@ func (r *{{lowerFirst .Service.Resource}}Repo) List{{.Service.ResourcePlural}}(c
 	if err != nil {
 		return nil, err
 	}
-	rows, err := r.data.db.QueryContext(ctx, query, args...)
+	rows, err := r.data.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +115,7 @@ func (r *{{lowerFirst .Service.Resource}}Repo) List{{.Service.ResourcePlural}}(c
 	items := make([]*biz.{{.Service.Resource}}, 0)
 	for rows.Next() {
 		var po {{.Service.POType}}
-		if err := rows.Scan(&po.ID{{range .Service.DomainFields}}, &po.{{.GoName}}{{end}}{{if .Service.HasSoftDelete}}, &po.Status{{end}}, &po.CreatedAt, &po.UpdatedAt); err != nil {
+		if err := rows.Scan(&po.ID{{range .Service.DomainFields}}, &po.{{.SQLGoName}}{{end}}{{if .Service.HasSoftDelete}}, &po.Status{{end}}, &po.CreatedAt, &po.UpdatedAt); err != nil {
 			return nil, err
 		}
 		item, err := toBiz{{.Service.Resource}}(po)
@@ -114,6 +134,11 @@ func (r *{{lowerFirst .Service.Resource}}Repo) Create{{.Service.Resource}}(ctx c
 	now := time.Now().UTC()
 	id := uuid.Must(uuid.NewV7())
 	ts := now.Format(time.RFC3339Nano)
+{{- if .Service.HasVersionLock}}
+	if item.{{.Service.VersionFieldModel.GoName}} == 0 {
+		item.{{.Service.VersionFieldModel.GoName}} = 1
+	}
+{{- end}}
 {{- range .Service.DomainFields}}
 {{- if and .IsBool (eq $.Dialect "sqlite")}}
 	var {{lowerFirst .GoName}}DB int64
@@ -122,10 +147,10 @@ func (r *{{lowerFirst .Service.Resource}}Repo) Create{{.Service.Resource}}(ctx c
 	}
 {{- end}}
 {{- end}}
-	err := r.data.queries.Create{{.Service.Resource}}(ctx, db.Create{{.Service.Resource}}Params{
+	err := r.data.Q(ctx).Create{{.Service.Resource}}(ctx, db.Create{{.Service.Resource}}Params{
 		ID: id.String(),
 {{- range .Service.DomainFields}}
-		{{.GoName}}: {{domainToSQL $.Dialect "item" .}},
+		{{.SQLGoName}}: {{domainToSQL $.Dialect "item" .}},
 {{- end}}
 {{- if .Service.HasSoftDelete}}
 		Status: {{if eq .Dialect "sqlite"}}int64{{else}}int32{{end}}(biz.{{.Service.Resource}}StatusActive),
@@ -159,9 +184,12 @@ func (r *{{lowerFirst .Service.Resource}}Repo) Update{{.Service.Resource}}(ctx c
 	}
 {{- end}}
 {{- end}}
-	affected, err := r.data.queries.Update{{.Service.Resource}}(ctx, db.Update{{.Service.Resource}}Params{
+	affected, err := r.data.Q(ctx).Update{{.Service.Resource}}(ctx, db.Update{{.Service.Resource}}Params{
 {{- range .Service.MutableFields}}
-		{{.GoName}}: {{domainToSQL $.Dialect "item" .}},
+		{{.SQLGoName}}: {{domainToSQL $.Dialect "item" .}},
+{{- end}}
+{{- if .Service.HasVersionLock}}
+		{{.Service.VersionFieldModel.SQLGoName}}: {{domainToSQL $.Dialect "item" .Service.VersionFieldModel}},
 {{- end}}
 		UpdatedAt: now.Format(time.RFC3339Nano),
 		ID: item.ID.String(),
@@ -170,6 +198,13 @@ func (r *{{lowerFirst .Service.Resource}}Repo) Update{{.Service.Resource}}(ctx c
 		return nil, err
 	}
 	if affected == 0 {
+{{- if .Service.HasVersionLock}}
+		if _, err := r.FindByID(ctx, item.ID); err == nil {
+			return nil, kratoserrors.Conflict("VERSION_CONFLICT", "{{.Service.Slug}} version conflict")
+		} else if !errors.Is(err, biz.Err{{.Service.Resource}}NotFound) {
+			return nil, err
+		}
+{{- end}}
 		return nil, biz.Err{{.Service.Resource}}NotFound
 	}
 	return r.FindByID(ctx, item.ID)
@@ -178,12 +213,12 @@ func (r *{{lowerFirst .Service.Resource}}Repo) Update{{.Service.Resource}}(ctx c
 func (r *{{lowerFirst .Service.Resource}}Repo) Delete{{.Service.Resource}}(ctx context.Context, id uuid.UUID) error {
 {{- if .Service.HasSoftDelete}}
 	now := time.Now().UTC()
-	affected, err := r.data.queries.SoftDelete{{.Service.Resource}}(ctx, db.SoftDelete{{.Service.Resource}}Params{
+	affected, err := r.data.Q(ctx).SoftDelete{{.Service.Resource}}(ctx, db.SoftDelete{{.Service.Resource}}Params{
 		UpdatedAt: now.Format(time.RFC3339Nano),
 		ID: id.String(),
 	})
 {{- else}}
-	affected, err := r.data.queries.Delete{{.Service.Resource}}(ctx, id.String())
+	affected, err := r.data.Q(ctx).Delete{{.Service.Resource}}(ctx, id.String())
 {{- end}}
 	if err != nil {
 		return err

@@ -11,8 +11,9 @@ VALUES ({{range $i, $_ := (sqlSelectCols .Service)}}{{if $i}}, {{end}}{{sqlPlace
 -- name: Update{{.Service.Resource}} :execrows
 UPDATE {{.Service.TableName}}
 SET {{range $i, $f := .Service.MutableFields}}{{$f.ColumnName}} = {{sqlPlaceholder $.Dialect (add $i 1)}},
+    {{end}}{{if .Service.HasVersionLock}}{{.Service.VersionFieldModel.ColumnName}} = {{.Service.VersionFieldModel.ColumnName}} + 1,
     {{end}}updated_at = {{sqlPlaceholder .Dialect (add (len .Service.MutableFields) 1)}}
-WHERE id = {{sqlPlaceholder .Dialect (add (len .Service.MutableFields) 2)}}{{if .Service.HasSoftDelete}} AND status = 1{{end}};
+WHERE id = {{sqlPlaceholder .Dialect (add (len .Service.MutableFields) 2)}}{{if .Service.HasSoftDelete}} AND status = 1{{end}}{{if .Service.HasVersionLock}} AND {{.Service.VersionFieldModel.ColumnName}} = {{sqlPlaceholder .Dialect (add (len .Service.MutableFields) 3)}}{{end}};
 
 {{- if .Service.HasSoftDelete}}
 

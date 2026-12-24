@@ -21,7 +21,7 @@ type fake{{.Service.Resource}}Repo struct {
 }
 
 func newTest{{.Service.GoName}}() *{{.Service.GoName}} {
-	return New{{.Service.GoName}}(biz.New{{.Service.Resource}}Usecase(&fake{{.Service.Resource}}Repo{items: map[uuid.UUID]*biz.{{.Service.Resource}}{}}{{range .Service.ServiceDeps}}, nil{{end}}))
+	return New{{.Service.GoName}}(biz.New{{.Service.Resource}}Usecase(&fake{{.Service.Resource}}Repo{items: map[uuid.UUID]*biz.{{.Service.Resource}}{}}{{if .Service.NeedsTx}}, nil{{end}}{{if .Service.NeedsEventBus}}, nil{{end}}{{range .Service.ServiceDeps}}, nil{{end}}))
 }
 
 func (r *fake{{.Service.Resource}}Repo) FindByID(_ context.Context, id uuid.UUID) (*biz.{{.Service.Resource}}, error) {
@@ -56,6 +56,11 @@ func (r *fake{{.Service.Resource}}Repo) Create{{.Service.Resource}}(_ context.Co
 	now := time.Now()
 	c := *in
 	c.ID = uuid.Must(uuid.NewV7())
+{{- if .Service.HasVersionLock}}
+	if c.{{.Service.VersionFieldModel.GoName}} == 0 {
+		c.{{.Service.VersionFieldModel.GoName}} = 1
+	}
+{{- end}}
 {{- if .Service.HasSoftDelete}}
 	c.Status = biz.{{.Service.Resource}}StatusActive
 {{- end}}
@@ -72,7 +77,15 @@ func (r *fake{{.Service.Resource}}Repo) Update{{.Service.Resource}}(_ context.Co
 	if !ok {
 		return nil, biz.Err{{.Service.Resource}}NotFound
 	}
+{{- if .Service.HasVersionLock}}
+	if cur.{{.Service.VersionFieldModel.GoName}} != in.{{.Service.VersionFieldModel.GoName}} {
+		return nil, kratoserrors.Conflict("VERSION_CONFLICT", "{{.Service.Slug}} version conflict")
+	}
+{{- end}}
 	c := *in
+{{- if .Service.HasVersionLock}}
+	c.{{.Service.VersionFieldModel.GoName}} = cur.{{.Service.VersionFieldModel.GoName}} + 1
+{{- end}}
 {{- if .Service.HasSoftDelete}}
 	c.Status = cur.Status
 {{- end}}

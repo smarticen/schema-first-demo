@@ -7,7 +7,16 @@ import (
 	"path/filepath"
 )
 
-// Verify runs lint, generate, optional drift check, go vet, go test, and go build ./cmd/server.
+// VerifyOptions configures `sf verify`.
+type VerifyOptions struct {
+	ProjectDir  string
+	OutDir      string
+	CheckDrift  bool
+	NoQuality   bool
+	StrictTools bool
+}
+
+// Verify runs lint, generate, optional drift check, quality check, go vet, go test, and go build ./cmd/server.
 // For schema-only directories (containing schema/), it verifies inside a temporary workspace
 // so the source schema directory remains completely clean.
 func Verify(projectDir string, checkDrift bool) error {
@@ -18,7 +27,16 @@ func Verify(projectDir string, checkDrift bool) error {
 // if outDir is empty an ephemeral temp directory is used and cleaned up afterward;
 // if outDir is provided the materialized runnable app is kept there.
 func VerifyTo(projectDir, outDir string, checkDrift bool) error {
-	absDir, err := filepath.Abs(projectDir)
+	return VerifyWithOptions(VerifyOptions{
+		ProjectDir: projectDir,
+		OutDir:     outDir,
+		CheckDrift: checkDrift,
+	})
+}
+
+// VerifyWithOptions runs the full verification pipeline including optional quality checks.
+func VerifyWithOptions(opts VerifyOptions) error {
+	absDir, err := filepath.Abs(opts.ProjectDir)
 	if err != nil {
 		return err
 	}
@@ -26,8 +44,9 @@ func VerifyTo(projectDir, outDir string, checkDrift bool) error {
 	if err != nil {
 		return err
 	}
+	checkDrift := opts.CheckDrift
 	if isSchemaOnlyDir(absDir) {
-		if outDir == "" {
+		if opts.OutDir == "" {
 			tmpDir, err := os.MkdirTemp("", "sf-verify-"+cfg.Name+"-*")
 			if err != nil {
 				return err
@@ -40,7 +59,7 @@ func VerifyTo(projectDir, outDir string, checkDrift bool) error {
 			absDir = tmpDir
 			checkDrift = false
 		} else {
-			absOut, err := filepath.Abs(outDir)
+			absOut, err := filepath.Abs(opts.OutDir)
 			if err != nil {
 				return err
 			}
@@ -50,7 +69,7 @@ func VerifyTo(projectDir, outDir string, checkDrift bool) error {
 			}
 			absDir = absOut
 		}
-	} else if outDir != "" {
+	} else if opts.OutDir != "" {
 		return fmt.Errorf("--out is only supported when verifying a schema-only directory (containing schema/)")
 	}
 	env := buildToolEnv()
@@ -76,6 +95,12 @@ func VerifyTo(projectDir, outDir string, checkDrift bool) error {
 	if checkDrift {
 		fmt.Printf("\n[%s] Checking generated file drift...\n", cfg.Name)
 		if err := checkGenerated(absDir); err != nil {
+			return err
+		}
+	}
+
+	if !opts.NoQuality && cfg.Quality.IsEnabled() {
+		if err := runQualityCheckAbs(absDir, cfg, "full", opts.StrictTools); err != nil {
 			return err
 		}
 	}

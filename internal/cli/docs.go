@@ -23,15 +23,25 @@ var docsServer []byte
 var starlightAssets embed.FS
 
 func newDocsCmd() *cobra.Command {
-	var dir, out string
+	var dir, out, format string
 	var public bool
-	docs := &cobra.Command{Use: "docs", Short: "Build an optional documentation service"}
+	docs := &cobra.Command{Use: "docs", Short: "Build or export product and engineering documentation"}
 	build := &cobra.Command{Use: "build", Short: "Generate Markdown and build the Astro Starlight documentation site", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error { return buildDocs(dir, out, public) }}
 	build.Flags().StringVarP(&dir, "dir", "d", ".", "project or schema source directory")
 	build.Flags().StringVarP(&out, "out", "o", "", "dedicated output directory (default out/<name>-docs)")
-	build.Flags().BoolVar(&public, "public", false, "publish only explicitly public Markdown pages (default out/<name>-public)")
-	docs.AddCommand(build)
+	build.Flags().BoolVar(&public, "public", false, "publish public API/error docs and explicitly public Markdown pages (default out/<name>-public)")
+
+	var expDir, expOut string
+	var expPublic bool
+	exp := &cobra.Command{Use: "export", Short: "Export a single-file offline Markdown product specification (no Node/Astro required)", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error { return exportDocs(expDir, expOut, format, expPublic) }}
+	exp.Flags().StringVarP(&expDir, "dir", "d", ".", "project or schema source directory")
+	exp.Flags().StringVarP(&expOut, "out", "o", "", "output file path (default out/<name>-prd.md)")
+	exp.Flags().StringVar(&format, "format", "md", "export format (md)")
+	exp.Flags().BoolVar(&expPublic, "public", false, "export public-only product/API view")
+
+	docs.AddCommand(build, exp)
 	return docs
 }
 
@@ -71,12 +81,19 @@ func buildDocs(dir, out string, public bool) error {
 	if err != nil {
 		return err
 	}
-	if !public {
+	hasAPI := dirExists(filepath.Join(root, "api")) || dirExists(filepath.Join(root, "schema", "api"))
+	if hasAPI {
 		ref, err := buildReference(root, tmp, cfg)
 		if err != nil {
 			return err
 		}
+		if public {
+			ref = ref.publicView()
+		}
 		site.Reference = ref
+	}
+	if public && len(site.Pages) == 0 && (site.Reference == nil || len(site.Reference.pagesForSite(site)) == 0) {
+		return fmt.Errorf("no public pages or API reference available to publish")
 	}
 	return site.write(tmp, dest)
 }
@@ -88,6 +105,26 @@ type reference struct {
 	Mermaid string
 	C4      string
 	Docs    *richDocs
+	Public  bool
+}
+
+func (ref *reference) publicView() *reference {
+	pub := &reference{
+		API:    ref.API,
+		Public: true,
+	}
+	if ref.Docs != nil {
+		d := &richDocs{
+			Errors: ref.Docs.Errors,
+		}
+		for _, svc := range ref.Docs.Services {
+			if !svc.Internal {
+				d.Services = append(d.Services, svc)
+			}
+		}
+		pub.Docs = d
+	}
+	return pub
 }
 
 func buildReference(root, tmp string, cfg *ProjectConfig) (*reference, error) {
@@ -151,7 +188,7 @@ plugins:
 		ref.DB = &schema
 	}
 	// Resolve the full descriptor set for service docs, policy matrices,
-	// config reference and PII inventory. buf build keeps source comments.
+	// config reference, MCP tools and PII inventory. buf build keeps source comments.
 	descPath := filepath.Join(tmp, "docs.binpb")
 	if err := runCmd(root, env, "buf", "build", "-o", descPath); err != nil {
 		return nil, err
@@ -174,8 +211,65 @@ type docPage struct {
 	Markdown                    string `yaml:"-"`
 }
 
+type docOverview struct {
+	Positioning string   `yaml:"positioning"`
+	PainPoints  []string `yaml:"pain_points"`
+	Principles  []string `yaml:"principles"`
+}
+
+type docPersona struct {
+	Name        string   `yaml:"name"`
+	Role        string   `yaml:"role"`
+	Description string   `yaml:"description"`
+	Permissions []string `yaml:"permissions"`
+}
+
+type docConcept struct {
+	Term        string `yaml:"term"`
+	Description string `yaml:"description"`
+}
+
+type docModule struct {
+	ID         string       `yaml:"id"`
+	Name       string       `yaml:"name"`
+	Phase      string       `yaml:"phase"`
+	Summary    string       `yaml:"summary"`
+	Domains    []string     `yaml:"domains"`
+	Services   []string     `yaml:"services"`
+	Concepts   []docConcept `yaml:"concepts"`
+	Invariants []string     `yaml:"invariants"`
+}
+
+type docWorkflowStep struct {
+	Actor  string `yaml:"actor"`
+	Target string `yaml:"target"`
+	Action string `yaml:"action"`
+	RPC    string `yaml:"rpc"`
+	Event  string `yaml:"event"`
+}
+
+type docWorkflow struct {
+	ID          string            `yaml:"id"`
+	Title       string            `yaml:"title"`
+	Description string            `yaml:"description"`
+	Steps       []docWorkflowStep `yaml:"steps"`
+}
+
+type docAcceptance struct {
+	ID       string `yaml:"id"`
+	Phase    string `yaml:"phase"`
+	Scenario string `yaml:"scenario"`
+	Expected string `yaml:"expected"`
+	TestRef  string `yaml:"test_ref"`
+}
+
 type docSite struct {
 	Name, Headline, Intro string
+	Overview              *docOverview    `yaml:"overview"`
+	Personas              []docPersona    `yaml:"personas"`
+	Modules               []docModule     `yaml:"modules"`
+	Workflows             []docWorkflow   `yaml:"workflows"`
+	Acceptance            []docAcceptance `yaml:"acceptance"`
 	Pages                 []docPage
 	Reference             *reference `yaml:"-"`
 }
@@ -201,7 +295,7 @@ func readSite(root, name string, public bool) (docSite, error) {
 	site := docSite{Name: name}
 	dir := filepath.Join(root, "docs")
 	config := filepath.Join(dir, "site.yaml")
-	if !fileExists(config) && !public {
+	if !fileExists(config) {
 		return site, nil
 	}
 	raw, err := os.ReadFile(config)
@@ -212,6 +306,9 @@ func readSite(root, name string, public bool) (docSite, error) {
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&site); err != nil {
 		return site, err
+	}
+	if site.Name == "" {
+		site.Name = name
 	}
 	pages := site.Pages
 	site.Pages = nil
@@ -231,9 +328,6 @@ func readSite(root, name string, public bool) (docSite, error) {
 		p.Markdown = string(raw)
 		site.Pages = append(site.Pages, p)
 	}
-	if public && len(site.Pages) == 0 {
-		return site, fmt.Errorf("no pages marked public in %s", config)
-	}
 	return site, nil
 }
 
@@ -251,19 +345,46 @@ func stripLeadingH1(md string) string {
 	return strings.TrimLeft(md[i+1:], "\n")
 }
 
-func (ref *reference) pages() []docPage {
+func (ref *reference) pagesForSite(site docSite) []docPage {
 	var out []docPage
 	add := func(slug, group, title, summary, body string) {
 		out = append(out, docPage{Slug: slug, Group: group, Title: title, Summary: summary, Markdown: stripLeadingH1(body)})
 	}
 	const (
-		groupRef   = "开发参考"
-		groupArch  = "架构"
-		groupSvc   = "服务"
-		groupGov   = "治理"
-		groupDB    = "数据库"
-		groupAICtx = "AI 上下文"
+		groupProduct = "产品规格"
+		groupRef     = "开发参考"
+		groupArch    = "架构"
+		groupSvc     = "服务"
+		groupGov     = "治理"
+		groupDB      = "数据库"
+		groupAICtx   = "AI 上下文"
 	)
+
+	if ref.Public {
+		add("reference/models", groupRef, "数据模型", "公开接口使用的消息模式与字段", ref.modelsMarkdown())
+		if ref.Docs != nil {
+			add("specs/error-catalog", groupGov, "错误目录", "错误码、HTTP 状态与 i18n key", ref.Docs.errorMarkdown())
+		}
+		return out
+	}
+
+	if ref.Docs != nil {
+		add("product/overview", groupProduct, "产品概览与模块全景", "产品定位、领域模块与目标角色", ref.productOverviewMarkdown(site))
+		for _, mod := range site.Modules {
+			slugID := strings.ReplaceAll(strings.ToLower(mod.ID), "_", "-")
+			if slugID == "" {
+				continue
+			}
+			add("product/module-"+slugID, groupProduct, mod.Name, mod.Summary, ref.moduleMarkdown(mod))
+		}
+		if len(site.Workflows) > 0 {
+			add("product/workflows", groupProduct, "关键业务流程", "自动生成的 Mermaid 时序图", ref.workflowsMarkdown(site))
+		}
+		if len(site.Acceptance) > 0 {
+			add("product/acceptance", groupProduct, "验收场景矩阵", "关键验收操作与预期结果", ref.acceptanceMarkdown(site))
+		}
+	}
+
 	add("reference/models", groupRef, "数据模型", "接口使用的消息模式与字段", ref.modelsMarkdown())
 	add("architecture/topology", groupArch, "架构拓扑", "由 Protobuf (sf.v1) 自动生成的分层、可交互 LikeC4 架构图", ref.architectureMarkdown())
 	if ref.Docs != nil {
@@ -285,7 +406,7 @@ func (ref *reference) pages() []docPage {
 				}
 			}
 		}
-		add("database/overview", groupDB, "数据库总览", "迁移回放后的数据库表与结构", ref.databaseMarkdown(func(name string) string {
+		add("database/overview", groupDB, "数据库总览", "迁移回放后的数据库表、关系 ER 图与结构", ref.databaseMarkdown(func(name string) string {
 			return "[" + name + "](/database/" + name + "/)"
 		}))
 		for _, t := range tables {
@@ -303,7 +424,7 @@ func (ref *reference) pages() []docPage {
 		add("database/overview", groupDB, "数据库总览", "迁移回放后的数据库表与结构", ref.databaseMarkdown(func(name string) string { return name }))
 	}
 	if ref.Docs != nil {
-		add("ai-context/overview", groupAICtx, "AI 上下文索引", "按服务索引的 AI 上下文包", ref.Docs.aiIndexMarkdown())
+		add("ai-context/overview", groupAICtx, "AI 上下文索引", "按服务索引的 AI 上下文包与可复用清单", ref.Docs.aiIndexMarkdown())
 		for _, svc := range ref.Docs.Services {
 			add("ai-context/"+svc.Slug, groupAICtx, svc.Name+" · AI 上下文", "服务职责、可编辑范围与实现约束", svc.aiContextMarkdown())
 		}
@@ -315,7 +436,7 @@ func (site docSite) write(tmp, dest string) error {
 	var pages []docPage
 	pages = append(pages, site.Pages...)
 	if site.Reference != nil {
-		pages = append(pages, site.Reference.pages()...)
+		pages = append(pages, site.Reference.pagesForSite(site)...)
 	}
 	seen := map[string]bool{"index": true}
 	for _, p := range pages {
@@ -360,7 +481,7 @@ func (site docSite) write(tmp, dest string) error {
 	}
 	dist := filepath.Join(siteDir, "dist")
 	if !dirExists(dist) {
-		return fmt.Errorf("Astro build did not produce %s", dist)
+		return fmt.Errorf("astro build did not produce %s", dist)
 	}
 
 	serverDir := filepath.Join(tmp, "server")

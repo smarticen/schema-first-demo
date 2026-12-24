@@ -25,6 +25,7 @@ type ServiceOptions struct {
 	DeploymentUnit string
 	Internal       bool
 	ConsumesEvents []string
+	Meta           map[string]string
 }
 
 type ResourceSpec struct {
@@ -32,6 +33,8 @@ type ResourceSpec struct {
 	Table        string
 	SoftDelete   bool
 	GenerateCRUD bool
+	ScopeField   string
+	VersionField string
 }
 
 type MethodOptions struct {
@@ -43,12 +46,14 @@ type MethodOptions struct {
 	TimeoutMS   uint32
 	Transaction string
 	EmitsEvents []string
+	Meta        map[string]string
 }
 
 type AuthPolicy struct {
 	Public      bool
 	Permissions []string
 	Roles       []string
+	ScopeField  string
 }
 
 type RateLimitPolicy struct {
@@ -70,6 +75,8 @@ type FieldOptions struct {
 	SQLType    string
 	Unique     bool
 	Index      bool
+	JSON       bool
+	Meta       map[string]string
 }
 
 type ErrorOptions struct {
@@ -155,6 +162,30 @@ func asVarint(val []byte) uint64 {
 	return v
 }
 
+func decodeMapEntry(raw []byte) (string, string) {
+	var k, v string
+	walkFields(raw, func(num protowire.Number, _ protowire.Type, val []byte) {
+		switch num {
+		case 1:
+			k = asString(val)
+		case 2:
+			v = asString(val)
+		}
+	})
+	return k, v
+}
+
+func appendMeta(dst *map[string]string, val []byte) {
+	k, v := decodeMapEntry(asBytes(val))
+	if k == "" {
+		return
+	}
+	if *dst == nil {
+		*dst = map[string]string{}
+	}
+	(*dst)[k] = v
+}
+
 func GetServiceOptions(svc protoreflect.ServiceDescriptor) (*ServiceOptions, bool) {
 	raw, ok := extractExtBytes(svc.Options(), ExtService)
 	if !ok {
@@ -181,6 +212,10 @@ func GetServiceOptions(svc protoreflect.ServiceDescriptor) (*ServiceOptions, boo
 					res.SoftDelete = asVarint(rval) != 0
 				case 4:
 					res.GenerateCRUD = asVarint(rval) != 0
+				case 5:
+					res.ScopeField = asString(rval)
+				case 6:
+					res.VersionField = asString(rval)
 				}
 			})
 			m.Resource = res
@@ -192,6 +227,8 @@ func GetServiceOptions(svc protoreflect.ServiceDescriptor) (*ServiceOptions, boo
 			m.Internal = asVarint(val) != 0
 		case 8:
 			m.ConsumesEvents = append(m.ConsumesEvents, asString(val))
+		case 9:
+			appendMeta(&m.Meta, val)
 		}
 	})
 	return m, true
@@ -215,6 +252,8 @@ func GetMethodOptions(mtd protoreflect.MethodDescriptor) (*MethodOptions, bool) 
 					auth.Permissions = append(auth.Permissions, asString(aval))
 				case 3:
 					auth.Roles = append(auth.Roles, asString(aval))
+				case 4:
+					auth.ScopeField = asString(aval)
 				}
 			})
 			m.Auth = auth
@@ -250,6 +289,8 @@ func GetMethodOptions(mtd protoreflect.MethodDescriptor) (*MethodOptions, bool) 
 			m.Transaction = asString(val)
 		case 8:
 			m.EmitsEvents = append(m.EmitsEvents, asString(val))
+		case 9:
+			appendMeta(&m.Meta, val)
 		}
 	})
 	return m, true
@@ -279,6 +320,10 @@ func GetFieldOptions(fld protoreflect.FieldDescriptor) (*FieldOptions, bool) {
 			m.Unique = asVarint(val) != 0
 		case 8:
 			m.Index = asVarint(val) != 0
+		case 9:
+			m.JSON = asVarint(val) != 0
+		case 10:
+			appendMeta(&m.Meta, val)
 		}
 	})
 	return m, true

@@ -44,7 +44,22 @@ all:
 test:
 	go test -v ./...
 
+.PHONY: quality
+# run full generated-file-aware quality checks
+quality:
+	sf quality check --full
+
+.PHONY: quality-staged
+# run fast staged quality checks
+quality-staged:
+	sf quality check --staged
+
+.PHONY: quality-baseline
+# update jscpd baseline file
+quality-baseline:
+	sf quality baseline
+
 .PHONY: verify
-# lint, generate, test and build
+# lint, generate, quality, test and build
 verify:
 	sf verify

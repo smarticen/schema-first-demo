@@ -1,7 +1,22 @@
 package service
+{{- $hasSingularMsg := false -}}
+{{- $hasRepeatedMsg := false -}}
+{{- $hasOtherRaw := false -}}
+{{- range .Service.DomainFields}}
+{{- if and .IsJSON (eq .JSONKind "raw")}}
+{{- if and .IsList (ne .MsgGoName "")}}{{- $hasRepeatedMsg = true -}}
+{{- else if ne .MsgGoName ""}}{{- $hasSingularMsg = true -}}
+{{- else}}{{- $hasOtherRaw = true -}}
+{{- end}}
+{{- end}}
+{{- end}}
+{{- $hasProtoMsg := or $hasSingularMsg $hasRepeatedMsg}}
 
 import (
 	"context"
+{{- if .Service.HasRawJSONFields}}
+	"encoding/json"
+{{- end}}
 {{- if .Service.HasCustomMethods}}
 	"errors"
 {{- end}}
@@ -16,6 +31,10 @@ import (
 	"go.einride.tech/aip/filtering"
 	"go.einride.tech/aip/ordering"
 	"go.einride.tech/aip/pagination"
+{{- if $hasProtoMsg}}
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+{{- end}}
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -82,7 +101,13 @@ func (s *{{.Service.GoName}}) {{.Service.ListMethod.GoName}}(ctx context.Context
 	if req.PageSize <= 0 {
 		req.PageSize = default{{.Service.Resource}}PageSize
 	}
-	items, err := s.uc.List{{.Service.ResourcePlural}}(ctx, biz.ListFilter(filter), biz.ListOrderBy(orderBy), biz.ListLimit(int(req.PageSize)), biz.ListOffset(int(pageToken.Offset)))
+	opts := []biz.ListOption{biz.ListFilter(filter), biz.ListOrderBy(orderBy), biz.ListLimit(int(req.PageSize)), biz.ListOffset(int(pageToken.Offset))}
+{{- if .Service.ListHasScopeField}}
+	if scope := req.Get{{.Service.ScopeFieldGoName}}(); scope != "" {
+		opts = append(opts, biz.ListScope({{quote .Service.ScopeColumn}}, scope))
+	}
+{{- end}}
+	items, err := s.uc.List{{.Service.ResourcePlural}}(ctx, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -109,6 +134,11 @@ func (s *{{.Service.GoName}}) {{.Service.UpdateMethod.GoName}}(ctx context.Conte
 		return nil, err
 	}
 	fieldmask.Update(req.GetUpdateMask(), current, in)
+{{- if .Service.HasVersionLock}}
+	if v := in.Get{{.Service.VersionFieldModel.GoName}}(); v > 0 {
+		current.{{.Service.VersionFieldModel.GoName}} = v
+	}
+{{- end}}
 	item, err := s.uc.Update{{.Service.Resource}}(ctx, convert{{.Service.Resource}}(current))
 {{- else}}
 	item, err := s.uc.Update{{.Service.Resource}}(ctx, convert{{.Service.Resource}}({{if .Service.UpdateInField}}req.Get{{.Service.UpdateInField}}(){{else}}req{{end}}))
@@ -158,6 +188,82 @@ func parse{{.Service.Resource}}ID(id string) (uuid.UUID, error) {
 	}
 	return parsed, nil
 }
+{{- if .Service.HasOptionalFields}}
+
+func ptr{{.Service.Resource}}[T any](v T) *T {
+	return &v
+}
+{{- end}}
+{{- if $hasProtoMsg}}
+
+func marshal{{.Service.Resource}}ProtoMsg(m proto.Message) json.RawMessage {
+	if m == nil || !m.ProtoReflect().IsValid() {
+		return json.RawMessage("{}")
+	}
+	b, err := protojson.Marshal(m)
+	if err != nil {
+		return json.RawMessage("{}")
+	}
+	return b
+}
+{{- if $hasSingularMsg}}
+
+func unmarshal{{.Service.Resource}}ProtoMsg(raw json.RawMessage, dst proto.Message) {
+	if len(raw) == 0 {
+		return
+	}
+	_ = protojson.Unmarshal(raw, dst)
+}
+{{- end}}
+{{- end}}
+{{- if $hasRepeatedMsg}}
+
+func marshal{{.Service.Resource}}ProtoSlice[T proto.Message](items []T) json.RawMessage {
+	if len(items) == 0 {
+		return json.RawMessage("[]")
+	}
+	out := make([]json.RawMessage, 0, len(items))
+	for _, item := range items {
+		out = append(out, marshal{{$.Service.Resource}}ProtoMsg(item))
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return json.RawMessage("[]")
+	}
+	return b
+}
+
+func unmarshal{{.Service.Resource}}ProtoSlice[T any, PT interface {
+	*T
+	proto.Message
+}](raw json.RawMessage) []PT {
+	if len(raw) == 0 {
+		return nil
+	}
+	var parts []json.RawMessage
+	if err := json.Unmarshal(raw, &parts); err != nil {
+		return nil
+	}
+	out := make([]PT, 0, len(parts))
+	for _, p := range parts {
+		var v T
+		if err := protojson.Unmarshal(p, PT(&v)); err == nil {
+			out = append(out, PT(&v))
+		}
+	}
+	return out
+}
+{{- end}}
+{{- if $hasOtherRaw}}
+
+func marshal{{.Service.Resource}}RawJSON(v any, empty string) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil || len(b) == 0 || string(b) == "null" {
+		return json.RawMessage(empty)
+	}
+	return b
+}
+{{- end}}
 
 func convert{{.Service.Resource}}(in *{{.Service.PkgAlias}}.{{.Service.Resource}}) *biz.{{.Service.Resource}} {
 	if in == nil {
@@ -171,6 +277,16 @@ func convert{{.Service.Resource}}(in *{{.Service.PkgAlias}}.{{.Service.Resource}
 		{{.GoName}}: in.Get{{.GoName}}().AsTime(),
 {{- else if .IsEnum}}
 		{{.GoName}}: int32(in.Get{{.GoName}}()),
+{{- else if and .IsJSON (eq .JSONKind "raw")}}
+{{- if and .IsList (ne .MsgGoName "")}}
+		{{.GoName}}: marshal{{$.Service.Resource}}ProtoSlice(in.Get{{.GoName}}()),
+{{- else if ne .MsgGoName ""}}
+		{{.GoName}}: marshal{{$.Service.Resource}}ProtoMsg(in.Get{{.GoName}}()),
+{{- else if .IsList}}
+		{{.GoName}}: marshal{{$.Service.Resource}}RawJSON(in.Get{{.GoName}}(), "[]"),
+{{- else}}
+		{{.GoName}}: marshal{{$.Service.Resource}}RawJSON(in.Get{{.GoName}}(), "{}"),
+{{- end}}
 {{- else}}
 		{{.GoName}}: in.Get{{.GoName}}(),
 {{- end}}
@@ -182,11 +298,40 @@ func convert{{.Service.Resource}}Reply(in *biz.{{.Service.Resource}}) *{{.Servic
 	if in == nil {
 		return nil
 	}
+{{- range .Service.DomainFields}}
+{{- if and .IsJSON (eq .JSONKind "raw")}}
+{{- if and (not .IsList) (ne .MsgGoName "")}}
+	var {{lowerFirst .GoName}}Val *{{$.Service.PkgAlias}}.{{.MsgGoName}}
+	if len(in.{{.GoName}}) > 0 && string(in.{{.GoName}}) != "{}" && string(in.{{.GoName}}) != "null" {
+		var msg {{$.Service.PkgAlias}}.{{.MsgGoName}}
+		unmarshal{{$.Service.Resource}}ProtoMsg(in.{{.GoName}}, &msg)
+		{{lowerFirst .GoName}}Val = &msg
+	}
+{{- else if not (and .IsList (ne .MsgGoName ""))}}
+	var {{lowerFirst .GoName}}Val {{.RawGoType $.Service.PkgAlias}}
+	if len(in.{{.GoName}}) > 0 {
+		_ = json.Unmarshal(in.{{.GoName}}, &{{lowerFirst .GoName}}Val)
+	}
+{{- end}}
+{{- end}}
+{{- end}}
 	return &{{.Service.PkgAlias}}.{{.Service.Resource}}{
 		Id: in.ID.String(),
 {{- range .Service.DomainFields}}
 {{- if .IsTimestamp}}
 		{{.GoName}}: timestamppb.New(in.{{.GoName}}),
+{{- else if and .IsJSON (eq .JSONKind "raw")}}
+{{- if and .IsList (ne .MsgGoName "")}}
+		{{.GoName}}: unmarshal{{$.Service.Resource}}ProtoSlice[{{$.Service.PkgAlias}}.{{.MsgGoName}}](in.{{.GoName}}),
+{{- else}}
+		{{.GoName}}: {{lowerFirst .GoName}}Val,
+{{- end}}
+{{- else if and .IsOptional (not .IsJSON)}}
+{{- if .IsEnum}}
+		{{.GoName}}: ptr{{$.Service.Resource}}({{$.Service.PkgAlias}}.{{.EnumGoName}}(in.{{.GoName}})),
+{{- else}}
+		{{.GoName}}: ptr{{$.Service.Resource}}(in.{{.GoName}}),
+{{- end}}
 {{- else if .IsEnum}}
 		{{.GoName}}: {{$.Service.PkgAlias}}.{{.EnumGoName}}(in.{{.GoName}}),
 {{- else}}

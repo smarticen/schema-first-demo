@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package events.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "example.com/wiki/api/events/v1;eventsv1";
+
+// SpaceCreatedEvent is emitted when a new knowledge space is provisioned.
+message SpaceCreatedEvent {
+  string space_id = 1;
+  string slug = 2;
+  google.protobuf.Timestamp occurred_at = 3;
+}
+
+// SourceSyncedEvent is emitted after a source connector completes a sync batch.
+message SourceSyncedEvent {
+  string space_id = 1;
+  string source_id = 2;
+  string sync_cursor = 3;
+  google.protobuf.Timestamp occurred_at = 4;
+}
+
+// SchemaSavedEvent is emitted when a meta-schema blueprint version is committed.
+message SchemaSavedEvent {
+  string space_id = 1;
+  string schema_key = 2;
+  int64 version = 3;
+  google.protobuf.Timestamp occurred_at = 4;
+}
+
+// RefreshTriggeredEvent is emitted when a global unified refresh run starts.
+message RefreshTriggeredEvent {
+  string space_id = 1;
+  string run_id = 2;
+  bool full_rebuild = 3;
+  google.protobuf.Timestamp occurred_at = 4;
+}
+
+// WikiPublishedEvent is emitted when compiled wiki pages atomically become live.
+message WikiPublishedEvent {
+  string space_id = 1;
+  string run_id = 2;
+  int32 page_count = 3;
+  google.protobuf.Timestamp occurred_at = 4;
+}

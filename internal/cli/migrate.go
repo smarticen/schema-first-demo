@@ -25,7 +25,7 @@ func migrationDir(root string) string {
 func atlas(work string, args ...string) ([]byte, error) {
 	bin := findAtlasBin()
 	if bin == "" {
-		return nil, fmt.Errorf("Atlas is required for versioned migrations (run sf tools install)")
+		return nil, fmt.Errorf("atlas is required for versioned migrations (run sf tools install)")
 	}
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = work
@@ -74,7 +74,7 @@ func replaySQLite(dir, name string) (*dbsnapshot.Schema, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	sc, err := dbsnapshot.IntrospectConn(name, conn)
 	if err != nil {
 		return nil, nil, err

@@ -372,3 +372,226 @@ func TestGenerateAllLayersFieldOptionsOverridesAndCustomTemplates(t *testing.T) 
 		}
 	}
 }
+
+func appendMapEntry(fieldNum protowire.Number, key, val string) []byte {
+	var entry []byte
+	entry = protowire.AppendTag(entry, 1, protowire.BytesType)
+	entry = protowire.AppendString(entry, key)
+	entry = protowire.AppendTag(entry, 2, protowire.BytesType)
+	entry = protowire.AppendString(entry, val)
+	var out []byte
+	out = protowire.AppendTag(out, fieldNum, protowire.BytesType)
+	out = protowire.AppendBytes(out, entry)
+	return out
+}
+
+func TestGenerateJSONOptionalScopeVersionTxEventsAndMeta(t *testing.T) {
+	root := t.TempDir()
+
+	// Build service option: resource{scope_field="space_id", version_field="version"}, meta={"tier":"core"}
+	var resRaw []byte
+	resRaw = protowire.AppendTag(resRaw, 5, protowire.BytesType)
+	resRaw = protowire.AppendString(resRaw, "space_id")
+	resRaw = protowire.AppendTag(resRaw, 6, protowire.BytesType)
+	resRaw = protowire.AppendString(resRaw, "version")
+	var svcRaw []byte
+	svcRaw = protowire.AppendTag(svcRaw, 4, protowire.BytesType)
+	svcRaw = protowire.AppendBytes(svcRaw, resRaw)
+	svcRaw = append(svcRaw, appendMapEntry(9, "tier", "core")...)
+	var svcWrap []byte
+	svcWrap = protowire.AppendTag(svcWrap, sfopts.ExtService, protowire.BytesType)
+	svcWrap = protowire.AppendBytes(svcWrap, svcRaw)
+	svcOpts := &descriptorpb.ServiceOptions{}
+	_ = proto.Unmarshal(svcWrap, svcOpts)
+
+	// Build method option: transaction="tx", emits_events=["doc.v1.Saved"], meta={"mcp_tool":"doc_create"}
+	var methRaw []byte
+	methRaw = protowire.AppendTag(methRaw, 7, protowire.BytesType)
+	methRaw = protowire.AppendString(methRaw, "tx")
+	methRaw = protowire.AppendTag(methRaw, 8, protowire.BytesType)
+	methRaw = protowire.AppendString(methRaw, "doc.v1.Saved")
+	methRaw = append(methRaw, appendMapEntry(9, "mcp_tool", "doc_create")...)
+	var methWrap []byte
+	methWrap = protowire.AppendTag(methWrap, sfopts.ExtMethod, protowire.BytesType)
+	methWrap = protowire.AppendBytes(methWrap, methRaw)
+	methOpts := &descriptorpb.MethodOptions{}
+	_ = proto.Unmarshal(methWrap, methOpts)
+
+	// Build field option: meta={"ui":"chips"}
+	fldOpts := wrapFieldOpt(appendMapEntry(10, "ui", "chips"))
+
+	tsFile := &descriptorpb.FileDescriptorProto{
+		Name:    proto.String("google/protobuf/timestamp.proto"),
+		Package: proto.String("google.protobuf"),
+		Syntax:  proto.String("proto3"),
+		Options: &descriptorpb.FileOptions{GoPackage: proto.String("google.golang.org/protobuf/types/known/timestamppb")},
+		MessageType: []*descriptorpb.DescriptorProto{{Name: proto.String("Timestamp")}},
+	}
+	emptyFile := &descriptorpb.FileDescriptorProto{
+		Name:    proto.String("google/protobuf/empty.proto"),
+		Package: proto.String("google.protobuf"),
+		Syntax:  proto.String("proto3"),
+		Options: &descriptorpb.FileOptions{GoPackage: proto.String("google.golang.org/protobuf/types/known/emptypb")},
+		MessageType: []*descriptorpb.DescriptorProto{{Name: proto.String("Empty")}},
+	}
+	fmFile := &descriptorpb.FileDescriptorProto{
+		Name:    proto.String("google/protobuf/field_mask.proto"),
+		Package: proto.String("google.protobuf"),
+		Syntax:  proto.String("proto3"),
+		Options: &descriptorpb.FileOptions{GoPackage: proto.String("google.golang.org/protobuf/types/known/fieldmaskpb")},
+		MessageType: []*descriptorpb.DescriptorProto{{Name: proto.String("FieldMask")}},
+	}
+	docFile := &descriptorpb.FileDescriptorProto{
+		Name:       proto.String("doc/v1/doc.proto"),
+		Package:    proto.String("doc.v1"),
+		Syntax:     proto.String("proto3"),
+		Dependency: []string{"google/protobuf/timestamp.proto", "google/protobuf/empty.proto", "google/protobuf/field_mask.proto"},
+		Options:    &descriptorpb.FileOptions{GoPackage: proto.String("example.com/wiki/api/doc/v1;docv1")},
+		MessageType: []*descriptorpb.DescriptorProto{
+			{
+				Name: proto.String("PropDef"),
+				Field: []*descriptorpb.FieldDescriptorProto{
+					{Name: proto.String("key"), Number: proto.Int32(1), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()},
+				},
+			},
+			{
+				Name: proto.String("MetaInfo"),
+				Field: []*descriptorpb.FieldDescriptorProto{
+					{Name: proto.String("author"), Number: proto.Int32(1), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()},
+				},
+			},
+			{
+				Name: proto.String("Doc"),
+				Field: []*descriptorpb.FieldDescriptorProto{
+					{Name: proto.String("id"), Number: proto.Int32(1), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()},
+					{Name: proto.String("space_id"), Number: proto.Int32(2), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()},
+					{Name: proto.String("version"), Number: proto.Int32(3), Type: descriptorpb.FieldDescriptorProto_TYPE_INT64.Enum()},
+					{Name: proto.String("summary"), Number: proto.Int32(4), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Proto3Optional: proto.Bool(true), OneofIndex: proto.Int32(0)},
+					{Name: proto.String("tags"), Number: proto.Int32(5), Label: descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum(), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Options: fldOpts},
+					{Name: proto.String("labels"), Number: proto.Int32(6), Label: descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum(), Type: descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(), TypeName: proto.String(".doc.v1.Doc.LabelsEntry")},
+					{Name: proto.String("meta_info"), Number: proto.Int32(7), Type: descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(), TypeName: proto.String(".doc.v1.MetaInfo")},
+					{Name: proto.String("props"), Number: proto.Int32(8), Label: descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum(), Type: descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(), TypeName: proto.String(".doc.v1.PropDef")},
+					{Name: proto.String("created_at"), Number: proto.Int32(9), Type: descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(), TypeName: proto.String(".google.protobuf.Timestamp")},
+					{Name: proto.String("updated_at"), Number: proto.Int32(10), Type: descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(), TypeName: proto.String(".google.protobuf.Timestamp")},
+				},
+				OneofDecl: []*descriptorpb.OneofDescriptorProto{{Name: proto.String("_summary")}},
+				NestedType: []*descriptorpb.DescriptorProto{
+					{
+						Name:    proto.String("LabelsEntry"),
+						Options: &descriptorpb.MessageOptions{MapEntry: proto.Bool(true)},
+						Field: []*descriptorpb.FieldDescriptorProto{
+							{Name: proto.String("key"), Number: proto.Int32(1), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()},
+							{Name: proto.String("value"), Number: proto.Int32(2), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()},
+						},
+					},
+				},
+			},
+			{
+				Name: proto.String("DocSet"),
+				Field: []*descriptorpb.FieldDescriptorProto{
+					{Name: proto.String("docs"), Number: proto.Int32(1), Label: descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum(), Type: descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(), TypeName: proto.String(".doc.v1.Doc")},
+					{Name: proto.String("next_page_token"), Number: proto.Int32(2), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()},
+				},
+			},
+			{
+				Name:  proto.String("CreateDocRequest"),
+				Field: []*descriptorpb.FieldDescriptorProto{{Name: proto.String("doc"), Number: proto.Int32(1), Type: descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(), TypeName: proto.String(".doc.v1.Doc")}},
+			},
+			{
+				Name:  proto.String("GetDocRequest"),
+				Field: []*descriptorpb.FieldDescriptorProto{{Name: proto.String("id"), Number: proto.Int32(1), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()}},
+			},
+			{
+				Name: proto.String("ListDocsRequest"),
+				Field: []*descriptorpb.FieldDescriptorProto{
+					{Name: proto.String("space_id"), Number: proto.Int32(1), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()},
+					{Name: proto.String("page_size"), Number: proto.Int32(2), Type: descriptorpb.FieldDescriptorProto_TYPE_INT32.Enum()},
+					{Name: proto.String("page_token"), Number: proto.Int32(3), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()},
+					{Name: proto.String("filter"), Number: proto.Int32(4), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()},
+					{Name: proto.String("order_by"), Number: proto.Int32(5), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()},
+				},
+			},
+			{
+				Name: proto.String("UpdateDocRequest"),
+				Field: []*descriptorpb.FieldDescriptorProto{
+					{Name: proto.String("doc"), Number: proto.Int32(1), Type: descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(), TypeName: proto.String(".doc.v1.Doc")},
+					{Name: proto.String("update_mask"), Number: proto.Int32(2), Type: descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(), TypeName: proto.String(".google.protobuf.FieldMask")},
+				},
+			},
+			{
+				Name:  proto.String("DeleteDocRequest"),
+				Field: []*descriptorpb.FieldDescriptorProto{{Name: proto.String("id"), Number: proto.Int32(1), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()}},
+			},
+		},
+		Service: []*descriptorpb.ServiceDescriptorProto{
+			{
+				Name:    proto.String("DocService"),
+				Options: svcOpts,
+				Method: []*descriptorpb.MethodDescriptorProto{
+					{Name: proto.String("CreateDoc"), InputType: proto.String(".doc.v1.CreateDocRequest"), OutputType: proto.String(".doc.v1.Doc"), Options: methOpts},
+					{Name: proto.String("GetDoc"), InputType: proto.String(".doc.v1.GetDocRequest"), OutputType: proto.String(".doc.v1.Doc")},
+					{Name: proto.String("ListDocs"), InputType: proto.String(".doc.v1.ListDocsRequest"), OutputType: proto.String(".doc.v1.DocSet")},
+					{Name: proto.String("UpdateDoc"), InputType: proto.String(".doc.v1.UpdateDocRequest"), OutputType: proto.String(".doc.v1.Doc")},
+					{Name: proto.String("DeleteDoc"), InputType: proto.String(".doc.v1.DeleteDocRequest"), OutputType: proto.String(".google.protobuf.Empty")},
+				},
+			},
+		},
+	}
+	fds := &descriptorpb.FileDescriptorSet{File: []*descriptorpb.FileDescriptorProto{tsFile, emptyFile, fmFile, docFile}}
+
+	customDir := filepath.Join(root, "custom-meta")
+	if err := os.MkdirAll(customDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tmpl := `{{- range .Services}}svc={{index .Meta "tier"}} {{range .Methods}}{{if index .Meta "mcp_tool"}}tool={{index .Meta "mcp_tool"}} {{end}}{{end}}{{range .DomainFields}}{{if index .Meta "ui"}}ui={{index .Meta "ui"}}{{end}}{{end}}{{end}}`
+	if err := os.WriteFile(filepath.Join(customDir, "meta.txt.tmpl"), []byte(tmpl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	opts := Options{
+		GoModule: "example.com/wiki",
+		DB:       "sqlite",
+		Custom:   []CustomTemplate{{Name: "meta", TemplateDir: "custom-meta", Out: "gen/meta"}},
+	}
+	if err := Generate(root, opts, fds); err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+
+	mustContain := func(rel string, subs ...string) {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		got := string(b)
+		for _, sub := range subs {
+			if !strings.Contains(got, sub) {
+				t.Errorf("%s missing %q:\n%s", rel, sub, got)
+			}
+		}
+	}
+
+	mustContain("internal/data/sql/queries/doc.sql", "version = version + 1", "AND version = ?")
+	mustContain("internal/biz/doc.go", "tx     Transaction", "events *EventBus", "[]string", "map[string]string", "json.RawMessage")
+	mustContain("internal/data/doc.go", "r.data.Q(ctx)", "r.data.QueryContext(", "po.SpaceID", "SpaceID:   item.SpaceId", "decodeJSON(", "encodeJSONText(", "VERSION_CONFLICT", `"space_id = ?"`)
+	mustContain("internal/data/aip_sql_gen.go", "func encodeJSONText(", "func encodeJSONBytes(", "func decodeJSON(")
+	mustContain("internal/service/doc.go", "ptrDoc(", "biz.ListScope(\"space_id\"", "marshalDocProtoMsg(", "unmarshalDocProtoMsg(", "marshalDocProtoSlice(", "unmarshalDocProtoSlice[docv1.PropDef]", "current.Version = v")
+	mustContain("internal/data/doc_test.go", "PRAGMA foreign_keys = OFF", "kratoserrors.IsConflict(err)", "biz.ListScope(\"space_id\"")
+	mustContain("internal/service/doc_test.go", "biz.NewDocUsecase(&fakeDocRepo{items: map[uuid.UUID]*biz.Doc{}}, nil, nil)", "VERSION_CONFLICT")
+	mustContain("gen/meta/meta.txt", "svc=core", "tool=doc_create", "ui=chips")
+
+	// Also ensure postgres JSON helpers render $1 / encodeJSONBytes / $2 numbering cleanly.
+	model, err := ParseDescriptors(Options{GoModule: "example.com/wiki", DB: "postgres"}, fds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pgData, err := RenderTemplate("", "data.go.tmpl", serviceRenderCtx{Project: model, Service: model.Services[0], Dialect: "postgres"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"encodeJSONBytes(item.Tags, \"[]\")", "encodeJSONBytes(item.MetaInfo, \"{}\")", "encodeJSONBytes(item.Props, \"[]\")", `"space_id = $1"`} {
+		if !strings.Contains(string(pgData), want) {
+			t.Errorf("postgres data.go.tmpl missing %q:\n%s", want, string(pgData))
+		}
+	}
+}

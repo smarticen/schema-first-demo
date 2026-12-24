@@ -68,6 +68,13 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 		}
 	}
 
+	webDist := filepath.Join(schemaDir, filepath.FromSlash(cfg.Web.DistDir))
+	if dirExists(webDist) {
+		if err := copyDirRecursive(webDist, filepath.Join(outDir, "internal", "server", "webdist")); err != nil {
+			return fmt.Errorf("copy %s: %w", cfg.Web.DistDir, err)
+		}
+	}
+
 	schemaSQL := filepath.Join(schemaDir, "schema", "sql")
 	if dirExists(schemaSQL) {
 		// Check the source before copying. An old output must not supply a
@@ -87,6 +94,25 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 	if dirExists(schemaTemplates) {
 		if err := copyDirRecursive(schemaTemplates, filepath.Join(outDir, ".sf", "templates")); err != nil {
 			return fmt.Errorf("copy schema/templates: %w", err)
+		}
+	}
+
+	customTemplates := filepath.Join(schemaDir, "schema", "custom_templates")
+	if dirExists(customTemplates) {
+		if err := copyDirRecursive(customTemplates, filepath.Join(outDir, "schema", "custom_templates")); err != nil {
+			return fmt.Errorf("copy schema/custom_templates: %w", err)
+		}
+	}
+	for _, ct := range cfg.Codegen.Custom {
+		if ct.TemplateDir == "" {
+			continue
+		}
+		srcCustom := filepath.Join(schemaDir, filepath.FromSlash(ct.TemplateDir))
+		dstCustom := filepath.Join(outDir, filepath.FromSlash(ct.TemplateDir))
+		if dirExists(srcCustom) && !dirExists(dstCustom) {
+			if err := copyDirRecursive(srcCustom, dstCustom); err != nil {
+				return fmt.Errorf("copy custom template %s: %w", ct.TemplateDir, err)
+			}
 		}
 	}
 

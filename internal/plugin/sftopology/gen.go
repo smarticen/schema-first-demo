@@ -14,6 +14,7 @@ import (
 	"schema-first-demo/internal/sfopts"
 
 	"google.golang.org/protobuf/compiler/protogen"
+	"google.golang.org/protobuf/types/pluginpb"
 )
 
 // Graph is the JSON schema emitted to topology.json.
@@ -66,6 +67,7 @@ func Run() error {
 
 // Generate writes topology.mmd, topology.json, and topology.c4 via protogen.
 func Generate(gen *protogen.Plugin) error {
+	gen.SupportedFeatures = uint64(pluginpb.CodeGeneratorResponse_FEATURE_PROTO3_OPTIONAL)
 	svcMap := map[string]*svcInfo{}
 	storeNodes := map[string]Node{}
 	eventSet := map[string]bool{}

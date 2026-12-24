@@ -12,6 +12,7 @@ import (
 	"schema-first-demo/internal/sfopts"
 
 	"google.golang.org/protobuf/compiler/protogen"
+	"google.golang.org/protobuf/types/pluginpb"
 )
 
 var codeCommentRe = regexp.MustCompile(`@code=(\d{3})`)
@@ -28,6 +29,7 @@ func Run() error {
 
 // Generate emits <file>_errors.pb.go for every generated proto file containing ErrorReason/ErrorCode enums.
 func Generate(gen *protogen.Plugin) error {
+	gen.SupportedFeatures = uint64(pluginpb.CodeGeneratorResponse_FEATURE_PROTO3_OPTIONAL)
 	errorsPkg := protogen.GoImportPath("github.com/go-kratos/kratos/v3/errors")
 	fmtPkg := protogen.GoImportPath("fmt")
 

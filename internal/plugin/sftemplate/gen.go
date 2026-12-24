@@ -25,6 +25,7 @@ import (
 	"schema-first-demo/internal/codegen"
 
 	"google.golang.org/protobuf/compiler/protogen"
+	"google.golang.org/protobuf/types/pluginpb"
 )
 
 // Run executes the plugin over stdin/stdout via protogen.
@@ -39,6 +40,7 @@ func Run() error {
 
 // Generate renders all *.tmpl files under the `dir` plugin parameter into protogen output files.
 func Generate(gen *protogen.Plugin) error {
+	gen.SupportedFeatures = uint64(pluginpb.CodeGeneratorResponse_FEATURE_PROTO3_OPTIONAL)
 	params := parseParams(gen.Request.GetParameter())
 	tmplDir := params["dir"]
 	if tmplDir == "" {

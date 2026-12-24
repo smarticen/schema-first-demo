@@ -1,0 +1,47 @@
+version: "3"
+
+tasks:
+  default:
+    cmds:
+      - task --list
+
+  generate:
+    desc: 生成独立 Kratos v3 应用到 out/wiki
+    cmds:
+      - sf generate
+
+  dev:
+    desc: 生成应用、应用迁移并启动 http://localhost:8000
+    cmds:
+      - sf dev
+
+  lint:
+    desc: 检查契约、产品文档引用、迁移与架构分层
+    cmds:
+      - sf lint
+
+  verify:
+    desc: 在临时目录完成生成、检查、测试、编译与质量门禁
+    cmds:
+      - sf verify
+
+  quality:
+    desc: 在生成目录执行质量左移检查
+    deps: [generate]
+    cmds:
+      - sf quality check --dir out/wiki --full
+
+  docs:build:
+    desc: 独立构建完整产品与工程文档站到 out/wiki-docs
+    cmds:
+      - sf docs build
+
+  docs:export:
+    desc: 导出单文件离线 Markdown PRD 到 out/wiki-prd.md
+    cmds:
+      - sf docs export
+
+  docs:public:
+    desc: 独立构建对外公开文档站到 out/wiki-public
+    cmds:
+      - sf docs build --public

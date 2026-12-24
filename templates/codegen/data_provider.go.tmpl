@@ -2,11 +2,15 @@
 
 package data
 
-import "github.com/google/wire"
+import (
+	{{quote (printf "%s/internal/biz" .GoModule)}}
+	"github.com/google/wire"
+)
 
 // ProviderSet is data providers.
 var ProviderSet = wire.NewSet(
 	NewData,
+	wire.Bind(new(biz.Transaction), new(*Data)),
 {{- range .Services}}
 {{- if .IsCRUD}}
 	New{{.Resource}}Repo,

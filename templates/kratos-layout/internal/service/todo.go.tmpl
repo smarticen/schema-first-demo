@@ -195,41 +195,47 @@ func (s *TodoService) SyncTodos(stream v1.TodoService_SyncTodosServer) error {
 		if err != nil {
 			return err
 		}
-		var event *v1.TodoEvent
-		switch strings.ToLower(req.GetAction()) {
-		case "create":
-			todo, err := s.CreateTodo(stream.Context(), &v1.CreateTodoRequest{Todo: req.GetTodo()})
-			if err != nil {
-				return err
-			}
-			event = newTodoEvent("created", todo)
-		case "update":
-			todo, err := s.UpdateTodo(stream.Context(), &v1.UpdateTodoRequest{
-				Todo:       req.GetTodo(),
-				UpdateMask: req.GetUpdateMask(),
-			})
-			if err != nil {
-				return err
-			}
-			event = newTodoEvent("updated", todo)
-		case "delete":
-			id := req.GetId()
-			if id == "" {
-				id = req.GetTodo().GetId()
-			}
-			if _, err := s.DeleteTodo(stream.Context(), &v1.DeleteTodoRequest{Id: id}); err != nil {
-				return err
-			}
-			event = newTodoEvent("deleted", &v1.Todo{
-				Id:     id,
-				Status: v1.TodoStatus_TODO_STATUS_DELETED,
-			})
-		default:
-			return biz.ErrTodoInvalidArgument
+		event, err := s.handleSyncTodo(stream.Context(), req)
+		if err != nil {
+			return err
 		}
 		if err := stream.Send(event); err != nil {
 			return err
 		}
+	}
+}
+
+func (s *TodoService) handleSyncTodo(ctx context.Context, req *v1.SyncTodoRequest) (*v1.TodoEvent, error) {
+	switch strings.ToLower(req.GetAction()) {
+	case "create":
+		todo, err := s.CreateTodo(ctx, &v1.CreateTodoRequest{Todo: req.GetTodo()})
+		if err != nil {
+			return nil, err
+		}
+		return newTodoEvent("created", todo), nil
+	case "update":
+		todo, err := s.UpdateTodo(ctx, &v1.UpdateTodoRequest{
+			Todo:       req.GetTodo(),
+			UpdateMask: req.GetUpdateMask(),
+		})
+		if err != nil {
+			return nil, err
+		}
+		return newTodoEvent("updated", todo), nil
+	case "delete":
+		id := req.GetId()
+		if id == "" {
+			id = req.GetTodo().GetId()
+		}
+		if _, err := s.DeleteTodo(ctx, &v1.DeleteTodoRequest{Id: id}); err != nil {
+			return nil, err
+		}
+		return newTodoEvent("deleted", &v1.Todo{
+			Id:     id,
+			Status: v1.TodoStatus_TODO_STATUS_DELETED,
+		}), nil
+	default:
+		return nil, biz.ErrTodoInvalidArgument
 	}
 }
 

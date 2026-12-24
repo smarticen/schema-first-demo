@@ -1,0 +1,20 @@
+---
+name: wiki-agent
+description: Read-only agent skill generated from Ares Wiki V3 Protobuf meta options.
+---
+
+# Ares Wiki V3 Agent Skill
+
+Use the read-only HTTP/MCP tools below to query compiled wiki pages, retrieve evidence, and fetch versioned media assets.
+
+| Tool | Service.Method | HTTP Endpoint | Input Fields | Description |
+| --- | --- | --- | --- | --- |
+{{- range .PublicServices}}
+{{- $svc := .}}
+{{- range .Methods}}
+{{- $tool := index .Meta "mcp_tool"}}
+{{- if $tool}}
+| `{{$tool}}` | `{{$svc.FullName}}.{{.GoName}}` | `{{.HTTPMethod}} {{.HTTPPath}}` | {{range $i, $f := .InputFields}}{{if $i}}, {{end}}`{{$f.ProtoName}}`{{end}} | {{.Comment}} |
+{{- end}}
+{{- end}}
+{{- end}}

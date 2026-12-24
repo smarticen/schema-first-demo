@@ -1,0 +1,127 @@
+syntax = "proto3";
+
+package retrieval.v1;
+
+import "google/api/annotations.proto";
+import "sf/v1/options.proto";
+
+option go_package = "example.com/wiki/api/retrieval/v1;retrievalv1";
+
+// RetrievalService provides dual-channel multimodal knowledge retrieval and raw source access.
+service RetrievalService {
+  option (sf.v1.service) = {
+    domain: "retrieval"
+    owner: "search"
+    summary: "双通道全文与向量融合检索、原始片段溯源与多媒体资产读取"
+    depends_on: ["space.v1.SpaceService", "wiki.v1.WikiService", "source.v1.SourceService"]
+    deployment_unit: "monolith"
+  };
+
+  // SearchKnowledge fuses full-text and multimodal vector search filtered by space and product version.
+  rpc SearchKnowledge (SearchKnowledgeRequest) returns (SearchKnowledgeResponse) {
+    option (google.api.http) = {
+      post: "/v1/retrieval/search"
+      body: "*"
+    };
+    option (sf.v1.method) = {
+      auth: { permissions: ["retrieval:read"], scope_field: "space_id" }
+      rate_limit: { requests_per_minute: 120, scope: "user" }
+      meta: { key: "mcp_tool", value: "wiki_search" }
+    };
+  }
+
+  // ReadRawSource fetches original source text or anchored snippets by version.
+  rpc ReadRawSource (ReadRawSourceRequest) returns (ReadRawSourceResponse) {
+    option (google.api.http) = {
+      get: "/v1/retrieval/sources/{source_id}"
+    };
+    option (sf.v1.method) = {
+      auth: { permissions: ["retrieval:read"], scope_field: "space_id" }
+      meta: { key: "mcp_tool", value: "raw_read_source" }
+    };
+  }
+
+  // GetRawFile returns authorized file metadata and download URL for a specific source version.
+  rpc GetRawFile (GetRawFileRequest) returns (GetRawFileResponse) {
+    option (google.api.http) = {
+      get: "/v1/retrieval/files/{file_id}"
+    };
+    option (sf.v1.method) = {
+      auth: { permissions: ["retrieval:read"], scope_field: "space_id" }
+      meta: { key: "mcp_tool", value: "raw_get_file" }
+    };
+  }
+
+  // GetRawAsset returns metadata and signed URL for images, GIFs, and other media assets.
+  rpc GetRawAsset (GetRawAssetRequest) returns (GetRawAssetResponse) {
+    option (google.api.http) = {
+      get: "/v1/retrieval/assets/{asset_id}"
+    };
+    option (sf.v1.method) = {
+      auth: { permissions: ["retrieval:read"], scope_field: "space_id" }
+      meta: { key: "mcp_tool", value: "raw_get_asset" }
+    };
+  }
+}
+
+message SearchKnowledgeRequest {
+  string space_id = 1;
+  string query = 2;
+  string product_version = 3;
+  string image_asset_id = 4;
+  int32 top_k = 5;
+}
+
+message SearchHit {
+  string page_key = 1;
+  string title = 2;
+  string snippet = 3;
+  string anchor = 4;
+  double score = 5;
+  string product_version = 6;
+}
+
+message SearchKnowledgeResponse {
+  repeated SearchHit hits = 1;
+}
+
+message ReadRawSourceRequest {
+  string space_id = 1;
+  string source_id = 2;
+  string version = 3;
+  string anchor = 4;
+}
+
+message ReadRawSourceResponse {
+  string source_id = 1;
+  string version = 2;
+  string anchor = 3;
+  string content = 4;
+  string origin_url = 5;
+}
+
+message GetRawFileRequest {
+  string space_id = 1;
+  string file_id = 2;
+  string version = 3;
+}
+
+message GetRawFileResponse {
+  string file_id = 1;
+  string filename = 2;
+  string mime_type = 3;
+  string download_url = 4;
+  string origin_url = 5;
+}
+
+message GetRawAssetRequest {
+  string space_id = 1;
+  string asset_id = 2;
+}
+
+message GetRawAssetResponse {
+  string asset_id = 1;
+  string mime_type = 2;
+  string signed_url = 3;
+  string product_version = 4;
+}

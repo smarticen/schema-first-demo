@@ -291,7 +291,7 @@ func SQLiteDDL(conn *sql.DB) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ddl strings.Builder
 	ddl.WriteString("-- Generated from migrations. DO NOT EDIT.\n")
 	for rows.Next() {

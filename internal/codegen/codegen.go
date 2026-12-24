@@ -53,6 +53,7 @@ func Generate(root string, opts Options, fds *descriptorpb.FileDescriptorSet) er
 	}
 
 	model.HasWebIndex = fileExists(filepath.Join(root, "internal", "server", "index.html"))
+	model.HasWebDist = fileExists(filepath.Join(root, "internal", "server", "webdist", "index.html"))
 	overrideDir := opts.TemplateDir
 
 	// 1. Always-regenerated infrastructure files

@@ -1,0 +1,759 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ares Wiki V3 · Schema-First 生成应用实时预览</title>
+<style>
+:root{
+  --bg:#f6f7f9;--panel:#ffffff;--panel-2:#f1f4f8;--line:#e2e8f0;
+  --text:#17202e;--muted:#5b6779;--accent:#1f5eff;--accent-soft:#edf3ff;
+  --ok:#0d7a5f;--ok-soft:#e8f6f2;--warn:#9a5800;--warn-soft:#fff5e6;
+  --err:#b42318;--err-soft:#fef1f0;--radius:12px;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--panel);padding:6px 12px;border-radius:8px;transition:.12s}
+button:hover{background:var(--panel-2)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.primary:hover{filter:brightness(.94)}
+button.danger{color:var(--err);border-color:#f3c6c2}
+button.danger:hover{background:var(--err-soft)}
+button.warn{color:var(--warn);border-color:#f5d5a3;background:var(--warn-soft)}
+button.sm{padding:4px 9px;font-size:12px;border-radius:7px}
+input,textarea,select{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;outline:none}
+input:focus,textarea:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+textarea{resize:vertical;min-height:92px;font-family:var(--mono);font-size:12.5px}
+.app{display:grid;grid-template-columns:268px 1fr;grid-template-rows:1fr auto;height:100vh;overflow:hidden}
+aside{grid-row:1/2;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.brand{padding:18px 16px 14px;border-bottom:1px solid var(--line)}
+.brand small{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.08em;color:var(--accent);background:var(--accent-soft);padding:2px 8px;border-radius:999px}
+.brand h1{margin:8px 0 2px;font-size:18px;letter-spacing:-.02em}
+.brand p{margin:0;font-size:12px;color:var(--muted)}
+.aside-sec{padding:12px;flex:1;overflow:auto}
+.sec-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.03em}
+.space-list{display:flex;flex-direction:column;gap:6px}
+.space-item{border:1px solid transparent;border-radius:10px;padding:10px;cursor:pointer;background:transparent;text-align:left;width:100%}
+.space-item:hover{background:var(--panel-2)}
+.space-item.active{background:var(--accent-soft);border-color:#c8dcff}
+.space-item .top{display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:600}
+.space-item .meta{font-size:11.5px;color:var(--muted);margin-top:3px;font-family:var(--mono)}
+.badge{display:inline-flex;align-items:center;font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px;background:var(--panel-2);color:var(--muted);font-family:var(--mono)}
+.badge.ok{background:var(--ok-soft);color:var(--ok)}
+.badge.accent{background:var(--accent-soft);color:var(--accent)}
+.badge.warn{background:var(--warn-soft);color:var(--warn)}
+.badge.err{background:var(--err-soft);color:var(--err)}
+.aside-foot{padding:12px;border-top:1px solid var(--line);font-size:11.5px;color:var(--muted);background:var(--panel-2)}
+main{grid-row:1/2;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+header.topbar{background:var(--panel);border-bottom:1px solid var(--line);padding:12px 22px 0;display:flex;flex-direction:column;gap:10px}
+.topbar-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.title-grp{display:flex;align-items:center;gap:10px;min-width:0}
+.title-grp h2{margin:0;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tabs{display:flex;gap:4px;overflow:auto}
+.tab{border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;padding:8px 12px;color:var(--muted);font-weight:600;font-size:13px;white-space:nowrap}
+.tab:hover{background:transparent;color:var(--text)}
+.tab.active{color:var(--accent);border-bottom-color:var(--accent)}
+.content{flex:1;overflow:auto;padding:20px 22px}
+.grid{display:grid;gap:16px}
+.grid-2{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
+.split{display:grid;grid-template-columns:300px 1fr;gap:16px;align-items:start}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px}
+.card h3{margin:0 0 8px;font-size:15px}
+.card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px}
+.muted{color:var(--muted);font-size:12.5px}
+.mono{font-family:var(--mono);font-size:12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chip{font-size:11.5px;padding:2px 8px;border-radius:999px;background:var(--panel-2);border:1px solid var(--line);font-family:var(--mono)}
+.list-item{padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;cursor:pointer;background:var(--panel)}
+.list-item:hover{border-color:#c2cfe0}
+.list-item.active{border-color:var(--accent);background:var(--accent-soft)}
+.list-item .t{font-weight:600}
+.md{line-height:1.7;font-size:13.5px}
+.md h1,.md h2,.md h3{margin:14px 0 6px}
+.md h1{font-size:20px}.md h2{font-size:16px;border-bottom:1px solid var(--line);padding-bottom:4px}.md h3{font-size:14.5px}
+.md p{margin:6px 0}
+.md ul{margin:6px 0;padding-left:20px}
+.md code{background:var(--panel-2);padding:1px 5px;border-radius:5px;font-family:var(--mono);font-size:12px}
+.md pre{background:#111827;color:#e5e7eb;padding:12px;border-radius:8px;overflow:auto;font-size:12px}
+.md pre code{background:transparent;padding:0;color:inherit}
+.kv{display:grid;grid-template-columns:120px 1fr;gap:6px 10px;font-size:12.5px;margin-top:8px}
+.kv dt{color:var(--muted)}
+.kv dd{margin:0;word-break:break-word;font-family:var(--mono)}
+table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:8px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
+th{font-size:11.5px;color:var(--muted);background:var(--panel-2)}
+.field{margin-bottom:10px}
+.field label{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-bottom:4px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.alert{padding:10px 12px;border-radius:9px;margin-bottom:14px;font-size:13px;border:1px solid var(--line);background:var(--panel-2)}
+.alert.ok{background:var(--ok-soft);border-color:#a7dfd0;color:var(--ok)}
+.alert.err{background:var(--err-soft);border-color:#f3c6c2;color:var(--err)}
+.alert.warn{background:var(--warn-soft);border-color:#f5d5a3;color:var(--warn)}
+.inspector{grid-column:1/3;background:#0f172a;color:#e2e8f0;border-top:1px solid #1e293b;font-family:var(--mono);font-size:12px}
+.inspector-bar{display:flex;align-items:center;justify-content:space-between;padding:6px 14px;cursor:pointer;user-select:none}
+.inspector-bar:hover{background:#1e293b}
+.inspector-body{max-height:220px;overflow:auto;border-top:1px solid #1e293b;padding:8px 14px}
+.inspector.collapsed .inspector-body{display:none}
+.log-entry{border-bottom:1px solid #1e293b;padding:6px 0}
+.log-entry summary{cursor:pointer;display:flex;gap:10px;align-items:center}
+.log-entry pre{margin:6px 0 0;padding:8px;background:#020617;border-radius:6px;white-space:pre-wrap;word-break:break-all;max-height:140px;overflow:auto;color:#cbd5e1}
+.st-ok{color:#4ade80}.st-err{color:#f87171}.st-warn{color:#fbbf24}
+dialog{border:1px solid var(--line);border-radius:14px;padding:0;width:min(94vw,540px);box-shadow:0 20px 60px rgba(15,23,42,.18)}
+dialog::backdrop{background:rgba(15,23,42,.35)}
+.dlg-head{padding:14px 18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}
+.dlg-head h3{margin:0;font-size:15px}
+.dlg-body{padding:16px 18px;max-height:70vh;overflow:auto}
+.dlg-foot{padding:12px 18px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:8px;background:var(--panel-2)}
+.empty{padding:36px 20px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:var(--radius);background:var(--panel)}
+@media (max-width:860px){.app{grid-template-columns:1fr}.split{grid-template-columns:1fr}aside{display:none}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand">
+      <small>KRATOS V3 · SQLITE</small>
+      <h1>Ares Wiki V3</h1>
+      <p>纯 Schema 自动生成实时预览</p>
+    </div>
+    <div class="aside-sec">
+      <div class="sec-head">
+        <span>知识空间 (SPACES)</span>
+        <button class="sm primary" id="btn-new-space">＋ 新建</button>
+      </div>
+      <div class="space-list" id="space-list"></div>
+    </div>
+    <div class="aside-foot">
+      <div><strong>隔离键:</strong> <span class="mono">scope_field = "space_id"</span></div>
+      <div><strong>并发锁:</strong> <span class="mono">version_field = "version"</span></div>
+      <div style="margin-top:4px">内部模块 <span class="mono">AuditService</span> / <span class="mono">CompilerService</span> 仅进程内注入，不暴露 HTTP。</div>
+    </div>
+  </aside>
+
+  <main>
+    <header class="topbar">
+      <div class="topbar-row">
+        <div class="title-grp">
+          <h2 id="active-space-title">加载中…</h2>
+          <span class="badge accent" id="active-space-slug">-</span>
+          <span class="badge ok" id="active-space-ver">v-</span>
+        </div>
+        <div class="row">
+          <button class="sm" id="btn-refresh-all">刷新当前空间</button>
+        </div>
+      </div>
+      <nav class="tabs" id="tabs">
+        <button class="tab active" data-tab="wiki">Wiki 页面</button>
+        <button class="tab" data-tab="sources">数据源连接器</button>
+        <button class="tab" data-tab="schemas">MetaSchema 蓝图</button>
+        <button class="tab" data-tab="settings">空间设置与乐观锁</button>
+        <button class="tab" data-tab="stubs">生成边界与桩接口</button>
+      </nav>
+    </header>
+    <div class="content" id="content"></div>
+  </main>
+
+  <section class="inspector collapsed" id="inspector">
+    <div class="inspector-bar" id="inspector-toggle">
+      <span id="inspector-summary">实时 HTTP API 调用监视器 (0 条请求) — 点击展开</span>
+      <span class="row">
+        <button class="sm" id="btn-clear-logs" style="background:#1e293b;color:#e2e8f0;border-color:#334155">清空</button>
+        <span id="inspector-arrow">▲</span>
+      </span>
+    </div>
+    <div class="inspector-body" id="inspector-body"></div>
+  </section>
+</div>
+
+<dialog id="modal">
+  <div class="dlg-head"><h3 id="modal-title"></h3><button class="sm" id="modal-close">✕</button></div>
+  <form id="modal-form" method="dialog">
+    <div class="dlg-body" id="modal-body"></div>
+    <div class="dlg-foot">
+      <button type="button" id="modal-cancel">取消</button>
+      <button type="submit" class="primary" id="modal-submit">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const state = {
+  spaces: [],
+  activeSpaceId: null,
+  tab: 'wiki',
+  pages: [],
+  activePageId: null,
+  sources: [],
+  schemas: [],
+  logs: [],
+  banner: null,
+  stubResult: null
+};
+
+const MCP_TOOLS = [
+  { name: 'wiki_list_pages', svc: 'wiki.v1.WikiService.ListWikiPages', ep: 'GET /v1/wiki-pages', desc: '按 space_id 枚举已编译 Wiki 页面' },
+  { name: 'wiki_read_page', svc: 'wiki.v1.WikiService.GetWikiPage', ep: 'GET /v1/wiki-pages/{id}', desc: '读取单篇完整编译页面' },
+  { name: 'wiki_search', svc: 'retrieval.v1.RetrievalService.SearchKnowledge', ep: 'POST /v1/retrieval/search', desc: '双通道全文与向量融合检索（待填业务逻辑）' },
+  { name: 'raw_read_source', svc: 'retrieval.v1.RetrievalService.ReadRawSource', ep: 'GET /v1/retrieval/sources/{source_id}', desc: '按版本与锚点获取原文片段（待填业务逻辑）' },
+  { name: 'raw_get_file', svc: 'retrieval.v1.RetrievalService.GetRawFile', ep: 'GET /v1/retrieval/files/{file_id}', desc: '获取授权原文件下载地址（待填业务逻辑）' },
+  { name: 'raw_get_asset', svc: 'retrieval.v1.RetrievalService.GetRawAsset', ep: 'GET /v1/retrieval/assets/{asset_id}', desc: '获取图片/GIF 资产元数据（待填业务逻辑）' }
+];
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const activeSpace = () => state.spaces.find(s => s.id === state.activeSpaceId) || null;
+const verOf = obj => Number(obj?.version || 1);
+
+function setBanner(kind, msg) {
+  state.banner = msg ? { kind, msg } : null;
+}
+
+function logCall(entry) {
+  state.logs.unshift(entry);
+  if (state.logs.length > 40) state.logs.pop();
+  renderInspector();
+}
+
+function renderInspector() {
+  const last = state.logs[0];
+  const summary = last
+    ? `实时 HTTP API 监视器 (${state.logs.length} 条) · 最近: ${last.method} ${last.url} → ${last.status} (${last.ms}ms)`
+    : '实时 HTTP API 调用监视器 (0 条请求) — 点击展开';
+  document.getElementById('inspector-summary').textContent = summary;
+  const body = document.getElementById('inspector-body');
+  if (!state.logs.length) {
+    body.innerHTML = '<div style="color:#94a3b8;padding:6px 0">暂无请求记录。</div>';
+    return;
+  }
+  body.innerHTML = state.logs.map((l, i) => {
+    const cls = l.status >= 500 ? 'st-err' : (l.status >= 400 ? 'st-warn' : 'st-ok');
+    return `<details class="log-entry" ${i === 0 ? 'open' : ''}>
+      <summary>
+        <span class="${cls}">${l.status}</span>
+        <strong>${esc(l.method)}</strong>
+        <span>${esc(l.url)}</span>
+        <span style="color:#94a3b8;margin-left:auto">${l.ms}ms · ${esc(l.at)}</span>
+      </summary>
+      ${l.reqBody ? `<pre>REQ: ${esc(l.reqBody)}</pre>` : ''}
+      <pre>RES: ${esc(l.resBody)}</pre>
+    </details>`;
+  }).join('');
+}
+
+async function api(url, method = 'GET', data) {
+  const t0 = performance.now();
+  const opts = { method, headers: { 'Content-Type': 'application/json' } };
+  const reqBody = data !== undefined ? JSON.stringify(data, null, 2) : '';
+  if (data !== undefined) opts.body = JSON.stringify(data);
+  const res = await fetch(url, opts);
+  const text = await res.text();
+  const ms = Math.round(performance.now() - t0);
+  let formatted = text;
+  let parsed = null;
+  if (text) {
+    try { parsed = JSON.parse(text); formatted = JSON.stringify(parsed, null, 2); } catch {}
+  }
+  logCall({
+    method, url, status: res.status, ms,
+    at: new Date().toLocaleTimeString(),
+    reqBody, resBody: formatted || '(empty)'
+  });
+  if (!res.ok) {
+    const err = new Error(parsed?.message || parsed?.reason || text || res.statusText);
+    err.status = res.status;
+    err.payload = parsed || text;
+    throw err;
+  }
+  return parsed;
+}
+
+function renderMarkdown(raw) {
+  const safe = esc(raw || '');
+  const blocks = [];
+  const withCode = safe.replace(/```([\s\S]*?)```/g, (_, code) => {
+    const idx = blocks.push(`<pre><code>${code.trim()}</code></pre>`) - 1;
+    return `\u0000CODE${idx}\u0000`;
+  });
+  const lines = withCode.split('\n');
+  let html = '', inList = false;
+  for (const line of lines) {
+    const trim = line.trim();
+    if (/^\u0000CODE\d+\u0000$/.test(trim)) {
+      if (inList) { html += '</ul>'; inList = false; }
+      html += blocks[Number(trim.replace(/\D/g, ''))];
+      continue;
+    }
+    const inline = s => s
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    if (trim.startsWith('### ')) { if (inList) { html += '</ul>'; inList = false; } html += `<h3>${inline(trim.slice(4))}</h3>`; }
+    else if (trim.startsWith('## ')) { if (inList) { html += '</ul>'; inList = false; } html += `<h2>${inline(trim.slice(3))}</h2>`; }
+    else if (trim.startsWith('# ')) { if (inList) { html += '</ul>'; inList = false; } html += `<h1>${inline(trim.slice(2))}</h1>`; }
+    else if (trim.startsWith('- ') || trim.startsWith('* ')) { if (!inList) { html += '<ul>'; inList = true; } html += `<li>${inline(trim.slice(2))}</li>`; }
+    else if (trim === '') { if (inList) { html += '</ul>'; inList = false; } }
+    else { if (inList) { html += '</ul>'; inList = false; } html += `<p>${inline(trim)}</p>`; }
+  }
+  if (inList) html += '</ul>';
+  return html || '<p class="muted">（暂无正文）</p>';
+}
+
+async function loadSpaces(preferId) {
+  const res = await api('/v1/spaces?page_size=50&order_by=created_at%20desc');
+  state.spaces = res?.spaces || [];
+  if (preferId && state.spaces.some(s => s.id === preferId)) {
+    state.activeSpaceId = preferId;
+  } else if (!state.activeSpaceId || !state.spaces.some(s => s.id === state.activeSpaceId)) {
+    state.activeSpaceId = state.spaces[0]?.id || null;
+  }
+  await loadSpaceResources();
+}
+
+async function loadSpaceResources() {
+  const sid = state.activeSpaceId;
+  if (!sid) {
+    state.pages = []; state.sources = []; state.schemas = []; state.activePageId = null;
+    render();
+    return;
+  }
+  const q = `?space_id=${encodeURIComponent(sid)}&page_size=50`;
+  const [pRes, sRes, mRes] = await Promise.all([
+    api('/v1/wiki-pages' + q),
+    api('/v1/sources' + q),
+    api('/v1/meta-schemas' + q)
+  ]);
+  state.pages = pRes?.wikiPages || [];
+  state.sources = sRes?.sources || [];
+  state.schemas = mRes?.metaSchemas || [];
+  if (!state.pages.some(p => p.id === state.activePageId)) {
+    state.activePageId = state.pages[0]?.id || null;
+  }
+  render();
+}
+
+function renderSidebar() {
+  const el = document.getElementById('space-list');
+  if (!state.spaces.length) {
+    el.innerHTML = '<div class="muted" style="padding:8px">暂无空间，请点击「新建」。</div>';
+    return;
+  }
+  el.innerHTML = state.spaces.map(sp => `
+    <button class="space-item ${sp.id === state.activeSpaceId ? 'active' : ''}" data-space="${esc(sp.id)}">
+      <div class="top">
+        <span>${esc(sp.name || sp.slug)}</span>
+        <span class="badge ok">v${verOf(sp)}</span>
+      </div>
+      <div class="meta">${esc(sp.slug)} · ${esc(sp.refreshSchedule || 'manual')}</div>
+    </button>
+  `).join('');
+  el.querySelectorAll('[data-space]').forEach(btn => {
+    btn.onclick = async () => {
+      state.activeSpaceId = btn.dataset.space;
+      setBanner(null, '');
+      await loadSpaceResources();
+    };
+  });
+}
+
+function renderTopbar() {
+  const sp = activeSpace();
+  document.getElementById('active-space-title').textContent = sp ? sp.name : '未选择空间';
+  document.getElementById('active-space-slug').textContent = sp ? sp.slug : '-';
+  document.getElementById('active-space-ver').textContent = sp ? `v${verOf(sp)}` : 'v-';
+  document.querySelectorAll('#tabs .tab').forEach(b => b.classList.toggle('active', b.dataset.tab === state.tab));
+}
+
+function bannerHTML() {
+  return state.banner ? `<div class="alert ${esc(state.banner.kind)}">${esc(state.banner.msg)}</div>` : '';
+}
+
+function renderWikiTab() {
+  if (!activeSpace()) return '<div class="empty">请先创建一个知识空间。</div>';
+  const cur = state.pages.find(p => p.id === state.activePageId) || null;
+  const listHTML = state.pages.length
+    ? state.pages.map(p => `
+      <div class="list-item ${p.id === state.activePageId ? 'active' : ''}" data-page="${esc(p.id)}">
+        <div class="row" style="justify-content:space-between">
+          <span class="t">${esc(p.title)}</span>
+          <span class="badge ok">v${verOf(p)}</span>
+        </div>
+        <div class="muted mono" style="margin-top:3px">${esc(p.pageKey)}</div>
+      </div>`).join('')
+    : '<div class="muted">当前空间暂无 Wiki 页面。</div>';
+  const detailHTML = cur ? `
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h3 style="margin-bottom:4px">${esc(cur.title)}</h3>
+          <div class="row">
+            <span class="badge accent">${esc(cur.pageKey)}</span>
+            <span class="badge ok">v${verOf(cur)}</span>
+            <span class="muted">摘要：${esc(cur.summary || '—')}</span>
+          </div>
+        </div>
+        <div class="row">
+          <button class="sm" id="btn-edit-page">编辑</button>
+          <button class="sm danger" id="btn-del-page">删除</button>
+        </div>
+      </div>
+      <div class="md" style="border-top:1px solid var(--line);padding-top:12px">${renderMarkdown(cur.markdownBody)}</div>
+      <div style="border-top:1px solid var(--line);margin-top:14px;padding-top:10px">
+        <div class="muted"><strong>溯源引用 (repeated string source_refs → JSON 列):</strong></div>
+        <div class="chips">${(cur.sourceRefs || []).length ? cur.sourceRefs.map(r => `<span class="chip">${esc(r)}</span>`).join('') : '<span class="muted">无</span>'}</div>
+      </div>
+    </div>` : '<div class="empty">点击左侧页面查看详情，或点击「新建页面」。</div>';
+  return `${bannerHTML()}
+    <div class="row" style="justify-content:space-between;margin-bottom:12px">
+      <span class="muted">由 <span class="mono">GET /v1/wiki-pages?space_id=${esc(state.activeSpaceId)}</span> 严格按空间隔离查询（共 ${state.pages.length} 篇）</span>
+      <button class="primary sm" id="btn-new-page">＋ 新建页面</button>
+    </div>
+    <div class="split"><div class="card"><h3>页面目录</h3>${listHTML}</div>${detailHTML}</div>`;
+}
+
+function renderSourcesTab() {
+  if (!activeSpace()) return '<div class="empty">请先创建一个知识空间。</div>';
+  const cards = state.sources.length ? state.sources.map(s => {
+    const cfgEntries = Object.entries(s.config || {});
+    return `<div class="card">
+      <div class="card-head">
+        <div>
+          <h3>${esc(s.name)}</h3>
+          <span class="badge accent">${esc(s.sourceType || 'custom')}</span>
+          ${s.syncCursor ? `<span class="badge">cursor: ${esc(s.syncCursor)}</span>` : ''}
+        </div>
+        <button class="sm danger" data-del-src="${esc(s.id)}">删除</button>
+      </div>
+      <div class="muted" style="font-size:12px"><strong>标签 (repeated string → JSON):</strong></div>
+      <div class="chips">${(s.tags || []).length ? s.tags.map(t => `<span class="chip">${esc(t)}</span>`).join('') : '<span class="muted">无</span>'}</div>
+      <div class="muted" style="font-size:12px;margin-top:10px"><strong>连接配置 (map&lt;string,string&gt; → JSON):</strong></div>
+      ${cfgEntries.length ? `<dl class="kv">${cfgEntries.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : '<div class="muted">空对象 {}</div>'}
+    </div>`;
+  }).join('') : '<div class="empty" style="grid-column:1/-1">当前空间暂无数据源连接器。</div>';
+  return `${bannerHTML()}
+    <div class="row" style="justify-content:space-between;margin-bottom:12px">
+      <span class="muted">由 <span class="mono">GET /v1/sources?space_id=${esc(state.activeSpaceId)}</span> 隔离查询（共 ${state.sources.length} 个）</span>
+      <button class="primary sm" id="btn-new-source">＋ 新建数据源</button>
+    </div>
+    <div class="grid grid-2">${cards}</div>`;
+}
+
+function renderSchemasTab() {
+  if (!activeSpace()) return '<div class="empty">请先创建一个知识空间。</div>';
+  const cards = state.schemas.length ? state.schemas.map(ms => `
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h3>${esc(ms.title)}</h3>
+          <div class="row">
+            <span class="badge accent">${esc(ms.schemaKey)}</span>
+            <span class="badge ok">v${verOf(ms)}</span>
+          </div>
+        </div>
+        <div class="row">
+          <button class="sm" data-add-prop="${esc(ms.id)}">＋ 新增属性</button>
+          <button class="sm danger" data-del-schema="${esc(ms.id)}">删除</button>
+        </div>
+      </div>
+      <div class="muted" style="font-weight:600;margin-top:6px">属性原语 (repeated PropertyDef → protojson)</div>
+      <table><thead><tr><th>Key</th><th>标签</th><th>类型</th><th>必填</th></tr></thead><tbody>
+        ${(ms.properties || []).map(p => `<tr><td class="mono">${esc(p.key)}</td><td>${esc(p.label)}</td><td class="mono">${esc(p.valueType || 'string')}</td><td>${p.required ? '是' : '否'}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">无</td></tr>'}
+      </tbody></table>
+      <div class="muted" style="font-weight:600;margin-top:12px">内容块原语 (repeated ContentBlockDef → protojson)</div>
+      <table><thead><tr><th>Key</th><th>标题</th><th>约束说明</th><th>必填</th></tr></thead><tbody>
+        ${(ms.blocks || []).map(b => `<tr><td class="mono">${esc(b.key)}</td><td>${esc(b.title)}</td><td>${esc(b.instructions || '—')}</td><td>${b.required ? '是' : '否'}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">无</td></tr>'}
+      </tbody></table>
+    </div>`).join('') : '<div class="empty" style="grid-column:1/-1">当前空间暂无 MetaSchema 蓝图。</div>';
+  return `${bannerHTML()}
+    <div class="row" style="justify-content:space-between;margin-bottom:12px">
+      <span class="muted">由 <span class="mono">GET /v1/meta-schemas?space_id=${esc(state.activeSpaceId)}</span> 隔离查询（共 ${state.schemas.length} 份）</span>
+      <button class="primary sm" id="btn-new-schema">＋ 新建蓝图</button>
+    </div>
+    <div class="grid grid-2">${cards}</div>`;
+}
+
+function renderSettingsTab() {
+  const sp = activeSpace();
+  if (!sp) return '<div class="empty">请先创建一个知识空间。</div>';
+  const curV = verOf(sp);
+  const staleV = curV > 1 ? curV - 1 : 999;
+  return `${bannerHTML()}
+    <div class="grid grid-2">
+      <div class="card">
+        <h3>空间基础配置 (<span class="mono">PUT /v1/spaces/${esc(sp.id)}</span>)</h3>
+        <form id="form-space-settings">
+          <div class="field"><label>空间 ID (不可变)</label><input value="${esc(sp.id)}" disabled class="mono"></div>
+          <div class="field"><label>Slug (unique, immutable)</label><input value="${esc(sp.slug)}" disabled class="mono"></div>
+          <div class="field"><label>名称 (name)</label><input name="name" value="${esc(sp.name)}" required></div>
+          <div class="field"><label>描述 (proto3 optional string description)</label><textarea name="description">${esc(sp.description || '')}</textarea></div>
+          <div class="field"><label>全局刷新频率 (refresh_schedule)</label><input name="refresh_schedule" value="${esc(sp.refreshSchedule || 'manual')}" class="mono"></div>
+          <div class="row" style="margin-top:12px">
+            <button type="submit" class="primary">正常保存 (携带当前 v${curV})</button>
+            <button type="button" class="warn" id="btn-stale-conflict">模拟并发冲突 (用旧版本 v${staleV} 写入)</button>
+          </div>
+        </form>
+      </div>
+      <div class="card">
+        <h3>乐观锁实测说明</h3>
+        <p class="muted">生成层 <span class="mono">sql_queries.sql</span> 自动附带：</p>
+        <pre style="background:#111827;color:#e5e7eb;padding:12px;border-radius:8px;font-size:12px;overflow:auto">UPDATE spaces
+SET name = ?, description = ?, refresh_schedule = ?,
+    version = version + 1,
+    updated_at = ?
+WHERE id = ? AND status = 1 AND version = ?;</pre>
+        <p class="muted">当客户端携带过期 <span class="mono">version</span>（点击黄色按钮），服务端影响行数为 0 并复核记录存在后，自动返回 HTTP <strong>409 Conflict</strong> (<span class="mono">VERSION_CONFLICT</span>)，避免并发写入静默覆盖。</p>
+      </div>
+    </div>`;
+}
+
+function renderStubsTab() {
+  const sp = activeSpace();
+  const resBox = state.stubResult ? `<div class="card" style="margin-top:14px">
+    <div class="row" style="justify-content:space-between">
+      <strong>最近一次桩接口响应</strong>
+      <span class="badge ${state.stubResult.ok ? 'ok' : 'warn'}">${esc(state.stubResult.status)}</span>
+    </div>
+    <pre style="background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;font-size:12px;overflow:auto;margin-top:8px">${esc(state.stubResult.body)}</pre>
+  </div>` : '';
+  return `${bannerHTML()}
+    <div class="alert">透明边界展示：下方 <strong>6 项工具</strong> 由应用自定义模板 <span class="mono">mcp_tools_gen.go.tmpl</span> 根据 <span class="mono">(sf.v1.method).meta["mcp_tool"]</span> 自动生成目录与 <span class="mono">SKILL.md</span>。CRUD 已 100% 真实落库；非 CRUD 领域逻辑（如检索、同步、统一刷新）自动生成 Kratos 桩接口，返回 <span class="mono">not implemented</span> 等待业务实现。</div>
+    <div class="card">
+      <h3>自定义模板导出的 6 项只读工具清单</h3>
+      <table><thead><tr><th>工具名</th><th>Service.Method</th><th>HTTP 绑定</th><th>说明</th></tr></thead><tbody>
+        ${MCP_TOOLS.map(t => `<tr><td class="mono"><strong>${esc(t.name)}</strong></td><td class="mono">${esc(t.svc)}</td><td class="mono">${esc(t.ep)}</td><td>${esc(t.desc)}</td></tr>`).join('')}
+      </tbody></table>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <h3>一键调用真实非 CRUD 桩接口</h3>
+      <div class="row">
+        <button class="sm" id="btn-stub-search" ${sp ? '' : 'disabled'}>调用 POST /v1/retrieval/search</button>
+        <button class="sm" id="btn-stub-refresh" ${sp ? '' : 'disabled'}>调用 POST /v1/spaces/{id}/refresh</button>
+        <button class="sm" id="btn-stub-sync" ${state.sources.length ? '' : 'disabled'}>调用 POST /v1/sources/{id}/sync</button>
+      </div>
+    </div>${resBox}`;
+}
+
+function render() {
+  renderSidebar();
+  renderTopbar();
+  const el = document.getElementById('content');
+  if (state.tab === 'wiki') el.innerHTML = renderWikiTab();
+  else if (state.tab === 'sources') el.innerHTML = renderSourcesTab();
+  else if (state.tab === 'schemas') el.innerHTML = renderSchemasTab();
+  else if (state.tab === 'settings') el.innerHTML = renderSettingsTab();
+  else el.innerHTML = renderStubsTab();
+  bindTabEvents();
+}
+
+function openModal(title, bodyHTML, onSubmit) {
+  const dlg = document.getElementById('modal');
+  document.getElementById('modal-title').textContent = title;
+  document.getElementById('modal-body').innerHTML = bodyHTML;
+  const form = document.getElementById('modal-form');
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    try {
+      await onSubmit(Object.fromEntries(fd.entries()));
+      dlg.close();
+    } catch (err) {
+      setBanner('err', `操作失败 (${err.status || 'ERR'}): ${err.message}`);
+      dlg.close();
+      render();
+    }
+  };
+  dlg.showModal();
+}
+
+function bindTabEvents() {
+  document.querySelectorAll('[data-page]').forEach(el => {
+    el.onclick = () => { state.activePageId = el.dataset.page; render(); };
+  });
+  const btnNewPage = document.getElementById('btn-new-page');
+  if (btnNewPage) btnNewPage.onclick = () => openModal('新建 Wiki 页面', `
+    <div class="field"><label>Page Key</label><input name="page_key" required placeholder="guides/getting-started.md" class="mono"></div>
+    <div class="field"><label>标题</label><input name="title" required placeholder="快速入门指南"></div>
+    <div class="field"><label>摘要</label><input name="summary" placeholder="一句话说明页面内容"></div>
+    <div class="field"><label>Markdown 正文</label><textarea name="markdown_body" placeholder="# 标题\n\n- 要点 1"></textarea></div>
+    <div class="field"><label>来源引用 (逗号分隔)</label><input name="source_refs" placeholder="feishu:doc_1,kms:kb_2" class="mono"></div>
+  `, async d => {
+    const refs = (d.source_refs || '').split(',').map(x => x.trim()).filter(Boolean);
+    const created = await api('/v1/wiki-pages', 'POST', {
+      space_id: state.activeSpaceId, page_key: d.page_key, title: d.title,
+      summary: d.summary, markdown_body: d.markdown_body, source_refs: refs
+    });
+    setBanner('ok', `已创建页面 ${created.pageKey} (v${verOf(created)})`);
+    state.activePageId = created.id;
+    await loadSpaceResources();
+  });
+
+  const btnEditPage = document.getElementById('btn-edit-page');
+  if (btnEditPage) btnEditPage.onclick = () => {
+    const cur = state.pages.find(p => p.id === state.activePageId);
+    if (!cur) return;
+    openModal(`编辑页面 (${cur.pageKey})`, `
+      <div class="field"><label>标题</label><input name="title" value="${esc(cur.title)}" required></div>
+      <div class="field"><label>摘要</label><input name="summary" value="${esc(cur.summary || '')}"></div>
+      <div class="field"><label>Markdown 正文</label><textarea name="markdown_body" style="min-height:160px">${esc(cur.markdownBody || '')}</textarea></div>
+      <div class="field"><label>来源引用 (逗号分隔)</label><input name="source_refs" value="${esc((cur.sourceRefs || []).join(','))}" class="mono"></div>
+    `, async d => {
+      const refs = (d.source_refs || '').split(',').map(x => x.trim()).filter(Boolean);
+      const updated = await api(`/v1/wiki-pages/${encodeURIComponent(cur.id)}?update_mask=title,summary,markdown_body,source_refs`, 'PUT', {
+        id: cur.id, title: d.title, summary: d.summary, markdown_body: d.markdown_body, source_refs: refs, version: verOf(cur)
+      });
+      setBanner('ok', `已更新页面 ${updated.pageKey} → v${verOf(updated)}`);
+      await loadSpaceResources();
+    });
+  };
+
+  const btnDelPage = document.getElementById('btn-del-page');
+  if (btnDelPage) btnDelPage.onclick = async () => {
+    const cur = state.pages.find(p => p.id === state.activePageId);
+    if (!cur || !confirm(`确定软删除页面「${cur.title}」？`)) return;
+    await api(`/v1/wiki-pages/${encodeURIComponent(cur.id)}`, 'DELETE');
+    setBanner('ok', `已删除页面 ${cur.pageKey}`);
+    await loadSpaceResources();
+  };
+
+  const btnNewSrc = document.getElementById('btn-new-source');
+  if (btnNewSrc) btnNewSrc.onclick = () => openModal('新建数据源连接器', `
+    <div class="field"><label>名称</label><input name="name" required placeholder="飞书研发空间"></div>
+    <div class="field"><label>类型</label><select name="source_type"><option value="feishu">feishu</option><option value="kms">kms</option><option value="helpdoc">helpdoc</option><option value="library">library</option></select></div>
+    <div class="field"><label>标签 (逗号分隔 → repeated string)</label><input name="tags" placeholder="v3,docs" class="mono"></div>
+    <div class="field"><label>配置 JSON (map&lt;string,string&gt;)</label><textarea name="config">{"folder": "root", "sync_mode": "incremental"}</textarea></div>
+    <div class="field"><label>游标 (sync_cursor)</label><input name="sync_cursor" placeholder="cursor_001" class="mono"></div>
+  `, async d => {
+    const tags = (d.tags || '').split(',').map(x => x.trim()).filter(Boolean);
+    const config = JSON.parse(d.config || '{}');
+    await api('/v1/sources', 'POST', {
+      space_id: state.activeSpaceId, name: d.name, source_type: d.source_type,
+      tags, config, sync_cursor: d.sync_cursor
+    });
+    setBanner('ok', `已添加数据源「${d.name}」`);
+    await loadSpaceResources();
+  });
+  document.querySelectorAll('[data-del-src]').forEach(b => b.onclick = async () => {
+    if (!confirm('确定软删除该数据源？')) return;
+    await api(`/v1/sources/${encodeURIComponent(b.dataset.delSrc)}`, 'DELETE');
+    setBanner('ok', '已软删除数据源');
+    await loadSpaceResources();
+  });
+
+  const btnNewSchema = document.getElementById('btn-new-schema');
+  if (btnNewSchema) btnNewSchema.onclick = () => openModal('新建 MetaSchema 蓝图', `
+    <div class="field"><label>Schema Key</label><input name="schema_key" required placeholder="api-spec" class="mono"></div>
+    <div class="field"><label>标题</label><input name="title" required placeholder="API 设计规范蓝图"></div>
+    <div class="field"><label>Properties JSON</label><textarea name="properties">[{"key":"owner","label":"负责人","value_type":"string","required":true}]</textarea></div>
+    <div class="field"><label>Blocks JSON</label><textarea name="blocks">[{"key":"overview","title":"概览","instructions":"描述背景与目标","required":true}]</textarea></div>
+  `, async d => {
+    await api('/v1/meta-schemas', 'POST', {
+      space_id: state.activeSpaceId, schema_key: d.schema_key, title: d.title,
+      properties: JSON.parse(d.properties || '[]'), blocks: JSON.parse(d.blocks || '[]')
+    });
+    setBanner('ok', `已创建蓝图 ${d.schema_key}`);
+    await loadSpaceResources();
+  });
+  document.querySelectorAll('[data-add-prop]').forEach(b => b.onclick = () => {
+    const ms = state.schemas.find(x => x.id === b.dataset.addProp);
+    if (!ms) return;
+    openModal(`为 ${ms.schemaKey} 新增属性 (v${verOf(ms)})`, `
+      <div class="field"><label>Key</label><input name="key" required placeholder="reviewer" class="mono"></div>
+      <div class="field"><label>标签</label><input name="label" required placeholder="审核人"></div>
+      <div class="field"><label>值类型</label><select name="value_type"><option value="string">string</option><option value="enum">enum</option><option value="bool">bool</option></select></div>
+    `, async d => {
+      const nextProps = [...(ms.properties || []), { key: d.key, label: d.label, value_type: d.value_type, required: false }];
+      const updated = await api(`/v1/meta-schemas/${encodeURIComponent(ms.id)}?update_mask=title,properties,blocks`, 'PUT', {
+        id: ms.id, title: ms.title, properties: nextProps, blocks: ms.blocks || [], version: verOf(ms)
+      });
+      setBanner('ok', `蓝图 ${updated.schemaKey} 已保存 → v${verOf(updated)}`);
+      await loadSpaceResources();
+    });
+  });
+  document.querySelectorAll('[data-del-schema]').forEach(b => b.onclick = async () => {
+    if (!confirm('确定软删除该蓝图？')) return;
+    await api(`/v1/meta-schemas/${encodeURIComponent(b.dataset.delSchema)}`, 'DELETE');
+    setBanner('ok', '已软删除蓝图');
+    await loadSpaceResources();
+  });
+
+  const spaceForm = document.getElementById('form-space-settings');
+  if (spaceForm) spaceForm.onsubmit = async e => {
+    e.preventDefault();
+    const sp = activeSpace();
+    const fd = Object.fromEntries(new FormData(spaceForm).entries());
+    try {
+      const updated = await api(`/v1/spaces/${encodeURIComponent(sp.id)}?update_mask=name,description,refresh_schedule`, 'PUT', {
+        id: sp.id, name: fd.name, description: fd.description, refresh_schedule: fd.refresh_schedule, version: verOf(sp)
+      });
+      setBanner('ok', `空间保存成功！版本号已从 v${verOf(sp)} 递增至 v${verOf(updated)}。`);
+      await loadSpaces(sp.id);
+    } catch (err) {
+      setBanner('err', `保存失败 (HTTP ${err.status}): ${err.message}`);
+      render();
+    }
+  };
+
+  const btnStale = document.getElementById('btn-stale-conflict');
+  if (btnStale) btnStale.onclick = async () => {
+    const sp = activeSpace();
+    const curV = verOf(sp);
+    const staleV = curV > 1 ? curV - 1 : 999;
+    try {
+      await api(`/v1/spaces/${encodeURIComponent(sp.id)}?update_mask=name,description,refresh_schedule`, 'PUT', {
+        id: sp.id, name: sp.name + ' (过期覆盖尝试)', description: sp.description || '', refresh_schedule: sp.refreshSchedule || 'manual', version: staleV
+      });
+      setBanner('warn', '意外成功（请检查 version_field 配置）。');
+    } catch (err) {
+      setBanner('err', `已成功拦截并发冲突！请求携带旧版本 v${staleV}（当前为 v${curV}），服务端返回 HTTP ${err.status}: ${err.message}`);
+    }
+    render();
+  };
+
+  const runStub = async (url, body) => {
+    try {
+      const out = await api(url, 'POST', body);
+      state.stubResult = { ok: true, status: '200 OK', body: JSON.stringify(out, null, 2) };
+    } catch (err) {
+      state.stubResult = { ok: false, status: `HTTP ${err.status || 'ERR'}`, body: typeof err.payload === 'string' ? err.payload : JSON.stringify(err.payload, null, 2) };
+    }
+    render();
+  };
+  const bSearch = document.getElementById('btn-stub-search');
+  if (bSearch) bSearch.onclick = () => runStub('/v1/retrieval/search', { space_id: state.activeSpaceId, query: '动态参数联动', top_k: 5 });
+  const bRef = document.getElementById('btn-stub-refresh');
+  if (bRef) bRef.onclick = () => runStub(`/v1/spaces/${encodeURIComponent(state.activeSpaceId)}/refresh`, { full_rebuild: false });
+  const bSync = document.getElementById('btn-stub-sync');
+  if (bSync) bSync.onclick = () => runStub(`/v1/sources/${encodeURIComponent(state.sources[0].id)}/sync`, { full_sync: false });
+}
+
+document.querySelectorAll('#tabs .tab').forEach(btn => {
+  btn.onclick = () => { state.tab = btn.dataset.tab; setBanner(null, ''); render(); };
+});
+document.getElementById('btn-new-space').onclick = () => openModal('新建知识空间', `
+  <div class="field"><label>Slug (全局唯一，不可变)</label><input name="slug" required placeholder="product-docs" class="mono"></div>
+  <div class="field"><label>空间名称</label><input name="name" required placeholder="产品文档中心"></div>
+  <div class="field"><label>描述</label><textarea name="description" placeholder="说明空间用途与隔离范围"></textarea></div>
+  <div class="field"><label>全局刷新周期</label><input name="refresh_schedule" value="0 2 * * *" class="mono"></div>
+`, async d => {
+  const created = await api('/v1/spaces', 'POST', d);
+  setBanner('ok', `已创建空间 ${created.slug} (v${verOf(created)})`);
+  await loadSpaces(created.id);
+});
+document.getElementById('btn-refresh-all').onclick = () => loadSpaces(state.activeSpaceId);
+document.getElementById('modal-close').onclick = () => document.getElementById('modal').close();
+document.getElementById('modal-cancel').onclick = () => document.getElementById('modal').close();
+document.getElementById('inspector-toggle').onclick = e => {
+  if (e.target.id === 'btn-clear-logs') return;
+  const el = document.getElementById('inspector');
+  const collapsed = el.classList.toggle('collapsed');
+  document.getElementById('inspector-arrow').textContent = collapsed ? '▲' : '▼';
+};
+document.getElementById('btn-clear-logs').onclick = e => {
+  e.stopPropagation(); state.logs = []; renderInspector();
+};
+
+loadSpaces().catch(err => {
+  setBanner('err', `初始化加载失败: ${err.message}`);
+  render();
+});
+</script>
+</body>
+</html>

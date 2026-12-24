@@ -1,0 +1,476 @@
+package quality
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// ToolStatus describes availability of an optional quality shift-left CLI tool.
+type ToolStatus struct {
+	Name        string
+	Available   bool
+	Path        string
+	Version     string
+	InstallHint string
+	Category    string
+}
+
+// Issue describes one quality finding emitted by a built-in or external checker.
+type Issue struct {
+	Tool     string
+	Severity string // "error" | "warning"
+	File     string
+	Line     int
+	Message  string
+}
+
+// String formats an issue concisely.
+func (i Issue) String() string {
+	loc := i.File
+	if i.Line > 0 {
+		loc = fmt.Sprintf("%s:%d", i.File, i.Line)
+	}
+	if loc != "" {
+		return fmt.Sprintf("[%s] %s: %s", i.Tool, loc, i.Message)
+	}
+	return fmt.Sprintf("[%s] %s", i.Tool, i.Message)
+}
+
+// StepResult records execution status for one check step.
+type StepResult struct {
+	Tool     string
+	Status   string // "pass" | "fail" | "skip"
+	Duration time.Duration
+	Issues   []Issue
+	Note     string
+}
+
+// Report aggregates results of a quality check run.
+type Report struct {
+	Mode   string
+	Steps  []StepResult
+	Passed bool
+}
+
+// CheckOptions configures a quality check execution.
+type CheckOptions struct {
+	Root        string
+	Spec        Spec
+	Mode        string // "staged" | "full"
+	StrictTools bool
+	Env         []string
+	Files       []string
+}
+
+func lookPathInEnv(name string, env []string) string {
+	pathVal := os.Getenv("PATH")
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "PATH=") {
+			pathVal = strings.TrimPrefix(kv, "PATH=")
+			break
+		}
+	}
+	for _, dir := range filepath.SplitList(pathVal) {
+		if dir == "" {
+			continue
+		}
+		cand := filepath.Join(dir, name)
+		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+			return cand
+		}
+		if st, err := os.Stat(cand + ".exe"); err == nil && !st.IsDir() {
+			return cand + ".exe"
+		}
+	}
+	return ""
+}
+
+// findAstGrep avoids mistaking Linux shadow-utils /usr/bin/sg for ast-grep.
+func findAstGrep(env []string) string {
+	if p := lookPathInEnv("ast-grep", env); p != "" {
+		return p
+	}
+	if p := lookPathInEnv("sg", env); p != "" {
+		out, err := exec.Command(p, "--version").CombinedOutput()
+		if err == nil && strings.Contains(strings.ToLower(string(out)), "ast-grep") {
+			return p
+		}
+	}
+	return ""
+}
+
+func toolVersion(bin string, args ...string) string {
+	if bin == "" {
+		return ""
+	}
+	out, err := exec.Command(bin, args...).CombinedOutput()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(strings.Split(string(out), "\n")[0])
+}
+
+// DetectTools probes optional quality shift-left tools using env's PATH.
+func DetectTools(env []string) []ToolStatus {
+	specs := []struct {
+		name string
+		args []string
+		hint string
+		cat  string
+	}{
+		{"golangci-lint", []string{"--version"}, "sf tools install --quality", "go"},
+		{"deadcode", []string{"-help"}, "sf tools install --quality", "go"},
+		{"lefthook", []string{"version"}, "sf tools install --quality", "hooks"},
+		{"gitleaks", []string{"version"}, "https://github.com/gitleaks/gitleaks#installing", "security"},
+		{"ast-grep", []string{"--version"}, "npm i -g @ast-grep/cli (or cargo install ast-grep)", "static"},
+		{"jscpd", []string{"--version"}, "npm i -g jscpd", "duplication"},
+		{"lizard", []string{"--version"}, "pip install lizard", "complexity"},
+		{"semgrep", []string{"--version"}, "pip install semgrep", "security"},
+	}
+	out := make([]ToolStatus, 0, len(specs))
+	for _, s := range specs {
+		var path string
+		if s.name == "ast-grep" {
+			path = findAstGrep(env)
+		} else {
+			path = lookPathInEnv(s.name, env)
+		}
+		ver := ""
+		if path != "" && s.name != "deadcode" {
+			ver = toolVersion(path, s.args...)
+		}
+		out = append(out, ToolStatus{
+			Name:        s.name,
+			Available:   path != "",
+			Path:        path,
+			Version:     ver,
+			InstallHint: s.hint,
+			Category:    s.cat,
+		})
+	}
+	return out
+}
+
+// Init writes missing quality configuration files (or overwrites when force is true),
+// seeds an empty .jscpd-baseline.json, and installs lefthook hooks when available.
+func Init(root string, spec Spec, force bool, env []string) ([]string, error) {
+	spec = NormalizeSpec(spec)
+	if _, err := os.Stat(filepath.Join(root, spec.WebDir, "package.json")); err == nil {
+		spec.HasWebPackage = true
+	}
+	files := map[string][]byte{
+		".golangci.yml":            RenderGolangCILintYAML(spec),
+		".jscpd.json":              RenderJSCPDJSON(spec),
+		".gitleaks.toml":           RenderGitleaksTOML(),
+		"sgconfig.yml":             RenderSGConfigYAML(),
+		".sf/rules/go-quality.yml": RenderASTRulesYAML(),
+		"lefthook.yml":             RenderLefthookYAML(spec),
+	}
+	if spec.HasWebPackage {
+		files[filepath.ToSlash(filepath.Join(spec.WebDir, "biome.json"))] = RenderBiomeJSON()
+		files[filepath.ToSlash(filepath.Join(spec.WebDir, "knip.json"))] = RenderKnipJSON()
+	}
+	var written []string
+	for rel, content := range files {
+		dst := filepath.Join(root, filepath.FromSlash(rel))
+		if !force {
+			if _, err := os.Stat(dst); err == nil {
+				continue
+			}
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return written, err
+		}
+		if err := os.WriteFile(dst, content, 0o644); err != nil {
+			return written, err
+		}
+		written = append(written, rel)
+	}
+	baselinePath := filepath.Join(root, BaselineFile)
+	if _, err := os.Stat(baselinePath); os.IsNotExist(err) {
+		if err := SaveBaseline(baselinePath, []CloneFingerprint{}); err != nil {
+			return written, err
+		}
+		written = append(written, BaselineFile)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
+		if lh := lookPathInEnv("lefthook", env); lh != "" {
+			cmd := exec.Command(lh, "install")
+			cmd.Dir = root
+			cmd.Env = env
+			_ = cmd.Run()
+		}
+	}
+	return written, nil
+}
+
+// Check runs built-in and installed external quality checks according to opts.
+func Check(opts CheckOptions) (*Report, error) {
+	spec := NormalizeSpec(opts.Spec)
+	mode := opts.Mode
+	if mode == "" {
+		mode = "full"
+	}
+	rep := &Report{Mode: mode, Passed: true}
+
+	files := opts.Files
+	isGit := dirExists(filepath.Join(opts.Root, ".git"))
+	hasHead := isGit && gitHasHead(opts.Root)
+	if mode == "staged" && len(files) == 0 && isGit {
+		files = gitStagedFiles(opts.Root)
+	}
+
+	// 1. Built-in zero-dependency Go AST complexity check
+	runBuiltin("go-complexity", rep, func() ([]Issue, error) {
+		return CheckGoComplexity(opts.Root, spec, files)
+	})
+	// 2. Built-in zero-dependency secret pattern check
+	runBuiltin("builtin-secrets", rep, func() ([]Issue, error) {
+		return CheckSecrets(opts.Root, spec, files)
+	})
+
+	tools := map[string]ToolStatus{}
+	for _, ts := range DetectTools(opts.Env) {
+		tools[ts.Name] = ts
+	}
+
+	// 3. golangci-lint (incremental in staged mode when HEAD exists)
+	if ts := tools["golangci-lint"]; !ts.Available {
+		recordMissing(rep, ts, opts.StrictTools)
+	} else if dirExists(filepath.Join(opts.Root, "internal")) || fileExists(filepath.Join(opts.Root, "go.mod")) {
+		args := []string{"run"}
+		if mode == "staged" && hasHead {
+			args = append(args, "--new-from-rev=HEAD")
+		}
+		args = append(args, "./...")
+		runExternal(rep, "golangci-lint", opts.Root, opts.Env, ts.Path, args...)
+	}
+
+	// 4. gitleaks
+	if ts := tools["gitleaks"]; !ts.Available {
+		recordMissing(rep, ts, opts.StrictTools)
+	} else {
+		var args []string
+		if mode == "staged" && isGit {
+			args = []string{"protect", "--staged", "--redact"}
+		} else {
+			args = []string{"detect", "--no-git", "--redact"}
+		}
+		if fileExists(filepath.Join(opts.Root, ".gitleaks.toml")) {
+			args = append(args, "--config", ".gitleaks.toml")
+		}
+		runExternal(rep, "gitleaks", opts.Root, opts.Env, ts.Path, args...)
+	}
+
+	// 5. ast-grep (if sgconfig.yml exists)
+	if fileExists(filepath.Join(opts.Root, "sgconfig.yml")) {
+		if ts := tools["ast-grep"]; !ts.Available {
+			recordMissing(rep, ts, opts.StrictTools)
+		} else {
+			runExternal(rep, "ast-grep", opts.Root, opts.Env, ts.Path, "scan")
+		}
+	}
+
+	// 5b. lizard (staged non-generated files when installed)
+	if mode == "staged" {
+		if ts := tools["lizard"]; !ts.Available {
+			recordMissing(rep, ts, opts.StrictTools)
+		} else if len(files) > 0 {
+			var filtered []string
+			for _, f := range files {
+				if !MatchesIgnore(f, spec) {
+					ext := strings.ToLower(filepath.Ext(f))
+					if ext == ".go" || ext == ".ts" || ext == ".tsx" || ext == ".js" || ext == ".jsx" || ext == ".py" {
+						if fileExists(filepath.Join(opts.Root, filepath.FromSlash(f))) {
+							filtered = append(filtered, f)
+						}
+					}
+				}
+			}
+			if len(filtered) > 0 {
+				args := append([]string{"-C", fmt.Sprint(spec.MaxCCN), "-L", fmt.Sprint(spec.MaxFuncLines)}, filtered...)
+				runExternal(rep, "lizard", opts.Root, opts.Env, ts.Path, args...)
+			}
+		}
+	}
+
+	if mode == "full" {
+		// 6. deadcode (Go call-graph unreachable functions, filtering generated files)
+		if ts := tools["deadcode"]; !ts.Available {
+			recordMissing(rep, ts, opts.StrictTools)
+		} else if fileExists(filepath.Join(opts.Root, "go.mod")) {
+			runDeadcode(rep, opts.Root, spec, opts.Env, ts.Path)
+		}
+
+		// 7. jscpd incremental baseline check
+		if ts := tools["jscpd"]; !ts.Available {
+			recordMissing(rep, ts, opts.StrictTools)
+		} else {
+			runBuiltin("jscpd", rep, func() ([]Issue, error) {
+				return CheckJSCPD(opts.Root, opts.Env)
+			})
+		}
+
+		// 8. semgrep (only when repo has .semgrep.yml)
+		if fileExists(filepath.Join(opts.Root, ".semgrep.yml")) {
+			if ts := tools["semgrep"]; !ts.Available {
+				recordMissing(rep, ts, opts.StrictTools)
+			} else {
+				runExternal(rep, "semgrep", opts.Root, opts.Env, ts.Path, "scan", "--config", ".semgrep.yml", "--error", "--quiet")
+			}
+		}
+	}
+
+	// 9. Optional web checks when web/package.json exists
+	webDir := filepath.Join(opts.Root, spec.WebDir)
+	if fileExists(filepath.Join(webDir, "package.json")) {
+		checkWebTools(rep, webDir, mode, opts.Env)
+	}
+
+	return rep, nil
+}
+
+func runBuiltin(name string, rep *Report, fn func() ([]Issue, error)) {
+	start := time.Now()
+	issues, err := fn()
+	dur := time.Since(start)
+	if err != nil {
+		rep.Passed = false
+		rep.Steps = append(rep.Steps, StepResult{
+			Tool:     name,
+			Status:   "fail",
+			Duration: dur,
+			Issues:   []Issue{{Tool: name, Severity: "error", Message: err.Error()}},
+		})
+		return
+	}
+	status := "pass"
+	for _, iss := range issues {
+		if iss.Severity == "error" {
+			status = "fail"
+			rep.Passed = false
+			break
+		}
+	}
+	rep.Steps = append(rep.Steps, StepResult{Tool: name, Status: status, Duration: dur, Issues: issues})
+}
+
+func recordMissing(rep *Report, ts ToolStatus, strict bool) {
+	if strict {
+		rep.Passed = false
+		rep.Steps = append(rep.Steps, StepResult{
+			Tool:   ts.Name,
+			Status: "fail",
+			Issues: []Issue{{Tool: ts.Name, Severity: "error", Message: "required tool missing (install: " + ts.InstallHint + ")"}},
+		})
+		return
+	}
+	rep.Steps = append(rep.Steps, StepResult{
+		Tool:   ts.Name,
+		Status: "skip",
+		Note:   "not installed (" + ts.InstallHint + ")",
+	})
+}
+
+func runExternal(rep *Report, name, dir string, env []string, bin string, args ...string) {
+	start := time.Now()
+	cmd := exec.Command(bin, args...)
+	cmd.Dir = dir
+	cmd.Env = env
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	err := cmd.Run()
+	dur := time.Since(start)
+	if err != nil {
+		rep.Passed = false
+		msg := strings.TrimSpace(buf.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		rep.Steps = append(rep.Steps, StepResult{
+			Tool:     name,
+			Status:   "fail",
+			Duration: dur,
+			Issues:   []Issue{{Tool: name, Severity: "error", Message: msg}},
+		})
+		return
+	}
+	rep.Steps = append(rep.Steps, StepResult{Tool: name, Status: "pass", Duration: dur})
+}
+
+func runDeadcode(rep *Report, root string, spec Spec, env []string, bin string) {
+	start := time.Now()
+	cmd := exec.Command(bin, "./...")
+	cmd.Dir = root
+	cmd.Env = env
+	out, _ := cmd.CombinedOutput()
+	dur := time.Since(start)
+	var issues []Issue
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		filePart := line
+		if idx := strings.Index(line, ":"); idx > 0 {
+			filePart = line[:idx]
+		}
+		if MatchesIgnore(filePart, spec) {
+			continue
+		}
+		issues = append(issues, Issue{Tool: "deadcode", Severity: "warning", File: filePart, Message: line})
+	}
+	rep.Steps = append(rep.Steps, StepResult{Tool: "deadcode", Status: "pass", Duration: dur, Issues: issues})
+}
+
+func checkWebTools(rep *Report, webDir, mode string, env []string) {
+	if fileExists(filepath.Join(webDir, "node_modules", ".bin", "biome")) {
+		runExternal(rep, "biome", webDir, env, filepath.Join(webDir, "node_modules", ".bin", "biome"), "check", ".")
+	}
+	if mode == "full" {
+		if fileExists(filepath.Join(webDir, "tsconfig.json")) && fileExists(filepath.Join(webDir, "node_modules", ".bin", "tsc")) {
+			runExternal(rep, "tsc", webDir, env, filepath.Join(webDir, "node_modules", ".bin", "tsc"), "--noEmit")
+		}
+		if fileExists(filepath.Join(webDir, "knip.json")) && fileExists(filepath.Join(webDir, "node_modules", ".bin", "knip")) {
+			runExternal(rep, "knip", webDir, env, filepath.Join(webDir, "node_modules", ".bin", "knip"))
+		}
+	}
+}
+
+func gitHasHead(root string) bool {
+	cmd := exec.Command("git", "rev-parse", "--verify", "HEAD")
+	cmd.Dir = root
+	return cmd.Run() == nil
+}
+
+func gitStagedFiles(root string) []string {
+	cmd := exec.Command("git", "diff", "--cached", "--name-only", "--diff-filter=ACMR")
+	cmd.Dir = root
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	var files []string
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			files = append(files, line)
+		}
+	}
+	return files
+}
+
+func fileExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
+}
+
+func dirExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
+}

@@ -1,0 +1,67 @@
+version: "2"
+
+linters:
+  enable:
+    - govet
+    - errcheck
+    - staticcheck
+    - ineffassign
+    - unused
+    - gosec
+    - gocognit
+    - funlen
+    - depguard
+  exclusions:
+    paths:
+      - \.pb\.go$
+      - _gen\.go$
+      - ^internal/data/db/
+      - ^internal/data/sql/snapshot/
+      - ^cmd/server/wire_gen\.go$
+      - ^\.sf/
+      - ^out/
+      - ^bin/
+    rules:
+      - path: _test\.go$
+        linters:
+          - funlen
+          - gosec
+          - errcheck
+  settings:
+    errcheck:
+      exclude-functions:
+        - (io.Closer).Close
+        - (*os.File).Close
+        - (*database/sql.Rows).Close
+    gocognit:
+      min-complexity: 24
+    funlen:
+      lines: 80
+      statements: 80
+    gosec:
+      excludes:
+        - G115
+    depguard:
+      rules:
+        service-no-data:
+          files:
+            - "**/internal/service/**"
+          deny:
+            - pkg: "{{.GoModule}}/internal/data"
+              desc: "service must depend on biz, never data"
+        biz-pure:
+          files:
+            - "**/internal/biz/**"
+          deny:
+            - pkg: "{{.GoModule}}/internal/service"
+              desc: "biz must remain independent of service"
+            - pkg: "{{.GoModule}}/internal/data"
+              desc: "biz must remain independent of data"
+        data-no-service-or-api:
+          files:
+            - "**/internal/data/**"
+          deny:
+            - pkg: "{{.GoModule}}/internal/service"
+              desc: "data must not depend on service"
+            - pkg: "{{.GoModule}}/api"
+              desc: "data must not depend on api DTO packages"

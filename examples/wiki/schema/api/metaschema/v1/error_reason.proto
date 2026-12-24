@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package metaschema.v1;
+
+import "sf/v1/options.proto";
+
+option go_package = "example.com/wiki/api/metaschema/v1;metaschemav1";
+
+enum ErrorReason {
+  META_SCHEMA_UNSPECIFIED = 0;
+  META_SCHEMA_NOT_FOUND = 1 [(sf.v1.error) = {
+    http_status: 404
+    message: "meta schema not found"
+    i18n_key: "err.meta_schema.not_found"
+  }];
+  META_SCHEMA_INVALID_ARGUMENT = 2 [(sf.v1.error) = {
+    http_status: 400
+    message: "invalid meta schema argument"
+    i18n_key: "err.meta_schema.invalid_argument"
+  }];
+  META_SCHEMA_VERSION_CONFLICT = 3 [(sf.v1.error) = {
+    http_status: 409
+    message: "meta schema version conflict"
+    retryable: true
+    i18n_key: "err.meta_schema.version_conflict"
+  }];
+}

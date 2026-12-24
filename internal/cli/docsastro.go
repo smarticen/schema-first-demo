@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // docsOutputMarker identifies output directories owned by `sf docs build`.
@@ -231,11 +233,18 @@ func renderStarlightIndex(site docSite, hasReference bool) []byte {
 	fmt.Fprintf(&b, "  tagline: %s\n", jsonString(tagline))
 	if hasReference {
 		b.WriteString("  actions:\n")
-		for _, action := range []struct{ text, link, variant string }{
+		actions := []struct{ text, link, variant string }{
 			{"API 接口", "/api/", "primary"},
 			{"服务拓扑", "/architecture/topology/", "secondary"},
 			{"AI 上下文", "/ai-context/overview/", "minimal"},
-		} {
+		}
+		if site.Reference.Public {
+			actions = []struct{ text, link, variant string }{
+				{"API 接口", "/api/", "primary"},
+				{"错误目录", "/specs/error-catalog/", "secondary"},
+			}
+		}
+		for _, action := range actions {
 			fmt.Fprintf(&b, "    - text: %s\n      link: %s\n      variant: %s\n",
 				jsonString(action.text), jsonString(action.link), action.variant)
 		}
@@ -256,7 +265,18 @@ func runPnpm(dir string, env []string, args ...string) error {
 	cmd.Env = env
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	if err != nil && runtime.GOOS != "windows" && errors.Is(err, syscall.ENOEXEC) {
+		if pnpmPath, lookErr := exec.LookPath("pnpm"); lookErr == nil {
+			retry := exec.Command("sh", append([]string{pnpmPath}, args...)...)
+			retry.Dir = dir
+			retry.Env = env
+			retry.Stdout = os.Stdout
+			retry.Stderr = os.Stderr
+			err = retry.Run()
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("pnpm %s: %w (Node.js and pnpm are required for Astro Starlight docs)", strings.Join(args, " "), err)
 	}
 	return nil

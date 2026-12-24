@@ -471,3 +471,149 @@ func runBin(dir, name string, args ...string) (string, error) {
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
+
+func TestWikiExampleFullCapabilities(t *testing.T) {
+	sfBin := buildTestSF(t)
+	srcExample, err := filepath.Abs(filepath.Join("..", "..", "examples", "wiki"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := listFilesRel(t, srcExample)
+
+	if out, err := runBin(srcExample, sfBin, "lint"); err != nil {
+		t.Fatalf("wiki sf lint failed: %v\n%s", err, out)
+	}
+
+	tmp := t.TempDir()
+	outDir := filepath.Join(tmp, "wiki-app")
+	if out, err := runBin(tmp, sfBin, "verify", "--dir", srcExample, "--out", outDir); err != nil {
+		t.Fatalf("wiki sf verify --out failed: %v\n%s", err, out)
+	}
+
+	// Zero custom runtime lock-in
+	goModBytes, err := os.ReadFile(filepath.Join(outDir, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(goModBytes), "replace ") || strings.Contains(string(goModBytes), "schema-first-demo") {
+		t.Fatalf("generated wiki go.mod must have zero lock-in:\n%s", string(goModBytes))
+	}
+
+	// Internal services must stay out of server registrar
+	reg, err := os.ReadFile(filepath.Join(outDir, "internal/server/register_gen.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, internal := range []string{"AuditService", "CompilerService"} {
+		if strings.Contains(string(reg), internal) {
+			t.Errorf("register_gen.go must exclude internal %s:\n%s", internal, string(reg))
+		}
+	}
+
+	// App-owned custom templates (Option B: MCP tool catalog + Agent SKILL.md)
+	tools := []string{"wiki_list_pages", "wiki_read_page", "wiki_search", "raw_read_source", "raw_get_file", "raw_get_asset"}
+	for _, rel := range []string{"internal/server/mcp_tools_gen.go", "gen/agent/SKILL.md"} {
+		raw, err := os.ReadFile(filepath.Join(outDir, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("missing custom template output %s: %v", rel, err)
+		}
+		body := string(raw)
+		for _, tool := range tools {
+			if !strings.Contains(body, tool) {
+				t.Errorf("%s missing tool %q", rel, tool)
+			}
+		}
+	}
+
+	// Pure-Go Markdown PRD export
+	prdPath := filepath.Join(tmp, "wiki-prd.md")
+	if out, err := runBin(tmp, sfBin, "docs", "export", "--dir", srcExample, "--out", prdPath); err != nil {
+		t.Fatalf("wiki sf docs export failed: %v\n%s", err, out)
+	}
+	prdRaw, err := os.ReadFile(prdPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prd := string(prdRaw)
+	for _, want := range []string{"erDiagram", "sequenceDiagram", "按角色与权限透视", "ACC-01", "ACC-07", "模块一：空间隔离与权限"} {
+		if !strings.Contains(prd, want) {
+			t.Errorf("wiki-prd.md missing %q", want)
+		}
+	}
+
+	// Full & public Astro Starlight builds
+	fullDocs := filepath.Join(tmp, "wiki-docs")
+	if out, err := runBin(tmp, sfBin, "docs", "build", "--dir", srcExample, "--out", fullDocs); err != nil {
+		t.Fatalf("wiki sf docs build failed: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(fullDocs, "index.html")); err != nil {
+		t.Fatalf("missing wiki-docs/index.html: %v", err)
+	}
+
+	pubDocs := filepath.Join(tmp, "wiki-public")
+	if out, err := runBin(tmp, sfBin, "docs", "build", "--dir", srcExample, "--public", "--out", pubDocs); err != nil {
+		t.Fatalf("wiki sf docs build --public failed: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(pubDocs, "index.html")); err != nil {
+		t.Fatalf("missing wiki-public/index.html: %v", err)
+	}
+	err = filepath.WalkDir(pubDocs, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() || !strings.HasSuffix(p, ".html") {
+			return walkErr
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		for _, internal := range []string{"AuditService", "CompilerService"} {
+			if strings.Contains(string(b), internal) {
+				t.Errorf("public docs %s leaked internal service %s", p, internal)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Confirm examples/wiki remains untouched pure schema-only
+	after := listFilesRel(t, srcExample)
+	if strings.Join(before, "\n") != strings.Join(after, "\n") {
+		t.Fatalf("examples/wiki was mutated on disk!\nbefore: %v\nafter:  %v", before, after)
+	}
+}
+
+func TestQualityCheckDetectsInjectedDefects(t *testing.T) {
+	sfBin := buildTestSF(t)
+	projDir := filepath.Join(t.TempDir(), "qcheck")
+	if err := cli.New(projDir, "qcheck", "example.com/qcheck", "sqlite"); err != nil {
+		t.Fatalf("cli.New failed: %v", err)
+	}
+
+	// 1. Inject >80-line function -> must fail with go-complexity
+	var sb strings.Builder
+	sb.WriteString("package biz\n\nfunc tooLong(x int) int {\n")
+	for i := 0; i < 85; i++ {
+		sb.WriteString("\tx++\n")
+	}
+	sb.WriteString("\treturn x\n}\n")
+	badFile := filepath.Join(projDir, "internal/biz/bad_quality.go")
+	if err := os.WriteFile(badFile, []byte(sb.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runBin(projDir, sfBin, "quality", "check", "--full")
+	if err == nil || !strings.Contains(out, "go-complexity") {
+		t.Fatalf("expected go-complexity failure, err=%v\n%s", err, out)
+	}
+
+	// 2. Inject fake GitHub token -> must fail with builtin-secrets
+	secret := "ghp_" + strings.Repeat("a", 36)
+	secretSrc := "package biz\n\nvar leakedToken = \"" + secret + "\"\n"
+	if err := os.WriteFile(badFile, []byte(secretSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err = runBin(projDir, sfBin, "quality", "check", "--full")
+	if err == nil || !strings.Contains(out, "builtin-secrets") {
+		t.Fatalf("expected builtin-secrets failure, err=%v\n%s", err, out)
+	}
+}

@@ -1,0 +1,13 @@
+title = "Schema-First Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore generated scratch directories and snapshots"
+paths = [
+  '''^\.sf/''',
+  '''^out/''',
+  '''^internal/data/sql/snapshot/''',
+  '''\.jscpd-baseline\.json$''',
+]

@@ -41,6 +41,19 @@ func sqlIntType(dialect string) string {
 }
 
 func sqlColumnDef(dialect string, f *FieldModel) string {
+	if f.IsJSON {
+		def := "'{}'"
+		if f.IsList {
+			def = "'[]'"
+		}
+		if dialect == "postgres" {
+			return "JSONB NOT NULL DEFAULT " + def + "::jsonb"
+		}
+		if dialect == "mysql" {
+			return "JSON NOT NULL"
+		}
+		return "TEXT NOT NULL DEFAULT " + def
+	}
 	if f.IsTimestamp {
 		return sqlTimestampType(dialect) + " NOT NULL DEFAULT ''"
 	}
@@ -79,39 +92,52 @@ func sqlColumnDef(dialect string, f *FieldModel) string {
 }
 
 func sqlToDomainExpr(dialect string, f *FieldModel) string {
+	if f.IsJSON {
+		return lowerFirst(f.GoName) + "Val"
+	}
 	if f.IsTimestamp {
 		return lowerFirst(f.GoName) + "Val"
 	}
 	if f.IsBool {
 		if dialect == "sqlite" {
-			return "po." + f.GoName + " != 0"
+			return "po." + f.SQLGoName + " != 0"
 		}
-		return "po." + f.GoName
+		return "po." + f.SQLGoName
 	}
 	if f.IsEnum {
-		return "int32(po." + f.GoName + ")"
+		return "int32(po." + f.SQLGoName + ")"
 	}
 	switch f.Kind {
 	case protoreflect.Int32Kind, protoreflect.Sint32Kind, protoreflect.Sfixed32Kind:
 		if dialect == "sqlite" {
-			return "int32(po." + f.GoName + ")"
+			return "int32(po." + f.SQLGoName + ")"
 		}
-		return "po." + f.GoName
+		return "po." + f.SQLGoName
 	case protoreflect.Uint32Kind, protoreflect.Fixed32Kind:
-		return "uint32(po." + f.GoName + ")"
+		return "uint32(po." + f.SQLGoName + ")"
 	case protoreflect.Uint64Kind, protoreflect.Fixed64Kind:
-		return "uint64(po." + f.GoName + ")"
+		return "uint64(po." + f.SQLGoName + ")"
 	case protoreflect.FloatKind:
 		if dialect == "sqlite" {
-			return "float32(po." + f.GoName + ")"
+			return "float32(po." + f.SQLGoName + ")"
 		}
-		return "po." + f.GoName
+		return "po." + f.SQLGoName
 	default:
-		return "po." + f.GoName
+		return "po." + f.SQLGoName
 	}
 }
 
 func domainToSQLExpr(dialect, varName string, f *FieldModel) string {
+	if f.IsJSON {
+		empty := `"{}"`
+		if f.IsList {
+			empty = `"[]"`
+		}
+		if dialect == "postgres" {
+			return "encodeJSONBytes(" + varName + "." + f.GoName + ", " + empty + ")"
+		}
+		return "encodeJSONText(" + varName + "." + f.GoName + ", " + empty + ")"
+	}
 	if f.IsTimestamp {
 		return varName + "." + f.GoName + ".UTC().Format(time.RFC3339Nano)"
 	}
@@ -143,6 +169,19 @@ func domainToSQLExpr(dialect, varName string, f *FieldModel) string {
 }
 
 func sampleBizValue(f *FieldModel, variant int) string {
+	if f.IsJSON {
+		switch f.JSONKind {
+		case "string_slice":
+			return fmt.Sprintf(`[]string{"sample-%s-%d"}`, f.ProtoName, variant)
+		case "string_map":
+			return fmt.Sprintf(`map[string]string{"k": "v%d"}`, variant)
+		default:
+			if f.IsList {
+				return `json.RawMessage("[]")`
+			}
+			return fmt.Sprintf(`json.RawMessage("{\"v\":%d}")`, variant)
+		}
+	}
 	if f.IsTimestamp {
 		return "time.Now().UTC()"
 	}

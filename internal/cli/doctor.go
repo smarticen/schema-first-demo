@@ -5,9 +5,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"schema-first-demo/internal/quality"
 )
 
-func runDoctor() error {
+func runDoctorWithOptions(strictQuality bool) error {
 	tools := []struct {
 		name string
 		args []string
@@ -60,8 +62,27 @@ func runDoctor() error {
 		missing++
 	}
 
+	fmt.Println("\nQuality Shift-Left Tools (optional unless --strict-quality)")
+	fmt.Println("-----------------------------------------------------------")
+	qMissing := 0
+	for _, ts := range quality.DetectTools(buildToolEnv()) {
+		if ts.Available {
+			fmt.Printf("  [OK]   %-24s %s (%s)\n", ts.Name, ts.Version, ts.Path)
+		} else {
+			qMissing++
+			tag := "WARN"
+			if strictQuality {
+				tag = "MISS"
+			}
+			fmt.Printf("  [%-4s] %-24s missing (%s)\n", tag, ts.Name, ts.InstallHint)
+		}
+	}
+
 	if missing > 0 {
 		return fmt.Errorf("%d required tool(s) missing", missing)
+	}
+	if strictQuality && qMissing > 0 {
+		return fmt.Errorf("%d quality shift-left tool(s) missing", qMissing)
 	}
 	fmt.Println("\nAll required tools are ready.")
 	return nil

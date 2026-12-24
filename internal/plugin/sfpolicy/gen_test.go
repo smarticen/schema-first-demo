@@ -29,10 +29,12 @@ func TestGeneratePolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// CreateUser method option: auth + rate_limit + idempotent + audit_log + timeout
+	// CreateUser method option: auth (with scope_field) + rate_limit + idempotent + audit_log + timeout
 	var authRaw []byte
 	authRaw = protowire.AppendTag(authRaw, 2, protowire.BytesType)
 	authRaw = protowire.AppendString(authRaw, "user:write")
+	authRaw = protowire.AppendTag(authRaw, 4, protowire.BytesType)
+	authRaw = protowire.AppendString(authRaw, "tenant_id")
 	var rlRaw []byte
 	rlRaw = protowire.AppendTag(rlRaw, 1, protowire.VarintType)
 	rlRaw = protowire.AppendVarint(rlRaw, 60)
@@ -81,6 +83,7 @@ func TestGeneratePolicy(t *testing.T) {
 				Field: []*descriptorpb.FieldDescriptorProto{
 					{Name: proto.String("email"), Number: proto.Int32(1), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Options: piiOpts},
 					{Name: proto.String("name"), Number: proto.Int32(2), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()},
+					{Name: proto.String("tenant_id"), Number: proto.Int32(3), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()},
 				},
 			},
 			{
@@ -128,6 +131,13 @@ func TestGeneratePolicy(t *testing.T) {
 		`"/user.v1.UserService/CreateUser"`,
 		`"/user.v1.UserService/GetUser"`,
 		"func NewUserServiceMiddleware(cfg UserServicePolicyConfig)",
+		"func ContextWithUserServicePrincipal(",
+		"func UserServicePrincipalFromContext(",
+		"ScopeField:",
+		`"tenant_id"`,
+		"AuthorizeScope",
+		"SCOPE_DENIED",
+		`"scope="+scopeVal`,
 		"X-Idempotency-Replay",
 		"X-Cache",
 		"RATE_LIMIT_EXCEEDED",

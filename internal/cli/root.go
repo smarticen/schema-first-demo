@@ -16,15 +16,11 @@ func NewRootCommand() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "sf",
 		Short: "Schema-First Kratos Layout v3 CLI & protoc plugin suite",
-		Long:  "Single-binary CLI built on go-kratos/kratos-layout v3 (SQL + sqlc + Atlas + Wire) with sf.v1 Protobuf extensions, composable protoc plugins (errors, policy, template), custom layouts (-r/-b), and overridable templates.",
+		Long:  "Single-binary CLI built on go-kratos/kratos-layout v3 (SQL + sqlc + Atlas + Wire) with sf.v1 Protobuf extensions, composable protoc plugins (errors, policy, topology, template), custom layouts (-r/-b), and overridable templates.",
 	}
 
 	root.AddCommand(
-		&cobra.Command{
-			Use:   "doctor",
-			Short: "Check installed ecosystem CLI tools",
-			RunE:  func(*cobra.Command, []string) error { return runDoctor() },
-		},
+		newDoctorCmd(),
 		newToolsCmd(),
 		newNewCmd(),
 		newTemplateCmd(),
@@ -33,6 +29,7 @@ func NewRootCommand() *cobra.Command {
 		newDocsCmd(),
 		newLintCmd(),
 		newGenerateCmd(),
+		newQualityCmd(),
 		newDevCmd(),
 		newVerifyCmd(),
 		newPluginCmd(),
@@ -70,13 +67,35 @@ func Execute() {
 	}
 }
 
+func newDoctorCmd() *cobra.Command {
+	var strictQuality bool
+	cmd := &cobra.Command{
+		Use:   "doctor",
+		Short: "Check installed ecosystem CLI tools and optional quality tools",
+		RunE:  func(*cobra.Command, []string) error { return runDoctorWithOptions(strictQuality) },
+	}
+	cmd.Flags().BoolVar(&strictQuality, "strict-quality", false, "exit non-zero if optional quality shift-left tools are missing")
+	return cmd
+}
+
 func newToolsCmd() *cobra.Command {
+	var installQuality bool
 	tools := &cobra.Command{Use: "tools", Short: "Manage external open-source CLI tools"}
-	tools.AddCommand(&cobra.Command{
+	installCmd := &cobra.Command{
 		Use:   "install",
 		Short: "Install buf, sqlc, wire, protoc-gen-go, protoc-gen-go-grpc, protoc-gen-go-http, protoc-gen-openapi, and atlas",
-		RunE:  func(*cobra.Command, []string) error { return runToolsInstall() },
-	})
+		RunE: func(*cobra.Command, []string) error {
+			if err := runToolsInstall(); err != nil {
+				return err
+			}
+			if installQuality {
+				return runQualityToolsInstall()
+			}
+			return nil
+		},
+	}
+	installCmd.Flags().BoolVar(&installQuality, "quality", false, "also install Go quality shift-left tools (golangci-lint, deadcode, lefthook) and print hints for others")
+	tools.AddCommand(installCmd)
 	return tools
 }
 
@@ -200,15 +219,25 @@ func newDevCmd() *cobra.Command {
 
 func newVerifyCmd() *cobra.Command {
 	var dir, out string
-	var checkDrift bool
+	var checkDrift, noQuality, strictTools bool
 	cmd := &cobra.Command{
 		Use:   "verify",
-		Short: "Run lint, generate, optional drift check, go vet, go test, and go build",
-		RunE:  func(*cobra.Command, []string) error { return VerifyTo(dir, out, checkDrift) },
+		Short: "Run lint, generate, optional drift check, quality check, go vet, go test, and go build",
+		RunE: func(*cobra.Command, []string) error {
+			return VerifyWithOptions(VerifyOptions{
+				ProjectDir:  dir,
+				OutDir:      out,
+				CheckDrift:  checkDrift,
+				NoQuality:   noQuality,
+				StrictTools: strictTools,
+			})
+		},
 	}
 	cmd.Flags().StringVarP(&dir, "dir", "d", ".", "project or schema-only directory")
 	cmd.Flags().StringVarP(&out, "out", "o", "", "keep generated app in this directory when verifying a schema-only source")
 	cmd.Flags().BoolVar(&checkDrift, "check-drift", false, "fail on modified or untracked generated files")
+	cmd.Flags().BoolVar(&noQuality, "no-quality", false, "skip quality shift-left checks")
+	cmd.Flags().BoolVar(&strictTools, "strict-tools", false, "fail if optional external quality tools are missing")
 	return cmd
 }
 

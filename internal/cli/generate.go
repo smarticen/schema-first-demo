@@ -120,6 +120,12 @@ plugins:
 			return err
 		}
 	}
+	if cfg.Web.SDKCmd != "" && dirExists(filepath.Join(absDir, filepath.FromSlash(cfg.Web.Dir))) {
+		fmt.Printf("\n[%s] Generating web SDK (%s)...\n", cfg.Name, cfg.Web.SDKCmd)
+		if err := runCmd(absDir, env, "sh", "-c", cfg.Web.SDKCmd); err != nil {
+			return err
+		}
+	}
 
 	// [2/6] Template-based Kratos layer code generation
 	fmt.Printf("\n[%s] [2/6] Generating kratos-layout layers (SQL, AIP SQL, biz, data, service, server, tests, custom)...\n", cfg.Name)

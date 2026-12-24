@@ -18,6 +18,7 @@ import (
 // ProjectModel is the parsed representation of all services under api/.
 type ProjectModel struct {
 	HasWebIndex bool
+	HasWebDist  bool
 	GoModule    string
 	DB          string
 	Services    []*ServiceModel
@@ -25,45 +26,52 @@ type ProjectModel struct {
 
 // ServiceModel represents one Protobuf service and its inferred CRUD resource metadata.
 type ServiceModel struct {
-	GoName         string // e.g., "ArticleService"
-	FullName       string // e.g., "article.v1.ArticleService"
-	Domain         string // from (sf.v1.service).domain
-	Owner          string // from (sf.v1.service).owner
-	Summary        string // from (sf.v1.service).summary
-	DeploymentUnit string // from (sf.v1.service).deployment_unit
-	Internal       bool   // from (sf.v1.service).internal
-	DependsOn      []string
-	ServiceDeps    []*ServiceModel
-	DBDeps         []string
-	ExternalDeps   []string
-	EmitsEvents    []string
-	ConsumesEvents []string
-	Resource       string // e.g., "Article"
-	ResourcePlural string // e.g., "Articles"
-	Slug           string // e.g., "article"
-	TableName      string // e.g., "articles"
-	POType         string // e.g., "db.Article"
-	PkgImportPath  string // e.g., "example.com/demo/api/article/v1"
-	PkgAlias       string // e.g., "articlev1"
-	ProtoDir       string // e.g., "article/v1"
-	IsCRUD         bool
-	HasSoftDelete  bool
-	HasPolicy      bool
-	StatusEnum     *EnumModel
-	ResourceMsg    *MessageModel
-	ListRespMsg    string // e.g., "ArticleSet"
-	ListItemsField string // e.g., "Articles"
-	CreateMethod   *MethodModel
-	GetMethod      *MethodModel
-	ListMethod     *MethodModel
-	UpdateMethod   *MethodModel
-	DeleteMethod   *MethodModel
-	CreateInField  string
-	UpdateInField  string
-	HasUpdateMask  bool
-	IDFieldName    string
-	Methods        []*MethodModel
-	ErrorReasons   []ErrorReasonModel
+	GoName            string // e.g., "ArticleService"
+	FullName          string // e.g., "article.v1.ArticleService"
+	Domain            string // from (sf.v1.service).domain
+	Owner             string // from (sf.v1.service).owner
+	Summary           string // from (sf.v1.service).summary
+	DeploymentUnit    string // from (sf.v1.service).deployment_unit
+	Internal          bool   // from (sf.v1.service).internal
+	DependsOn         []string
+	ServiceDeps       []*ServiceModel
+	DBDeps            []string
+	ExternalDeps      []string
+	EmitsEvents       []string
+	ConsumesEvents    []string
+	Meta              map[string]string
+	ScopeField        string // from (sf.v1.service).resource.scope_field
+	VersionField      string // from (sf.v1.service).resource.version_field
+	ListHasScopeField bool
+	ScopeFieldGoName  string
+	Resource          string // e.g., "Article"
+	ResourcePlural    string // e.g., "Articles"
+	Slug              string // e.g., "article"
+	TableName         string // e.g., "articles"
+	POType            string // e.g., "db.Article"
+	PkgImportPath     string // e.g., "example.com/demo/api/article/v1"
+	PkgAlias          string // e.g., "articlev1"
+	ProtoDir          string // e.g., "article/v1"
+	IsCRUD            bool
+	HasSoftDelete     bool
+	HasPolicy         bool
+	NeedsTx           bool
+	NeedsEventBus     bool
+	StatusEnum        *EnumModel
+	ResourceMsg       *MessageModel
+	ListRespMsg       string // e.g., "ArticleSet"
+	ListItemsField    string // e.g., "Articles"
+	CreateMethod      *MethodModel
+	GetMethod         *MethodModel
+	ListMethod        *MethodModel
+	UpdateMethod      *MethodModel
+	DeleteMethod      *MethodModel
+	CreateInField     string
+	UpdateInField     string
+	HasUpdateMask     bool
+	IDFieldName       string
+	Methods           []*MethodModel
+	ErrorReasons      []ErrorReasonModel
 }
 
 // EnumModel describes a resource status enum.
@@ -85,6 +93,7 @@ type FieldModel struct {
 	ProtoName   string
 	GoName      string
 	ColumnName  string
+	SQLGoName   string
 	SQLType     string
 	Kind        protoreflect.Kind
 	GoType      string
@@ -99,6 +108,12 @@ type FieldModel struct {
 	IsEnum      bool
 	EnumGoName  string
 	IsRepeated  bool
+	IsList      bool
+	IsMap       bool
+	IsOptional  bool
+	IsJSON      bool
+	JSONKind    string // "", "string_slice", "string_map", "raw"
+	MsgGoName   string
 	IsSupported bool
 	PII         bool
 	Filterable  bool
@@ -106,15 +121,28 @@ type FieldModel struct {
 	Immutable   bool
 	Unique      bool
 	Index       bool
+	Meta        map[string]string
+}
+
+// MethodFieldModel exposes request field details to custom templates.
+type MethodFieldModel struct {
+	ProtoName string
+	GoName    string
+	Type      string
+	JSONType  string
+	Comment   string
+	Required  bool
 }
 
 // MethodModel describes a single RPC method and its decoded sf.v1/http options.
 type MethodModel struct {
 	GoName       string
+	Comment      string
 	InputGoName  string
 	OutputGoName string
 	InputImport  string
 	OutputImport string
+	InputFields  []MethodFieldModel
 	ClientStream bool
 	ServerStream bool
 	CRUDRole     string // "", "create", "get", "list", "update", "delete"
@@ -128,6 +156,7 @@ type MethodModel struct {
 	TimeoutMS    uint32
 	Transaction  string
 	EmitsEvents  []string
+	Meta         map[string]string
 }
 
 // ErrorReasonModel describes an error enum value in the same proto package.
@@ -155,15 +184,111 @@ func (s *ServiceModel) DomainFields() []*FieldModel {
 	return out
 }
 
-// MutableFields returns domain fields that are NOT marked immutable.
+// MutableFields returns domain fields that are NOT marked immutable and NOT the optimistic-lock version column.
 func (s *ServiceModel) MutableFields() []*FieldModel {
 	var out []*FieldModel
 	for _, f := range s.DomainFields() {
-		if !f.Immutable {
+		if !f.Immutable && (s.VersionField == "" || f.ProtoName != s.VersionField) {
 			out = append(out, f)
 		}
 	}
 	return out
+}
+
+// HasJSONFields reports whether any domain field is stored as JSON.
+func (s *ServiceModel) HasJSONFields() bool {
+	for _, f := range s.DomainFields() {
+		if f.IsJSON {
+			return true
+		}
+	}
+	return false
+}
+
+// HasOptionalFields reports whether any non-JSON, non-timestamp domain field uses proto3 optional.
+func (s *ServiceModel) HasOptionalFields() bool {
+	for _, f := range s.DomainFields() {
+		if f.IsOptional && !f.IsTimestamp && !f.IsJSON {
+			return true
+		}
+	}
+	return false
+}
+
+// HasRawJSONFields reports whether any domain field uses json.RawMessage.
+func (s *ServiceModel) HasRawJSONFields() bool {
+	for _, f := range s.DomainFields() {
+		if f.IsJSON && f.JSONKind == "raw" {
+			return true
+		}
+	}
+	return false
+}
+
+// RawGoType returns the protobuf Go type expression for a raw JSON field in package alias pkgAlias.
+func (f *FieldModel) RawGoType(pkgAlias string) string {
+	if f.IsList {
+		if f.MsgGoName != "" {
+			return "[]*" + pkgAlias + "." + f.MsgGoName
+		}
+		return "[]" + f.scalarProtoGoType()
+	}
+	if f.IsMap {
+		return "json.RawMessage"
+	}
+	if f.MsgGoName != "" {
+		return "*" + pkgAlias + "." + f.MsgGoName
+	}
+	return f.scalarProtoGoType()
+}
+
+func (f *FieldModel) scalarProtoGoType() string {
+	switch f.Kind {
+	case protoreflect.BoolKind:
+		return "bool"
+	case protoreflect.Int32Kind, protoreflect.Sint32Kind, protoreflect.Sfixed32Kind:
+		return "int32"
+	case protoreflect.Int64Kind, protoreflect.Sint64Kind, protoreflect.Sfixed64Kind:
+		return "int64"
+	case protoreflect.Uint32Kind, protoreflect.Fixed32Kind:
+		return "uint32"
+	case protoreflect.Uint64Kind, protoreflect.Fixed64Kind:
+		return "uint64"
+	case protoreflect.FloatKind:
+		return "float32"
+	case protoreflect.DoubleKind:
+		return "float64"
+	default:
+		return "string"
+	}
+}
+
+// ScopeColumn returns the SQL column name corresponding to ScopeField, or ScopeField itself.
+func (s *ServiceModel) ScopeColumn() string {
+	for _, f := range s.DomainFields() {
+		if f.ProtoName == s.ScopeField || f.ColumnName == s.ScopeField {
+			return f.ColumnName
+		}
+	}
+	return s.ScopeField
+}
+
+// VersionFieldModel returns the FieldModel matching VersionField, if present.
+func (s *ServiceModel) VersionFieldModel() *FieldModel {
+	if s.VersionField == "" {
+		return nil
+	}
+	for _, f := range s.DomainFields() {
+		if f.ProtoName == s.VersionField || f.ColumnName == s.VersionField {
+			return f
+		}
+	}
+	return nil
+}
+
+// HasVersionLock reports whether optimistic locking is active on this CRUD service.
+func (s *ServiceModel) HasVersionLock() bool {
+	return s.VersionFieldModel() != nil
 }
 
 // FilterableFields returns allowed AIP filter fields.
@@ -182,7 +307,7 @@ func (s *ServiceModel) FilterableFields() []*FieldModel {
 	}
 	var out []*FieldModel
 	for _, f := range s.ResourceMsg.Fields {
-		if f.IsStatus || !f.IsSupported {
+		if f.IsStatus || !f.IsSupported || f.IsJSON {
 			continue
 		}
 		if hasExplicit && !f.IsID && !f.IsCreatedAt && !f.IsUpdatedAt && !f.Filterable {
@@ -212,7 +337,7 @@ func (s *ServiceModel) SortableFields() []*FieldModel {
 	}
 	var out []*FieldModel
 	for _, f := range s.ResourceMsg.Fields {
-		if f.IsStatus || !f.IsSupported {
+		if f.IsStatus || !f.IsSupported || f.IsJSON {
 			continue
 		}
 		if f.IsID || f.IsCreatedAt || f.IsUpdatedAt || f.Sortable {
@@ -380,6 +505,14 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 				sm.Internal = so.Internal
 				sm.DependsOn = append([]string(nil), so.DependsOn...)
 				sm.ConsumesEvents = append([]string(nil), so.ConsumesEvents...)
+				sm.Meta = so.Meta
+				if len(so.ConsumesEvents) > 0 {
+					sm.NeedsEventBus = true
+				}
+				if so.Resource != nil {
+					sm.ScopeField = so.Resource.ScopeField
+					sm.VersionField = so.Resource.VersionField
+				}
 			}
 			if sm.DeploymentUnit == "" {
 				sm.DeploymentUnit = "monolith"
@@ -389,10 +522,12 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 			for _, m := range svc.Methods {
 				mm := &MethodModel{
 					GoName:       m.GoName,
+					Comment:      strings.Join(strings.Fields(string(m.Comments.Leading)), " "),
 					InputGoName:  m.Input.GoIdent.GoName,
 					OutputGoName: m.Output.GoIdent.GoName,
 					InputImport:  string(m.Input.GoIdent.GoImportPath),
 					OutputImport: string(m.Output.GoIdent.GoImportPath),
+					InputFields:  buildMethodFields(m.Input),
 					ClientStream: m.Desc.IsStreamingClient(),
 					ServerStream: m.Desc.IsStreamingServer(),
 				}
@@ -409,8 +544,13 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 					mm.AuditLog = mo.AuditLog
 					mm.TimeoutMS = mo.TimeoutMS
 					mm.Transaction = mo.Transaction
+					mm.Meta = mo.Meta
+					if mo.Transaction != "" {
+						sm.NeedsTx = true
+					}
 					mm.EmitsEvents = append([]string(nil), mo.EmitsEvents...)
 					for _, ev := range mo.EmitsEvents {
+						sm.NeedsEventBus = true
 						if !emittedSet[ev] {
 							emittedSet[ev] = true
 							sm.EmitsEvents = append(sm.EmitsEvents, ev)
@@ -443,6 +583,14 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 						for _, fld := range m.Output.Fields {
 							if fld.Desc.IsList() && fld.Message != nil && fld.Message.GoIdent.GoName == resource {
 								sm.ListItemsField = fld.GoName
+							}
+						}
+						if sm.ScopeField != "" {
+							for _, fld := range m.Input.Fields {
+								if string(fld.Desc.Name()) == sm.ScopeField {
+									sm.ListHasScopeField = true
+									sm.ScopeFieldGoName = fld.GoName
+								}
 							}
 						}
 					case "Update" + resource:
@@ -525,6 +673,48 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 	}, nil
 }
 
+func buildMethodFields(m *protogen.Message) []MethodFieldModel {
+	if m == nil {
+		return nil
+	}
+	out := make([]MethodFieldModel, 0, len(m.Fields))
+	for _, f := range m.Fields {
+		typ := f.Desc.Kind().String()
+		jsonTyp := "string"
+		switch f.Desc.Kind() {
+		case protoreflect.BoolKind:
+			jsonTyp = "boolean"
+		case protoreflect.Int32Kind, protoreflect.Sint32Kind, protoreflect.Sfixed32Kind,
+			protoreflect.Int64Kind, protoreflect.Sint64Kind, protoreflect.Sfixed64Kind,
+			protoreflect.Uint32Kind, protoreflect.Fixed32Kind, protoreflect.Uint64Kind, protoreflect.Fixed64Kind:
+			jsonTyp = "integer"
+		case protoreflect.FloatKind, protoreflect.DoubleKind:
+			jsonTyp = "number"
+		case protoreflect.MessageKind, protoreflect.GroupKind:
+			typ = string(f.Desc.Message().Name())
+			jsonTyp = "object"
+		case protoreflect.EnumKind:
+			typ = string(f.Desc.Enum().Name())
+			jsonTyp = "string"
+		}
+		if f.Desc.IsMap() {
+			jsonTyp = "object"
+			typ = "map"
+		} else if f.Desc.IsList() {
+			jsonTyp = "array"
+			typ = "repeated " + typ
+		}
+		out = append(out, MethodFieldModel{
+			ProtoName: string(f.Desc.Name()),
+			GoName:    f.GoName,
+			Type:      typ,
+			JSONType:  jsonTyp,
+			Comment:   strings.Join(strings.Fields(string(f.Comments.Leading)), " "),
+		})
+	}
+	return out
+}
+
 func buildStatusEnum(e *protogen.Enum) *EnumModel {
 	em := &EnumModel{GoName: e.GoIdent.GoName}
 	for _, v := range e.Values {
@@ -557,9 +747,16 @@ func buildMessageModel(m *protogen.Message) *MessageModel {
 			IsCreatedAt: pn == "created_at",
 			IsUpdatedAt: pn == "updated_at",
 			IsStatus:    pn == "status" && f.Enum != nil,
+			IsList:      f.Desc.IsList(),
+			IsMap:       f.Desc.IsMap(),
 			IsRepeated:  f.Desc.IsList() || f.Desc.IsMap(),
+			IsOptional:  f.Desc.HasOptionalKeyword(),
 			IsSupported: true,
 		}
+		if f.Message != nil && !fm.IsMap {
+			fm.MsgGoName = f.Message.GoIdent.GoName
+		}
+		explicitJSON := false
 		if fo, ok := sfopts.GetFieldOptions(f.Desc); ok {
 			fm.PII = fo.PII
 			fm.Filterable = fo.Filterable
@@ -567,29 +764,45 @@ func buildMessageModel(m *protogen.Message) *MessageModel {
 			fm.Immutable = fo.Immutable
 			fm.Unique = fo.Unique
 			fm.Index = fo.Index
+			fm.Meta = fo.Meta
+			explicitJSON = fo.JSON
 			if fo.Column != "" {
 				fm.ColumnName = fo.Column
 			}
 			fm.SQLType = fo.SQLType
 		}
-		if fm.IsRepeated {
-			fm.IsSupported = false
-		} else if f.Message != nil {
+		fm.SQLGoName = sqlcGoName(fm.ColumnName)
+		switch {
+		case fm.IsList && f.Desc.Kind() == protoreflect.StringKind:
+			fm.IsJSON = true
+			fm.JSONKind = "string_slice"
+			fm.GoType = "[]string"
+		case fm.IsMap && f.Desc.MapKey().Kind() == protoreflect.StringKind && f.Desc.MapValue().Kind() == protoreflect.StringKind:
+			fm.IsJSON = true
+			fm.JSONKind = "string_map"
+			fm.GoType = "map[string]string"
+		case fm.IsRepeated || explicitJSON:
+			fm.IsJSON = true
+			fm.JSONKind = "raw"
+			fm.GoType = "json.RawMessage"
+		case f.Message != nil:
 			if string(f.Message.Desc.FullName()) == "google.protobuf.Timestamp" {
 				fm.IsTimestamp = true
 				fm.GoType = "time.Time"
 				fm.AIPType = "filtering.TypeTimestamp"
 				fm.AIPColKind = "aipColTimestamp"
 			} else {
-				fm.IsSupported = false
+				fm.IsJSON = true
+				fm.JSONKind = "raw"
+				fm.GoType = "json.RawMessage"
 			}
-		} else if f.Enum != nil {
+		case f.Enum != nil:
 			fm.IsEnum = true
 			fm.EnumGoName = f.Enum.GoIdent.GoName
 			fm.GoType = "int32"
 			fm.AIPType = "filtering.TypeInt"
 			fm.AIPColKind = "aipColInt"
-		} else {
+		default:
 			switch f.Desc.Kind() {
 			case protoreflect.StringKind:
 				fm.GoType = "string"
@@ -654,6 +867,26 @@ func toPascal(s string) string {
 	var b strings.Builder
 	for _, p := range parts {
 		if p == "" {
+			continue
+		}
+		b.WriteString(strings.ToUpper(p[:1]))
+		if len(p) > 1 {
+			b.WriteString(strings.ToLower(p[1:]))
+		}
+	}
+	return b.String()
+}
+
+// sqlcGoName mirrors sqlc v1.31.1 default struct field naming (initialisms: ["id"]).
+func sqlcGoName(col string) string {
+	parts := strings.FieldsFunc(col, func(r rune) bool { return r == '_' || r == '-' })
+	var b strings.Builder
+	for _, p := range parts {
+		if p == "" {
+			continue
+		}
+		if strings.EqualFold(p, "id") {
+			b.WriteString("ID")
 			continue
 		}
 		b.WriteString(strings.ToUpper(p[:1]))

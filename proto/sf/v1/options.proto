@@ -22,6 +22,8 @@ message ServiceOptions {
   bool internal = 7;
   // Domain event message full names consumed by this service/module.
   repeated string consumes_events = 8;
+  // Arbitrary key-value metadata passed through to custom templates and docs.
+  map<string, string> meta = 9;
 }
 
 message ResourceSpec {
@@ -29,6 +31,10 @@ message ResourceSpec {
   string table = 2;
   bool soft_delete = 3;
   bool generate_crud = 4;
+  // Optional scope/tenant column enforced on generated CRUD/AIP list queries (e.g. "space_id", "tenant_id").
+  string scope_field = 5;
+  // Optional integer version column enforced for optimistic locking on Update (e.g. "version").
+  string version_field = 6;
 }
 
 // Method-level policy options consumed by `sf _plugin policy` and custom templates.
@@ -42,12 +48,16 @@ message MethodOptions {
   string transaction = 7;
   // Domain event message full names emitted by this RPC method.
   repeated string emits_events = 8;
+  // Arbitrary key-value metadata passed through to custom templates (e.g. MCP tools, webhooks, skills) and docs.
+  map<string, string> meta = 9;
 }
 
 message AuthPolicy {
   bool public = 1;
   repeated string permissions = 2;
   repeated string roles = 3;
+  // Optional request field path (supports dotted nested paths like "resource.space_id") checked by ScopeAuthorizer.
+  string scope_field = 4;
 }
 
 message RateLimitPolicy {
@@ -70,6 +80,10 @@ message FieldOptions {
   string sql_type = 6;
   bool unique = 7;
   bool index = 8;
+  // Store field as JSON text/JSONB in SQL columns (inferred automatically for repeated/map/nested messages).
+  bool json = 9;
+  // Arbitrary key-value metadata passed through to custom templates and docs.
+  map<string, string> meta = 10;
 }
 
 // Enum-value error metadata consumed by `sf _plugin errors`.

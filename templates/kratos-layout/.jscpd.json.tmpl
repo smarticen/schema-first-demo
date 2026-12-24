@@ -1,0 +1,29 @@
+{
+  "threshold": 5,
+  "minTokens": 50,
+  "minLines": 5,
+  "mode": "mild",
+  "reporters": ["json"],
+  "output": ".sf/jscpd-report",
+  "ignore": [
+    "**/*_test.go",
+    ".git/**",
+    "**/*.pb.go",
+    "**/*_gen.go",
+    "internal/data/db/**",
+    "cmd/server/wire_gen.go",
+    "internal/conf/*.pb.go",
+    "openapi.yaml",
+    "topology.mmd",
+    "topology.json",
+    "topology.c4",
+    "internal/data/sql/snapshot/**",
+    ".sf/**",
+    "out/**",
+    "bin/**",
+    "web/src/gen/**",
+    "web/dist/**",
+    "web/node_modules/**"
+  ],
+  "format": ["go", "typescript", "javascript", "tsx", "jsx"]
+}

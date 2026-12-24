@@ -38,6 +38,7 @@ type richService struct {
 	Internal       bool
 	DependsOn      []string
 	ConsumesEvents []string
+	Meta           map[string]string
 	Methods        []richMethod
 }
 
@@ -52,6 +53,7 @@ type richMethod struct {
 	Public      bool
 	Permissions []string
 	Roles       []string
+	ScopeField  string
 	CacheTTL    uint32
 	CacheKeys   []string
 	RateLimit   uint32
@@ -61,6 +63,7 @@ type richMethod struct {
 	TimeoutMS   uint32
 	Transaction string
 	EmitsEvents []string
+	Meta        map[string]string
 	Request     []richField
 	Response    []richField
 }
@@ -237,6 +240,7 @@ func buildRichDocs(raw []byte) (*richDocs, error) {
 				}
 				rs.DependsOn = append(rs.DependsOn, so.DependsOn...)
 				rs.ConsumesEvents = append(rs.ConsumesEvents, so.ConsumesEvents...)
+				rs.Meta = so.Meta
 			}
 			if rs.Domain == "" {
 				rs.Domain = strings.ToLower(strings.TrimSuffix(rs.Name, "Service"))
@@ -272,6 +276,7 @@ func buildRichDocs(raw []byte) (*richDocs, error) {
 						m.Public = mo.Auth.Public
 						m.Permissions = append(m.Permissions, mo.Auth.Permissions...)
 						m.Roles = append(m.Roles, mo.Auth.Roles...)
+						m.ScopeField = mo.Auth.ScopeField
 					}
 					if mo.Cache != nil {
 						m.CacheTTL = mo.Cache.TTLSeconds
@@ -286,6 +291,7 @@ func buildRichDocs(raw []byte) (*richDocs, error) {
 					m.TimeoutMS = mo.TimeoutMS
 					m.Transaction = mo.Transaction
 					m.EmitsEvents = append(m.EmitsEvents, mo.EmitsEvents...)
+					m.Meta = mo.Meta
 				}
 				m.Request = sfRichFields(md.Input())
 				m.Response = sfRichFields(md.Output())
@@ -560,6 +566,18 @@ func (s *richService) markdown() string {
 		if len(m.EmitsEvents) > 0 {
 			fmt.Fprintf(&b, "- **发出事件**：`%s`\n", strings.Join(m.EmitsEvents, "`, `"))
 		}
+		if len(m.Meta) > 0 {
+			keys := make([]string, 0, len(m.Meta))
+			for k := range m.Meta {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			parts := make([]string, 0, len(keys))
+			for _, k := range keys {
+				parts = append(parts, fmt.Sprintf("`%s=%s`", k, m.Meta[k]))
+			}
+			fmt.Fprintf(&b, "- **自定义元数据**：%s\n", strings.Join(parts, ", "))
+		}
 		b.WriteString("\n#### 请求字段\n\n")
 		b.WriteString(fieldTable(m.Request))
 		if len(m.Response) > 0 && m.Output != "google.protobuf.Empty" {
@@ -621,10 +639,12 @@ func (s *richService) aiContextMarkdown() string {
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("## 已由生成层处理（不要重复实现）\n\n")
-	b.WriteString("- 鉴权与 RBAC 权限检查、限流、缓存、幂等、超时与审计日志\n")
-	b.WriteString("- PII 脱敏与结构化日志\n")
-	b.WriteString("- 错误映射与 HTTP / gRPC 传输注册\n")
+	b.WriteString("## 可复用生成物与质量约束（不要重复实现）\n\n")
+	b.WriteString("- 鉴权与 RBAC / Scope 权限检查、限流、缓存、幂等、超时与审计日志（`*_policy.pb.go`）\n")
+	b.WriteString("- PII 脱敏与结构化日志（`Redact*`）\n")
+	b.WriteString("- 错误映射与 HTTP / gRPC 传输注册（`*_errors.pb.go`、`internal/server/register_gen.go`）\n")
+	b.WriteString("- 事务管理（`biz.Transaction`）、进程内事件总线（`biz.EventBus`）与自定义扩展钩子（`server.ServerOptions`）\n")
+	b.WriteString("- 修改前请先检查现有辅助函数避免重复造轮子；完成后运行 `sf verify`（或 `sf quality check --staged`）并修复所有报错\n")
 	return b.String()
 }
 
@@ -872,8 +892,13 @@ func (d *richDocs) rbacMarkdown() string {
 	var b strings.Builder
 	b.WriteString("# RBAC 与策略矩阵\n\n")
 	b.WriteString("> 自动提取自 `(sf.v1.method)` 的鉴权、缓存、限流、幂等与审计声明。\n\n")
+	pivot := d.roleCapabilityMarkdown()
 	if len(d.RBAC) == 0 {
-		b.WriteString("_未声明公开 RPC 方法。_\n")
+		if pivot == "" {
+			b.WriteString("_未声明公开 RPC 方法。_\n")
+			return b.String()
+		}
+		b.WriteString(pivot)
 		return b.String()
 	}
 	rows := make([][]string, 0, len(d.RBAC))
@@ -881,6 +906,7 @@ func (d *richDocs) rbacMarkdown() string {
 		rows = append(rows, []string{"`" + r.Service + "`", "`" + r.RPC + "`", r.Route, r.Auth, r.Cache, r.RateLimit, yesNo(r.Idempotent), yesNo(r.Audit)})
 	}
 	b.WriteString(mdTable([]string{"服务", "RPC", "HTTP 路由", "鉴权 / 权限", "缓存", "限流", "幂等", "审计"}, rows))
+	b.WriteString(pivot)
 	return b.String()
 }
 
@@ -986,6 +1012,10 @@ func (ref *reference) databaseMarkdown(tableLink func(string) string) string {
 		rows = append(rows, []string{tableLink(t.Name), fmt.Sprint(len(t.Columns)), fmt.Sprint(len(t.Indexes)), fmt.Sprint(len(t.Constraints))})
 	}
 	b.WriteString(mdTable([]string{"表", "列数", "索引", "约束"}, rows))
+	if er := ref.erDiagramMarkdown(); er != "" {
+		b.WriteString("\n## 实体关系图（ER）\n\n")
+		b.WriteString(er)
+	}
 	return b.String()
 }
 

@@ -78,3 +78,39 @@ func runToolsInstall() error {
 	fmt.Printf("[OK] atlas installed at %s\n", dest)
 	return nil
 }
+
+func runQualityToolsInstall() error {
+	pkgs := []struct {
+		bin string
+		mod string
+	}{
+		{"golangci-lint", "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest"},
+		{"deadcode", "golang.org/x/tools/cmd/deadcode@latest"},
+		{"lefthook", "github.com/evilmartians/lefthook@latest"},
+	}
+	env := buildToolEnv()
+	gb := goBinDir()
+	for _, p := range pkgs {
+		if path, err := exec.LookPath(p.bin); err == nil {
+			fmt.Printf("[OK] %s already installed: %s\n", p.bin, path)
+			continue
+		}
+		if gb != "" {
+			if cand := filepath.Join(gb, exeName(p.bin)); fileExists(cand) {
+				fmt.Printf("[OK] %s already installed: %s\n", p.bin, cand)
+				continue
+			}
+		}
+		fmt.Printf("[INSTALL] %s (%s)...\n", p.bin, p.mod)
+		if err := runCmd(".", env, "go", "install", p.mod); err != nil {
+			return err
+		}
+	}
+	fmt.Println("\nOptional cross-language quality tools (install as needed):")
+	fmt.Println("  - gitleaks : https://github.com/gitleaks/gitleaks#installing")
+	fmt.Println("  - jscpd    : npm i -g jscpd")
+	fmt.Println("  - ast-grep : npm i -g @ast-grep/cli (or cargo install ast-grep)")
+	fmt.Println("  - lizard   : pip install lizard")
+	fmt.Println("  - semgrep  : pip install semgrep")
+	return nil
+}

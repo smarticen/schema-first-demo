@@ -1,0 +1,14 @@
+name: wiki
+go_module: example.com/wiki
+db: sqlite
+quality:
+  enabled: true
+  preset: standard
+codegen:
+  custom:
+    - name: mcp-adapter
+      template_dir: schema/custom_templates/mcp
+      out: internal/server
+    - name: agent-skill
+      template_dir: schema/custom_templates/skill
+      out: gen/agent

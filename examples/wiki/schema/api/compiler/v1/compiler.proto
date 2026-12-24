@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package compiler.v1;
+
+import "sf/v1/options.proto";
+
+option go_package = "example.com/wiki/api/compiler/v1;compilerv1";
+
+// CompilerService is an internal in-process module that compiles frozen source snapshots
+// against saved meta-schemas and atomically publishes live wiki pages.
+service CompilerService {
+  option (sf.v1.service) = {
+    domain: "refresh"
+    owner: "platform"
+    summary: "两阶段统一编排与原子发布内部编译引擎"
+    depends_on: ["db:refresh_runs", "audit.v1.AuditService"]
+    deployment_unit: "monolith"
+    internal: true
+    consumes_events: [
+      "events.v1.SourceSyncedEvent",
+      "events.v1.SchemaSavedEvent",
+      "events.v1.RefreshTriggeredEvent"
+    ]
+  };
+
+  // CompileSpace runs incremental compilation and atomic publish for a single space.
+  rpc CompileSpace (CompileSpaceRequest) returns (CompileSpaceResponse) {
+    option (sf.v1.method) = {
+      emits_events: ["events.v1.WikiPublishedEvent"]
+    };
+  }
+}
+
+message CompileSpaceRequest {
+  string space_id = 1;
+  string run_id = 2;
+  bool full_rebuild = 3;
+}
+
+message CompileSpaceResponse {
+  int32 compiled_pages = 1;
+  int32 failed_items = 2;
+}

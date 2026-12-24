@@ -1,0 +1,10 @@
+# CLAUDE.md — {{.Name}}
+
+See [AGENTS.md](./AGENTS.md) for architecture boundaries and repository conventions.
+
+## Mandatory Completion Checklist
+
+1. Before writing code, check existing `internal/biz/`, generated `*_errors.pb.go`, `*_policy.pb.go`, and `sf docs` AI context to avoid duplicating helpers.
+2. Never edit generated files (`*.pb.go`, `*_gen.go`, `internal/data/db/*`, `wire_gen.go`, `internal/data/sql/snapshot/*`). Edit `.proto` / `.sql` and run `sf generate`.
+3. Run `sf verify` (or `make verify`) after modifications and fix every error until exit code is `0`.
+4. Do not bypass Git hooks with `--no-verify`. For fast checks during iteration, run `sf quality check --staged`.

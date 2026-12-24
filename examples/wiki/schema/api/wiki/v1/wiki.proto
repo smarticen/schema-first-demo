@@ -1,0 +1,164 @@
+syntax = "proto3";
+
+package wiki.v1;
+
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+import "sf/v1/options.proto";
+
+option go_package = "example.com/wiki/api/wiki/v1;wikiv1";
+
+// WikiService serves compiled, strongly typed wiki pages and page-reference graphs.
+service WikiService {
+  option (sf.v1.service) = {
+    domain: "wiki"
+    owner: "knowledge"
+    summary: "强 Schema 编译后的 Wiki 页面目录、读取与引用关系图谱"
+    depends_on: ["db:wiki_pages", "space.v1.SpaceService"]
+    deployment_unit: "monolith"
+    resource: {
+      name: "WikiPage"
+      table: "wiki_pages"
+      soft_delete: true
+      generate_crud: true
+      scope_field: "space_id"
+      version_field: "version"
+    }
+  };
+
+  // CreateWikiPage inserts a compiled wiki page snapshot inside a space.
+  rpc CreateWikiPage (CreateWikiPageRequest) returns (WikiPage) {
+    option (google.api.http) = {
+      post: "/v1/wiki-pages"
+      body: "wiki_page"
+    };
+    option (sf.v1.method) = {
+      auth: { roles: ["owner", "admin"], permissions: ["wiki:write"], scope_field: "wiki_page.space_id" }
+      emits_events: ["events.v1.WikiPublishedEvent"]
+    };
+  }
+
+  // GetWikiPage reads a single compiled wiki page by ID.
+  rpc GetWikiPage (GetWikiPageRequest) returns (WikiPage) {
+    option (google.api.http) = {
+      get: "/v1/wiki-pages/{id}"
+    };
+    option (sf.v1.method) = {
+      auth: { permissions: ["wiki:read"] }
+      cache: { ttl_seconds: 30, key_fields: ["id"] }
+      meta: { key: "mcp_tool", value: "wiki_read_page" }
+    };
+  }
+
+  // ListWikiPages lists compiled wiki pages within a space.
+  rpc ListWikiPages (ListWikiPagesRequest) returns (WikiPageSet) {
+    option (google.api.http) = {
+      get: "/v1/wiki-pages"
+    };
+    option (sf.v1.method) = {
+      auth: { permissions: ["wiki:read"], scope_field: "space_id" }
+      meta: { key: "mcp_tool", value: "wiki_list_pages" }
+    };
+  }
+
+  // UpdateWikiPage atomically updates a compiled wiki page with optimistic locking.
+  rpc UpdateWikiPage (UpdateWikiPageRequest) returns (WikiPage) {
+    option (google.api.http) = {
+      put: "/v1/wiki-pages/{wiki_page.id}"
+      body: "wiki_page"
+    };
+    option (sf.v1.method) = {
+      auth: { roles: ["owner", "admin"], permissions: ["wiki:write"], scope_field: "wiki_page.space_id" }
+      emits_events: ["events.v1.WikiPublishedEvent"]
+    };
+  }
+
+  // DeleteWikiPage soft-deletes a compiled wiki page.
+  rpc DeleteWikiPage (DeleteWikiPageRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      delete: "/v1/wiki-pages/{id}"
+    };
+    option (sf.v1.method) = {
+      auth: { roles: ["owner", "admin"], permissions: ["wiki:write"] }
+      audit_log: true
+    };
+  }
+
+  // GetPageGraph returns outbound and inbound citations for a compiled wiki page.
+  rpc GetPageGraph (GetPageGraphRequest) returns (GetPageGraphResponse) {
+    option (google.api.http) = {
+      get: "/v1/wiki-pages/{id}/graph"
+    };
+    option (sf.v1.method) = {
+      auth: { permissions: ["wiki:read"] }
+    };
+  }
+}
+
+enum WikiPageStatus {
+  WIKI_PAGE_STATUS_UNSPECIFIED = 0;
+  WIKI_PAGE_STATUS_ACTIVE = 1;
+  WIKI_PAGE_STATUS_DELETED = 2;
+}
+
+message WikiPage {
+  string id = 1;
+  string space_id = 2 [(sf.v1.field) = { immutable: true, filterable: true, index: true }];
+  string page_key = 3 [(sf.v1.field) = { immutable: true, filterable: true }];
+  string title = 4 [(sf.v1.field) = { filterable: true, sortable: true }];
+  string summary = 5;
+  string markdown_body = 6;
+  int64 version = 7;
+  repeated string source_refs = 8;
+  WikiPageStatus status = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
+}
+
+message WikiPageSet {
+  repeated WikiPage wiki_pages = 1;
+  string next_page_token = 2;
+}
+
+message CreateWikiPageRequest {
+  WikiPage wiki_page = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetWikiPageRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListWikiPagesRequest {
+  string space_id = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+  string filter = 4;
+  string order_by = 5;
+}
+
+message UpdateWikiPageRequest {
+  WikiPage wiki_page = 1 [(google.api.field_behavior) = REQUIRED];
+  google.protobuf.FieldMask update_mask = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message DeleteWikiPageRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetPageGraphRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message PageEdge {
+  string from_page_key = 1;
+  string to_page_key = 2;
+  string relation = 3;
+}
+
+message GetPageGraphResponse {
+  string page_key = 1;
+  repeated PageEdge edges = 2;
+}

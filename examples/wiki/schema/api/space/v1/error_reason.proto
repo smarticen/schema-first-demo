@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package space.v1;
+
+import "sf/v1/options.proto";
+
+option go_package = "example.com/wiki/api/space/v1;spacev1";
+
+enum ErrorReason {
+  SPACE_UNSPECIFIED = 0;
+  SPACE_NOT_FOUND = 1 [(sf.v1.error) = {
+    http_status: 404
+    message: "space not found"
+    i18n_key: "err.space.not_found"
+  }];
+  SPACE_INVALID_ARGUMENT = 2 [(sf.v1.error) = {
+    http_status: 400
+    message: "invalid space argument"
+    i18n_key: "err.space.invalid_argument"
+  }];
+  SPACE_VERSION_CONFLICT = 3 [(sf.v1.error) = {
+    http_status: 409
+    message: "space version conflict"
+    retryable: true
+    i18n_key: "err.space.version_conflict"
+  }];
+}

@@ -49,7 +49,7 @@ func NewTodoRepo(data *Data) biz.TodoRepo {
 }
 
 func (r *todoRepo) FindByID(ctx context.Context, id uuid.UUID) (*biz.Todo, error) {
-	po, err := r.data.queries.GetTodoByID(ctx, id.String())
+	po, err := r.data.Q(ctx).GetTodoByID(ctx, id.String())
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, biz.ErrTodoNotFound
@@ -82,7 +82,7 @@ func (r *todoRepo) ListTodos(ctx context.Context, opts ...biz.ListOption) ([]*bi
 	if err != nil {
 		return nil, err
 	}
-	rows, err := r.data.db.QueryContext(ctx, query, args...)
+	rows, err := r.data.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +114,7 @@ func (r *todoRepo) CreateTodo(ctx context.Context, t *biz.Todo) (*biz.Todo, erro
 	if t.Completed {
 		completed = 1
 	}
-	{{end}}err := r.data.queries.CreateTodo(ctx, db.CreateTodoParams{
+	{{end}}err := r.data.Q(ctx).CreateTodo(ctx, db.CreateTodoParams{
 		ID:        id.String(),
 		Title:     t.Title,
 		Content:   t.Content,
@@ -143,7 +143,7 @@ func (r *todoRepo) UpdateTodo(ctx context.Context, t *biz.Todo) (*biz.Todo, erro
 	if t.Completed {
 		completed = 1
 	}
-	{{end}}affected, err := r.data.queries.UpdateTodo(ctx, db.UpdateTodoParams{
+	{{end}}affected, err := r.data.Q(ctx).UpdateTodo(ctx, db.UpdateTodoParams{
 		Title:     t.Title,
 		Content:   t.Content,
 		Completed: {{if eq .DB "sqlite"}}completed{{else}}t.Completed{{end}},
@@ -161,7 +161,7 @@ func (r *todoRepo) UpdateTodo(ctx context.Context, t *biz.Todo) (*biz.Todo, erro
 
 func (r *todoRepo) DeleteTodo(ctx context.Context, id uuid.UUID) error {
 	now := time.Now().UTC()
-	affected, err := r.data.queries.SoftDeleteTodo(ctx, db.SoftDeleteTodoParams{
+	affected, err := r.data.Q(ctx).SoftDeleteTodo(ctx, db.SoftDeleteTodoParams{
 		UpdatedAt: now.Format(time.RFC3339Nano),
 		ID:        id.String(),
 	})

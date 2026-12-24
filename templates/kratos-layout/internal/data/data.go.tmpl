@@ -1,6 +1,7 @@
 package data
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -16,11 +17,66 @@ import (
 {{end}}	_ "modernc.org/sqlite"
 )
 
+type ctxTxKey struct{}
+
 // Data holds the long-lived database pool and sqlc Queries shared by repos.
 type Data struct {
 	db      *sql.DB
 	queries *db.Queries
 	dialect string
+}
+
+// InTx executes fn inside a SQL transaction bound to ctx.
+func (d *Data) InTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	if _, ok := ctx.Value(ctxTxKey{}).(*sql.Tx); ok {
+		return fn(ctx)
+	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	txCtx := context.WithValue(ctx, ctxTxKey{}, tx)
+	if err := fn(txCtx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// Q returns sqlc Queries bound to the active context transaction if present.
+func (d *Data) Q(ctx context.Context) *db.Queries {
+	if tx, ok := ctx.Value(ctxTxKey{}).(*sql.Tx); ok {
+		return d.queries.WithTx(tx)
+	}
+	return d.queries
+}
+
+// QueryContext executes a query on the active context transaction if present, otherwise on the pool.
+func (d *Data) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if tx, ok := ctx.Value(ctxTxKey{}).(*sql.Tx); ok {
+		return tx.QueryContext(ctx, query, args...)
+	}
+	return d.db.QueryContext(ctx, query, args...)
+}
+
+func ensureSQLiteDir(source string) error {
+	if source == ":memory:" || strings.HasPrefix(source, "file:") {
+		return nil
+	}
+	dir := filepath.Dir(source)
+	if dir == "" || dir == "." {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return fmt.Errorf("create sqlite dir: %w", err)
+	}
+	return nil
+}
+
+func configureSQLite(conn *sql.DB) error {
+	conn.SetMaxOpenConns(1)
+	_, err := conn.Exec("PRAGMA foreign_keys = ON;")
+	return err
 }
 
 // NewData opens the SQL database and returns a cleanup func.
@@ -31,11 +87,9 @@ func NewData(c *conf.Data) (*Data, func(), error) {
 	if driver == "" {
 		driver = "sqlite"
 	}
-	if driver == "sqlite" && source != ":memory:" && !strings.HasPrefix(source, "file:") {
-		if dir := filepath.Dir(source); dir != "" && dir != "." {
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				return nil, nil, fmt.Errorf("create sqlite dir: %w", err)
-			}
+	if driver == "sqlite" {
+		if err := ensureSQLiteDir(source); err != nil {
+			return nil, nil, err
 		}
 	}
 	conn, err := sql.Open(driver, source)
@@ -43,8 +97,7 @@ func NewData(c *conf.Data) (*Data, func(), error) {
 		return nil, nil, err
 	}
 	if driver == "sqlite" {
-		conn.SetMaxOpenConns(1)
-		if _, err := conn.Exec("PRAGMA foreign_keys = ON;"); err != nil {
+		if err := configureSQLite(conn); err != nil {
 			_ = conn.Close()
 			return nil, nil, err
 		}
@@ -65,4 +118,3 @@ func NewData(c *conf.Data) (*Data, func(), error) {
 		dialect: driver,
 	}, cleanup, nil
 }
-

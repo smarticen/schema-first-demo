@@ -14,12 +14,13 @@ import (
 )
 
 // Lint runs buf lint (optional breaking check), SQLite migration replay,
-// Protobuf topology/dependency validation, and Clean Architecture import boundary checks.
+// Protobuf topology/dependency validation, docs/site.yaml reference checks, and Clean Architecture import boundary checks.
 func Lint(projectDir string, checkBreaking bool) error {
 	absDir, err := filepath.Abs(projectDir)
 	if err != nil {
 		return err
 	}
+	origDir := absDir
 	cfg, err := LoadConfig(absDir)
 	if err != nil {
 		return err
@@ -106,6 +107,35 @@ func Lint(projectDir string, checkBreaking bool) error {
 		topoViolations, err := lint.CheckTopology(&fds, dbTables)
 		if err != nil {
 			return err
+		}
+		if siteCfg := filepath.Join(origDir, "docs", "site.yaml"); fileExists(siteCfg) {
+			site, err := readSite(origDir, cfg.Name, false)
+			if err != nil {
+				return fmt.Errorf("parse %s: %w", siteCfg, err)
+			}
+			refs := lint.ProductDocRefs{
+				ModuleServices: map[string][]string{},
+				WorkflowRPCs:   map[string][]string{},
+				WorkflowEvents: map[string][]string{},
+			}
+			for _, m := range site.Modules {
+				refs.ModuleServices[m.ID] = append(refs.ModuleServices[m.ID], m.Services...)
+			}
+			for _, wf := range site.Workflows {
+				for _, st := range wf.Steps {
+					if st.RPC != "" {
+						refs.WorkflowRPCs[wf.ID] = append(refs.WorkflowRPCs[wf.ID], st.RPC)
+					}
+					if st.Event != "" {
+						refs.WorkflowEvents[wf.ID] = append(refs.WorkflowEvents[wf.ID], st.Event)
+					}
+				}
+			}
+			docViolations, err := lint.CheckProductDocRefs(&fds, refs)
+			if err != nil {
+				return err
+			}
+			topoViolations = append(topoViolations, docViolations...)
 		}
 		if len(topoViolations) > 0 {
 			var b strings.Builder
