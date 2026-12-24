@@ -430,14 +430,7 @@ func (ref *reference) pagesForSite(site docSite) []docPage {
 				continue
 			}
 			slug := "product/module-" + slugID
-			badge := strings.ToUpper(strings.TrimSpace(mod.Phase))
-			variant := "note"
-			if badge == "" {
-				badge = "P1"
-			} else if badge != "P1" {
-				variant = "caution"
-			}
-			add(slug, groupProduct, mod.Name, mod.Summary, ref.moduleMarkdown(mod), ref.moduleMDX(mod, slug), badge, variant)
+			add(slug, groupProduct, mod.Name, mod.Summary, ref.moduleMarkdown(mod), ref.moduleMDX(mod, slug), "", "")
 		}
 		if len(site.Workflows) > 0 {
 			add("product/workflows", groupProduct, "关键业务流程", "自动生成的 Mermaid 时序图", ref.workflowsMarkdown(site), ref.workflowsMDX(site, "product/workflows"), "", "")
@@ -452,11 +445,7 @@ func (ref *reference) pagesForSite(site docSite) []docPage {
 	if ref.Docs != nil {
 		for _, svc := range ref.Docs.Services {
 			slug := "services/" + svc.Slug
-			badge, variant := "", ""
-			if svc.Internal {
-				badge, variant = "内部", "caution"
-			}
-			add(slug, groupSvc, svc.Name, svc.Summary, svc.markdown(), ref.serviceMDX(svc, slug), badge, variant)
+			add(slug, groupSvc, svc.Name, svc.Summary, svc.markdown(), ref.serviceMDX(svc, slug), "", "")
 		}
 		add("specs/rbac-matrix", groupGov, "RBAC 与策略矩阵", "鉴权、缓存、限流、幂等与审计声明", ref.Docs.rbacMarkdown(), ref.rbacMDX("specs/rbac-matrix"), "", "")
 		add("specs/error-catalog", groupGov, "错误目录", "错误码、HTTP 状态与 i18n key", ref.Docs.errorMarkdown(), ref.errorMDX("specs/error-catalog"), "", "")

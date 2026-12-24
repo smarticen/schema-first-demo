@@ -9,7 +9,7 @@ interface Props {
 
 const {
   title = "AI 编码上下文包",
-  description = "包含服务边界、可编辑范围、RPC 契约与质量约束，建议在编辑业务代码前直接投喂给编码助手。",
+  description = "包含服务边界、可编辑范围、RPC 契约与质量约束，建议在编辑业务代码前直接交给编码助手。",
   rawUrl = "",
   fullUrl = "/llms-full.txt",
   indexUrl = "/llms.txt",
@@ -24,8 +24,8 @@ const {
   </div>
   <div class="sf-context-actions">
     {rawUrl && (
-      <button type="button" class="sf-btn-primary" data-sf-copy-url={rawUrl}>
-        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+      <button type="button" class="sf-btn-primary sf-btn-sm" data-sf-copy-url={rawUrl}>
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
           <rect x="5.5" y="5.5" width="8" height="8" rx="1.6" />
           <path d="M10.5 5.5V3.9A1.4 1.4 0 0 0 9.1 2.5H3.9A1.4 1.4 0 0 0 2.5 3.9v5.2a1.4 1.4 0 0 0 1.4 1.4h1.6" />
         </svg>
@@ -33,17 +33,17 @@ const {
       </button>
     )}
     {rawUrl && (
-      <a class="sf-btn-secondary" href={rawUrl} target="_blank" rel="noopener noreferrer">
-        查看原稿 .md
+      <a class="sf-btn-secondary sf-btn-sm" href={rawUrl} target="_blank" rel="noopener noreferrer">
+        查看 .md
       </a>
     )}
     {!rawUrl && fullUrl && (
-      <button type="button" class="sf-btn-primary" data-sf-copy-url={fullUrl}>
+      <button type="button" class="sf-btn-primary sf-btn-sm" data-sf-copy-url={fullUrl}>
         <span class="sf-copy-label">复制 llms-full.txt</span>
       </button>
     )}
     {indexUrl && (
-      <a class="sf-btn-secondary" href={indexUrl} target="_blank" rel="noopener noreferrer">
+      <a class="sf-btn-secondary sf-btn-sm" href={indexUrl} target="_blank" rel="noopener noreferrer">
         llms.txt
       </a>
     )}

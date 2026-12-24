@@ -13,7 +13,7 @@ const rawUrl = rawMap[normalizedSlug] || "";
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link
   rel="stylesheet"
-  href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+  href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600&display=swap"
 />
 <link rel="describedby" type="text/markdown" href="/llms.txt" />
 {rawUrl && <link rel="alternate" type="text/markdown" href={rawUrl} />}
@@ -57,6 +57,23 @@ const rawUrl = rawMap[normalizedSlug] || "";
     }
 
     document.addEventListener("click", async (ev) => {
+      const chipsToggle = ev.target.closest("[data-sf-toggle-chips]");
+      if (chipsToggle) {
+        const container = chipsToggle.closest("[data-sf-chips-card]");
+        if (!container) return;
+        const expanded = chipsToggle.getAttribute("aria-expanded") === "true";
+        const next = !expanded;
+        chipsToggle.setAttribute("aria-expanded", String(next));
+        container.querySelectorAll("[data-sf-extra-chip]").forEach((el) => {
+          el.classList.toggle("is-hidden", !next);
+        });
+        const label = chipsToggle.querySelector("[data-sf-toggle-label]");
+        if (label) {
+          label.textContent = next ? "收起权限" : chipsToggle.getAttribute("data-sf-closed-label") || "展开";
+        }
+        return;
+      }
+
       const copyUrlBtn = ev.target.closest("[data-sf-copy-url]");
       if (copyUrlBtn) {
         ev.preventDefault();

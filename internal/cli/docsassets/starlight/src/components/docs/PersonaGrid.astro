@@ -18,36 +18,36 @@ const MAX_VISIBLE_PERMS = 10;
   <div class="sf-card-grid-2 not-content">
     {personas.map((p) => {
       const perms = p.permissions ?? [];
-      const shown = perms.slice(0, MAX_VISIBLE_PERMS);
-      const rest = perms.slice(MAX_VISIBLE_PERMS);
+      const extraCount = Math.max(0, perms.length - MAX_VISIBLE_PERMS);
       return (
-        <article class="sf-surface-card sf-persona-card">
+        <article class="sf-editorial-card" data-sf-chips-card>
           <div class="sf-card-topline">
             <h3 class="sf-card-title">{p.name}</h3>
-            <span class="sf-pill sf-pill-accent">{p.role}</span>
+            <span class="sf-role-tag">{p.role}</span>
           </div>
           {p.description && <p class="sf-card-desc">{p.description}</p>}
           {perms.length > 0 && (
-            <>
-              <div class="sf-chip-wrap">
-                {shown.map((perm) => (
-                  <code class="sf-chip">{perm}</code>
-                ))}
-              </div>
-              {rest.length > 0 && (
-                <details class="sf-chip-details">
-                  <summary class="sf-chip sf-chip-toggle">
-                    <span class="sf-when-closed">展开其余 {rest.length} 项权限</span>
-                    <span class="sf-when-open">收起权限</span>
-                  </summary>
-                  <div class="sf-chip-wrap sf-chip-expanded">
-                    {rest.map((perm) => (
-                      <code class="sf-chip">{perm}</code>
-                    ))}
-                  </div>
-                </details>
-              )}
-            </>
+            <div class="sf-chip-wrap">
+              {perms.map((perm, idx) => (
+                <code
+                  class:list={["sf-chip", idx >= MAX_VISIBLE_PERMS && "is-hidden"]}
+                  data-sf-extra-chip={idx >= MAX_VISIBLE_PERMS ? "1" : undefined}
+                >
+                  {perm}
+                </code>
+              ))}
+            </div>
+          )}
+          {extraCount > 0 && (
+            <button
+              type="button"
+              class="sf-chip-more-btn"
+              data-sf-toggle-chips
+              data-sf-closed-label={`+${extraCount} 项权限`}
+              aria-expanded="false"
+            >
+              <span data-sf-toggle-label>+{extraCount} 项权限</span>
+            </button>
           )}
         </article>
       );

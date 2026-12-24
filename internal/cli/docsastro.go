@@ -324,12 +324,50 @@ func buildSiteMeta(site docSite, pages []docPage, rawPages map[string]string, is
 				routePools = append(routePools, pool)
 			}
 		}
-		for round := 0; len(meta.FeaturedRoutes) < 5; round++ {
+		picked := make([]map[int]bool, len(routePools))
+		for i := range routePools {
+			picked[i] = map[int]bool{}
+		}
+		usedMethods := map[string]bool{}
+		seenKey := map[string]bool{}
+		// Pass 1: maximize HTTP method diversity across distinct services.
+		for i, pool := range routePools {
+			if len(meta.FeaturedRoutes) >= 5 {
+				break
+			}
+			for j, r := range pool {
+				key := r.Method + " " + r.Path
+				if usedMethods[r.Method] || seenKey[key] {
+					continue
+				}
+				meta.FeaturedRoutes = append(meta.FeaturedRoutes, r)
+				picked[i][j] = true
+				usedMethods[r.Method] = true
+				seenKey[key] = true
+				break
+			}
+		}
+		// Pass 2: fill remaining slots round-robin across services not yet exhausted.
+		for len(meta.FeaturedRoutes) < 5 {
 			added := false
-			for _, pool := range routePools {
-				if round < len(pool) {
-					meta.FeaturedRoutes = append(meta.FeaturedRoutes, pool[round])
+			for i, pool := range routePools {
+				nextIdx := -1
+				for j := range pool {
+					if !picked[i][j] {
+						nextIdx = j
+						break
+					}
+				}
+				if nextIdx >= 0 {
+					r := pool[nextIdx]
+					picked[i][nextIdx] = true
 					added = true
+					key := r.Method + " " + r.Path
+					if seenKey[key] {
+						continue
+					}
+					meta.FeaturedRoutes = append(meta.FeaturedRoutes, r)
+					seenKey[key] = true
 					if len(meta.FeaturedRoutes) >= 5 {
 						break
 					}
@@ -521,7 +559,37 @@ import mermaid from "astro-mermaid";
 	if isPublic {
 		title = site.Name + " API 文档"
 	}
+	// starlight-openapi@0.22.1 replaces userConfig.expressiveCode with
+	// { removeUnusedThemes: false } during config:setup instead of merging it,
+	// so re-apply our Expressive Code themes/overrides in a plugin registered
+	// right after starlightOpenAPI.
 	b.WriteString(`
+const sfExpressiveCode = {
+  themes: ["github-dark", "github-light"],
+  removeUnusedThemes: false,
+  styleOverrides: {
+    borderRadius: "8px",
+    borderColor: "var(--sf-border)",
+    codeFontFamily: "var(--sl-font-mono)",
+    codeFontSize: "0.8125rem",
+    frames: {
+      frameBoxShadowCssValue: "none",
+      tooltipSuccessBackground: "#0284c7",
+    },
+  },
+};
+
+function sfExpressiveCodePlugin() {
+  return {
+    name: "sf-expressive-code",
+    hooks: {
+      "config:setup": ({ updateConfig }) => {
+        updateConfig({ expressiveCode: sfExpressiveCode });
+      },
+    },
+  };
+}
+
 export default defineConfig({
   integrations: [
     mermaid({ autoTheme: true }),
@@ -534,19 +602,7 @@ export default defineConfig({
         root: { label: "简体中文", lang: "zh-CN" },
       },
       customCss: ["./src/styles/custom.css"],
-      expressiveCode: {
-        themes: ["github-dark-default", "github-light-default"],
-        styleOverrides: {
-          borderRadius: "10px",
-          borderColor: "var(--sf-border)",
-          codeFontFamily: "var(--sl-font-mono)",
-          codeFontSize: "0.83rem",
-          frames: {
-            frameBoxShadowCssValue: "none",
-            tooltipSuccessBackground: "#0d9488",
-          },
-        },
-      },
+      expressiveCode: sfExpressiveCode,
       components: {
         Head: "./src/components/overrides/Head.astro",
         Header: "./src/components/overrides/Header.astro",
@@ -556,19 +612,21 @@ export default defineConfig({
         Hero: "./src/components/overrides/Hero.astro",
         Footer: "./src/components/overrides/Footer.astro",
       },
+      plugins: [
 `)
 	if hasReference {
-		b.WriteString(`      plugins: [
-        starlightOpenAPI([
+		b.WriteString(`        starlightOpenAPI([
           {
             base: "api",
             schema: "./public/openapi.yaml",
             sidebar: { label: "API 接口", collapsed: true },
           },
         ]),
-      ],
 `)
 	}
+	b.WriteString(`        sfExpressiveCodePlugin(),
+      ],
+`)
 	fmt.Fprintf(&b, "      sidebar: [\n        %s\n      ],\n", sidebar)
 	b.WriteString(`    }),
   ],
@@ -628,43 +686,52 @@ func renderStarlightIndex(site docSite, pages []docPage, hasReference, hasC4, is
 		}
 	}
 	b.WriteString("---\n\n")
-	b.WriteString("import { CardGrid, LinkCard } from \"@astrojs/starlight/components\";\n")
+	b.WriteString("import HomeGrid from \"../../components/docs/HomeGrid.astro\";\n")
 	if !isPublic && len(site.Modules) > 0 {
 		b.WriteString("import ModuleCards from \"../../components/docs/ModuleCards.astro\";\n")
 	}
-	b.WriteString("\n## 文档导航\n\n<CardGrid>\n")
+
+	type homeCardItem struct {
+		Title       string `json:"title"`
+		Description string `json:"description"`
+		Href        string `json:"href"`
+		Icon        string `json:"icon"`
+	}
+	var items []homeCardItem
 	if isPublic {
 		if hasReference {
-			b.WriteString("<LinkCard title=\"API 接口参考\" description=\"由 OpenAPI 契约生成的 HTTP 端点与请求/响应模型。\" href=\"/api/\" />\n")
+			items = append(items, homeCardItem{Title: "API 接口参考", Description: "由 OpenAPI 契约生成的 HTTP 端点与请求/响应模型。", Href: "/api/", Icon: "api"})
 		}
 		if hasSlug("reference/models") {
-			b.WriteString("<LinkCard title=\"数据模型\" description=\"公开接口使用的消息模式、枚举与字段说明。\" href=\"/reference/models/\" />\n")
+			items = append(items, homeCardItem{Title: "数据模型", Description: "公开接口使用的消息模式、枚举与字段说明。", Href: "/reference/models/", Icon: "box"})
 		}
 		if hasSlug("specs/error-catalog") {
-			b.WriteString("<LinkCard title=\"错误目录\" description=\"统一错误码、HTTP 状态码、重试策略与 i18n Key。\" href=\"/specs/error-catalog/\" />\n")
+			items = append(items, homeCardItem{Title: "错误目录", Description: "统一错误码、HTTP 状态码、重试策略与 i18n Key。", Href: "/specs/error-catalog/", Icon: "alert"})
 		}
-		b.WriteString("<LinkCard title=\"AI / Agent 入口\" description=\"提供 llms.txt 索引与全站纯净 Markdown (llms-full.txt)。\" href=\"/llms.txt\" />\n")
+		items = append(items, homeCardItem{Title: "AI / Agent 入口", Description: "提供 llms.txt 索引与全站纯净 Markdown (llms-full.txt)。", Href: "/llms.txt", Icon: "sparkles"})
 	} else {
 		if hasSlug("product/overview") {
-			b.WriteString("<LinkCard title=\"产品概览与角色\" description=\"产品定位、核心原则、目标角色权限与领域模块全景。\" href=\"/product/overview/\" />\n")
+			items = append(items, homeCardItem{Title: "产品概览与角色", Description: "产品定位、核心原则、目标角色权限与领域模块全景。", Href: "/product/overview/", Icon: "book"})
 		}
 		if hasReference {
-			b.WriteString("<LinkCard title=\"API 接口参考\" description=\"OpenAPI 交互式端点目录，附 cURL 与 grpcurl 示例。\" href=\"/api/\" />\n")
+			items = append(items, homeCardItem{Title: "API 接口参考", Description: "OpenAPI 交互式端点目录，附 cURL 与 grpcurl 示例。", Href: "/api/", Icon: "api"})
 		}
 		if hasSlug("architecture/topology") {
-			b.WriteString("<LinkCard title=\"交互式架构拓扑\" description=\"由 Protobuf sf.v1 自动生成的 LikeC4 分层视图与依赖图。\" href=\"/architecture/topology/\" />\n")
+			items = append(items, homeCardItem{Title: "交互式架构拓扑", Description: "由 Protobuf sf.v1 自动生成的 LikeC4 分层视图与依赖图。", Href: "/architecture/topology/", Icon: "layers"})
 		}
 		if hasSlug("database/overview") {
-			b.WriteString("<LinkCard title=\"数据库与 ER 图\" description=\"版本化迁移回放后的表结构、索引、约束与外键关系。\" href=\"/database/overview/\" />\n")
+			items = append(items, homeCardItem{Title: "数据库与 ER 图", Description: "版本化迁移回放后的表结构、索引、约束与外键关系。", Href: "/database/overview/", Icon: "database"})
 		}
 		if hasSlug("specs/rbac-matrix") {
-			b.WriteString("<LinkCard title=\"治理与策略矩阵\" description=\"RBAC 权限透视、错误码、领域事件、配置与 PII 清单。\" href=\"/specs/rbac-matrix/\" />\n")
+			items = append(items, homeCardItem{Title: "治理与策略矩阵", Description: "RBAC 权限透视、错误码、领域事件、配置与 PII 清单。", Href: "/specs/rbac-matrix/", Icon: "shield"})
 		}
 		if hasSlug("ai-context/overview") {
-			b.WriteString("<LinkCard title=\"AI 上下文包\" description=\"面向编码助手的服务级上下文包与全站 llms.txt。\" href=\"/ai-context/overview/\" />\n")
+			items = append(items, homeCardItem{Title: "AI 上下文包", Description: "面向编码助手的服务级上下文包与全站 llms.txt。", Href: "/ai-context/overview/", Icon: "sparkles"})
 		}
 	}
-	b.WriteString("</CardGrid>\n")
+	rawItems, _ := json.Marshal(items)
+	b.WriteString("\n## 文档导航\n\n")
+	fmt.Fprintf(&b, "<HomeGrid items={%s} />\n", string(rawItems))
 
 	if !isPublic && len(site.Modules) > 0 {
 		type jsMod struct {
@@ -686,7 +753,7 @@ func renderStarlightIndex(site docSite, pages []docPage, hasReference, hasC4, is
 		}
 		raw, _ := json.Marshal(mods)
 		b.WriteString("\n## 产品模块全景\n\n")
-		fmt.Fprintf(&b, "<ModuleCards modules={%s} />\n", string(raw))
+		fmt.Fprintf(&b, "<ModuleCards modules={%s} cols={3} />\n", string(raw))
 	}
 	return []byte(b.String())
 }

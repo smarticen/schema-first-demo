@@ -3,14 +3,6 @@ import Search from "virtual:starlight/components/Search";
 import SiteTitle from "virtual:starlight/components/SiteTitle";
 import ThemeSelect from "virtual:starlight/components/ThemeSelect";
 import siteMeta from "../../data/site-meta.json";
-
-const pathname = Astro.url.pathname || "/";
-const navLinks = (siteMeta.navLinks ?? []) as Array<{ label: string; href: string; prefix: string }>;
-
-function isActive(link: { href: string; prefix: string }): boolean {
-  if (link.prefix && pathname.startsWith(link.prefix)) return true;
-  return pathname === link.href;
-}
 ---
 
 <div class="sf-header">
@@ -18,24 +10,13 @@ function isActive(link: { href: string; prefix: string }): boolean {
     <SiteTitle />
   </div>
 
-  {navLinks.length > 0 && (
-    <nav class="sf-top-nav" aria-label="主导航">
-      {navLinks.map((link) => (
-        <a
-          href={link.href}
-          class:list={["sf-top-nav-link", isActive(link) && "is-active"]}
-          aria-current={isActive(link) ? "page" : undefined}
-        >
-          {link.label}
-        </a>
-      ))}
-    </nav>
-  )}
+  <div class="sf-header-center">
+    <Search />
+  </div>
 
   <div class="sf-header-right">
-    <Search />
     {siteMeta.hasLLMs && (
-      <a class="sf-llms-link" href="/llms.txt" target="_blank" rel="noopener noreferrer" title="打开 AI/Agent 索引 llms.txt">
+      <a class="sf-header-ghost-link" href="/llms.txt" target="_blank" rel="noopener noreferrer" title="打开 AI / Agent 文档索引 llms.txt">
         <span>llms.txt</span>
       </a>
     )}

@@ -1,5 +1,4 @@
 ---
-import MetricBar from "../docs/MetricBar.astro";
 import siteMeta from "../../data/site-meta.json";
 
 const hero = Astro.locals.starlightRoute?.entry?.data?.hero;
@@ -39,17 +38,30 @@ function methodClass(method: string): string {
           ))}
         </div>
       )}
+      {metrics.length > 0 && (
+        <div class="sf-hero-stats" aria-label="文档统计">
+          {metrics.map((m, idx) => (
+            <>
+              {idx > 0 && <span class="sf-stat-dot" aria-hidden="true">·</span>}
+              <span class="sf-hero-stat">
+                <strong>{m.value}</strong>
+                <span>{m.label}</span>
+              </span>
+            </>
+          ))}
+        </div>
+      )}
     </div>
 
-    <aside class="sf-blueprint-card" aria-label="Schema 契约概览">
-      <div class="sf-blueprint-head">
-        <span class="sf-blueprint-title">{siteMeta.hasOpenAPI ? "openapi.yaml" : "schema.overview"}</span>
-        <span class="sf-blueprint-mode">{siteMeta.isPublic ? "Public Contract" : "Single Source of Truth"}</span>
+    <aside class="sf-contract-card" aria-label="契约接口速览">
+      <div class="sf-contract-head">
+        <span class="sf-contract-title">{siteMeta.hasOpenAPI ? "API 契约速览" : "Schema 概览"}</span>
+        <span class="sf-contract-sub">{siteMeta.isPublic ? "openapi.yaml" : "Single Source of Truth"}</span>
       </div>
-      <div class="sf-blueprint-list">
+      <div class="sf-contract-list">
         {featured.length > 0 ? (
           featured.map((item) => (
-            <a class="sf-blueprint-row" href={item.href}>
+            <a class="sf-contract-row" href={item.href}>
               <span class="sf-bp-left">
                 <span class:list={["sf-mini-badge", methodClass(item.method)]}>{item.method}</span>
                 <code class="sf-bp-path">{item.path}</code>
@@ -58,20 +70,18 @@ function methodClass(method: string): string {
             </a>
           ))
         ) : (
-          <div class="sf-blueprint-row">
+          <div class="sf-contract-row">
             <span class="sf-bp-path">由 Protobuf 与 SQL 迁移自动构建</span>
-            <span class="sf-bp-tag">Static Site</span>
+            <span class="sf-bp-tag">Static</span>
           </div>
         )}
       </div>
-      <div class="sf-blueprint-foot">
-        {siteMeta.hasOpenAPI && <a href="/openapi.yaml" target="_blank" rel="noopener noreferrer">openapi.yaml</a>}
-        {siteMeta.hasC4 && <a href="/architecture/topology/">LikeC4 拓扑</a>}
+      <div class="sf-contract-foot">
+        {siteMeta.hasOpenAPI && <a href="/openapi.yaml" target="_blank" rel="noopener noreferrer">OpenAPI</a>}
+        {siteMeta.hasC4 && <a href="/architecture/topology/">LikeC4</a>}
         <a href="/llms.txt" target="_blank" rel="noopener noreferrer">llms.txt</a>
         <a href="/llms-full.txt" target="_blank" rel="noopener noreferrer">llms-full.txt</a>
       </div>
     </aside>
   </div>
-
-  {metrics.length > 0 && <MetricBar items={metrics} />}
 </section>

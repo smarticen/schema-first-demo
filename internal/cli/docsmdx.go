@@ -407,32 +407,7 @@ func (ref *reference) productOverviewMDX(site docSite, slug string) string {
 	imp := docsImportPrefix(slug)
 	var b strings.Builder
 	fmt.Fprintf(&b, "import PersonaGrid from %s;\n", jsonString(imp+"PersonaGrid.astro"))
-	fmt.Fprintf(&b, "import ModuleCards from %s;\n", jsonString(imp+"ModuleCards.astro"))
-	fmt.Fprintf(&b, "import MetricBar from %s;\n\n", jsonString(imp+"MetricBar.astro"))
-
-	svcCount := 0
-	rpcCount := 0
-	if ref.Docs != nil {
-		svcCount = len(ref.Docs.Services)
-		for _, s := range ref.Docs.Services {
-			rpcCount += len(s.Methods)
-		}
-	}
-	tableCount := 0
-	if ref.DB != nil {
-		tableCount = len(ref.DB.Tables)
-	}
-	metrics := []map[string]any{
-		{"label": "产品模块", "value": len(site.Modules)},
-		{"label": "领域服务", "value": svcCount},
-		{"label": "RPC 接口", "value": rpcCount},
-		{"label": "数据表", "value": tableCount},
-	}
-	if len(site.Acceptance) > 0 {
-		metrics = append(metrics, map[string]any{"label": "验收场景", "value": len(site.Acceptance)})
-	}
-	rawMetrics, _ := json.Marshal(metrics)
-	fmt.Fprintf(&b, "<MetricBar items={%s} />\n\n", string(rawMetrics))
+	fmt.Fprintf(&b, "import ModuleCards from %s;\n\n", jsonString(imp+"ModuleCards.astro"))
 
 	if site.Overview != nil {
 		if pos := strings.TrimSpace(site.Overview.Positioning); pos != "" {
@@ -745,28 +720,19 @@ func (ref *reference) serviceMDX(s *richService, slug string) string {
 	knownSvcs, knownTables := ref.knownMaps()
 	var b strings.Builder
 	b.WriteString("import { Tabs, TabItem } from \"@astrojs/starlight/components\";\n")
-	fmt.Fprintf(&b, "import MethodCard from %s;\n", jsonString(imp+"MethodCard.astro"))
-	fmt.Fprintf(&b, "import MetricBar from %s;\n\n", jsonString(imp+"MetricBar.astro"))
+	fmt.Fprintf(&b, "import MethodCard from %s;\n\n", jsonString(imp+"MethodCard.astro"))
 
-	httpCount := 0
-	for _, m := range s.Methods {
-		if m.HTTPPath != "" {
-			httpCount++
-		}
-	}
 	kindLabel := "公开服务"
 	if s.Internal {
 		kindLabel = "内部模块"
 	}
-	rawMetrics, _ := json.Marshal([]map[string]any{
-		{"label": "RPC 方法", "value": len(s.Methods)},
-		{"label": "HTTP 路由", "value": httpCount},
-		{"label": "部署单元", "value": s.DeploymentUnit},
-		{"label": "访问级别", "value": kindLabel},
-	})
-	fmt.Fprintf(&b, "<MetricBar items={%s} />\n\n", string(rawMetrics))
-
-	fmt.Fprintf(&b, ":::note[契约来源]\n由 `sf docs` 从 `%s` 自动生成，请勿手工编辑。\n:::\n\n", s.Source)
+	fmt.Fprintf(&b, "<div class=\"sf-inline-meta not-content\">\n  <code>%s</code>\n  <span class=\"sf-stat-dot\" aria-hidden=\"true\">·</span>\n  <span>%s</span>\n  <span class=\"sf-stat-dot\" aria-hidden=\"true\">·</span>\n  <span>%s</span>\n  <span class=\"sf-stat-dot\" aria-hidden=\"true\">·</span>\n  <span>%d RPC</span>\n  <span class=\"sf-stat-dot\" aria-hidden=\"true\">·</span>\n  <code class=\"sf-meta-source\">%s</code>\n</div>\n\n",
+		mdxInlineSafe(s.FullName),
+		mdxInlineSafe(s.DeploymentUnit),
+		kindLabel,
+		len(s.Methods),
+		mdxInlineSafe(s.Source),
+	)
 
 	rows := [][]string{
 		{"**全名**", "`" + s.FullName + "`"},
@@ -939,32 +905,11 @@ func (ref *reference) rbacMDX(slug string) string {
 }
 
 func (ref *reference) errorMDX(slug string) string {
-	imp := docsImportPrefix(slug)
+	_ = slug
 	d := ref.Docs
 	var b strings.Builder
-	fmt.Fprintf(&b, "import MetricBar from %s;\n\n", jsonString(imp+"MetricBar.astro"))
-
-	c4, c5, retryable := 0, 0, 0
-	for _, e := range d.Errors {
-		if e.HTTPStatus >= 500 {
-			c5++
-		} else if e.HTTPStatus >= 400 {
-			c4++
-		}
-		if e.Retryable {
-			retryable++
-		}
-	}
-	rawMetrics, _ := json.Marshal([]map[string]any{
-		{"label": "错误码总数", "value": len(d.Errors)},
-		{"label": "4xx 客户端错误", "value": c4},
-		{"label": "5xx 服务端错误", "value": c5},
-		{"label": "可重试", "value": retryable},
-	})
-	fmt.Fprintf(&b, "<MetricBar items={%s} />\n\n", string(rawMetrics))
-
 	if len(d.Errors) == 0 {
-		return b.String() + "_未声明错误原因。_\n"
+		return "_未声明错误原因。_\n"
 	}
 	rows := make([][]string, 0, len(d.Errors))
 	for _, e := range d.Errors {
@@ -981,26 +926,12 @@ func (ref *reference) errorMDX(slug string) string {
 }
 
 func (ref *reference) eventMDX(slug string) string {
-	imp := docsImportPrefix(slug)
+	_ = slug
 	d := ref.Docs
 	knownSvcs, _ := ref.knownMaps()
 	var b strings.Builder
-	fmt.Fprintf(&b, "import MetricBar from %s;\n\n", jsonString(imp+"MetricBar.astro"))
-
-	producers, consumers := 0, 0
-	for _, e := range d.Events {
-		producers += len(e.Producers)
-		consumers += len(e.Consumers)
-	}
-	rawMetrics, _ := json.Marshal([]map[string]any{
-		{"label": "领域事件", "value": len(d.Events)},
-		{"label": "生产入口", "value": producers},
-		{"label": "消费订阅", "value": consumers},
-	})
-	fmt.Fprintf(&b, "<MetricBar items={%s} />\n\n", string(rawMetrics))
-
 	if len(d.Events) == 0 {
-		return b.String() + "_未声明领域事件。_\n"
+		return "_未声明领域事件。_\n"
 	}
 	linkItems := func(items []string, isMethod bool) string {
 		if len(items) == 0 {

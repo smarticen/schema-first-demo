@@ -15,12 +15,11 @@ const visible = items.filter((item) => item && item.label && String(item.value).
 ---
 
 {visible.length > 0 && (
-  <div class:list={["sf-metric-bar", className]} role="list">
+  <div class:list={["sf-stat-strip not-content", className]} role="list">
     {visible.map((item) => (
-      <div class="sf-metric-cell" role="listitem">
-        <span class="sf-metric-label">{item.label}</span>
-        <strong class="sf-metric-value">{item.value}</strong>
-        {item.hint && <span class="sf-metric-hint">{item.hint}</span>}
+      <div class="sf-stat-item" role="listitem">
+        <strong class="sf-stat-value">{item.value}</strong>
+        <span class="sf-stat-label">{item.label}</span>
       </div>
     ))}
   </div>
