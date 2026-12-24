@@ -62,7 +62,13 @@ Map 使用对应的 Go 键值类型。Oneof 每个分支用指针表示，全部
 
 `sf docs build` 先根据项目 Schema 生成带 frontmatter 的 Markdown 页面、`openapi.yaml` 和分层 LikeC4 架构模型，再生成 Astro Starlight 工程并执行 `pnpm install`、LikeC4 静态构建与 `astro build`，最后由 Astro 的 `starlight-openapi`（接口文档）、`astro-mermaid` 和 LikeC4（交互式架构图）完成构建。生成的 Markdown 覆盖：API 接口与数据模型、服务文档与 AI 上下文（Protobuf 描述符、`sf.v1` 选项与拓扑）、RBAC 策略矩阵、错误目录、领域事件目录、配置参考、PII 治理清单、数据库总览与逐表结构（隔离回放 Atlas 迁移）、架构拓扑。LikeC4 模型完全由 `(sf.v1.service)` / `(sf.v1.method)` 的 `deployment_unit`、`depends_on`、`internal`、`emits_events` 等选项生成，按部署单元分层并提供 System Context 与各部署单元内部视图，支持点击元素查看详情/文档链接和视图切换，无需手写 `.c4`。可在项目 `docs/site.yaml` 中声明自定义 Markdown 页面并指定分组。
 
-其他项目使用 `sf docs build --dir <项目目录> --out <独立输出目录>`。构建时使用 Go、Buf、OpenAPI 插件、迁移回放工具以及 Node.js 22 + pnpm（Astro Starlight 依赖由随模板提供的 `pnpm-lock.yaml` 锁定；无缓存首次构建会安装依赖）。构建结果既写出静态站点，也把 Astro 的 `dist/` 嵌入独立 Go 文档服务，部署时只需要目标平台的 `docs` 或 `docs.exe`。默认仅监听本机，使用 `-addr` 修改监听地址。服务包含内部拓扑和表结构，无内置鉴权，请按访问范围部署。更新契约或迁移后重新构建。
+其他项目使用 `sf docs build --dir <项目目录> --out <独立输出目录>`。构建时使用 Go、Buf、OpenAPI 插件、迁移回放工具以及 Node.js 22 + pnpm（Astro Starlight 依赖由随模板提供的 `pnpm-lock.yaml` 锁定；无缓存首次构建会安装依赖）。构建结果同时输出：
+
+- 现代化 Astro Starlight 静态站点（Zinc/Obsidian + Teal 双色主题、顶部主导航、面包屑、一键复制 Markdown、cURL / grpcurl 示例选项卡、Mermaid 缩放与全屏预览、LikeC4 全宽画布）；
+- AI / Agent 友好的纯净 Markdown 镜像（`/llms.txt`、`/llms-full.txt` 与逐页 `/raw/<slug>.md`），且内嵌 Go 文档服务支持 `Accept: text/markdown` 内容协商；
+- 独立 Go 文档服务二进制 `docs` / `docs.exe`（默认仅监听本机，使用 `-addr` 修改监听地址；包含内部拓扑和表结构，无内置鉴权，请按访问范围部署）。
+
+更新契约或迁移后重新构建。
 
 ## 数据库版本管理
 

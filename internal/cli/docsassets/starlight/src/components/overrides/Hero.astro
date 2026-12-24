@@ -1,0 +1,77 @@
+---
+import MetricBar from "../docs/MetricBar.astro";
+import siteMeta from "../../data/site-meta.json";
+
+const hero = Astro.locals.starlightRoute?.entry?.data?.hero;
+const actions = (hero?.actions ?? []) as Array<{ text: string; link: string; variant?: string }>;
+const featured = (siteMeta.featuredRoutes ?? []) as Array<{ method: string; path: string; label: string; href: string }>;
+const metrics = (siteMeta.metrics ?? []) as Array<{ label: string; value: string | number; hint?: string }>;
+
+function methodClass(method: string): string {
+  const m = (method || "POST").toUpperCase();
+  if (["GET", "POST", "PUT", "PATCH", "DELETE"].includes(m)) return `sf-mini-${m.toLowerCase()}`;
+  return "sf-mini-grpc";
+}
+---
+
+<section class="sf-hero not-content">
+  <div class="sf-hero-grid">
+    <div class="sf-hero-copy">
+      <h1 id="_top" class="sf-hero-title">{siteMeta.name}</h1>
+      <p class="sf-hero-tagline">{siteMeta.headline}</p>
+      {siteMeta.intro && <p class="sf-hero-intro">{siteMeta.intro}</p>}
+      {actions.length > 0 && (
+        <div class="sf-hero-actions">
+          {actions.map((action) => (
+            <a
+              href={action.link}
+              class={
+                action.variant === "primary"
+                  ? "sf-btn-primary"
+                  : action.variant === "secondary"
+                    ? "sf-btn-secondary"
+                    : "sf-btn-ghost"
+              }
+            >
+              <span>{action.text}</span>
+              {action.variant === "primary" && <span aria-hidden="true">→</span>}
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+
+    <aside class="sf-blueprint-card" aria-label="Schema 契约概览">
+      <div class="sf-blueprint-head">
+        <span class="sf-blueprint-title">{siteMeta.hasOpenAPI ? "openapi.yaml" : "schema.overview"}</span>
+        <span class="sf-blueprint-mode">{siteMeta.isPublic ? "Public Contract" : "Single Source of Truth"}</span>
+      </div>
+      <div class="sf-blueprint-list">
+        {featured.length > 0 ? (
+          featured.map((item) => (
+            <a class="sf-blueprint-row" href={item.href}>
+              <span class="sf-bp-left">
+                <span class:list={["sf-mini-badge", methodClass(item.method)]}>{item.method}</span>
+                <code class="sf-bp-path">{item.path}</code>
+              </span>
+              <span class="sf-bp-tag">{item.label}</span>
+            </a>
+          ))
+        ) : (
+          <div class="sf-blueprint-row">
+            <span class="sf-bp-path">由 Protobuf 与 SQL 迁移自动构建</span>
+            <span class="sf-bp-tag">Static Site</span>
+          </div>
+        )}
+      </div>
+      <div class="sf-blueprint-foot">
+        {siteMeta.hasOpenAPI && <a href="/openapi.yaml" target="_blank" rel="noopener noreferrer">openapi.yaml</a>}
+        {siteMeta.hasC4 && <a href="/architecture/topology/">LikeC4 拓扑</a>}
+        <a href="/llms.txt" target="_blank" rel="noopener noreferrer">llms.txt</a>
+        <a href="/llms-full.txt" target="_blank" rel="noopener noreferrer">llms-full.txt</a>
+      </div>
+    </aside>
+  </div>
+
+  {metrics.length > 0 && <MetricBar items={metrics} />}
+</section>

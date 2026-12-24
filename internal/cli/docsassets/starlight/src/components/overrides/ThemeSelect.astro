@@ -1,0 +1,53 @@
+---
+---
+
+<button
+  type="button"
+  class="sf-icon-btn sf-theme-toggle"
+  data-sf-theme-toggle
+  aria-label="切换浅色 / 深色主题"
+  title="切换浅色 / 深色主题"
+>
+  <svg class="sf-icon-sun" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="10" cy="10" r="3.6" />
+    <path d="M10 2.5v1.6M10 15.9v1.6M4.7 4.7l1.1 1.1M14.2 14.2l1.1 1.1M2.5 10h1.6M15.9 10h1.6M4.7 15.3l1.1-1.1M14.2 5.8l1.1-1.1" />
+  </svg>
+  <svg class="sf-icon-moon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M16.2 12.6A6.5 6.5 0 0 1 7.4 3.8a6.8 6.8 0 1 0 8.8 8.8Z" />
+  </svg>
+</button>
+
+<script is:inline>
+  (() => {
+    const KEY = "starlight-theme";
+    const applyTheme = (theme) => {
+      document.documentElement.dataset.theme = theme;
+      try {
+        localStorage.setItem(KEY, theme);
+      } catch {}
+      if (window.StarlightThemeProvider && typeof window.StarlightThemeProvider.updatePickers === "function") {
+        try {
+          window.StarlightThemeProvider.updatePickers(theme);
+        } catch {}
+      }
+      document.querySelectorAll("[data-sf-theme-toggle]").forEach((btn) => {
+        btn.setAttribute("aria-label", theme === "dark" ? "切换到浅色主题" : "切换到深色主题");
+        btn.setAttribute("title", theme === "dark" ? "切换到浅色主题" : "切换到深色主题");
+      });
+    };
+
+    const bind = () => {
+      document.querySelectorAll("[data-sf-theme-toggle]").forEach((btn) => {
+        if (btn.dataset.sfBound === "1") return;
+        btn.dataset.sfBound = "1";
+        btn.addEventListener("click", () => {
+          const cur = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+          applyTheme(cur === "dark" ? "light" : "dark");
+        });
+      });
+    };
+
+    bind();
+    document.addEventListener("astro:page-load", bind);
+  })();
+</script>

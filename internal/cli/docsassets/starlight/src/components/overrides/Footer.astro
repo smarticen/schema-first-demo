@@ -1,0 +1,16 @@
+---
+import Default from "@astrojs/starlight/components/Footer.astro";
+import siteMeta from "../../data/site-meta.json";
+---
+
+<Default><slot /></Default>
+<div class="sf-site-footer not-content">
+  <span>{siteMeta.name} · 由 Protobuf、SQL 迁移与拓扑声明自动生成</span>
+  <nav class="sf-footer-links" aria-label="文档资源">
+    <a href="/llms.txt" target="_blank" rel="noopener noreferrer">llms.txt</a>
+    <a href="/llms-full.txt" target="_blank" rel="noopener noreferrer">llms-full.txt</a>
+    {siteMeta.hasOpenAPI && (
+      <a href="/openapi.yaml" target="_blank" rel="noopener noreferrer">openapi.yaml</a>
+    )}
+  </nav>
+</div>

@@ -1,0 +1,27 @@
+---
+interface MetricItem {
+  label: string;
+  value: string | number;
+  hint?: string;
+}
+
+interface Props {
+  items: MetricItem[];
+  class?: string;
+}
+
+const { items = [], class: className = "" } = Astro.props;
+const visible = items.filter((item) => item && item.label && String(item.value).trim() !== "");
+---
+
+{visible.length > 0 && (
+  <div class:list={["sf-metric-bar", className]} role="list">
+    {visible.map((item) => (
+      <div class="sf-metric-cell" role="listitem">
+        <span class="sf-metric-label">{item.label}</span>
+        <strong class="sf-metric-value">{item.value}</strong>
+        {item.hint && <span class="sf-metric-hint">{item.hint}</span>}
+      </div>
+    ))}
+  </div>
+)}

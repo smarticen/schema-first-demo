@@ -1,0 +1,56 @@
+---
+interface Persona {
+  name: string;
+  role: string;
+  description?: string;
+  permissions?: string[];
+}
+
+interface Props {
+  personas: Persona[];
+}
+
+const { personas = [] } = Astro.props;
+const MAX_VISIBLE_PERMS = 10;
+---
+
+{personas.length > 0 && (
+  <div class="sf-card-grid-2 not-content">
+    {personas.map((p) => {
+      const perms = p.permissions ?? [];
+      const shown = perms.slice(0, MAX_VISIBLE_PERMS);
+      const rest = perms.slice(MAX_VISIBLE_PERMS);
+      return (
+        <article class="sf-surface-card sf-persona-card">
+          <div class="sf-card-topline">
+            <h3 class="sf-card-title">{p.name}</h3>
+            <span class="sf-pill sf-pill-accent">{p.role}</span>
+          </div>
+          {p.description && <p class="sf-card-desc">{p.description}</p>}
+          {perms.length > 0 && (
+            <>
+              <div class="sf-chip-wrap">
+                {shown.map((perm) => (
+                  <code class="sf-chip">{perm}</code>
+                ))}
+              </div>
+              {rest.length > 0 && (
+                <details class="sf-chip-details">
+                  <summary class="sf-chip sf-chip-toggle">
+                    <span class="sf-when-closed">展开其余 {rest.length} 项权限</span>
+                    <span class="sf-when-open">收起权限</span>
+                  </summary>
+                  <div class="sf-chip-wrap sf-chip-expanded">
+                    {rest.map((perm) => (
+                      <code class="sf-chip">{perm}</code>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </>
+          )}
+        </article>
+      );
+    })}
+  </div>
+)}

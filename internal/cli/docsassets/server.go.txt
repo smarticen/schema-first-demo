@@ -6,11 +6,30 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"path"
+	"strings"
 	"time"
 )
 
 //go:embed all:dist
 var files embed.FS
+
+func acceptsMarkdown(r *http.Request) bool {
+	accept := strings.ToLower(r.Header.Get("Accept"))
+	return strings.Contains(accept, "text/markdown")
+}
+
+func rawMarkdownPath(urlPath string) (string, bool) {
+	cleaned := path.Clean("/" + urlPath)
+	trimmed := strings.Trim(cleaned, "/")
+	if trimmed == "" {
+		return "raw/index.md", true
+	}
+	if strings.Contains(trimmed, "..") || strings.Contains(trimmed, ".") {
+		return "", false
+	}
+	return "raw/" + trimmed + ".md", true
+}
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8081", "HTTP listen address")
@@ -19,8 +38,29 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	mux := http.FileServer(http.FS(root))
-	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	fileServer := http.FileServer(http.FS(root))
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			if mdPath, ok := rawMarkdownPath(r.URL.Path); ok {
+				if info, err := fs.Stat(root, mdPath); err == nil && !info.IsDir() {
+					w.Header().Add("Vary", "Accept")
+					if acceptsMarkdown(r) {
+						data, err := fs.ReadFile(root, mdPath)
+						if err == nil {
+							w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+							w.WriteHeader(http.StatusOK)
+							if r.Method == http.MethodGet {
+								_, _ = w.Write(data)
+							}
+							return
+						}
+					}
+				}
+			}
+		}
+		fileServer.ServeHTTP(w, r)
+	})
+	srv := &http.Server{Addr: *addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("Docs http://%s/", *addr)
 	log.Fatal(srv.ListenAndServe())
 }

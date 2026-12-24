@@ -1,0 +1,53 @@
+---
+interface ModuleItem {
+  id: string;
+  name: string;
+  phase?: string;
+  summary?: string;
+  href?: string;
+  services?: string[];
+}
+
+interface Props {
+  modules: ModuleItem[];
+}
+
+const { modules = [] } = Astro.props;
+
+function slugifyId(id: string): string {
+  return id.toLowerCase().replaceAll("_", "-");
+}
+
+function shortService(full: string): string {
+  const parts = full.split(".");
+  return parts[parts.length - 1] || full;
+}
+---
+
+{modules.length > 0 && (
+  <div class="sf-card-grid-2 not-content">
+    {modules.map((mod) => {
+      const href = mod.href || `/product/module-${slugifyId(mod.id)}/`;
+      const phase = (mod.phase || "P1").toUpperCase();
+      const svcs = mod.services ?? [];
+      return (
+        <a href={href} class="sf-surface-card sf-module-card">
+          <div class="sf-card-topline">
+            <span class="sf-card-title">{mod.name}</span>
+            <span class:list={["sf-pill", phase === "P1" ? "sf-pill-accent" : "sf-pill-amber"]}>{phase}</span>
+          </div>
+          {mod.summary && <p class="sf-card-desc">{mod.summary}</p>}
+          <div class="sf-module-foot">
+            <div class="sf-chip-wrap">
+              {svcs.slice(0, 3).map((s) => (
+                <code class="sf-chip">{shortService(s)}</code>
+              ))}
+              {svcs.length > 3 && <span class="sf-chip-count">+{svcs.length - 3}</span>}
+            </div>
+            <span class="sf-card-arrow" aria-hidden="true">→</span>
+          </div>
+        </a>
+      );
+    })}
+  </div>
+)}

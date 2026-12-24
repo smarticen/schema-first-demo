@@ -1,0 +1,96 @@
+---
+import siteMeta from "../../data/site-meta.json";
+
+const route = Astro.locals.starlightRoute;
+const entry = route?.entry;
+const data = entry?.data ?? {};
+const isSplash = data.template === "splash";
+const title = data.title ?? "";
+const description = data.description ?? "";
+
+const routeId = String(route?.id ?? "").replace(/^\/+|\/+$/g, "");
+const normalizedSlug = routeId.replace(/\.(md|mdx)$/i, "");
+const rawMap = (siteMeta.rawPages ?? {}) as Record<string, string>;
+const rawUrl = rawMap[normalizedSlug] || "";
+const isOpenAPIPage = Astro.url.pathname.startsWith("/api/") || Astro.url.pathname === "/api";
+
+type SidebarEntry = {
+  type: "link" | "group";
+  label: string;
+  href?: string;
+  isCurrent?: boolean;
+  entries?: SidebarEntry[];
+};
+
+function findTrail(entries: SidebarEntry[], acc: string[] = []): string[] | null {
+  for (const item of entries ?? []) {
+    if (item.type === "link" && item.isCurrent) {
+      return [...acc, item.label];
+    }
+    if (item.type === "group" && item.entries) {
+      const found = findTrail(item.entries, [...acc, item.label]);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+const trail = findTrail((route?.sidebar ?? []) as SidebarEntry[]) ?? [];
+const crumbs = trail.slice(0, -1);
+---
+
+{!isSplash && (
+  <div class="sf-page-head">
+    {crumbs.length > 0 && (
+      <nav class="sf-breadcrumbs" aria-label="面包屑导航">
+        <a href="/">首页</a>
+        {crumbs.map((label) => (
+          <>
+            <span class="sf-breadcrumb-sep" aria-hidden="true">/</span>
+            <span>{label}</span>
+          </>
+        ))}
+        <span class="sf-breadcrumb-sep" aria-hidden="true">/</span>
+        <span class="sf-breadcrumb-current">{title}</span>
+      </nav>
+    )}
+
+    <h1 id="_top" class="sf-page-title">{title}</h1>
+
+    {description && <p class="sf-page-desc">{description}</p>}
+
+    {(rawUrl || isOpenAPIPage) && (
+      <div class="sf-page-actions not-content">
+        {rawUrl ? (
+          <>
+            <button type="button" class="sf-action-btn" data-sf-copy-url={rawUrl}>
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <rect x="5.5" y="5.5" width="8" height="8" rx="1.6" />
+                <path d="M10.5 5.5V3.9A1.4 1.4 0 0 0 9.1 2.5H3.9A1.4 1.4 0 0 0 2.5 3.9v5.2a1.4 1.4 0 0 0 1.4 1.4h1.6" />
+              </svg>
+              <span class="sf-copy-label">复制 Markdown</span>
+            </button>
+            <a class="sf-action-btn" href={rawUrl} target="_blank" rel="noopener noreferrer">
+              <span>查看 .md</span>
+            </a>
+          </>
+        ) : (
+          <>
+            <button type="button" class="sf-action-btn" data-sf-copy-dom=".sl-markdown-content">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <rect x="5.5" y="5.5" width="8" height="8" rx="1.6" />
+                <path d="M10.5 5.5V3.9A1.4 1.4 0 0 0 9.1 2.5H3.9A1.4 1.4 0 0 0 2.5 3.9v5.2a1.4 1.4 0 0 0 1.4 1.4h1.6" />
+              </svg>
+              <span class="sf-copy-label">复制本页</span>
+            </button>
+            {siteMeta.hasOpenAPI && (
+              <a class="sf-action-btn" href="/openapi.yaml" target="_blank" rel="noopener noreferrer">
+                <span>openapi.yaml</span>
+              </a>
+            )}
+          </>
+        )}
+      </div>
+    )}
+  </div>
+)}

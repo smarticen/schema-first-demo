@@ -251,6 +251,9 @@ type docPage struct {
 	Slug, Group, Title, Summary string
 	Public                      bool
 	Markdown                    string `yaml:"-"`
+	MDX                         string `yaml:"-"`
+	Badge                       string `yaml:"-"`
+	BadgeVariant                string `yaml:"-"`
 }
 
 type docOverview struct {
@@ -389,8 +392,17 @@ func stripLeadingH1(md string) string {
 
 func (ref *reference) pagesForSite(site docSite) []docPage {
 	var out []docPage
-	add := func(slug, group, title, summary, body string) {
-		out = append(out, docPage{Slug: slug, Group: group, Title: title, Summary: summary, Markdown: stripLeadingH1(body)})
+	add := func(slug, group, title, summary, md, mdx, badge, badgeVariant string) {
+		out = append(out, docPage{
+			Slug:         slug,
+			Group:        group,
+			Title:        title,
+			Summary:      summary,
+			Markdown:     stripLeadingH1(md),
+			MDX:          mdx,
+			Badge:        badge,
+			BadgeVariant: badgeVariant,
+		})
 	}
 	const (
 		groupProduct = "产品规格"
@@ -403,41 +415,54 @@ func (ref *reference) pagesForSite(site docSite) []docPage {
 	)
 
 	if ref.Public {
-		add("reference/models", groupRef, "数据模型", "公开接口使用的消息模式与字段", ref.modelsMarkdown())
+		add("reference/models", groupRef, "数据模型", "公开接口使用的消息模式与字段", ref.modelsMarkdown(), "", "", "")
 		if ref.Docs != nil {
-			add("specs/error-catalog", groupGov, "错误目录", "错误码、HTTP 状态与 i18n key", ref.Docs.errorMarkdown())
+			add("specs/error-catalog", groupGov, "错误目录", "错误码、HTTP 状态与 i18n key", ref.Docs.errorMarkdown(), ref.errorMDX("specs/error-catalog"), "", "")
 		}
 		return out
 	}
 
 	if ref.Docs != nil {
-		add("product/overview", groupProduct, "产品概览与模块全景", "产品定位、领域模块与目标角色", ref.productOverviewMarkdown(site))
+		add("product/overview", groupProduct, "产品概览与模块全景", "产品定位、领域模块与目标角色", ref.productOverviewMarkdown(site), ref.productOverviewMDX(site, "product/overview"), "", "")
 		for _, mod := range site.Modules {
 			slugID := strings.ReplaceAll(strings.ToLower(mod.ID), "_", "-")
 			if slugID == "" {
 				continue
 			}
-			add("product/module-"+slugID, groupProduct, mod.Name, mod.Summary, ref.moduleMarkdown(mod))
+			slug := "product/module-" + slugID
+			badge := strings.ToUpper(strings.TrimSpace(mod.Phase))
+			variant := "note"
+			if badge == "" {
+				badge = "P1"
+			} else if badge != "P1" {
+				variant = "caution"
+			}
+			add(slug, groupProduct, mod.Name, mod.Summary, ref.moduleMarkdown(mod), ref.moduleMDX(mod, slug), badge, variant)
 		}
 		if len(site.Workflows) > 0 {
-			add("product/workflows", groupProduct, "关键业务流程", "自动生成的 Mermaid 时序图", ref.workflowsMarkdown(site))
+			add("product/workflows", groupProduct, "关键业务流程", "自动生成的 Mermaid 时序图", ref.workflowsMarkdown(site), ref.workflowsMDX(site, "product/workflows"), "", "")
 		}
 		if len(site.Acceptance) > 0 {
-			add("product/acceptance", groupProduct, "验收场景矩阵", "关键验收操作与预期结果", ref.acceptanceMarkdown(site))
+			add("product/acceptance", groupProduct, "验收场景矩阵", "关键验收操作与预期结果", ref.acceptanceMarkdown(site), ref.acceptanceMDX(site, "product/acceptance"), "", "")
 		}
 	}
 
-	add("reference/models", groupRef, "数据模型", "接口使用的消息模式与字段", ref.modelsMarkdown())
-	add("architecture/topology", groupArch, "架构拓扑", "由 Protobuf (sf.v1) 自动生成的分层、可交互 LikeC4 架构图", ref.architectureMarkdown())
+	add("reference/models", groupRef, "数据模型", "接口使用的消息模式与字段", ref.modelsMarkdown(), "", "", "")
+	add("architecture/topology", groupArch, "架构拓扑", "由 Protobuf (sf.v1) 自动生成的分层、可交互 LikeC4 架构图", ref.architectureMarkdown(), ref.architectureMDX("architecture/topology"), "", "")
 	if ref.Docs != nil {
 		for _, svc := range ref.Docs.Services {
-			add("services/"+svc.Slug, groupSvc, svc.Name, svc.Summary, svc.markdown())
+			slug := "services/" + svc.Slug
+			badge, variant := "", ""
+			if svc.Internal {
+				badge, variant = "内部", "caution"
+			}
+			add(slug, groupSvc, svc.Name, svc.Summary, svc.markdown(), ref.serviceMDX(svc, slug), badge, variant)
 		}
-		add("specs/rbac-matrix", groupGov, "RBAC 与策略矩阵", "鉴权、缓存、限流、幂等与审计声明", ref.Docs.rbacMarkdown())
-		add("specs/error-catalog", groupGov, "错误目录", "错误码、HTTP 状态与 i18n key", ref.Docs.errorMarkdown())
-		add("specs/event-catalog", groupGov, "领域事件目录", "事件生产者与消费者", ref.Docs.eventMarkdown())
-		add("specs/config-reference", groupGov, "配置参考", "配置 Proto 字段说明", ref.Docs.configMarkdown())
-		add("specs/pii-inventory", groupGov, "PII 数据治理清单", "标记为 PII 的字段与脱敏策略", ref.Docs.piiMarkdown())
+		add("specs/rbac-matrix", groupGov, "RBAC 与策略矩阵", "鉴权、缓存、限流、幂等与审计声明", ref.Docs.rbacMarkdown(), ref.rbacMDX("specs/rbac-matrix"), "", "")
+		add("specs/error-catalog", groupGov, "错误目录", "错误码、HTTP 状态与 i18n key", ref.Docs.errorMarkdown(), ref.errorMDX("specs/error-catalog"), "", "")
+		add("specs/event-catalog", groupGov, "领域事件目录", "事件生产者与消费者", ref.Docs.eventMarkdown(), ref.eventMDX("specs/event-catalog"), "", "")
+		add("specs/config-reference", groupGov, "配置参考", "配置 Proto 字段说明", ref.Docs.configMarkdown(), "", "", "")
+		add("specs/pii-inventory", groupGov, "PII 数据治理清单", "标记为 PII 的字段与脱敏策略", ref.Docs.piiMarkdown(), ref.piiMDX("specs/pii-inventory"), "", "")
 	}
 	if ref.DB != nil && len(ref.DB.Tables) > 0 {
 		tables := append([]dbsnapshot.Table(nil), ref.DB.Tables...)
@@ -450,7 +475,7 @@ func (ref *reference) pagesForSite(site docSite) []docPage {
 		}
 		add("database/overview", groupDB, "数据库总览", "迁移回放后的数据库表、关系 ER 图与结构", ref.databaseMarkdown(func(name string) string {
 			return "[" + name + "](/database/" + name + "/)"
-		}))
+		}), ref.databaseOverviewMDX("database/overview"), "", "")
 		for _, t := range tables {
 			var relations []dbsnapshot.Relation
 			if ref.DB.Relations != nil {
@@ -460,15 +485,17 @@ func (ref *reference) pagesForSite(site docSite) []docPage {
 					}
 				}
 			}
-			add("database/"+t.Name, groupDB, t.Name+" 表", "数据表结构与索引", tableMarkdown(t, relations))
+			slug := "database/" + t.Name
+			add(slug, groupDB, t.Name+" 表", "数据表结构与索引", tableMarkdown(t, relations), ref.tableMDX(t, relations, slug), "", "")
 		}
 	} else {
-		add("database/overview", groupDB, "数据库总览", "迁移回放后的数据库表与结构", ref.databaseMarkdown(func(name string) string { return name }))
+		add("database/overview", groupDB, "数据库总览", "迁移回放后的数据库表与结构", ref.databaseMarkdown(func(name string) string { return name }), ref.databaseOverviewMDX("database/overview"), "", "")
 	}
 	if ref.Docs != nil {
-		add("ai-context/overview", groupAICtx, "AI 上下文索引", "按服务索引的 AI 上下文包与可复用清单", ref.Docs.aiIndexMarkdown())
+		add("ai-context/overview", groupAICtx, "AI 上下文索引", "按服务索引的 AI 上下文包与可复用清单", ref.Docs.aiIndexMarkdown(), ref.aiIndexMDX("ai-context/overview"), "", "")
 		for _, svc := range ref.Docs.Services {
-			add("ai-context/"+svc.Slug, groupAICtx, svc.Name+" · AI 上下文", "服务职责、可编辑范围与实现约束", svc.aiContextMarkdown())
+			slug := "ai-context/" + svc.Slug
+			add(slug, groupAICtx, svc.Name+" · AI 上下文", "服务职责、可编辑范围与实现约束", svc.aiContextMarkdown(), ref.aiContextMDX(svc, slug), "", "")
 		}
 	}
 	return out
