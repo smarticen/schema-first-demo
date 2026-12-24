@@ -1,0 +1,43 @@
+package biz
+
+import (
+	"context"
+	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+)
+
+func (work *Workspace) ListLibrary(ctx context.Context, req *wiki.ListLibraryRequest) (*wiki.ListLibraryResponse, error) {
+	items, err := work.Library(ctx, req.SpaceId)
+	reply := &wiki.ListLibraryResponse{}
+	for _, item := range items {
+		reply.Items = append(reply.Items, &wiki.LibraryItem{Id: item.ID, Title: item.Title, Kind: item.Kind, Parent: item.Parent, Updated: item.Updated, Author: item.Author})
+	}
+	return reply, err
+}
+func (work *Workspace) SaveLibraryItem(ctx context.Context, req *wiki.SaveLibraryItemRequest) (*wiki.SaveLibraryItemResponse, error) {
+	item := req.Item
+	if item == nil {
+		return nil, invalid("缺少文档")
+	}
+	id, err := work.SaveItem(ctx, req.SpaceId, LibraryItem{ID: item.Id, Parent: item.Parent, Kind: item.Kind, Title: item.Title, Author: User(ctx).Name}, req.Remove, req.Initial)
+	return &wiki.SaveLibraryItemResponse{Id: id}, err
+}
+func (work *Workspace) SyncDocument(ctx context.Context, req *wiki.SyncDocumentRequest) (*wiki.SyncDocumentResponse, error) {
+	peer := req.Peer
+	if peer == nil {
+		peer = &wiki.Collaborator{}
+	}
+	batch, err := work.ApplyChanges(ctx, Mutation{ID: req.Id, Space: req.SpaceId, Payload: req.Payload, Key: req.Mutation, After: req.After, Peer: Presence{Client: peer.Client, Author: User(ctx).Name, Focus: peer.Focus}})
+	reply := &wiki.SyncDocumentResponse{Cursor: batch.Cursor, Updates: batch.Updates}
+	for _, entry := range batch.Peers {
+		reply.Peers = append(reply.Peers, &wiki.Collaborator{Client: entry.Client, Author: entry.Author, Focus: entry.Focus})
+	}
+	return reply, err
+}
+func (work *Workspace) SpaceGraph(ctx context.Context, req *wiki.SpaceGraphRequest) (*wiki.SpaceGraphResponse, error) {
+	edges, err := work.GraphEdges(ctx, req.SpaceId)
+	reply := &wiki.SpaceGraphResponse{}
+	for _, edge := range edges {
+		reply.Edges = append(reply.Edges, &wiki.PageEdge{FromPageKey: edge.From, ToPageKey: edge.To, Relation: "link"})
+	}
+	return reply, err
+}

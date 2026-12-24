@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package audit.v1;
+
+import "sf/v1/options.proto";
+
+option go_package = "example.com/todo/api/audit/v1;v1";
+
+// AuditService is an internal in-process module (never exposed over HTTP/gRPC).
+// It is injected into TodoUsecase via Google Wire because TodoService declares depends_on.
+service AuditService {
+  option (sf.v1.service) = {
+    domain: "audit"
+    owner: "platform"
+    summary: "In-process audit trail module"
+    deployment_unit: "monolith"
+    internal: true
+    consumes_events: ["todo.v1.TodoCreatedEvent"]
+  };
+
+  rpc RecordAction (RecordActionRequest) returns (RecordActionResponse);
+}
+
+message RecordActionRequest {
+  string actor = 1;
+  string action = 2;
+  string target_id = 3;
+}
+
+message RecordActionResponse {
+  bool recorded = 1;
+}

@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package wiki.v1;
+
+import "sf/v1/options.proto";
+
+option go_package = "example.com/wiki/api/wiki/v1;wikiv1";
+
+enum ErrorReason {
+  WIKI_PAGE_UNSPECIFIED = 0;
+  WIKI_PAGE_NOT_FOUND = 1 [(sf.v1.error) = {
+    http_status: 404
+    message: "wiki page not found"
+    i18n_key: "err.wiki_page.not_found"
+  }];
+  WIKI_PAGE_INVALID_ARGUMENT = 2 [(sf.v1.error) = {
+    http_status: 400
+    message: "invalid wiki page argument"
+    i18n_key: "err.wiki_page.invalid_argument"
+  }];
+  WIKI_PAGE_VERSION_CONFLICT = 3 [(sf.v1.error) = {
+    http_status: 409
+    message: "wiki page version conflict"
+    retryable: true
+    i18n_key: "err.wiki_page.version_conflict"
+  }];
+}

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 248" role="img"><title>月相记录方法 · 三组观察记录</title>
+<rect width="920" height="248" rx="20" fill="#263852"/>
+<g transform="translate(113 117)"><circle r="51" fill="#ffe9a3"/><circle cx="-22" cy="-13" r="48" fill="#263852"/></g>
+<g fill="#fff5c8" font-family="sans-serif" text-anchor="middle"><text x="111" y="218" font-size="15" letter-spacing="3">野外记录 01</text><path d="M240 110H830" stroke="#fff5c8" opacity=".4" stroke-dasharray="4 5"/><g transform="translate(310 0)"><text y="70" font-size="22">初三</text><circle cy="110" r="9" fill="#dd8548"/><text y="165" font-size="24" font-weight="bold">细弧</text><text y="201" font-size="19">西偏南</text></g>
+<g transform="translate(536 0)"><text y="70" font-size="22">初八</text><circle cy="110" r="9" fill="#dd8548"/><text y="165" font-size="24" font-weight="bold">约半圆</text><text y="201" font-size="19">南方</text></g>
+<g transform="translate(762 0)"><text y="70" font-size="22">十五</text><circle cy="110" r="9" fill="#dd8548"/><text y="165" font-size="24" font-weight="bold">近圆形</text><text y="201" font-size="19">东方</text></g></g></svg>

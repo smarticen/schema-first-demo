@@ -1,0 +1,307 @@
+.push {
+  margin-left: auto;
+}
+.more {
+  color: var(--accent);
+  font-size: 12px;
+  padding: 5px 12px;
+}
+.dir-btn {
+  overflow: hidden;
+}
+.dir-row .dir-ico {
+  flex-shrink: 0;
+}
+.breadcrumb button {
+  white-space: nowrap;
+}
+.bar,
+.row,
+.line,
+.cards,
+.map {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.bar,
+.map {
+  justify-content: space-between;
+}
+.line {
+  width: 100%;
+  text-align: left;
+  padding: 14px 6px;
+  border-bottom: 1px solid var(--border);
+}
+.line:hover {
+  background: var(--bg-hover);
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.stack > .btn {
+  align-self: start;
+}
+.cards > .panel {
+  flex: 1;
+  min-width: 135px;
+  text-align: left;
+}
+.cards h3 {
+  font-size: 14px;
+  margin-top: 12px;
+}
+.panel {
+  padding: 20px;
+}
+.input,
+.stack label,
+.stack textarea {
+  width: 100%;
+}
+.input {
+  background: var(--bg);
+  color: var(--fg);
+}
+textarea.input {
+  height: auto;
+}
+.stack,
+.markdown,
+.doc-section,
+code {
+  overflow-wrap: anywhere;
+}
+.stack img {
+  max-width: 100%;
+}
+.ask-box {
+  margin: 24px 0;
+}
+.ask-box .bar input {
+  width: 150px;
+}
+.markdown > * {
+  margin: 14px 0;
+}
+.markdown ul,
+.markdown ol {
+  padding-left: 22px;
+}
+.markdown pre {
+  overflow: auto;
+  background: var(--code-bg);
+  padding: 16px;
+}
+.map {
+  margin-top: 30px;
+  padding: 35px;
+  background: var(--bg-subtle);
+  border-radius: 14px;
+}
+.node {
+  display: block;
+  margin: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.message {
+  position: fixed;
+  bottom: 34px;
+  left: 50%;
+  background: var(--fg);
+  color: var(--bg);
+  padding: 12px 20px;
+  border-radius: 12px;
+  z-index: 80;
+}
+.designer {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  font-size: 13px;
+  color: #374151;
+  background: #fff;
+}
+.designer div {
+  grid-column: 1/-1;
+  background: #254cb2;
+  color: white;
+  padding: 12px 18px;
+}
+.designer section,
+.designer aside {
+  padding: 20px;
+  border: 1px solid #e4e5ed;
+}
+.designer p {
+  margin: 10px auto;
+  padding: 8px;
+  background: #f1f5f9;
+}
+.toggle {
+  animation: flash 3s infinite;
+}
+.paused .toggle {
+  animation-play-state: paused;
+}
+@keyframes flash {
+  50% {
+    background: #dbeafe;
+    color: #1d4ed8;
+  }
+}
+.step-body {
+  min-width: 0;
+}
+.topbar-actions {
+  flex-shrink: 0;
+}
+.dir-children .dir-btn {
+  width: 100%;
+}
+.dir-node {
+  margin-top: 6px;
+}
+.dir-count {
+  flex: none;
+}
+.doc-p {
+  white-space: pre-wrap;
+}
+dialog {
+  max-height: 90dvh;
+  overflow: auto;
+}
+.stack [role="tablist"] {
+  overflow: auto;
+}
+.stack [role="tab"] {
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .breadcrumb {
+    display: none;
+  }
+  .topbar {
+    gap: 6px;
+  }
+  .designer {
+    font-size: 11px;
+  }
+  .designer section,
+  .designer aside {
+    padding: 6px;
+  }
+  .topbar-actions {
+    margin-left: auto;
+  }
+  .mobile-only {
+    display: inline-flex;
+  }
+  .blueprint-grid {
+    grid-template-columns: 1fr;
+  }
+  .map {
+    padding: 15px;
+  }
+  .stack {
+    min-width: 0;
+  }
+}
+button:not([class]),
+.more,
+.line,
+.node {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+button:not([class]):hover,
+.more:hover {
+  color: var(--accent);
+}
+.line {
+  border-bottom: 1px solid var(--border);
+}
+.line:hover {
+  background: var(--bg-hover);
+}
+.mode-switch-btn {
+  flex: 1;
+  justify-content: center;
+}
+.node {
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.media-figure {
+  margin-inline: 0;
+}
+.step-title:empty {
+  display: none;
+}
+.lib-file-title {
+  min-width: 0;
+}
+.stack h1 {
+  font-size: 21px;
+}
+.stack h2 {
+  font-size: 16px;
+}
+.bar h1 {
+  min-width: 0;
+}
+.sidebar-tree button {
+  text-align: left;
+}
+.nav-btn svg,
+.dir-ico {
+  flex-shrink: 0;
+}
+.step-circle {
+  display: grid;
+  place-content: center;
+}
+.dlg-head h2 {
+  font-size: 17px;
+}
+.dir-row.active .dir-btn {
+  color: var(--fg);
+}
+.bar .input {
+  flex: 1;
+}
+.ask-box .bar {
+  justify-content: flex-start;
+}
+.ask-box .bar button {
+  margin-left: auto;
+}
+.ask-box {
+  margin-bottom: 10px;
+}
+.step-body .doc-p {
+  overflow-wrap: anywhere;
+}
+.stack .field textarea {
+  min-height: 95px;
+}
+.btn.btn-danger {
+  color: var(--danger);
+}
+.dlg-body {
+  overflow: auto;
+}
+.btn.btn-danger:hover {
+  color: var(--danger);
+}
+.markdown img {
+  max-width: 100%;
+}

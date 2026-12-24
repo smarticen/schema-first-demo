@@ -1,0 +1,11 @@
+version: "2"
+sql:
+  - engine: "{{if eq .DB "postgres"}}postgresql{{else if eq .DB "mysql"}}mysql{{else}}sqlite{{end}}"
+    schema: "snapshot/schema.sql"
+    queries: "queries"
+    gen:
+      go:
+        package: "db"
+        out: "../db"
+        emit_interface: true
+        emit_empty_slices: true

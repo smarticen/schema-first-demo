@@ -1,0 +1,114 @@
+package server
+
+import (
+	"context"
+	"testing"
+
+	v1 "{{.GoModule}}/api/todo/v1"
+
+	kerrors "github.com/go-kratos/kratos/v3/errors"
+	"github.com/go-kratos/kratos/v3/transport"
+)
+
+type fakeHeader map[string]string
+
+func (h fakeHeader) Get(key string) string      { return h[key] }
+func (h fakeHeader) Set(key, value string)      { h[key] = value }
+func (h fakeHeader) Add(key, value string)      { h[key] = value }
+func (h fakeHeader) Keys() []string {
+	out := make([]string, 0, len(h))
+	for k := range h {
+		out = append(out, k)
+	}
+	return out
+}
+func (h fakeHeader) Values(key string) []string {
+	if v, ok := h[key]; ok {
+		return []string{v}
+	}
+	return nil
+}
+
+type fakeTransporter struct {
+	op    string
+	reqH  fakeHeader
+	reply fakeHeader
+}
+
+func (f *fakeTransporter) Kind() transport.Kind            { return transport.KindHTTP }
+func (f *fakeTransporter) Endpoint() string                { return "" }
+func (f *fakeTransporter) Operation() string               { return f.op }
+func (f *fakeTransporter) RequestHeader() transport.Header { return f.reqH }
+func (f *fakeTransporter) ReplyHeader() transport.Header   { return f.reply }
+
+func TestGeneratedTodoPolicyAndErrors(t *testing.T) {
+	// 1. Error helper metadata
+	errNF := v1.DefaultErrorTodoNotFound()
+	if !v1.IsTodoNotFound(errNF) || errNF.Code != 404 {
+		t.Fatalf("unexpected error: %v", errNF)
+	}
+	if errNF.Metadata["i18n_key"] != "err.todo.not_found" {
+		t.Fatalf("expected i18n_key metadata, got %+v", errNF.Metadata)
+	}
+
+	// 2. Auth enforcement
+	mw := v1.NewTodoServiceMiddleware(v1.TodoServicePolicyConfig{
+		Auth: func(_ context.Context, h transport.Header) (v1.TodoServicePrincipal, error) {
+			role := h.Get("X-Role")
+			if role == "writer" {
+				return v1.TodoServicePrincipal{ID: "u1", Permissions: []string{"todo:write", "todo:read"}}, nil
+			}
+			if role == "reader" {
+				return v1.TodoServicePrincipal{ID: "u2", Permissions: []string{"todo:read"}}, nil
+			}
+			return v1.TodoServicePrincipal{}, kerrors.Unauthorized("NO_AUTH", "missing auth")
+		},
+	})
+
+	calls := 0
+	handler := mw(func(_ context.Context, req any) (any, error) {
+		calls++
+		return &v1.Todo{Id: "t1", Title: "ok"}, nil
+	})
+
+	trAnon := &fakeTransporter{op: "/todo.v1.TodoService/CreateTodo", reqH: fakeHeader{}, reply: fakeHeader{}}
+	if _, err := handler(transport.NewServerContext(context.Background(), trAnon), &v1.CreateTodoRequest{}); kerrors.Code(err) != 401 {
+		t.Fatalf("expected 401 for anonymous CreateTodo, got %v", err)
+	}
+
+	trReader := &fakeTransporter{op: "/todo.v1.TodoService/CreateTodo", reqH: fakeHeader{"X-Role": "reader"}, reply: fakeHeader{}}
+	if _, err := handler(transport.NewServerContext(context.Background(), trReader), &v1.CreateTodoRequest{}); kerrors.Code(err) != 403 {
+		t.Fatalf("expected 403 for reader CreateTodo, got %v", err)
+	}
+
+	// 3. Idempotency replay
+	trWrite1 := &fakeTransporter{op: "/todo.v1.TodoService/CreateTodo", reqH: fakeHeader{"X-Role": "writer", "Idempotency-Key": "k1"}, reply: fakeHeader{}}
+	if _, err := handler(transport.NewServerContext(context.Background(), trWrite1), &v1.CreateTodoRequest{}); err != nil {
+		t.Fatalf("expected CreateTodo success, got %v", err)
+	}
+	trWrite2 := &fakeTransporter{op: "/todo.v1.TodoService/CreateTodo", reqH: fakeHeader{"X-Role": "writer", "Idempotency-Key": "k1"}, reply: fakeHeader{}}
+	if _, err := handler(transport.NewServerContext(context.Background(), trWrite2), &v1.CreateTodoRequest{}); err != nil {
+		t.Fatalf("expected replay success, got %v", err)
+	}
+	if trWrite2.reply.Get("X-Idempotency-Replay") != "true" || calls != 1 {
+		t.Fatalf("expected idempotency replay (calls=1), got replay=%q calls=%d", trWrite2.reply.Get("X-Idempotency-Replay"), calls)
+	}
+
+	// 4. Response cache MISS then HIT
+	cacheCalls := 0
+	cacheHandler := mw(func(_ context.Context, _ any) (any, error) {
+		cacheCalls++
+		return &v1.Todo{Id: "t2"}, nil
+	})
+	trGet1 := &fakeTransporter{op: "/todo.v1.TodoService/GetTodo", reqH: fakeHeader{"X-Role": "reader"}, reply: fakeHeader{}}
+	if _, err := cacheHandler(transport.NewServerContext(context.Background(), trGet1), &v1.GetTodoRequest{Id: "t2"}); err != nil {
+		t.Fatalf("GetTodo 1 failed: %v", err)
+	}
+	trGet2 := &fakeTransporter{op: "/todo.v1.TodoService/GetTodo", reqH: fakeHeader{"X-Role": "reader"}, reply: fakeHeader{}}
+	if _, err := cacheHandler(transport.NewServerContext(context.Background(), trGet2), &v1.GetTodoRequest{Id: "t2"}); err != nil {
+		t.Fatalf("GetTodo 2 failed: %v", err)
+	}
+	if trGet1.reply.Get("X-Cache") != "MISS" || trGet2.reply.Get("X-Cache") != "HIT" || cacheCalls != 1 {
+		t.Fatalf("unexpected cache behavior: r1=%q r2=%q calls=%d", trGet1.reply.Get("X-Cache"), trGet2.reply.Get("X-Cache"), cacheCalls)
+	}
+}

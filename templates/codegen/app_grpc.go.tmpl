@@ -1,0 +1,41 @@
+package server
+
+import (
+{{if .Bindings.Middleware}}"context";native "google.golang.org/grpc"{{end}}
+	"{{.GoModule}}/internal/biz"
+	"{{.GoModule}}/internal/conf"
+
+	"github.com/go-kratos/kratos/v3/middleware"
+	"github.com/go-kratos/kratos/v3/middleware/recovery"
+	"github.com/go-kratos/kratos/v3/transport/grpc"
+)
+
+// NewGRPCServer creates a gRPC server and registers all discovered services and policy middlewares.
+func NewGRPCServer(c *conf.Server, registrar *Registrar, work *biz.{{.Bindings.Application}}) *grpc.Server {
+	chain := []middleware.Middleware{recovery.Recovery(), {{if .Bindings.Middleware}}access(work),{{end}}}
+	chain = append(chain, registrar.Middlewares()...)
+	opts := []grpc.ServerOption{
+		grpc.Middleware(chain...),
+ {{if .Bindings.Middleware}}grpc.StreamInterceptor(func(srv any,stream native.ServerStream,info *native.StreamServerInfo,next native.StreamHandler)error{
+ if !info.IsClientStream{return next(srv,stream)}
+ _,err:=access(work)(func(ctx context.Context,_ any)(any,error){return nil,next(srv,&authorizedStream{stream,ctx})})(stream.Context(),nil)
+ return err
+ }),{{end}}
+	}
+	if c.Grpc.Network != "" {
+		opts = append(opts, grpc.Network(c.Grpc.Network))
+	}
+	if c.Grpc.Addr != "" {
+		opts = append(opts, grpc.Address(c.Grpc.Addr))
+	}
+	if c.Grpc.Timeout != nil {
+		opts = append(opts, grpc.Timeout(c.Grpc.Timeout.AsDuration()))
+	}
+	srv := grpc.NewServer(opts...)
+	registrar.RegisterGRPC(srv)
+	return srv
+}
+{{if .Bindings.Middleware}}
+type authorizedStream struct{native.ServerStream;ctx context.Context}
+func(s *authorizedStream)Context()context.Context{return s.ctx}
+{{end}}

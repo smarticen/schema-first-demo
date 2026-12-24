@@ -1,0 +1,27 @@
+id: no-fmt-print-in-biz
+language: go
+severity: warning
+message: "Avoid fmt.Print* in internal/biz; return errors or use structured logging at the boundary."
+files:
+  - "internal/biz/**/*.go"
+ignores:
+  - "**/*_test.go"
+  - "**/*_gen.go"
+rule:
+  any:
+    - pattern: fmt.Println($$$)
+    - pattern: fmt.Printf($$$)
+    - pattern: fmt.Print($$$)
+---
+id: no-sql-open-outside-data
+language: go
+severity: error
+message: "Database connections (sql.Open) belong only in internal/data."
+files:
+  - "internal/**/*.go"
+ignores:
+  - "internal/data/**/*.go"
+  - "**/*_test.go"
+  - "**/*_gen.go"
+rule:
+  pattern: sql.Open($$$)

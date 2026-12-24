@@ -1,0 +1,3 @@
+name: todo
+go_module: example.com/todo
+db: sqlite

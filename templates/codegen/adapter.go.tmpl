@@ -1,0 +1,4 @@
+package service
+import("github.com/google/uuid";"context";"{{.GoModule}}/internal/biz")
+func selectAction[Input,Result any](fallback func(context.Context,Input)(Result,error),app *biz.{{.Bindings.Application}},action func(*biz.{{.Bindings.Application}},context.Context,Input)(Result,error))func(context.Context,Input)(Result,error){if app==nil{return fallback};return func(ctx context.Context,input Input)(Result,error){return action(app,ctx,input)}}
+func selectDelete(fallback func(context.Context,uuid.UUID)error,app *biz.{{.Bindings.Application}},action func(*biz.{{.Bindings.Application}},context.Context,uuid.UUID)error)func(context.Context,uuid.UUID)error{if app==nil{return fallback};return func(ctx context.Context,id uuid.UUID)error{return action(app,ctx,id)}}

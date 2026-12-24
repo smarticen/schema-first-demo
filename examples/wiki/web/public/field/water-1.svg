@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 248" role="img"><title>溪流水位标记 · 三组观察记录</title>
+<rect width="920" height="248" rx="20" fill="#e3f3f5"/>
+<g transform="translate(113 117)"><path d="M-51 45L-37-28L2-50L41-33L54 45Z" fill="#869b9a"/><path d="M-65 14H65M-65 31H65M-65 48H65" stroke="#2696ab" stroke-width="7"/></g>
+<g fill="#254849" font-family="sans-serif" text-anchor="middle"><text x="111" y="218" font-size="15" letter-spacing="3">野外记录 10</text><path d="M240 110H830" stroke="#254849" opacity=".4" stroke-dasharray="4 5"/><g transform="translate(310 0)"><text y="70" font-size="22">周一</text><circle cy="110" r="9" fill="#dd8548"/><text y="165" font-size="24" font-weight="bold">6 格</text><text y="201" font-size="19">清</text></g>
+<g transform="translate(536 0)"><text y="70" font-size="22">周三</text><circle cy="110" r="9" fill="#dd8548"/><text y="165" font-size="24" font-weight="bold">3 格</text><text y="201" font-size="19">微浑</text></g>
+<g transform="translate(762 0)"><text y="70" font-size="22">周五</text><circle cy="110" r="9" fill="#dd8548"/><text y="165" font-size="24" font-weight="bold">5 格</text><text y="201" font-size="19">清</text></g></g></svg>

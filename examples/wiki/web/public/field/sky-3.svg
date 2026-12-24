@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 248" role="img"><title>记录星空的变化 · 三组观察记录</title>
+<rect width="920" height="248" rx="20" fill="#263852"/>
+<g transform="translate(113 117)"><path d="M-53-22L26-47L48 28Z" fill="none" stroke="#fff" stroke-dasharray="4 5"/><circle cx="-53" cy="-22" r="5" fill="#fff1b4"/><circle cx="26" cy="-47" r="5" fill="#fff1b4"/><circle cx="48" cy="28" r="5" fill="#fff1b4"/></g>
+<g fill="#fff5c8" font-family="sans-serif" text-anchor="middle"><text x="111" y="218" font-size="15" letter-spacing="3">野外记录 03</text><path d="M240 110H830" stroke="#fff5c8" opacity=".4" stroke-dasharray="4 5"/><g transform="translate(310 0)"><text y="70" font-size="22">20:00</text><circle cy="110" r="9" fill="#dd8548"/><text y="165" font-size="24" font-weight="bold">屋脊</text><text y="201" font-size="19">左侧</text></g>
+<g transform="translate(536 0)"><text y="70" font-size="22">20:30</text><circle cy="110" r="9" fill="#dd8548"/><text y="165" font-size="24" font-weight="bold">屋脊</text><text y="201" font-size="19">正上方</text></g>
+<g transform="translate(762 0)"><text y="70" font-size="22">21:00</text><circle cy="110" r="9" fill="#dd8548"/><text y="165" font-size="24" font-weight="bold">屋脊</text><text y="201" font-size="19">右侧</text></g></g></svg>

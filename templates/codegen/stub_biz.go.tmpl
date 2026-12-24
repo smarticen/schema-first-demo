@@ -1,0 +1,11 @@
+package biz
+
+import (
+	"context"
+	"errors"
+)
+
+// {{.Method.GoName}} implements the {{.Method.GoName}} business logic stub.
+func (uc *{{.Service.Resource}}Usecase) {{.Method.GoName}}(ctx context.Context) error {
+	return errors.New("not implemented: {{.Method.GoName}}")
+}

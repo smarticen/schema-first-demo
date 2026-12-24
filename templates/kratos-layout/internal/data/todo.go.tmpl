@@ -1,0 +1,175 @@
+package data
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	"{{.GoModule}}/internal/biz"
+	"{{.GoModule}}/internal/data/db"
+
+	"github.com/google/uuid"
+)
+
+func toBizTodo(po db.Todo) (*biz.Todo, error) {
+	id, err := uuid.Parse(po.ID)
+	if err != nil {
+		return nil, err
+	}
+	createdAt, _ := time.Parse(time.RFC3339Nano, po.CreatedAt)
+	updatedAt, _ := time.Parse(time.RFC3339Nano, po.UpdatedAt)
+	return &biz.Todo{
+		ID:        id,
+		Title:     po.Title,
+		Content:   po.Content,
+		Completed: {{if eq .DB "sqlite"}}po.Completed != 0{{else}}po.Completed{{end}},
+		Status:    biz.TodoStatus(po.Status),
+		CreatedAt: createdAt,
+		UpdatedAt: updatedAt,
+	}, nil
+}
+
+var todoAIPColumns = map[string]aipColumnSpec{
+	"id":         {Column: "id", Kind: aipColString},
+	"title":      {Column: "title", Kind: aipColString},
+	"content":    {Column: "content", Kind: aipColString},
+	"completed":  {Column: "completed", Kind: aipColBool},
+	"created_at": {Column: "created_at", Kind: aipColTimestamp},
+	"updated_at": {Column: "updated_at", Kind: aipColTimestamp},
+}
+
+type todoRepo struct {
+	data *Data
+}
+
+// NewTodoRepo creates a new TodoRepo backed by sqlc and parameterized AIP SQL queries.
+func NewTodoRepo(data *Data) biz.TodoRepo {
+	return &todoRepo{data: data}
+}
+
+func (r *todoRepo) FindByID(ctx context.Context, id uuid.UUID) (*biz.Todo, error) {
+	po, err := r.data.Q(ctx).GetTodoByID(ctx, id.String())
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, biz.ErrTodoNotFound
+		}
+		return nil, err
+	}
+	return toBizTodo(po)
+}
+
+func (r *todoRepo) ListTodos(ctx context.Context, opts ...biz.ListOption) ([]*biz.Todo, error) {
+	options := biz.ListOptions{Limit: 20}
+	for _, opt := range opts {
+		opt(&options)
+	}
+	if options.Offset < 0 || options.Limit <= 0 {
+		return nil, biz.ErrTodoInvalidArgument
+	}
+	query, args, err := buildAIPListQuery(
+		r.data.dialect,
+		"todos",
+		[]string{"id", "title", "content", "completed", "status", "created_at", "updated_at"},
+		[]string{"status = 1"},
+		nil,
+		todoAIPColumns,
+		options.Filter,
+		options.OrderBy,
+		options.Limit,
+		options.Offset,
+	)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.data.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	todos := make([]*biz.Todo, 0)
+	for rows.Next() {
+		var po db.Todo
+		if err := rows.Scan(&po.ID, &po.Title, &po.Content, &po.Completed, &po.Status, &po.CreatedAt, &po.UpdatedAt); err != nil {
+			return nil, err
+		}
+		item, err := toBizTodo(po)
+		if err != nil {
+			return nil, err
+		}
+		todos = append(todos, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return todos, nil
+}
+
+func (r *todoRepo) CreateTodo(ctx context.Context, t *biz.Todo) (*biz.Todo, error) {
+	now := time.Now().UTC()
+	id := uuid.Must(uuid.NewV7())
+	ts := now.Format(time.RFC3339Nano)
+	{{if eq .DB "sqlite"}}var completed int64
+	if t.Completed {
+		completed = 1
+	}
+	{{end}}err := r.data.Q(ctx).CreateTodo(ctx, db.CreateTodoParams{
+		ID:        id.String(),
+		Title:     t.Title,
+		Content:   t.Content,
+		Completed: {{if eq .DB "sqlite"}}completed{{else}}t.Completed{{end}},
+		Status:    {{if eq .DB "sqlite"}}int64(biz.TodoStatusActive){{else}}int32(biz.TodoStatusActive){{end}},
+		CreatedAt: ts,
+		UpdatedAt: ts,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &biz.Todo{
+		ID:        id,
+		Title:     t.Title,
+		Content:   t.Content,
+		Completed: t.Completed,
+		Status:    biz.TodoStatusActive,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}, nil
+}
+
+func (r *todoRepo) UpdateTodo(ctx context.Context, t *biz.Todo) (*biz.Todo, error) {
+	now := time.Now().UTC()
+	{{if eq .DB "sqlite"}}var completed int64
+	if t.Completed {
+		completed = 1
+	}
+	{{end}}affected, err := r.data.Q(ctx).UpdateTodo(ctx, db.UpdateTodoParams{
+		Title:     t.Title,
+		Content:   t.Content,
+		Completed: {{if eq .DB "sqlite"}}completed{{else}}t.Completed{{end}},
+		UpdatedAt: now.Format(time.RFC3339Nano),
+		ID:        t.ID.String(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if affected == 0 {
+		return nil, biz.ErrTodoNotFound
+	}
+	return r.FindByID(ctx, t.ID)
+}
+
+func (r *todoRepo) DeleteTodo(ctx context.Context, id uuid.UUID) error {
+	now := time.Now().UTC()
+	affected, err := r.data.Q(ctx).SoftDeleteTodo(ctx, db.SoftDeleteTodoParams{
+		UpdatedAt: now.Format(time.RFC3339Nano),
+		ID:        id.String(),
+	})
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return biz.ErrTodoNotFound
+	}
+	return nil
+}

@@ -1,0 +1,8 @@
+h1:TSpDECqwppb5AStwFU/L89RYBMrfH7uDb/76uZw0s5E=
+001_init_wiki.sql h1:A7ddd5AARLtiJct1skqqk/MfIR0csKnlG9Znrd4r1AE=
+002_workspace.sql h1:lQxDm5QdJTWL4TGT73l+5Rp/ku+TVLuzwWZOwg7JulE=
+003_library.sql h1:25Qb1JBsgdD43nEXGe/MNT0biwNeOoLeUVEMQitZNjc=
+004_accounts.sql h1:MqpwNYctapxekBCPA3H3vPBth7kh4j8e6CxnxEcSaTk=
+005_email.sql h1:e8OJYJVzshNw7kPzrDy/40eXaqS1F+InpIysGtcFkoY=
+006_remove_email_verification.sql h1:wVrlWZzYKSa/CBz88hX6ht2Rebtrej2gTxjC1xR9v9U=
+007_blueprint.sql h1:ivBGSqkvls7AieTYCx6VMZoTx7YqbhmUVoJlcHsvzIA=

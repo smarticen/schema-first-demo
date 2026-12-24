@@ -1,0 +1,52 @@
+version: "3"
+
+tasks:
+  default:
+    cmds:
+      - task --list
+
+  generate:
+    desc: 生成独立应用到 out/todo
+    cmds:
+      - sf generate
+
+  dev:
+    desc: 生成代码、迁移数据库并启动前后端 http://localhost:8000
+    cmds:
+      - sf dev
+
+  lint:
+    desc: 检查契约、迁移与分层
+    cmds:
+      - sf lint
+
+  verify:
+    desc: 在应用目录完成生成、检查、测试和编译
+    cmds:
+      - sf verify --out out/todo
+
+  build:
+    desc: 编译业务服务到 out/todo/bin
+    deps: [generate]
+    cmds:
+      - go -C out/todo build -o bin/ ./cmd/server
+
+  docs:build:
+    desc: 独立构建文档站到 out/todo-docs
+    cmds:
+      - sf docs build
+
+  docs:dev:
+    desc: 构建文档并启动 http://127.0.0.1:8081
+    deps: [docs:build]
+    cmds:
+      - ./out/todo-docs/docs{{if eq OS "windows"}}.exe{{end}} -addr 127.0.0.1:8081
+
+  docs:open:
+    desc: 构建文档服务并在默认浏览器打开 http://127.0.0.1:8081/
+    deps: [docs:build]
+    cmds:
+      - cmd: powershell.exe -NoProfile -Command "$p = Start-Process -FilePath './out/todo-docs/docs.exe' -ArgumentList '-addr','127.0.0.1:8081' -PassThru -WindowStyle Hidden; Start-Sleep -Milliseconds 800; Start-Process 'http://127.0.0.1:8081/'; Wait-Process -Id $p.Id"
+        platforms: [windows]
+      - cmd: (sleep 1; (open http://127.0.0.1:8081/ || xdg-open http://127.0.0.1:8081/)) >/dev/null 2>&1 & ./out/todo-docs/docs -addr 127.0.0.1:8081
+        platforms: [darwin, linux]

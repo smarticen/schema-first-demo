@@ -1,0 +1,15 @@
+pre-commit:
+  parallel: true
+  commands:
+    quality-staged:
+      run: sf quality check --staged
+    gitleaks:
+      run: gitleaks protect --staged --redact
+      skip:
+        - ref
+
+pre-push:
+  parallel: true
+  commands:
+    verify:
+      run: sf verify --check-drift

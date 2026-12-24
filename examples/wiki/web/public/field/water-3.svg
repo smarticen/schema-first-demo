@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 248" role="img"><title>雨后积水消退 · 三组观察记录</title>
+<rect width="920" height="248" rx="20" fill="#e3f3f5"/>
+<g transform="translate(113 117)"><path d="M0-58C-95 72 95 72 0-58" fill="#4595b5"/><ellipse cy="50" rx="61" ry="10" fill="none" stroke="#439fae" stroke-width="3"/></g>
+<g fill="#254849" font-family="sans-serif" text-anchor="middle"><text x="111" y="218" font-size="15" letter-spacing="3">野外记录 12</text><path d="M240 110H830" stroke="#254849" opacity=".4" stroke-dasharray="4 5"/><g transform="translate(310 0)"><text y="70" font-size="22">09:00</text><circle cy="110" r="9" fill="#dd8548"/><text y="165" font-size="24" font-weight="bold">60 厘米</text><text y="201" font-size="19">60 厘米</text></g>
+<g transform="translate(536 0)"><text y="70" font-size="22">09:30</text><circle cy="110" r="9" fill="#dd8548"/><text y="165" font-size="24" font-weight="bold">42 厘米</text><text y="201" font-size="19">54 厘米</text></g>
+<g transform="translate(762 0)"><text y="70" font-size="22">10:00</text><circle cy="110" r="9" fill="#dd8548"/><text y="165" font-size="24" font-weight="bold">28 厘米</text><text y="201" font-size="19">46 厘米</text></g></g></svg>

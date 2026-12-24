@@ -1,0 +1,52 @@
+package server
+
+import (
+{{if .Bindings.Middleware}}{{range .PublicServices}}{{if .HasClientStream}}{{.PkgAlias}} "{{.PkgImportPath}}"
+{{end}}{{end}}{{end}}"{{.GoModule}}/internal/biz";stdhttp "net/http";"strings";{{if .Bindings.Schedule}}"github.com/robfig/cron/v3";{{end}}{{if .Bindings.Middleware}}"github.com/go-kratos/kratos/v3/middleware";"google.golang.org/protobuf/proto";{{end}}{{if .Bindings.Local}}"net";"encoding/json";{{end}}{{if .Bindings.Downloads}}"time";"bytes";{{end}}
+	"context"
+	"log/slog"
+
+	"github.com/go-kratos/kratos/v3/transport"
+	"github.com/go-kratos/kratos/v3/transport/http"
+)
+
+// AuthPrincipal is the framework-agnostic identity returned by ServerOptions.Auth
+// and forwarded into generated (sf.v1.method) policy middlewares.
+type AuthPrincipal struct {
+	ID          string
+	Roles       []string
+	Permissions []string
+	Scopes      []string
+	Metadata    map[string]string
+}
+
+// ServerOptions provides application-owned extension hooks without editing generated files.
+type ServerOptions struct {
+	Logger          *slog.Logger
+	Auth            func(ctx context.Context, headers transport.Header) (AuthPrincipal, error)
+	AuthorizeScope  func(ctx context.Context, principal AuthPrincipal, scope string, roles, permissions []string) error
+	ExtraHTTPRoutes func(srv *http.Server)
+	ExtraServers    []transport.Server
+}
+
+func NewServerOptions(logger *slog.Logger,work *biz.{{.Bindings.Application}})*ServerOptions{return &ServerOptions{Logger:logger,{{if .Bindings.Schedule}}ExtraServers:[]transport.Server{&scheduler{work:work,engine:cron.New(),logger:logger}},{{end}}ExtraHTTPRoutes:func(srv *http.Server){ {{range .Bindings.Routes}}{{.}}(srv);{{end}}
+{{if .Bindings.Downloads}}srv.HandleFunc({{quote .Bindings.Downloads}},func(writer stdhttp.ResponseWriter,request *stdhttp.Request){body,name,mime,err:=work.Download(request.Context(),request.URL.Query());if err!=nil{stdhttp.Error(writer,err.Error(),403);return};writer.Header().Set("Cache-Control","private, no-store");writer.Header().Set("X-Content-Type-Options","nosniff");writer.Header().Set("Content-Type",mime);if name!=""{writer.Header().Set("Content-Disposition","attachment; filename="+name)};stdhttp.ServeContent(writer,request,name,time.Time{},bytes.NewReader(body))}){{end}}
+}}}
+{{if .Bindings.Middleware}}
+func access(app *biz.{{.Bindings.Application}})middleware.Middleware{return func(next middleware.Handler)middleware.Handler{return func(ctx context.Context,input any)(any,error){info,ok:=transport.FromServerContext(ctx);if !ok{return nil,biz.Denied()}
+ msg,ok:=input.(proto.Message)
+ if !ok && input==nil {
+ switch info.Operation(){
+ {{range .PublicServices}}{{$svc:=.}}{{range .Methods}}{{if .ClientStream}}case "/{{$svc.FullName}}/{{.ProtoName}}": msg=&{{$svc.PkgAlias}}.{{.InputGoName}}{}
+ {{end}}{{end}}{{end}}
+ }
+ }
+ if msg==nil{return nil,biz.Denied()};var token string
+{{if .Bindings.Cookie}}request:=stdhttp.Request{Header:stdhttp.Header{"Cookie":{info.RequestHeader().Get("cookie")}}};if cookie,err:=request.Cookie({{quote .Bindings.Cookie}});err==nil{token=cookie.Value};state:=&biz.SessionState{Token:token};ctx=biz.WithSession(ctx,state);defer func(){if state.Changed{age:=604800;if state.Token==""{age=-1};info.ReplyHeader().Set("set-cookie",(&stdhttp.Cookie{Name:{{quote .Bindings.Cookie}},Value:state.Token,Path:"/",HttpOnly:true,Secure:true,SameSite:stdhttp.SameSiteStrictMode,MaxAge:age}).String())}}(){{end}}
+ctx,err:=app.{{.Bindings.Middleware}}(ctx,msg.ProtoReflect(),token,info.RequestHeader().Get("authorization"));if err!=nil{return nil,err};return next(ctx,input)}}}
+{{end}}
+func browserRoutes(app *biz.{{.Bindings.Application}})func(stdhttp.Handler)stdhttp.Handler{
+return func(next stdhttp.Handler)stdhttp.Handler{return stdhttp.HandlerFunc(func(writer stdhttp.ResponseWriter,request *stdhttp.Request){if request.Header.Get("Sec-Fetch-Site")=="cross-site"&&request.Method!="GET"{stdhttp.Error(writer,"Forbidden",403);return}
+{{if .Bindings.Local}}if request.URL.Path=={{quote .Bindings.Local}}{host,_,_:=net.SplitHostPort(request.RemoteAddr);if !net.ParseIP(host).IsLoopback()||request.Header.Get({{quote .Bindings.Header}})!="local"||request.Header.Get("X-Forwarded-For")!=""||!app.LocalEnabled(){stdhttp.NotFound(writer,request);return};writer.Header().Set("Cache-Control","no-store");writer.Header().Set("Content-Type","application/json");_=json.NewEncoder(writer).Encode(app.LocalData());return}{{end}}
+
+if strings.HasPrefix(request.URL.Path,"/v1/"){writer.Header().Set("Cache-Control","no-store")};next.ServeHTTP(writer,request)})}}

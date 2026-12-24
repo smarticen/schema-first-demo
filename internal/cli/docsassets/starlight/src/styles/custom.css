@@ -1,0 +1,41 @@
+:root {
+  --sl-content-width: 54rem;
+}
+
+/* Full-width canvas layout for LikeC4 architecture view */
+main:has(.sf-wide-canvas) {
+  --sl-content-width: 100%;
+}
+
+main:has(.sf-wide-canvas) .sl-container {
+  max-width: 100%;
+}
+
+.sf-likec4-frame {
+  width: 100%;
+  height: calc(100vh - 12rem);
+  min-height: 620px;
+  border: 1px solid var(--sl-color-hairline);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--sl-color-bg);
+}
+
+/* Harmonized Mermaid diagram rendering */
+pre.mermaid,
+.mermaid {
+  display: flex;
+  justify-content: center;
+  margin: 1.5rem 0;
+  padding: 1rem;
+  border: 1px solid var(--sl-color-hairline);
+  border-radius: 8px;
+  background: var(--sl-color-bg-nav);
+  overflow-x: auto;
+}
+
+/* Consistent native OpenAPI & spec tables */
+.sl-markdown-content table {
+  display: table;
+  width: 100%;
+}

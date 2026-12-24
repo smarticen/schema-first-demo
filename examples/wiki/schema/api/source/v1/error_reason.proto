@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package source.v1;
+
+import "sf/v1/options.proto";
+
+option go_package = "example.com/wiki/api/source/v1;sourcev1";
+
+enum ErrorReason {
+  SOURCE_UNSPECIFIED = 0;
+  SOURCE_NOT_FOUND = 1 [(sf.v1.error) = {
+    http_status: 404
+    message: "source not found"
+    i18n_key: "err.source.not_found"
+  }];
+  SOURCE_INVALID_ARGUMENT = 2 [(sf.v1.error) = {
+    http_status: 400
+    message: "invalid source argument"
+    i18n_key: "err.source.invalid_argument"
+  }];
+}

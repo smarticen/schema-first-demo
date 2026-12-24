@@ -1,0 +1,242 @@
+name: Space Wiki
+headline: 强 Schema 驱动、自动定时编译与原生多模态检索的知识平台
+intro: |
+  Space Wiki 以 Protobuf 扩展选项、SQL 迁移与产品规格作为单一事实来源，
+  验证通用脚手架在多域隔离、乐观锁并发控制、JSON 嵌套结构、事件驱动内部模块、
+  自定义模板扩展（MCP 工具与 Agent Skill）以及一键文档生成上的完整能力。
+
+overview:
+  positioning: 面向研发与支持团队的自动化知识编译平台：外部来源定时同步，蓝图强校验编译，零人工审批阻塞，原生支持多模态溯源与只读 Agent 接入。
+  pain_points:
+    - 人工参与上传、审批、发布链路过重，导致知识长期陈旧。
+    - 无约束自由文本编译导致文档结构混乱、来源引用丢失。
+    - 共享文档、知识库、帮助文档各自维护定时任务，运维与排查成本高。
+    - 外部 AI Support 难以安全、精确地获取带版本锚点的原文证据与动图。
+  principles:
+    - Space 强隔离：所有数据源、蓝图、页面与刷新记录严格按 space_id 隔离。
+    - 三原语强 Schema：以 MetaSchema 锁定属性与内容块结构，禁止模型偏离预期。
+    - 两阶段原子发布：同步与编译解耦，校验通过后一次性切换线上版本，失败保留健康快照。
+    - 默认只读凭证：对外通过通用 meta 标记 + 应用自定义模板暴露 6 项只读检索工具。
+
+personas:
+  - name: Space Owner
+    role: owner
+    description: 空间创建者与最高管理者，负责空间生命周期、删除与角色授权。
+    permissions:
+      - space:read
+      - space:write
+      - space:delete
+      - space:token
+      - source:read
+      - source:write
+      - source:sync
+      - schema:read
+      - schema:write
+      - wiki:read
+      - wiki:write
+      - retrieval:read
+      - refresh:read
+      - refresh:trigger
+  - name: Space Admin
+    role: admin
+    description: 空间管理员，维护数据源连接、蓝图演进、统一刷新与只读凭证签发。
+    permissions:
+      - space:read
+      - space:write
+      - space:token
+      - source:read
+      - source:write
+      - source:sync
+      - schema:read
+      - schema:write
+      - wiki:read
+      - wiki:write
+      - retrieval:read
+      - refresh:read
+      - refresh:trigger
+  - name: Viewer
+    role: viewer
+    description: 只读成员，可浏览强结构化 Wiki 页面、溯源原件并执行多模态检索。
+    permissions:
+      - space:read
+      - source:read
+      - schema:read
+      - wiki:read
+      - retrieval:read
+      - refresh:read
+  - name: External Agent
+    role: agent
+    description: AI Support 与外部智能体，持只读空间凭证调用 6 项只读工具接口。
+    permissions:
+      - wiki:read
+      - retrieval:read
+
+modules:
+  - id: space
+    name: 模块一：空间隔离与权限
+    phase: P1
+    summary: 管理独立知识空间、成员角色、统一刷新周期与只读 Agent 凭证。
+    domains: [space, audit]
+    services:
+      - space.v1.SpaceService
+      - audit.v1.AuditService
+    concepts:
+      - term: Space
+        description: 知识隔离边界，拥有独立的刷新调度、结构蓝图与成员权限。
+      - term: Agent Token
+        description: 默认只读、限定 space_id 范围的外部智能体访问凭证。
+    invariants:
+      - 不同空间的源数据、蓝图、刷新进度与检索结果严格隔离。
+      - Space slug 创建后不可变且全局唯一；更新携带 version 执行乐观锁校验。
+
+  - id: source
+    name: 模块二：多源连接器
+    phase: P1
+    summary: 接入共享文档、知识库、帮助文档与原生文档库，维护增量游标、标签与连接配置。
+    domains: [source]
+    services:
+      - source.v1.SourceService
+    concepts:
+      - term: Sync Cursor
+        description: 按来源记录的增量同步成功位置，临时故障时沿用上次健康快照。
+    invariants:
+      - 所有数据源查询与变更强制限定在目标 space_id 范围内。
+
+  - id: metaschema
+    name: 模块三：三原语结构蓝图
+    phase: P1
+    summary: 定义文档类型、强校验属性与内容块，支持破坏性变更 Diff 与版本并发保护。
+    domains: [metaschema]
+    services:
+      - metaschema.v1.MetaSchemaService
+    concepts:
+      - term: PropertyDef / ContentBlockDef
+        description: 约束编译结果的嵌套 JSON 原语定义。
+    invariants:
+      - 保存蓝图前必须检查被必填关系依赖的类型与影响页面。
+      - 并发更新携带 version，旧版本返回 409 Conflict，禁止静默覆盖。
+
+  - id: wiki
+    name: 模块四：Wiki 编译页面与图谱
+    phase: P1
+    summary: 提供强 Schema 编译后的 Wiki 页面读取、目录枚举与一跳引用关系查询。
+    domains: [wiki]
+    services:
+      - wiki.v1.WikiService
+    concepts:
+      - term: Page Key
+        description: 稳定的页面逻辑标识，用于引用关系与只读工具读取。
+    invariants:
+      - 页面正文只允许通过编译发布更新，每条结论可追溯至 source_refs。
+
+  - id: retrieval
+    name: 模块五：双通道检索与只读工具
+    phase: P1
+    summary: 融合全文与多模态向量检索，并按版本返回原文锚点、原文件与动图资产。
+    domains: [retrieval]
+    services:
+      - retrieval.v1.RetrievalService
+    concepts:
+      - term: Read-Only Tool Catalog
+        description: 由通用 meta 标记配合自定义模板导出的 6 项只读工具接口。
+    invariants:
+      - 检索与附件读取严格过滤 space_id 与 product_version，避免跨版本误召回。
+
+  - id: refresh
+    name: 模块六：全局统一刷新引擎
+    phase: P1
+    summary: 以单空间串行两阶段编排替代分散定时任务，支持失败项保留重试与原子发布。
+    domains: [refresh]
+    services:
+      - refresh.v1.RefreshService
+      - compiler.v1.CompilerService
+    concepts:
+      - term: Atomic Publish
+        description: 校验通过后一次性切换 Wiki 页面、引用图谱与检索索引。
+    invariants:
+      - CompilerService 为纯内部模块，仅通过领域事件与数据库依赖解耦编排。
+      - 模拟编译失败后仍保留上次有效线上内容，并在下轮重试失败项。
+
+workflows:
+  - id: unified-refresh
+    title: 全局统一刷新与原子发布流程
+    description: 同步来源变更与结构蓝图后，由内部 CompilerService 完成两阶段编译并原子发布 Wiki。
+    steps:
+      - actor: Space Admin
+        target: SourceService
+        action: 触发来源增量同步
+        rpc: source.v1.SourceService.SyncSource
+        event: events.v1.SourceSyncedEvent
+      - actor: Space Admin
+        target: MetaSchemaService
+        action: 提交结构蓝图新版本
+        rpc: metaschema.v1.MetaSchemaService.UpdateMetaSchema
+        event: events.v1.SchemaSavedEvent
+      - actor: Space Admin
+        target: RefreshService
+        action: 发起全局统一刷新
+        rpc: refresh.v1.RefreshService.TriggerRefresh
+        event: events.v1.RefreshTriggeredEvent
+      - actor: CompilerService
+        target: AuditService
+        action: 冻结快照编译并原子发布
+        rpc: compiler.v1.CompilerService.CompileSpace
+        event: events.v1.WikiPublishedEvent
+
+  - id: multimodal-retrieval
+    title: 原生多模态检索与证据溯源流程
+    description: 外部智能体或成员按空间与版本检索，并回溯编译页面、原文片段与多媒体资产。
+    steps:
+      - actor: External Agent
+        target: RetrievalService
+        action: 执行图文双通道检索
+        rpc: retrieval.v1.RetrievalService.SearchKnowledge
+      - actor: External Agent
+        target: WikiService
+        action: 读取命中的完整编译页
+        rpc: wiki.v1.WikiService.GetWikiPage
+      - actor: External Agent
+        target: RetrievalService
+        action: 按锚点回溯原文证据
+        rpc: retrieval.v1.RetrievalService.ReadRawSource
+      - actor: External Agent
+        target: RetrievalService
+        action: 获取对应版本动图或资产链接
+        rpc: retrieval.v1.RetrievalService.GetRawAsset
+
+acceptance:
+  - id: ACC-01
+    phase: P1
+    scenario: A 空间刷新中切到 B 并刷新
+    expected: 两边进度、结构、结果与更新记录完全独立
+    test_ref: TestSourceRepoCRUD
+  - id: ACC-02
+    phase: P1
+    scenario: 用截图查询报错，再指定产品版本
+    expected: 命中原文锚点和适用步骤，10.0 不展示 11.x 专用动图，11.0 可播放并追溯
+    test_ref: RetrievalService.SearchKnowledge
+  - id: ACC-03
+    phase: P1
+    scenario: 从文档库与外部数据源 分别读取同一格式的表格
+    expected: 两者均可定位工作表和单元格，下载引用时版本
+    test_ref: RetrievalService.GetRawFile
+  - id: ACC-04
+    phase: P1
+    scenario: 删除唯一证据并复用历史链接
+    expected: 结论不再用于回答，旧链接不可读，其他独立来源仍可用
+    test_ref: RetrievalService.ReadRawSource
+  - id: ACC-05
+    phase: P1
+    scenario: 删除被必填关系依赖的类型
+    expected: 保存前列明影响并阻止无效变更
+    test_ref: MetaSchemaService.ComputeSchemaDiff
+  - id: ACC-06
+    phase: P1
+    scenario: 模拟编译失败后无变更刷新
+    expected: 保留有效线上内容并重试失败项
+    test_ref: RefreshService.RetryFailedItems
+  - id: ACC-07
+    phase: P2
+    scenario: 二期重复提交案例，随后与人工编辑并发更新
+    expected: 不重复建档，不覆盖人工修改（乐观锁 409 Conflict）
+    test_ref: TestMetaSchemaRepoCRUD

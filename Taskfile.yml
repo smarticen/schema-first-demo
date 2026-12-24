@@ -1,0 +1,32 @@
+version: "3"
+
+tasks:
+  build:
+    desc: Build the single multicall sf binary into bin/sf.exe
+    cmds:
+      - go mod tidy
+      - go build -o bin/sf.exe ./cmd/sf
+
+  doctor:
+    desc: Check all required ecosystem CLI tools
+    deps: [build]
+    cmds:
+      - ./bin/sf.exe doctor
+
+  test:framework:
+    desc: Run framework unit and end-to-end tests
+    cmds:
+      - go test -v ./...
+
+  install:
+    desc: Install sf into the Go binary directory
+    cmds:
+      - go install ./cmd/sf
+
+  verify:all:
+    desc: Build sf, run doctor, run all tests, and verify examples/todo
+    cmds:
+      - task: build
+      - task: doctor
+      - task: test:framework
+      - ./bin/sf.exe verify --dir examples/todo

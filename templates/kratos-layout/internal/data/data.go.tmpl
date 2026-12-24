@@ -1,0 +1,120 @@
+package data
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"{{.GoModule}}/internal/conf"
+	"{{.GoModule}}/internal/data/db"
+
+	"github.com/go-kratos/kratos/v3/log"
+{{if eq .DB "postgres"}}	_ "github.com/jackc/pgx/v5/stdlib"
+{{end}}{{if eq .DB "mysql"}}	_ "github.com/go-sql-driver/mysql"
+{{end}}	_ "modernc.org/sqlite"
+)
+
+type ctxTxKey struct{}
+
+// Data holds the long-lived database pool and sqlc Queries shared by repos.
+type Data struct {
+	db      *sql.DB
+	queries *db.Queries
+	dialect string
+}
+
+// InTx executes fn inside a SQL transaction bound to ctx.
+func (d *Data) InTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	if _, ok := ctx.Value(ctxTxKey{}).(*sql.Tx); ok {
+		return fn(ctx)
+	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	txCtx := context.WithValue(ctx, ctxTxKey{}, tx)
+	if err := fn(txCtx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// Q returns sqlc Queries bound to the active context transaction if present.
+func (d *Data) Q(ctx context.Context) *db.Queries {
+	if tx, ok := ctx.Value(ctxTxKey{}).(*sql.Tx); ok {
+		return d.queries.WithTx(tx)
+	}
+	return d.queries
+}
+
+// QueryContext executes a query on the active context transaction if present, otherwise on the pool.
+func (d *Data) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if tx, ok := ctx.Value(ctxTxKey{}).(*sql.Tx); ok {
+		return tx.QueryContext(ctx, query, args...)
+	}
+	return d.db.QueryContext(ctx, query, args...)
+}
+
+func ensureSQLiteDir(source string) error {
+	if source == ":memory:" || strings.HasPrefix(source, "file:") {
+		return nil
+	}
+	dir := filepath.Dir(source)
+	if dir == "" || dir == "." {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return fmt.Errorf("create sqlite dir: %w", err)
+	}
+	return nil
+}
+
+func configureSQLite(conn *sql.DB) error {
+	conn.SetMaxOpenConns(1)
+	_, err := conn.Exec("PRAGMA foreign_keys = ON;")
+	return err
+}
+
+// NewData opens the SQL database and returns a cleanup func.
+func NewData(c *conf.Data) (*Data, func(), error) {
+	dc := c.GetDatabase()
+	driver := dc.GetDriver()
+	source := dc.GetSource()
+	if driver == "" {
+		driver = "sqlite"
+	}
+	if driver == "sqlite" {
+		if err := ensureSQLiteDir(source); err != nil {
+			return nil, nil, err
+		}
+	}
+	conn, err := sql.Open(driver, source)
+	if err != nil {
+		return nil, nil, err
+	}
+	if driver == "sqlite" {
+		if err := configureSQLite(conn); err != nil {
+			_ = conn.Close()
+			return nil, nil, err
+		}
+	}
+	if err := conn.Ping(); err != nil {
+		_ = conn.Close()
+		return nil, nil, err
+	}
+	cleanup := func() {
+		log.Info("closing the data resources")
+		if err := conn.Close(); err != nil {
+			log.Error("failed closing the database", "err", err)
+		}
+	}
+	return &Data{
+		db:      conn,
+		queries: db.New(conn),
+		dialect: driver,
+	}, cleanup, nil
+}

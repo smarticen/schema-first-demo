@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package audit.v1;
+
+import "sf/v1/options.proto";
+
+option go_package = "example.com/wiki/api/audit/v1;auditv1";
+
+// AuditService is an internal in-process audit trail module subscribing to domain events.
+service AuditService {
+  option (sf.v1.service) = {
+    domain: "audit"
+    owner: "platform"
+    summary: "空间变更、证据撤回与发布审计内部模块"
+    deployment_unit: "monolith"
+    internal: true
+    consumes_events: [
+      "events.v1.SpaceCreatedEvent",
+      "events.v1.SourceSyncedEvent",
+      "events.v1.SchemaSavedEvent",
+      "events.v1.WikiPublishedEvent"
+    ]
+  };
+
+  rpc RecordAudit (RecordAuditRequest) returns (RecordAuditResponse);
+}
+
+message RecordAuditRequest {
+  string space_id = 1;
+  string actor = 2;
+  string action = 3;
+  string target_id = 4;
+}
+
+message RecordAuditResponse {
+  bool recorded = 1;
+}

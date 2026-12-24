@@ -1,0 +1,157 @@
+syntax = "proto3";
+
+package source.v1;
+
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+import "sf/v1/options.proto";
+
+option go_package = "example.com/wiki/api/source/v1;sourcev1";
+
+// SourceService manages external knowledge source connectors scoped to a space.
+service SourceService {
+  option (sf.v1.service) = {
+    domain: "source"
+    owner: "ingestion"
+    summary: "共享文档、知识库、帮助文档与原生文档库数据源管理"
+    depends_on: ["db:sources", "space.v1.SpaceService"]
+    deployment_unit: "monolith"
+    resource: {
+      name: "Source"
+      table: "sources"
+      soft_delete: true
+      generate_crud: true
+      scope_field: "space_id"
+    }
+  };
+
+  // CreateSource registers a new connector scoped to a space.
+  rpc CreateSource (CreateSourceRequest) returns (Source) {
+    option (google.api.http) = {
+      post: "/v1/sources"
+      body: "source"
+    };
+    option (sf.v1.method) = {
+      auth: { roles: ["owner", "admin"], permissions: ["source:write"], scope_field: "source.space_id" }
+      audit_log: true
+    };
+  }
+
+  // GetSource fetches a single source configuration.
+  rpc GetSource (GetSourceRequest) returns (Source) {
+    option (google.api.http) = {
+      get: "/v1/sources/{id}"
+    };
+    option (sf.v1.method) = {
+      auth: { permissions: ["source:read"] }
+    };
+  }
+
+  // ListSources lists connectors strictly filtered by space_id when provided.
+  rpc ListSources (ListSourcesRequest) returns (SourceSet) {
+    option (google.api.http) = {
+      get: "/v1/sources"
+    };
+    option (sf.v1.method) = {
+      auth: { permissions: ["source:read"], scope_field: "space_id" }
+    };
+  }
+
+  // UpdateSource updates connector metadata, tags, or config map.
+  rpc UpdateSource (UpdateSourceRequest) returns (Source) {
+    option (google.api.http) = {
+      put: "/v1/sources/{source.id}"
+      body: "source"
+    };
+    option (sf.v1.method) = {
+      auth: { roles: ["owner", "admin"], permissions: ["source:write"], scope_field: "source.space_id" }
+      audit_log: true
+    };
+  }
+
+  // DeleteSource soft-deletes a source connector.
+  rpc DeleteSource (DeleteSourceRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      delete: "/v1/sources/{id}"
+    };
+    option (sf.v1.method) = {
+      auth: { roles: ["owner", "admin"], permissions: ["source:write"] }
+      audit_log: true
+    };
+  }
+
+  // SyncSource pulls incremental changes for one source and emits SourceSyncedEvent.
+  rpc SyncSource (SyncSourceRequest) returns (SyncSourceResponse) {
+    option (google.api.http) = {
+      post: "/v1/sources/{id}/sync"
+      body: "*"
+    };
+    option (sf.v1.method) = {
+      auth: { roles: ["owner", "admin"], permissions: ["source:sync"] }
+      rate_limit: { requests_per_minute: 20, scope: "user" }
+      emits_events: ["events.v1.SourceSyncedEvent"]
+    };
+  }
+}
+
+enum SourceStatus {
+  SOURCE_STATUS_UNSPECIFIED = 0;
+  SOURCE_STATUS_ACTIVE = 1;
+  SOURCE_STATUS_DELETED = 2;
+}
+
+message Source {
+  string id = 1;
+  string space_id = 2 [(sf.v1.field) = { immutable: true, filterable: true, index: true }];
+  string name = 3 [(sf.v1.field) = { filterable: true, sortable: true }];
+  string source_type = 4 [(sf.v1.field) = { filterable: true }];
+  repeated string tags = 5;
+  map<string, string> config = 6;
+  string sync_cursor = 7;
+  SourceStatus status = 8;
+  google.protobuf.Timestamp created_at = 9;
+  google.protobuf.Timestamp updated_at = 10;
+}
+
+message SourceSet {
+  repeated Source sources = 1;
+  string next_page_token = 2;
+}
+
+message CreateSourceRequest {
+  Source source = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetSourceRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListSourcesRequest {
+  string space_id = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+  string filter = 4;
+  string order_by = 5;
+}
+
+message UpdateSourceRequest {
+  Source source = 1 [(google.api.field_behavior) = REQUIRED];
+  google.protobuf.FieldMask update_mask = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message DeleteSourceRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message SyncSourceRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  bool full_sync = 2;
+}
+
+message SyncSourceResponse {
+  string sync_cursor = 1;
+  int32 synced_count = 2;
+}

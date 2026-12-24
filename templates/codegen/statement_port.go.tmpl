@@ -1,0 +1,10 @@
+package biz
+import("context";"database/sql")
+type Statement string
+const({{range $name,$query:=.Bindings.Queries}}
+Query{{$name}} Statement = {{quote $name}}{{end}})
+type Statements interface{Transaction
+One(context.Context,Statement,...any)*sql.Row
+Many(context.Context,Statement,...any)(*sql.Rows,error)
+Execute(context.Context,Statement,...any)(sql.Result,error)
+Write(context.Context,Statement,...any)error}

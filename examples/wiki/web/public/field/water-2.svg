@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 248" role="img"><title>池塘生境分区 · 三组观察记录</title>
+<rect width="920" height="248" rx="20" fill="#e3f3f5"/>
+<g transform="translate(113 117)"><path d="M-64 40H69M-40 23H23" stroke="#368caa" stroke-width="6"/><path d="M-14 38L-42-46M0 38L-4-54M18 38L47-32" stroke="#597b44" stroke-width="6"/></g>
+<g fill="#254849" font-family="sans-serif" text-anchor="middle"><text x="111" y="218" font-size="15" letter-spacing="3">野外记录 11</text><path d="M240 110H830" stroke="#254849" opacity=".4" stroke-dasharray="4 5"/><g transform="translate(310 0)"><text y="70" font-size="22">开阔水面</text><circle cy="110" r="9" fill="#dd8548"/><text y="165" font-size="24" font-weight="bold">少</text><text y="201" font-size="19">游动水鸟</text></g>
+<g transform="translate(536 0)"><text y="70" font-size="22">挺水植物带</text><circle cy="110" r="9" fill="#dd8548"/><text y="165" font-size="24" font-weight="bold">多</text><text y="201" font-size="19">蜻蜓停栖</text></g>
+<g transform="translate(762 0)"><text y="70" font-size="22">岸边草地</text><circle cy="110" r="9" fill="#dd8548"/><text y="165" font-size="24" font-weight="bold">中等</text><text y="201" font-size="19">昆虫起飞</text></g></g></svg>

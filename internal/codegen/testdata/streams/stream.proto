@@ -1,0 +1,29 @@
+syntax = "proto3";
+package stream.v1;
+import "google/api/annotations.proto";
+option go_package = "example.com/demo/api/stream/v1;streamv1";
+enum Level { LOW = 0; HIGH = 1; }
+message Frame {
+  map<int64, Frame> children = 1;
+  map<bool, Level> flags = 2;
+  map<string, bytes> blobs = 3;
+  optional int64 sequence = 4;
+  oneof payload {
+    string text = 5;
+    Level level = 6;
+    Frame nested = 7;
+    bytes raw = 8;
+  }
+}
+service FeedService {
+  rpc Echo(Frame) returns (Frame);
+  rpc Watch(Frame) returns (stream Frame) {
+    option (google.api.http) = {post: "/watch" body: "*"};
+  }
+  rpc Upload(stream Frame) returns (Frame) {
+    option (google.api.http) = {post: "/upload" body: "*"};
+  }
+  rpc Chat(stream Frame) returns (stream Frame) {
+    option (google.api.http) = {post: "/chat" body: "*"};
+  }
+}

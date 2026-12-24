@@ -1,0 +1,66 @@
+version: "3"
+
+tasks:
+  default:
+    cmds:
+      - task --list
+
+  web:build:
+    dir: web
+    sources: [package.json, package-lock.json, index.html, vite.config.js, 'src/**/*', 'public/**/*']
+    generates: [dist/index.html]
+    cmds:
+      - npm ci --no-audit --no-fund
+      - npm run build
+
+  generate:
+    deps: [web:build]
+    desc: 生成独立 Kratos v3 应用到 out/wiki
+    cmds:
+      - go run ../../cmd/sf generate
+
+  dev:
+    env:
+      WIKI_DEV_MAIL: "1"
+    deps: [web:build]
+    desc: 生成代码、迁移数据库并启动前后端 http://localhost:8000
+    cmds:
+      - go run ../../cmd/sf dev
+
+  lint:
+    desc: 检查契约、产品文档引用、迁移与架构分层
+    cmds:
+      - go run ../../cmd/sf lint
+
+  verify:
+    deps: [web:build]
+    desc: 在应用目录完成生成、检查、测试、编译与质量门禁
+    cmds:
+      - npm --prefix web test
+      - go run ../../cmd/sf verify --out out/wiki
+
+  quality:
+    desc: 在生成目录执行质量左移检查
+    deps: [generate]
+    cmds:
+      - go run ../../cmd/sf quality check --dir out/wiki --full
+
+  docs:build:
+    desc: 独立构建完整产品与工程文档站到 out/wiki-docs
+    cmds:
+      - go run ../../cmd/sf docs build
+
+  docs:serve:
+    desc: 本地预览已构建的文档站
+    cmds:
+      - go run ../../cmd/sf docs serve {{.CLI_ARGS}}
+
+  docs:export:
+    desc: 导出单文件离线 Markdown PRD 到 out/wiki-prd.md
+    cmds:
+      - go run ../../cmd/sf docs export
+
+  docs:public:
+    desc: 独立构建对外公开文档站到 out/wiki-public
+    cmds:
+      - go run ../../cmd/sf docs build --public

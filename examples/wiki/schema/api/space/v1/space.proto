@@ -1,0 +1,250 @@
+syntax = "proto3";
+
+package space.v1;
+
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+import "sf/v1/options.proto";
+
+option go_package = "example.com/wiki/api/space/v1;spacev1";
+
+// SpaceService manages isolated knowledge spaces, refresh schedules, members, and agent tokens.
+service SpaceService {
+  option (sf.v1.service) = {
+    domain: "space"
+    owner: "platform"
+    summary: "知识空间隔离、成员角色与只读凭证管理服务"
+    depends_on: ["db:spaces", "audit.v1.AuditService"]
+    deployment_unit: "monolith"
+    resource: {
+      name: "Space"
+      table: "spaces"
+      soft_delete: true
+      generate_crud: true
+      version_field: "version"
+    }
+  };
+
+  rpc ForgotPassword (ForgotPasswordRequest) returns (ForgotPasswordResponse) {
+    option (google.api.http) = { post: "/v1/auth/forgot" body: "*" };
+  }
+  rpc ResetPassword (ResetPasswordRequest) returns (ResetPasswordResponse) {
+    option (google.api.http) = { post: "/v1/auth/reset" body: "*" };
+  }
+  rpc RegisterAccount (RegisterAccountRequest) returns (RegisterAccountResponse) {
+    option (google.api.http) = { post: "/v1/auth/register" body: "*" };
+  }
+  rpc LoginAccount (LoginAccountRequest) returns (LoginAccountResponse) {
+    option (google.api.http) = { post: "/v1/auth/login" body: "*" };
+  }
+  rpc CurrentAccount (CurrentAccountRequest) returns (CurrentAccountResponse) {
+    option (google.api.http) = { get: "/v1/auth/me" };
+  }
+  rpc LogoutAccount (LogoutAccountRequest) returns (LogoutAccountResponse) {
+    option (google.api.http) = { post: "/v1/auth/logout" body: "*" };
+  }
+  rpc ChangePassword (ChangePasswordRequest) returns (ChangePasswordResponse) {
+    option (google.api.http) = { post: "/v1/auth/change" body: "*" };
+  }
+  rpc ListMembers (ListMembersRequest) returns (ListMembersResponse) {
+    option (google.api.http) = { get: "/v1/spaces/{space_id}/members" };
+  }
+  rpc ManageMember (ManageMemberRequest) returns (ManageMemberResponse) {
+    option (google.api.http) = { post: "/v1/spaces/{space_id}/members" body: "*" };
+  }
+  // CreateSpace provisions a new isolated space inside a transaction and emits SpaceCreatedEvent.
+  rpc CreateSpace (CreateSpaceRequest) returns (Space) {
+    option (google.api.http) = {
+      post: "/v1/spaces"
+      body: "space"
+    };
+    option (sf.v1.method) = {
+      auth: { roles: ["owner", "admin"], permissions: ["space:write"] }
+      idempotent: true
+      audit_log: true
+      transaction: "tx"
+      emits_events: ["events.v1.SpaceCreatedEvent"]
+    };
+  }
+
+  // GetSpace fetches a space by ID with short-lived caching.
+  rpc GetSpace (GetSpaceRequest) returns (Space) {
+    option (google.api.http) = {
+      get: "/v1/spaces/{id}"
+    };
+    option (sf.v1.method) = {
+      auth: { permissions: ["space:read"] }
+      cache: { ttl_seconds: 30, key_fields: ["id"] }
+    };
+  }
+
+  // ListSpaces returns paginated spaces.
+  rpc ListSpaces (ListSpacesRequest) returns (SpaceSet) {
+    option (google.api.http) = {
+      get: "/v1/spaces"
+    };
+    option (sf.v1.method) = {
+      auth: { permissions: ["space:read"] }
+    };
+  }
+
+  // UpdateSpace updates space metadata and schedule with optimistic locking on version.
+  rpc UpdateSpace (UpdateSpaceRequest) returns (Space) {
+    option (google.api.http) = {
+      put: "/v1/spaces/{space.id}"
+      body: "space"
+    };
+    option (sf.v1.method) = {
+      auth: { roles: ["owner", "admin"], permissions: ["space:write"] }
+      audit_log: true
+    };
+  }
+
+  // DeleteSpace soft-deletes a space.
+  rpc DeleteSpace (DeleteSpaceRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      delete: "/v1/spaces/{id}"
+    };
+    option (sf.v1.method) = {
+      auth: { roles: ["owner"], permissions: ["space:delete"] }
+      audit_log: true
+    };
+  }
+
+  // InviteMember invites a collaborator into the space with a scoped role.
+  rpc InviteMember (InviteMemberRequest) returns (InviteMemberResponse) {
+    option (google.api.http) = {
+      post: "/v1/spaces/{space_id}/invitations"
+      body: "*"
+    };
+    option (sf.v1.method) = {
+      auth: { roles: ["owner", "admin"], permissions: ["space:write"], scope_field: "space_id" }
+      audit_log: true
+    };
+  }
+
+  // AcceptInvitation redeems a space invitation token.
+  rpc AcceptInvitation (AcceptInvitationRequest) returns (AcceptInvitationResponse) {
+    option (google.api.http) = {
+      post: "/v1/invitations/accept"
+      body: "*"
+    };
+    option (sf.v1.method) = {
+      auth: { public: true }
+    };
+  }
+
+  // IssueAgentToken issues a read-only scoped token for external agents.
+  rpc IssueAgentToken (IssueAgentTokenRequest) returns (IssueAgentTokenResponse) {
+    option (google.api.http) = {
+      post: "/v1/spaces/{space_id}/agent-tokens"
+      body: "*"
+    };
+    option (sf.v1.method) = {
+      auth: { roles: ["owner", "admin"], permissions: ["space:token"], scope_field: "space_id" }
+      audit_log: true
+    };
+  }
+}
+
+enum SpaceStatus {
+  SPACE_STATUS_UNSPECIFIED = 0;
+  SPACE_STATUS_ACTIVE = 1;
+  SPACE_STATUS_DELETED = 2;
+}
+
+message Space {
+  string id = 1;
+  string slug = 2 [(sf.v1.field) = { unique: true, immutable: true, filterable: true, index: true }];
+  string name = 3 [(sf.v1.field) = { filterable: true, sortable: true }];
+  optional string description = 4;
+  string refresh_schedule = 5 [(sf.v1.field) = { filterable: true }];
+  int64 version = 6;
+  SpaceStatus status = 7;
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp updated_at = 9;
+}
+
+message SpaceSet {
+  repeated Space spaces = 1;
+  string next_page_token = 2;
+}
+
+message CreateSpaceRequest {
+  Space space = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetSpaceRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListSpacesRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+  string filter = 3;
+  string order_by = 4;
+}
+
+message UpdateSpaceRequest {
+  Space space = 1 [(google.api.field_behavior) = REQUIRED];
+  google.protobuf.FieldMask update_mask = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message DeleteSpaceRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message InviteMemberRequest {
+  string space_id = 1;
+  string email = 2;
+  string role = 3;
+}
+
+message InviteMemberResponse {
+  string invitation_id = 1;
+  string token = 2;
+}
+
+message AcceptInvitationRequest {
+  string token = 1;
+}
+
+message AcceptInvitationResponse {
+  string space_id = 1;
+  string role = 2;
+}
+
+message IssueAgentTokenRequest {
+  string space_id = 1;
+  string label = 2;
+  repeated string scopes = 3;
+}
+
+message IssueAgentTokenResponse {
+  string token_id = 1;
+  string token_preview = 2;
+  string token = 3;
+}
+message Account { string email = 1; string name = 2; }
+message RegisterAccountRequest { string email = 1; string name = 2; string passphrase = 3; }
+message RegisterAccountResponse { Account account = 1; }
+message LoginAccountRequest { string email = 1; string passphrase = 2; }
+message LoginAccountResponse { Account account = 1; }
+message CurrentAccountRequest {}
+message CurrentAccountResponse { Account account = 1; }
+message LogoutAccountRequest {}
+message LogoutAccountResponse {}
+message ChangePasswordRequest { string passphrase = 1; string replacement = 2; }
+message ChangePasswordResponse {}
+message Member { string email = 1; string name = 2; string role = 3; string invitation_id = 4; }
+message ListMembersRequest { string space_id = 1; }
+message ListMembersResponse { repeated Member members = 1; string role = 2; }
+message ManageMemberRequest { string space_id = 1; string email = 2; string role = 3; string action = 4; string invitation_id = 5; }
+message ManageMemberResponse {}
+message ForgotPasswordRequest { string email = 1; }
+message ForgotPasswordResponse {}
+message ResetPasswordRequest { string token = 1; string replacement = 2; }
+message ResetPasswordResponse {}

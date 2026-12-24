@@ -1,0 +1,23 @@
+version: "2"
+
+linters:
+  enable:
+    - govet
+    - errcheck
+    - staticcheck
+    - ineffassign
+    - unused
+  exclusions:
+    paths:
+      - ^out/
+      - ^examples/[^/]+/out/
+      - \.pb\.go$
+      - _gen\.go$
+  settings:
+    errcheck:
+      check-type-assertions: false
+      exclude-functions:
+        - (io.Closer).Close
+        - (*os.File).Close
+        - os.RemoveAll
+        - os.Remove

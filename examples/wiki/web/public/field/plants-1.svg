@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 248" role="img"><title>树木萌芽日历 · 三组观察记录</title>
+<rect width="920" height="248" rx="20" fill="#f2f2df"/>
+<g transform="translate(113 117)"><path d="M0 55V-20M0 26L-36-8M0 10L36-24" stroke="#775332" stroke-width="5"/><g fill="#89af47"><ellipse cy="-34" rx="12" ry="23"/><ellipse cx="-36" cy="-16" rx="11" ry="19"/><ellipse cx="36" cy="-30" rx="9" ry="20"/></g></g>
+<g fill="#254849" font-family="sans-serif" text-anchor="middle"><text x="111" y="218" font-size="15" letter-spacing="3">野外记录 04</text><path d="M240 110H830" stroke="#254849" opacity=".4" stroke-dasharray="4 5"/><g transform="translate(310 0)"><text y="70" font-size="22">3 月 8 日</text><circle cy="110" r="9" fill="#dd8548"/><text y="165" font-size="24" font-weight="bold">芽膨大</text><text y="201" font-size="19">芽紧闭</text></g>
+<g transform="translate(536 0)"><text y="70" font-size="22">3 月 12 日</text><circle cy="110" r="9" fill="#dd8548"/><text y="165" font-size="24" font-weight="bold">露绿</text><text y="201" font-size="19">芽膨大</text></g>
+<g transform="translate(762 0)"><text y="70" font-size="22">3 月 16 日</text><circle cy="110" r="9" fill="#dd8548"/><text y="165" font-size="24" font-weight="bold">展叶</text><text y="201" font-size="19">露绿</text></g></g></svg>

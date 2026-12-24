@@ -1,0 +1,13 @@
+---
+description: Schema-First Kratos v3 layering and quality shift-left rules
+globs: ["**/*.go", "**/*.proto", "**/*.sql", "**/*.ts", "**/*.tsx"]
+alwaysApply: true
+---
+
+# {{.Name}} — Quality & Architecture Rules
+
+- Respect Kratos Clean Architecture: `service` must not import `internal/data`; `biz` must not import `internal/service` or `internal/data`; `data` must not import `internal/service` or `api/`.
+- Never hand-edit generated files (`*.pb.go`, `*_gen.go`, `internal/data/db/**`, `cmd/server/wire_gen.go`, `internal/data/sql/snapshot/**`).
+- Check existing helpers and generated `ai-context` before writing new utilities to avoid duplication (`jscpd` baseline fails on new clones).
+- Keep functions concise and low-complexity; never hardcode secrets or tokens.
+- Run `sf verify` (or `make verify`) after changes and fix all reported issues until exit code `0`.

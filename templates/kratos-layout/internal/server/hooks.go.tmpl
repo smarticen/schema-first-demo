@@ -1,0 +1,34 @@
+package server
+
+import (
+	"context"
+	"log/slog"
+
+	"github.com/go-kratos/kratos/v3/transport"
+	"github.com/go-kratos/kratos/v3/transport/http"
+)
+
+// AuthPrincipal is the framework-agnostic identity returned by ServerOptions.Auth
+// and forwarded into generated (sf.v1.method) policy middlewares.
+type AuthPrincipal struct {
+	ID          string
+	Roles       []string
+	Permissions []string
+	Scopes      []string
+	Metadata    map[string]string
+}
+
+// ServerOptions provides application-owned extension hooks without editing generated files.
+type ServerOptions struct {
+	Logger          *slog.Logger
+	Auth            func(ctx context.Context, headers transport.Header) (AuthPrincipal, error)
+	AuthorizeScope  func(ctx context.Context, principal AuthPrincipal, scope string, roles, permissions []string) error
+	ExtraHTTPRoutes func(srv *http.Server)
+	ExtraServers    []transport.Server
+}
+
+// NewServerOptions returns default server extension hooks wired via Google Wire.
+// Applications may customize this file to attach Auth, Scope authorization, raw HTTP routes, or background workers.
+func NewServerOptions(logger *slog.Logger) *ServerOptions {
+	return &ServerOptions{Logger: logger}
+}
