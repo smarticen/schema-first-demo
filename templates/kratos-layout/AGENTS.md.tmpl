@@ -40,3 +40,4 @@ client -> DTO -> service -> DO -> biz -> DO -> data -> SQL/sqlc -> storage
 3. **Keep functions small & clean**: Follow `.golangci.yml` thresholds (max function length / complexity) and never commit secrets or bypass layer boundaries.
 4. **Verify to exit code 0**: After every feature change, run `sf verify` (or `make verify`) and fix all lint, complexity, duplication (`jscpd` baseline), security, test, and build errors until exit code is `0`.
 5. **Fast pre-commit loop**: Run `sf quality check --staged` for rapid feedback; `lefthook install` wires both `pre-commit` and `pre-push` hooks.
+6. **Schema validation first**: express field and cross-field rules as `buf.validate` annotations in `.proto` (validated at the HTTP/gRPC boundary by the generated `NewProtoValidator()`), not hand-written format checks in `service`/`biz`. Keep only domain rules in `biz`.

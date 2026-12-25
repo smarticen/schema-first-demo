@@ -590,7 +590,7 @@ func TestQualityCheckDetectsInjectedDefects(t *testing.T) {
 		t.Fatalf("cli.New failed: %v", err)
 	}
 
-	// 1. Inject >80-line function -> must fail with go-complexity
+	// 1. Inject >80-line function -> must fail via golangci-lint or the zero-dependency fallback
 	var sb strings.Builder
 	sb.WriteString("package biz\n\nfunc tooLong(x int) int {\n")
 	for i := 0; i < 85; i++ {
@@ -602,18 +602,18 @@ func TestQualityCheckDetectsInjectedDefects(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := runBin(projDir, sfBin, "quality", "check", "--full")
-	if err == nil || !strings.Contains(out, "go-complexity") {
-		t.Fatalf("expected go-complexity failure, err=%v\n%s", err, out)
+	if err == nil || (!strings.Contains(out, "[FAIL] golangci-lint") && !strings.Contains(out, "[FAIL] go-complexity")) {
+		t.Fatalf("expected complexity failure, err=%v\n%s", err, out)
 	}
 
-	// 2. Inject fake GitHub token -> must fail with builtin-secrets
+	// 2. Inject fake GitHub token -> must fail via gitleaks or the zero-dependency fallback
 	secret := "ghp_" + strings.Repeat("a", 36)
 	secretSrc := "package biz\n\nvar leakedToken = \"" + secret + "\"\n"
 	if err := os.WriteFile(badFile, []byte(secretSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	out, err = runBin(projDir, sfBin, "quality", "check", "--full")
-	if err == nil || !strings.Contains(out, "builtin-secrets") {
-		t.Fatalf("expected builtin-secrets failure, err=%v\n%s", err, out)
+	if err == nil || (!strings.Contains(out, "[FAIL] gitleaks") && !strings.Contains(out, "[FAIL] builtin-secrets")) {
+		t.Fatalf("expected secret-scan failure, err=%v\n%s", err, out)
 	}
 }

@@ -1,7 +1,7 @@
 version: v2
 inputs:
   - directory: .
-    exclude_paths: [internal/conf]
+    exclude_paths: [internal/conf, third_party/errors]
 plugins:
   - local: protoc-gen-go
     out: api
@@ -18,3 +18,15 @@ plugins:
     opt:
       - fq_schema_naming=true
       - default_response=false
+  - local: protoc-gen-go-errors
+    out: api
+    opt: paths=source_relative
+  - local: ["sf", "_plugin", "errors"]
+    out: api
+    opt: paths=source_relative
+  - local: ["sf", "_plugin", "policy"]
+    out: api
+    opt: paths=source_relative
+  - local: ["sf", "_plugin", "topology"]
+    out: .
+    strategy: all

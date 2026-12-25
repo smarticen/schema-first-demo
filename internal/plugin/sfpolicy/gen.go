@@ -64,7 +64,7 @@ func Generate(gen *protogen.Plugin) error {
 				if mo.RateLimit != nil && mo.RateLimit.RequestsPerMinute > 0 {
 					needRL = true
 				}
-				if mo.Cache != nil && mo.Cache.TTLSeconds > 0 {
+				if mo.Cache != nil && mo.Cache.TtlSeconds > 0 {
 					needCache = true
 				}
 				if mo.Idempotent {
@@ -73,7 +73,7 @@ func Generate(gen *protogen.Plugin) error {
 				if mo.AuditLog {
 					needAudit = true
 				}
-				if mo.TimeoutMS > 0 {
+				if mo.TimeoutMs > 0 {
 					needTimeout = true
 				}
 				sp.methods = append(sp.methods, mp)
@@ -96,6 +96,7 @@ func Generate(gen *protogen.Plugin) error {
 
 		// Standard & OSS imports (only emitted when actually used)
 		contextPkg := protogen.GoImportPath("context")
+		sha256Pkg := protogen.GoImportPath("crypto/sha256")
 		fmtPkg := protogen.GoImportPath("fmt")
 		slogPkg := protogen.GoImportPath("log/slog")
 		slicesPkg := protogen.GoImportPath("slices")
@@ -132,7 +133,7 @@ func Generate(gen *protogen.Plugin) error {
 				g.P("\treturn map[string]any{")
 				for _, fld := range msg.Fields {
 					fo, _ := sfopts.GetFieldOptions(fld.Desc)
-					if fo != nil && fo.PII {
+					if fo != nil && fo.Pii {
 						if fld.Desc.Kind() == protoreflect.StringKind && !fld.Desc.IsList() && !fld.Desc.IsMap() {
 							g.P(fmt.Sprintf("\t\t%q: %s(msg.Get%s()),", string(fld.Desc.Name()), maskHelper, fld.GoName))
 						} else {
@@ -206,7 +207,7 @@ func Generate(gen *protogen.Plugin) error {
 			g.P("// ", svcName, "Policies maps Kratos operation names to their declared policies.")
 			g.P("var ", svcName, "Policies = map[string]", pType, "{")
 			for _, mp := range sp.methods {
-				var pub bool
+				pub := true
 				var perms, roles []string
 				var scopeField string
 				var rlPM int
@@ -224,7 +225,7 @@ func Generate(gen *protogen.Plugin) error {
 					rlScope = mp.opts.RateLimit.Scope
 				}
 				if mp.opts.Cache != nil {
-					cacheTTL = mp.opts.Cache.TTLSeconds
+					cacheTTL = mp.opts.Cache.TtlSeconds
 					cacheKeys = mp.opts.Cache.KeyFields
 				}
 				g.P(fmt.Sprintf("\t%q: {", mp.op))
@@ -254,8 +255,8 @@ func Generate(gen *protogen.Plugin) error {
 				if mp.opts.AuditLog {
 					g.P("\t\tAuditLog: true,")
 				}
-				if mp.opts.TimeoutMS > 0 {
-					g.P(fmt.Sprintf("\t\tTimeout: %d * %s,", mp.opts.TimeoutMS, g.QualifiedGoIdent(timePkg.Ident("Millisecond"))))
+				if mp.opts.TimeoutMs > 0 {
+					g.P(fmt.Sprintf("\t\tTimeout: %d * %s,", mp.opts.TimeoutMs, g.QualifiedGoIdent(timePkg.Ident("Millisecond"))))
 				}
 				if mp.opts.Transaction != "" {
 					g.P(fmt.Sprintf("\t\tTransaction: %q,", mp.opts.Transaction))
@@ -289,6 +290,18 @@ func Generate(gen *protogen.Plugin) error {
 				g.P("\t\tif i == len(parts)-1 { return ", g.QualifiedGoIdent(fmtPkg.Ident("Sprint")), "(cur.Get(fd).Interface()) }")
 				g.P("\t\tif fd.Kind() != ", g.QualifiedGoIdent(reflectPkg.Ident("MessageKind")), " || !cur.Has(fd) { return \"\" }")
 				g.P("\t\tcur = cur.Get(fd).Message()")
+				g.P("\t}")
+				g.P("\treturn \"\"")
+				g.P("}")
+				g.P()
+			}
+			if needIdem {
+				g.P("func requestHash", svcName, "(req any) string {")
+				g.P("\tif pm, ok := req.(", g.QualifiedGoIdent(protoPkg.Ident("Message")), "); ok {")
+				g.P("\t\tif b, err := (", g.QualifiedGoIdent(protoPkg.Ident("MarshalOptions")), "{Deterministic: true}).Marshal(pm); err == nil {")
+				g.P("\t\t\tsum := ", g.QualifiedGoIdent(sha256Pkg.Ident("Sum256")), "(b)")
+				g.P("\t\t\treturn ", g.QualifiedGoIdent(fmtPkg.Ident("Sprintf")), "(\"%x\", sum[:])")
+				g.P("\t\t}")
 				g.P("\t}")
 				g.P("\treturn \"\"")
 				g.P("}")
@@ -334,7 +347,7 @@ func Generate(gen *protogen.Plugin) error {
 			if needAudit {
 				g.P("\t\t\tstart := ", g.QualifiedGoIdent(timePkg.Ident("Now")), "()")
 			}
-			if needAuth || needRL || needAudit {
+			if needAuth || needRL || needAudit || needCache || needIdem {
 				g.P("\t\t\tvar principal ", principalType)
 			}
 
@@ -344,7 +357,10 @@ func Generate(gen *protogen.Plugin) error {
 				g.P("\t\t\tif policy.ScopeField != \"\" { scopeVal = extractScope", svcName, "(req, policy.ScopeField) }")
 			}
 			if needAuth {
-				g.P("\t\t\tif !policy.Public && cfg.Auth != nil {")
+				g.P("\t\t\tif !policy.Public {")
+				g.P("\t\t\t\tif cfg.Auth == nil {")
+				g.P("\t\t\t\t\treturn nil, ", g.QualifiedGoIdent(kerrorsPkg.Ident("Unauthorized")), `("UNAUTHENTICATED", "authentication required")`)
+				g.P("\t\t\t\t}")
 				g.P("\t\t\t\tp, err := cfg.Auth(ctx, tr.RequestHeader())")
 				g.P("\t\t\t\tif err != nil || p.ID == \"\" {")
 				g.P("\t\t\t\t\treturn nil, ", g.QualifiedGoIdent(kerrorsPkg.Ident("Unauthorized")), `("UNAUTHENTICATED", "authentication required")`)
@@ -404,7 +420,7 @@ func Generate(gen *protogen.Plugin) error {
 				g.P("\t\t\tvar idemKey string")
 				g.P("\t\t\tif policy.Idempotent {")
 				g.P("\t\t\t\tif hdr := tr.RequestHeader().Get(\"Idempotency-Key\"); hdr != \"\" {")
-				g.P("\t\t\t\t\tidemKey = tr.Operation() + \":\" + hdr")
+				g.P("\t\t\t\t\tidemKey = tr.Operation() + \":\" + principal.ID + \":\" + hdr + \":\" + requestHash", svcName, "(req)")
 				g.P("\t\t\t\t\tif cached, found := idemStore.Get(idemKey); found {")
 				g.P("\t\t\t\t\t\ttr.ReplyHeader().Set(\"X-Idempotency-Replay\", \"true\")")
 				g.P("\t\t\t\t\t\tif pm, isMsg := cached.(", g.QualifiedGoIdent(protoPkg.Ident("Message")), "); isMsg {")
@@ -429,6 +445,7 @@ func Generate(gen *protogen.Plugin) error {
 			if needCache {
 				g.P("\t\t\tif policy.CacheTTL > 0 {")
 				g.P("\t\t\t\tvar keyParts []string")
+				g.P("\t\t\t\tif principal.ID != \"\" { keyParts = append(keyParts, \"user=\"+principal.ID) }")
 				if needScope {
 					g.P("\t\t\t\tif scopeVal != \"\" { keyParts = append(keyParts, \"scope=\"+scopeVal) }")
 				}
@@ -443,6 +460,7 @@ func Generate(gen *protogen.Plugin) error {
 				g.P("\t\t\t\tcacheKey := tr.Operation() + \":\" + ", g.QualifiedGoIdent(stringsPkg.Ident("Join")), "(keyParts, \"&\")")
 				g.P("\t\t\t\tif entry, found := cache.Get(cacheKey); found && ", g.QualifiedGoIdent(timePkg.Ident("Now")), "().Before(entry.exp) {")
 				g.P("\t\t\t\t\ttr.ReplyHeader().Set(\"X-Cache\", \"HIT\")")
+				g.P("\t\t\t\t\tif pm, isMsg := entry.val.(", g.QualifiedGoIdent(protoPkg.Ident("Message")), "); isMsg { return ", g.QualifiedGoIdent(protoPkg.Ident("Clone")), "(pm), nil }")
 				g.P("\t\t\t\t\treturn entry.val, nil")
 				g.P("\t\t\t\t}")
 				g.P("\t\t\t\tval, err, _ := sfGroup.Do(cacheKey, func() (any, error) {")
@@ -459,6 +477,7 @@ func Generate(gen *protogen.Plugin) error {
 				g.P("\t\t\t\t})")
 				g.P("\t\t\t\tif err != nil { return nil, err }")
 				g.P("\t\t\t\ttr.ReplyHeader().Set(\"X-Cache\", \"MISS\")")
+				g.P("\t\t\t\tif pm, isMsg := val.(", g.QualifiedGoIdent(protoPkg.Ident("Message")), "); isMsg { return ", g.QualifiedGoIdent(protoPkg.Ident("Clone")), "(pm), nil }")
 				g.P("\t\t\t\treturn val, nil")
 				g.P("\t\t\t}")
 			}
@@ -502,7 +521,7 @@ func Generate(gen *protogen.Plugin) error {
 
 			if !needAuth && !needRL && !needCache && !needIdem && !needAudit && !needTimeout {
 				g.P("\t\t\t_ = tr")
-			} else if needAuth || needRL || needAudit {
+			} else if needAuth || needRL || needAudit || needCache || needIdem {
 				g.P("\t\t\t_ = principal")
 			}
 			g.P("\t\t\treturn res, err")
@@ -529,7 +548,7 @@ type methodPolicy struct {
 
 func messageHasPII(m *protogen.Message) bool {
 	for _, fld := range m.Fields {
-		if fo, ok := sfopts.GetFieldOptions(fld.Desc); ok && fo.PII {
+		if fo, ok := sfopts.GetFieldOptions(fld.Desc); ok && fo.Pii {
 			return true
 		}
 	}

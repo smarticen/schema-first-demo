@@ -3,5 +3,5 @@ package sfproto
 
 import "embed"
 
-//go:embed sf/v1/options.proto
+//go:embed sf/v1/options.proto kratos/errors/errors.proto
 var FS embed.FS

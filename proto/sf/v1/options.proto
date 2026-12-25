@@ -5,7 +5,7 @@ package sf.v1;
 import "google/protobuf/descriptor.proto";
 
 // Compile-time metadata only: generated Go code never imports sf/v1.
-option go_package = "sf/v1;sfv1";
+option go_package = "schema-first-demo/internal/sfopts/sfv1;sfv1";
 
 // Service-level metadata, topology dependencies, and CRUD generation hints.
 message ServiceOptions {
@@ -87,8 +87,10 @@ message FieldOptions {
 }
 
 // Enum-value error metadata consumed by `sf _plugin errors`.
+// HTTP status codes belong to the official Kratos annotation `(errors.code)`.
 message ErrorOptions {
-  uint32 http_status = 1;
+  // Deprecated: use (errors.code) or (errors.default_code) from errors/errors.proto.
+  uint32 http_status = 1 [deprecated = true];
   string message = 2;
   bool retryable = 3;
   string i18n_key = 4;

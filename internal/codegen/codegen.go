@@ -66,6 +66,12 @@ func Generate(root string, opts Options, fds *descriptorpb.FileDescriptorSet) er
 		return err
 	}
 
+	if src, err := RenderTemplate(overrideDir, "validator.go.tmpl", model); err != nil {
+		return err
+	} else if err := writeFormattedGo(filepath.Join(root, "internal", "server", "validator_gen.go"), src); err != nil {
+		return err
+	}
+
 	if src, err := RenderTemplate(overrideDir, "biz_provider.go.tmpl", model); err != nil {
 		return err
 	} else if err := writeFormattedGo(filepath.Join(root, "internal", "biz", "provider_gen.go"), src); err != nil {

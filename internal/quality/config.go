@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"schema-first-demo/internal/lint"
 )
 
 // Spec captures normalized quality gate settings derived from sf.yaml.
@@ -161,11 +163,12 @@ linters:
     - staticcheck
     - ineffassign
     - unused
+    - cyclop
+    - funlen
 `)
 	if s.Preset != "minimal" {
 		b.WriteString(`    - gosec
     - gocognit
-    - funlen
 `)
 	}
 	if s.GoModule != "" {
@@ -186,6 +189,7 @@ linters:
     rules:
       - path: _test\.go$
         linters:
+          - cyclop
           - funlen
           - gosec
           - errcheck
@@ -198,42 +202,35 @@ linters:
         - (*os.File).Close
         - (*database/sql.Rows).Close
 `)
-	if s.Preset != "minimal" {
-		fmt.Fprintf(&b, `    gocognit:
-      min-complexity: %d
+	fmt.Fprintf(&b, `    cyclop:
+      max-complexity: %d
     funlen:
       lines: %d
       statements: %d
-`, s.MaxCCN*2, s.MaxFuncLines, s.MaxFuncLines)
+`, s.MaxCCN, s.MaxFuncLines, s.MaxFuncLines)
+	if s.Preset != "minimal" {
+		fmt.Fprintf(&b, `    gocognit:
+      min-complexity: %d
+`, s.MaxCCN*2)
 	}
 	if s.GoModule != "" {
-		fmt.Fprintf(&b, `    depguard:
-      rules:
-        service-no-data:
-          files:
-            - "**/internal/service/**"
-          deny:
-            - pkg: "%s/internal/data"
-              desc: "service must depend on biz, never data"
-        biz-pure:
-          files:
-            - "**/internal/biz/**"
-          deny:
-            - pkg: "%s/internal/service"
-              desc: "biz must remain independent of service"
-            - pkg: "%s/internal/data"
-              desc: "biz must remain independent of data"
-        data-no-service-or-api:
-          files:
-            - "**/internal/data/**"
-          deny:
-            - pkg: "%s/internal/service"
-              desc: "data must not depend on service"
-            - pkg: "%s/api"
-              desc: "data must not depend on api DTO packages"
-`, s.GoModule, s.GoModule, s.GoModule, s.GoModule, s.GoModule)
+		b.WriteString(RenderDepguardRules(s.GoModule))
 	}
 	return []byte(b.String())
+}
+
+// RenderDepguardRules renders the golangci-lint depguard rule block from the
+// canonical Clean Architecture boundary spec in internal/lint.
+func RenderDepguardRules(goModule string) string {
+	var b strings.Builder
+	b.WriteString("    depguard:\n      rules:\n")
+	for _, boundary := range lint.LayerBoundaries(goModule) {
+		fmt.Fprintf(&b, "        %s:\n          files:\n            - \"**/internal/%s/**\"\n          deny:\n", boundary.Name, boundary.Layer)
+		for _, deny := range boundary.Deny {
+			fmt.Fprintf(&b, "            - pkg: \"%s%s\"\n              desc: %q\n", goModule, deny.Prefix, deny.Reason)
+		}
+	}
+	return b.String()
 }
 
 // RenderJSCPDJSON emits .jscpd.json ignoring generated output and tests.

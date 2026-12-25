@@ -5,8 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"schema-first-demo/internal/codegen"
+	"schema-first-demo/templates"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
@@ -63,7 +65,10 @@ func GenerateTo(projectDir, outDir string) error {
 	}
 
 	if fileExists(filepath.Join(absDir, "buf.yaml")) {
-		if err := SyncSFOptionsProto(absDir, cfg.GoModule); err != nil {
+		if err := SyncCompileTimeProtos(absDir, cfg.GoModule); err != nil {
+			return err
+		}
+		if _, err := EnsureBufProtovalidateDep(absDir); err != nil {
 			return err
 		}
 		if err := BootstrapSkeleton(absDir, cfg); err != nil {
@@ -73,41 +78,18 @@ func GenerateTo(projectDir, outDir string) error {
 
 	// [1/6] buf generate (api + errors + policy + topology + internal/conf)
 	fmt.Printf("\n[%s] [1/6] buf generate (pb, grpc, http, openapi, errors, policy, topology, conf)...\n", cfg.Name)
-	if !fileExists(filepath.Join(absDir, "buf.lock")) {
+	if bufLockNeedsUpdate(absDir) {
 		if err := runCmd(absDir, env, "buf", "dep", "update"); err != nil {
 			return err
 		}
 	}
-	apiGenCfg := fmt.Sprintf(`version: v2
-inputs:
-  - directory: .
-    exclude_paths: [internal/conf]
-plugins:
-  - local: protoc-gen-go
-    out: api
-    opt: paths=source_relative
-  - local: protoc-gen-go-grpc
-    out: api
-    opt: paths=source_relative
-  - local: protoc-gen-go-http
-    out: api
-    opt: paths=source_relative
-  - local: protoc-gen-openapi
-    out: .
-    strategy: all
-    opt:
-      - fq_schema_naming=true
-      - default_response=false
-  - local: [%q, "_plugin", "errors"]
-    out: api
-    opt: paths=source_relative
-  - local: [%q, "_plugin", "policy"]
-    out: api
-    opt: paths=source_relative
-  - local: [%q, "_plugin", "topology"]
-    out: .
-    strategy: all
-`, sfExeSlash, sfExeSlash, sfExeSlash)
+	// Reuse the canonical buf.gen.yaml plugin list and only pin the sf binary to
+	// its absolute path, so `sf generate` and `make api` cannot drift apart.
+	apiGenRaw, err := templates.FS.ReadFile("kratos-layout/buf.gen.yaml")
+	if err != nil {
+		return fmt.Errorf("read embedded buf.gen.yaml: %w", err)
+	}
+	apiGenCfg := strings.ReplaceAll(string(apiGenRaw), `["sf", "_plugin"`, fmt.Sprintf("[%q, \"_plugin\"", sfExeSlash))
 	apiGenPath := filepath.Join(sfTmp, "buf.gen.api.yaml")
 	if err := os.WriteFile(apiGenPath, []byte(apiGenCfg), 0o644); err != nil {
 		return err

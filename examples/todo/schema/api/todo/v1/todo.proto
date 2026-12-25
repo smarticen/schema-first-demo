@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package todo.v1;
 
+import "buf/validate/validate.proto";
 import "google/api/annotations.proto";
 import "google/api/field_behavior.proto";
 import "google/protobuf/empty.proto";
@@ -92,9 +93,15 @@ enum TodoStatus {
 }
 
 message Todo {
-  string id = 1;
-  string title = 2 [(sf.v1.field) = { filterable: true, sortable: true, index: true }];
-  string content = 3 [(sf.v1.field) = { filterable: true }];
+  string id = 1 [(buf.validate.field) = { string: { uuid: true }, ignore: IGNORE_IF_ZERO_VALUE }];
+  string title = 2 [
+    (sf.v1.field) = { filterable: true, sortable: true, index: true },
+    (buf.validate.field) = { string: { max_len: 200 }, ignore: IGNORE_IF_ZERO_VALUE }
+  ];
+  string content = 3 [
+    (sf.v1.field) = { filterable: true },
+    (buf.validate.field) = { string: { max_len: 4000 }, ignore: IGNORE_IF_ZERO_VALUE }
+  ];
   bool completed = 4 [(sf.v1.field) = { filterable: true }];
   google.protobuf.Timestamp created_at = 5;
   google.protobuf.Timestamp updated_at = 6;
@@ -114,14 +121,22 @@ message TodoSet {
 
 message CreateTodoRequest {
   Todo todo = 1 [(google.api.field_behavior) = REQUIRED];
+  option (buf.validate.message).cel = {
+    id: "todo.create.title"
+    message: "title must not be blank"
+    expression: "has(this.todo) && this.todo.title.trim().size() > 0"
+  };
 }
 
 message GetTodoRequest {
-  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string id = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.uuid = true
+  ];
 }
 
 message ListTodosRequest {
-  int32 page_size = 1;
+  int32 page_size = 1 [(buf.validate.field).int32 = { gte: 0, lte: 100 }];
   string page_token = 2;
   string filter = 3;
   string order_by = 4;
@@ -130,8 +145,21 @@ message ListTodosRequest {
 message UpdateTodoRequest {
   Todo todo = 1 [(google.api.field_behavior) = REQUIRED];
   google.protobuf.FieldMask update_mask = 2 [(google.api.field_behavior) = REQUIRED];
+  option (buf.validate.message).cel = {
+    id: "todo.update.identity"
+    message: "todo.id and at least one update_mask path are required"
+    expression: "has(this.todo) && this.todo.id != '' && this.update_mask.paths.size() > 0"
+  };
+  option (buf.validate.message).cel = {
+    id: "todo.update.title"
+    message: "title must not be blank when updated"
+    expression: "!has(this.todo) || !('title' in this.update_mask.paths) || this.todo.title.trim().size() > 0"
+  };
 }
 
 message DeleteTodoRequest {
-  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string id = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.uuid = true
+  ];
 }

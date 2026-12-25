@@ -28,6 +28,12 @@ flowchart LR
 | Wiki 业务绑定 | [app.yaml](../examples/wiki/schema/bindings/app.yaml) | 应用入口、命名 SQL、作用域、定时任务 |
 | 页面和交互 | 示例的 `web/` | 真实操作、失败与重连 |
 
+## 校验与生态边界
+
+请求进入 Kratos HTTP/gRPC 服务器后，`middleware/validate` 依次执行 `fieldbehavior.ValidateRequiredFields` 与 `NewProtoValidator()`（`buf.build/go/protovalidate`）。`internal/server/validator_gen.go` 由 `sf generate` 根据公开 RPC 的输入消息生成，启动时预编译 `buf.validate` 规则；字段约束与跨字段 CEL 都写在 schema 中，业务层只保留领域规则。
+
+其他能力的选型遵循同一原则：生态已有的直接复用，缺失的才自研且必须是标准 `protoc` 插件。逐项对照见 [生态对照](ecosystem.md)。
+
 ## 增量生成
 
 默认模式会创建缺失的分层文件，用 Go AST 识别已有方法。生成器记录增量桩的摘要。桩被手动修改后，后续同步会保留其实现。修改 RPC 签名后仍需人工检查业务方法与新契约是否匹配。

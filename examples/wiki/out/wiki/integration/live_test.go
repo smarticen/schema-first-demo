@@ -71,7 +71,11 @@ func newLiveTest(t *testing.T) (liveTest, *fixture, string, string) {
 	}
 	app := biz.NewApplication(work, nil)
 	registrar := server.NewRegistrar(&server.ServerOptions{}, nil, nil, nil, nil, service.NewWikiService(nil, app), nil)
-	srv := httptest.NewServer(server.NewHTTPServer(&conf.Server{Http: &conf.Server_HTTP{}}, registrar, app))
+	protoValidator, err := server.NewProtoValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(server.NewHTTPServer(&conf.Server{Http: &conf.Server_HTTP{}}, registrar, app, protoValidator))
 	t.Cleanup(srv.Close)
 	transport, err := khttp.NewClient(ctx, khttp.WithEndpoint(srv.URL))
 	if err != nil {

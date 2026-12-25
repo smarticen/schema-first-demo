@@ -21,3 +21,4 @@ modules:
         - MINIMAL
 deps:
   - buf.build/googleapis/googleapis
+  - buf.build/bufbuild/protovalidate

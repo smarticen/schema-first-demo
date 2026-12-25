@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // ToolStatus describes availability of an optional quality shift-left CLI tool.
@@ -225,35 +227,28 @@ func Check(opts CheckOptions) (*Report, error) {
 		files = gitStagedFiles(opts.Root)
 	}
 
-	// 1. Built-in zero-dependency Go AST complexity check
-	runBuiltin("go-complexity", rep, func() ([]Issue, error) {
-		return CheckGoComplexity(opts.Root, spec, files)
-	})
-	// 2. Built-in zero-dependency secret pattern check
-	runBuiltin("builtin-secrets", rep, func() ([]Issue, error) {
-		return CheckSecrets(opts.Root, spec, files)
-	})
-
 	tools := map[string]ToolStatus{}
 	for _, ts := range DetectTools(opts.Env) {
 		tools[ts.Name] = ts
 	}
 
-	// 3. golangci-lint (incremental in staged mode when HEAD exists)
+	// 1. golangci-lint (incremental in staged mode when HEAD exists). Its effective
+	// config injects the sf.yaml cyclomatic/function-length thresholds.
 	if ts := tools["golangci-lint"]; !ts.Available {
 		recordMissing(rep, ts, opts.StrictTools)
+		runBuiltin("go-complexity", rep, func() ([]Issue, error) {
+			return CheckGoComplexity(opts.Root, spec, files)
+		})
 	} else if dirExists(filepath.Join(opts.Root, "internal")) || fileExists(filepath.Join(opts.Root, "go.mod")) {
-		args := []string{"run"}
-		if mode == "staged" && hasHead {
-			args = append(args, "--new-from-rev=HEAD")
-		}
-		args = append(args, "./...")
-		runExternal(rep, "golangci-lint", opts.Root, opts.Env, ts.Path, args...)
+		runGolangCI(rep, opts, spec, mode, hasHead, ts)
 	}
 
-	// 4. gitleaks
+	// 2. gitleaks, with the built-in pattern scan only when gitleaks is unavailable.
 	if ts := tools["gitleaks"]; !ts.Available {
 		recordMissing(rep, ts, opts.StrictTools)
+		runBuiltin("builtin-secrets", rep, func() ([]Issue, error) {
+			return CheckSecrets(opts.Root, spec, files)
+		})
 	} else {
 		var args []string
 		if mode == "staged" && isGit {
@@ -333,6 +328,156 @@ func Check(opts CheckOptions) (*Report, error) {
 	}
 
 	return rep, nil
+}
+
+func runGolangCI(rep *Report, opts CheckOptions, spec Spec, mode string, hasHead bool, ts ToolStatus) {
+	cfgPath, cleanup, err := effectiveGolangCIConfig(opts.Root, spec)
+	if err != nil {
+		rep.Passed = false
+		rep.Steps = append(rep.Steps, StepResult{
+			Tool:   "golangci-lint",
+			Status: "fail",
+			Issues: []Issue{{Tool: "golangci-lint", Severity: "error", Message: err.Error()}},
+		})
+		return
+	}
+	defer cleanup()
+	args := []string{"run", "--config", cfgPath}
+	if mode == "staged" && hasHead {
+		args = append(args, "--new-from-rev=HEAD")
+	}
+	args = append(args, "./...")
+	runExternal(rep, "golangci-lint", opts.Root, opts.Env, ts.Path, args...)
+}
+
+// effectiveGolangCIConfig keeps the project's own golangci-lint configuration
+// while injecting canonical cyclop/funlen thresholds from sf.yaml.
+func effectiveGolangCIConfig(root string, spec Spec) (string, func(), error) {
+	spec = NormalizeSpec(spec)
+	projectCfg := filepath.Join(root, ".golangci.yml")
+	raw, err := os.ReadFile(projectCfg)
+	if os.IsNotExist(err) {
+		return writeTempGolangCIConfig(root, RenderGolangCILintYAML(spec))
+	}
+	if err != nil {
+		return "", func() {}, err
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return projectCfg, func() {}, nil
+	}
+	if doc == nil {
+		doc = map[string]any{}
+	}
+	version, _ := doc["version"].(string)
+	if version != "2" {
+		return projectCfg, func() {}, nil
+	}
+	linters := yamlMap(doc, "linters")
+	enable := yamlList(linters, "enable")
+	for _, name := range []string{"cyclop", "funlen"} {
+		if !yamlListContains(enable, name) {
+			enable = append(enable, name)
+		}
+	}
+	linters["enable"] = enable
+	if disabled := yamlList(linters, "disable"); len(disabled) > 0 {
+		filtered := disabled[:0]
+		for _, item := range disabled {
+			if name, ok := item.(string); ok && (name == "cyclop" || name == "funlen") {
+				continue
+			}
+			filtered = append(filtered, item)
+		}
+		linters["disable"] = filtered
+	}
+	settings := yamlMap(linters, "settings")
+	cyclop := yamlMap(settings, "cyclop")
+	cyclop["max-complexity"] = spec.MaxCCN
+	funlen := yamlMap(settings, "funlen")
+	funlen["lines"] = spec.MaxFuncLines
+	funlen["statements"] = spec.MaxFuncLines
+	exclusions := yamlMap(linters, "exclusions")
+	rules := yamlList(exclusions, "rules")
+	var testRule map[string]any
+	for _, item := range rules {
+		rule, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if path, _ := rule["path"].(string); path == `_test\.go$` || path == `_test.go$` {
+			testRule = rule
+			break
+		}
+	}
+	if testRule == nil {
+		testRule = map[string]any{"path": `_test\.go$`}
+		rules = append(rules, testRule)
+	}
+	testLinters := yamlList(testRule, "linters")
+	for _, name := range []string{"cyclop", "funlen"} {
+		if !yamlListContains(testLinters, name) {
+			testLinters = append(testLinters, name)
+		}
+	}
+	testRule["linters"] = testLinters
+	exclusions["rules"] = rules
+	merged, err := yaml.Marshal(doc)
+	if err != nil {
+		return "", func() {}, err
+	}
+	return writeTempGolangCIConfig(root, merged)
+}
+
+func writeTempGolangCIConfig(root string, raw []byte) (string, func(), error) {
+	f, err := os.CreateTemp(root, ".sf-golangci-*.yml")
+	if err != nil {
+		return "", func() {}, err
+	}
+	path := f.Name()
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return "", func() {}, err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+		return "", func() {}, err
+	}
+	return path, func() { _ = os.Remove(path) }, nil
+}
+
+func yamlMap(parent map[string]any, key string) map[string]any {
+	if existing, ok := parent[key].(map[string]any); ok {
+		return existing
+	}
+	created := map[string]any{}
+	parent[key] = created
+	return created
+}
+
+func yamlList(parent map[string]any, key string) []any {
+	switch existing := parent[key].(type) {
+	case []any:
+		return existing
+	case []string:
+		out := make([]any, len(existing))
+		for i, v := range existing {
+			out[i] = v
+		}
+		return out
+	default:
+		return []any{}
+	}
+}
+
+func yamlListContains(items []any, want string) bool {
+	for _, item := range items {
+		if s, ok := item.(string); ok && s == want {
+			return true
+		}
+	}
+	return false
 }
 
 func runBuiltin(name string, rep *Report, fn func() ([]Issue, error)) {

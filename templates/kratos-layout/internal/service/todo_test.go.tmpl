@@ -167,22 +167,13 @@ func TestTodoServiceListTodosPagination(t *testing.T) {
 	}
 }
 
-func TestTodoServiceValidation(t *testing.T) {
+func TestTodoServiceErrors(t *testing.T) {
 	ctx := context.Background()
 	svc := newTestTodoService()
 	missingID := uuid.Must(uuid.NewV7()).String()
 
-	if _, err := svc.CreateTodo(ctx, &v1.CreateTodoRequest{Todo: &v1.Todo{Title: " "}}); !kratoserrors.IsBadRequest(err) {
-		t.Fatalf("expected bad request for empty title, got %v", err)
-	}
 	if _, err := svc.GetTodo(ctx, &v1.GetTodoRequest{Id: "not-a-uuid"}); !kratoserrors.IsBadRequest(err) {
 		t.Fatalf("expected bad request for malformed id, got %v", err)
-	}
-	if _, err := svc.UpdateTodo(ctx, &v1.UpdateTodoRequest{
-		Todo:       &v1.Todo{Id: missingID, Title: "missing mask"},
-		UpdateMask: &fieldmaskpb.FieldMask{},
-	}); !kratoserrors.IsBadRequest(err) {
-		t.Fatalf("expected bad request for empty mask, got %v", err)
 	}
 	if _, err := svc.ListTodos(ctx, &v1.ListTodosRequest{Filter: `unknown:"value"`}); err == nil {
 		t.Fatal("expected error for unsupported filter")

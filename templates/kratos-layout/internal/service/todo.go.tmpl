@@ -109,9 +109,6 @@ func (s *TodoService) ListTodos(ctx context.Context, req *v1.ListTodosRequest) (
 
 // UpdateTodo updates a todo item.
 func (s *TodoService) UpdateTodo(ctx context.Context, req *v1.UpdateTodoRequest) (*v1.Todo, error) {
-	if req.GetTodo().GetId() == "" || req.GetUpdateMask() == nil || len(req.GetUpdateMask().GetPaths()) == 0 {
-		return nil, biz.ErrTodoInvalidArgument
-	}
 	current, err := s.GetTodo(ctx, &v1.GetTodoRequest{Id: req.GetTodo().GetId()})
 	if err != nil {
 		return nil, err

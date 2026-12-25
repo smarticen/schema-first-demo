@@ -36,10 +36,45 @@ sf verify
 
 | 插件 | 作用 | 生成物 |
 | :--- | :--- | :--- |
-| `sf _plugin errors` | 读取 `(sf.v1.error)` 与枚举后缀 | `*_errors.pb.go`（`Error*`、`DefaultError*`、`Is*`，含 `i18n_key`/`retryable` metadata） |
+| `protoc-gen-go-errors/v3`（官方） | 读取 `(errors.code)` / `(errors.default_code)` | `*_errors.pb.go`（`Error*`、`Is*`） |
+| `sf _plugin errors` | 补充官方注解无法表达的 `(sf.v1.error)` 元数据 | `*_error_helpers.pb.go`（`DefaultError*`，含 `i18n_key`/`retryable` metadata） |
 | `sf _plugin policy` | 读取 `(sf.v1.method)` 与 `(sf.v1.field).pii` | `*_policy.pb.go`（自包含 Kratos 中间件：Auth/RBAC、限流、幂等重放、LRU+singleflight 缓存、超时、PII 脱敏审计日志） |
 | `sf _plugin topology` | 读取 `depends_on`/`internal`/`deployment_unit`/事件 | `topology.mmd`（Mermaid）、`topology.json`（图与拓扑序）、`topology.c4`（LikeC4） |
 | `sf _plugin template` | 读取 `opt: dir=<tmpl_dir>,go_module=...,db=...` | 按用户模板渲染项目级或 `__service__` 级代码/文档 |
+
+错误枚举同时声明 Kratos 官方 `(errors.code)` 与 `(sf.v1.error)`：前者驱动官方 `protoc-gen-go-errors/v3` 生成标准构造函数，后者只提供默认消息、i18n key 与 retryable 元数据。`sfopts.EffectiveErrorStatus` 优先读取官方注解，兼容旧 schema 的 `(sf.v1.error).http_status`。完整选型对照见 [生态对照](ecosystem.md)。
+
+## 字段校验（Protovalidate）
+
+字段规则直接写在 Protobuf 上，使用生态标准的 `buf.validate` 注解，不在业务层手写格式校验。`sf generate` 会生成 `internal/server/validator_gen.go`：`NewProtoValidator()` 预编译全部公开 RPC 请求消息的规则，HTTP 与 gRPC 服务器在进入业务层前通过 Kratos `middleware/validate` 执行校验，失败返回 400（gRPC `InvalidArgument`）。必填仍沿用 AIP `google.api.field_behavior`。
+
+```proto
+import "buf/validate/validate.proto";
+
+message Todo {
+  string title = 2 [(buf.validate.field) = { string: { max_len: 200 }, ignore: IGNORE_IF_ZERO_VALUE }];
+}
+
+message GetTodoRequest {
+  string id = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message CreateTodoRequest {
+  Todo todo = 1 [(google.api.field_behavior) = REQUIRED];
+  option (buf.validate.message).cel = {
+    id: "todo.create.title"
+    message: "title must not be blank"
+    expression: "has(this.todo) && this.todo.title.trim().size() > 0"
+  };
+}
+```
+
+`buf.yaml` 已声明 `buf.build/bufbuild/protovalidate` 依赖（`buf.lock` 固定版本），生成的项目直接依赖 `buf.build/go/protovalidate`。`ignore: IGNORE_IF_ZERO_VALUE` 用于允许部分更新的 message 字段留空；跨字段约束（例如「更新标题时不得为空」）用 message 级 CEL 表达。业务层只保留领域规则（状态迁移、权限、归属等）。
+
+已有项目升级后，`sf generate` 会生成 `internal/server/validator_gen.go`；若 `internal/server/{server,http,grpc}.go` 仍是未注入 `protovalidate.Validator` 的旧骨架（自行确认未做自定义），删除后重新运行 `sf generate` 会按当前模板重建。
 
 ## 自定义 RPC 与流式调用
 

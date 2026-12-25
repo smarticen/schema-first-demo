@@ -47,8 +47,10 @@ task dev
 ## 技术选择
 
 - **契约**由 [Protobuf 扩展](proto/sf/v1/options.proto) 描述。Buf 和 `protoc` 插件生成接口、错误、策略和拓扑。
-- **运行时**使用 Kratos v3，支持 gRPC、HTTP、SSE 和 WebSocket。生成的应用不依赖本仓库的运行时包。
+- **校验**使用 [Protovalidate](https://protovalidate.com)（`buf.validate` 字段注解与 `buf.build/go/protovalidate`），规则写在 message 字段上，由生成的 `NewProtoValidator()` 在 HTTP/gRPC 入口统一执行；必填字段沿用 AIP `field_behavior`。
+- **生成应用的运行时**使用 Kratos v3，支持 gRPC、HTTP、SSE 和 WebSocket。`sf` CLI 自身不依赖 Kratos 运行时，Kratos 插件由 `sf tools install` 本地安装并在生成时调用；生成的应用不依赖本仓库的运行时包。
 - **持久化**使用 SQL、Atlas 和 sqlc。数据库变更通过版本化迁移审查。
+- **生态优先**：已有成熟插件或库的能力直接复用，只有生态缺失的能力才自研，并按标准 `protoc` 插件协议实现；对照表见 [docs/ecosystem.md](docs/ecosystem.md)。
 - **可复现性**通过重新生成、分层检查、编译和自动化测试验证。仍需人工审查权限、数据迁移和业务约束。
 
 ## 参与项目

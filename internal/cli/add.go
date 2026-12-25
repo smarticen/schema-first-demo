@@ -58,6 +58,7 @@ func AddResource(projectDir, rawName, fieldsCSV string, softDelete bool) error {
 
 package %s.v1;
 
+import "buf/validate/validate.proto";
 import "google/api/annotations.proto";
 import "google/api/field_behavior.proto";
 import "google/protobuf/empty.proto";
@@ -155,7 +156,7 @@ enum %sStatus {
 `, pascal, upper, upper, upper)
 	}
 
-	fmt.Fprintf(&b, "\nmessage %s {\n  string id = 1;\n", pascal)
+	fmt.Fprintf(&b, "\nmessage %s {\n  string id = 1 [(buf.validate.field) = { string: { uuid: true }, ignore: IGNORE_IF_ZERO_VALUE }];\n", pascal)
 	next := 2
 	for _, f := range fields {
 		fmt.Fprintf(&b, "  %s %s = %d [(sf.v1.field) = { filterable: true, sortable: true }];\n", f.ProtoType, f.Name, next)
@@ -181,11 +182,14 @@ message Create%sRequest {
 }
 
 message Get%sRequest {
-  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string id = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.uuid = true
+  ];
 }
 
 message List%sRequest {
-  int32 page_size = 1;
+  int32 page_size = 1 [(buf.validate.field).int32 = { gte: 0, lte: 100 }];
   string page_token = 2;
   string filter = 3;
   string order_by = 4;
@@ -194,10 +198,18 @@ message List%sRequest {
 message Update%sRequest {
   %s %s = 1 [(google.api.field_behavior) = REQUIRED];
   google.protobuf.FieldMask update_mask = 2 [(google.api.field_behavior) = REQUIRED];
+  option (buf.validate.message).cel = {
+    id: "%s.update.identity"
+    message: "%s.id and at least one update_mask path are required"
+    expression: "has(this.%s) && this.%s.id != '' && this.update_mask.paths.size() > 0"
+  };
 }
 
 message Delete%sRequest {
-  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string id = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.uuid = true
+  ];
 }
 `,
 		pascal, pascal, pluralSnake,
@@ -205,6 +217,7 @@ message Delete%sRequest {
 		pascal,
 		pluralPascal,
 		pascal, pascal, name,
+		name, name, name, name,
 		pascal,
 	)
 
@@ -212,25 +225,27 @@ message Delete%sRequest {
 		return err
 	}
 	fmt.Printf("[ADD] created %s\n", resourcePath)
+	if _, err := EnsureBufProtovalidateDep(absDir); err != nil {
+		return err
+	}
 
 	if !fileExists(errPath) {
 		errProto := fmt.Sprintf(`syntax = "proto3";
 
 package %s.v1;
 
+import "errors/errors.proto";
 import "sf/v1/options.proto";
 
 option go_package = "%s/api/%s/v1;v1";
 
 enum ErrorReason {
   %s_UNSPECIFIED = 0;
-  %s_NOT_FOUND = 1 [(sf.v1.error) = {
-    http_status: 404
+  %s_NOT_FOUND = 1 [(errors.code) = 404, (sf.v1.error) = {
     message: "%s not found"
     i18n_key: "err.%s.not_found"
   }];
-  %s_INVALID_ARGUMENT = 2 [(sf.v1.error) = {
-    http_status: 400
+  %s_INVALID_ARGUMENT = 2 [(errors.code) = 400, (sf.v1.error) = {
     message: "invalid %s argument"
     i18n_key: "err.%s.invalid_argument"
   }];

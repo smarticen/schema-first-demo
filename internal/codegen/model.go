@@ -153,15 +153,60 @@ type MethodModel struct {
 	CRUDRole     string // "", "create", "get", "list", "update", "delete"
 	HTTPMethod   string
 	HTTPPath     string
-	Auth         *sfopts.AuthPolicy
-	RateLimit    *sfopts.RateLimitPolicy
-	Cache        *sfopts.CachePolicy
+	Auth         *AuthPolicy
+	RateLimit    *RateLimitPolicy
+	Cache        *CachePolicy
 	Idempotent   bool
 	AuditLog     bool
 	TimeoutMS    uint32
 	Transaction  string
 	EmitsEvents  []string
 	Meta         map[string]string
+}
+
+// AuthPolicy, RateLimitPolicy, and CachePolicy are the stable template-facing
+// projections of sf.v1 options.
+type AuthPolicy struct {
+	Public      bool
+	Permissions []string
+	Roles       []string
+	ScopeField  string
+}
+
+type RateLimitPolicy struct {
+	RequestsPerMinute uint32
+	Scope             string
+}
+
+type CachePolicy struct {
+	TTLSeconds uint32
+	KeyFields  []string
+}
+
+func projectAuthPolicy(in *sfopts.AuthPolicy) *AuthPolicy {
+	if in == nil {
+		return nil
+	}
+	return &AuthPolicy{
+		Public:      in.Public,
+		Permissions: append([]string(nil), in.Permissions...),
+		Roles:       append([]string(nil), in.Roles...),
+		ScopeField:  in.ScopeField,
+	}
+}
+
+func projectRateLimitPolicy(in *sfopts.RateLimitPolicy) *RateLimitPolicy {
+	if in == nil {
+		return nil
+	}
+	return &RateLimitPolicy{RequestsPerMinute: in.RequestsPerMinute, Scope: in.Scope}
+}
+
+func projectCachePolicy(in *sfopts.CachePolicy) *CachePolicy {
+	if in == nil {
+		return nil
+	}
+	return &CachePolicy{TTLSeconds: in.TtlSeconds, KeyFields: append([]string(nil), in.KeyFields...)}
 }
 
 // ErrorReasonModel describes an error enum value in the same proto package.
@@ -395,6 +440,49 @@ func (p *ProjectModel) PublicServices() []*ServiceModel {
 	return out
 }
 
+// RequestMessageModel identifies an RPC input message for Protovalidate precompilation.
+type RequestMessageModel struct {
+	PkgAlias string
+	GoName   string
+}
+
+// RequestPackageModel identifies the Go package that owns public RPC request messages.
+type RequestPackageModel struct {
+	PkgAlias      string
+	PkgImportPath string
+}
+
+// RequestPackages returns the distinct Go packages of public RPC request messages.
+func (p *ProjectModel) RequestPackages() []RequestPackageModel {
+	seen := map[string]bool{}
+	var out []RequestPackageModel
+	for _, s := range p.PublicServices() {
+		if len(s.Methods) == 0 || seen[s.PkgAlias] {
+			continue
+		}
+		seen[s.PkgAlias] = true
+		out = append(out, RequestPackageModel{PkgAlias: s.PkgAlias, PkgImportPath: s.PkgImportPath})
+	}
+	return out
+}
+
+// RequestMessages returns the distinct request messages of every public RPC, in declaration order.
+func (p *ProjectModel) RequestMessages() []RequestMessageModel {
+	seen := map[string]bool{}
+	var out []RequestMessageModel
+	for _, s := range p.PublicServices() {
+		for _, m := range s.Methods {
+			key := s.PkgAlias + "." + m.InputGoName
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, RequestMessageModel{PkgAlias: s.PkgAlias, GoName: m.InputGoName})
+		}
+	}
+	return out
+}
+
 // ParseDescriptors converts a FileDescriptorSet into a ProjectModel using protogen.
 func ParseDescriptors(opts Options, fds *descriptorpb.FileDescriptorSet) (*ProjectModel, error) {
 	var fileNames []string
@@ -450,11 +538,13 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 						RawName:    vn,
 						HelperFunc: "Error" + toPascal(vn),
 					}
+					if code, ok := sfopts.EffectiveErrorStatus(e.Desc, v.Desc); ok {
+						er.HTTPStatus = code
+					}
 					if eo, ok := sfopts.GetErrorOptions(v.Desc); ok {
-						er.HTTPStatus = eo.HTTPStatus
 						er.Message = eo.Message
 						er.Retryable = eo.Retryable
-						er.I18nKey = eo.I18nKey
+						er.I18nKey = eo.I18NKey
 					}
 					errorsByPkg[f.GoImportPath] = append(errorsByPkg[f.GoImportPath], er)
 				}
@@ -542,12 +632,12 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 				}
 				if mo, ok := sfopts.GetMethodOptions(m.Desc); ok {
 					sm.HasPolicy = true
-					mm.Auth = mo.Auth
-					mm.RateLimit = mo.RateLimit
-					mm.Cache = mo.Cache
+					mm.Auth = projectAuthPolicy(mo.Auth)
+					mm.RateLimit = projectRateLimitPolicy(mo.RateLimit)
+					mm.Cache = projectCachePolicy(mo.Cache)
 					mm.Idempotent = mo.Idempotent
 					mm.AuditLog = mo.AuditLog
-					mm.TimeoutMS = mo.TimeoutMS
+					mm.TimeoutMS = mo.TimeoutMs
 					mm.Transaction = mo.Transaction
 					mm.Meta = mo.Meta
 					if mo.Transaction != "" {
@@ -771,18 +861,18 @@ func buildMessageModel(m *protogen.Message) *MessageModel {
 		}
 		explicitJSON := false
 		if fo, ok := sfopts.GetFieldOptions(f.Desc); ok {
-			fm.PII = fo.PII
+			fm.PII = fo.Pii
 			fm.Filterable = fo.Filterable
 			fm.Sortable = fo.Sortable
 			fm.Immutable = fo.Immutable
 			fm.Unique = fo.Unique
 			fm.Index = fo.Index
 			fm.Meta = fo.Meta
-			explicitJSON = fo.JSON
+			explicitJSON = fo.Json
 			if fo.Column != "" {
 				fm.ColumnName = fo.Column
 			}
-			fm.SQLType = fo.SQLType
+			fm.SQLType = fo.SqlType
 		}
 		fm.SQLGoName = sqlcGoName(fm.ColumnName)
 		switch {

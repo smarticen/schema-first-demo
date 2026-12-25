@@ -178,14 +178,14 @@ func sfRichFields(md protoreflect.MessageDescriptor) []richField {
 			Comment: descriptorComment(fd),
 		}
 		if fo, ok := sfopts.GetFieldOptions(fd); ok {
-			rf.PII = fo.PII
+			rf.PII = fo.Pii
 			rf.Filterable = fo.Filterable
 			rf.Sortable = fo.Sortable
 			rf.Immutable = fo.Immutable
 			rf.Unique = fo.Unique
 			rf.Index = fo.Index
 			rf.Column = fo.Column
-			rf.SQLType = fo.SQLType
+			rf.SQLType = fo.SqlType
 		}
 		fields = append(fields, rf)
 	}
@@ -279,7 +279,7 @@ func buildRichDocs(raw []byte) (*richDocs, error) {
 						m.ScopeField = mo.Auth.ScopeField
 					}
 					if mo.Cache != nil {
-						m.CacheTTL = mo.Cache.TTLSeconds
+						m.CacheTTL = mo.Cache.TtlSeconds
 						m.CacheKeys = append(m.CacheKeys, mo.Cache.KeyFields...)
 					}
 					if mo.RateLimit != nil {
@@ -288,7 +288,7 @@ func buildRichDocs(raw []byte) (*richDocs, error) {
 					}
 					m.Idempotent = mo.Idempotent
 					m.AuditLog = mo.AuditLog
-					m.TimeoutMS = mo.TimeoutMS
+					m.TimeoutMS = mo.TimeoutMs
 					m.Transaction = mo.Transaction
 					m.EmitsEvents = append(m.EmitsEvents, mo.EmitsEvents...)
 					m.Meta = mo.Meta
@@ -352,7 +352,7 @@ func buildRichDocs(raw []byte) (*richDocs, error) {
 							docs.Config = append(docs.Config, richConfig{Key: key, Type: sfFieldType(fld), Comment: comment})
 						}
 					}
-					if fo, ok := sfopts.GetFieldOptions(fld); ok && fo.PII {
+					if fo, ok := sfopts.GetFieldOptions(fld); ok && fo.Pii {
 						fieldName := string(md.FullName()) + "." + string(fld.Name())
 						if !piiSeen[fieldName] {
 							piiSeen[fieldName] = true
@@ -377,15 +377,18 @@ func buildRichDocs(raw []byte) (*richDocs, error) {
 			ed := fd.Enums().Get(e)
 			for v := 0; v < ed.Values().Len(); v++ {
 				ev := ed.Values().Get(v)
-				if eo, ok := sfopts.GetErrorOptions(ev); ok {
-					docs.Errors = append(docs.Errors, richError{
-						Code:       string(ev.Name()),
-						HTTPStatus: eo.HTTPStatus,
-						Message:    eo.Message,
-						Retryable:  eo.Retryable,
-						I18nKey:    eo.I18nKey,
-					})
+				status, hasStatus := sfopts.EffectiveErrorStatus(ed, ev)
+				eo, hasMeta := sfopts.GetErrorOptions(ev)
+				if !hasStatus && !hasMeta {
+					continue
 				}
+				re := richError{Code: string(ev.Name()), HTTPStatus: status}
+				if eo != nil {
+					re.Message = eo.Message
+					re.Retryable = eo.Retryable
+					re.I18nKey = eo.I18NKey
+				}
+				docs.Errors = append(docs.Errors, re)
 			}
 		}
 		return true
@@ -920,7 +923,7 @@ func yesNo(v bool) string {
 func (d *richDocs) errorMarkdown() string {
 	var b strings.Builder
 	b.WriteString("# 错误目录\n\n")
-	b.WriteString("> 自动提取自 `(sf.v1.error)` 枚举值，Go 与 HTTP 错误映射共用这份目录。\n\n")
+	b.WriteString("> 自动提取自 `(errors.code)` / `(sf.v1.error)` 枚举值，Go 与 HTTP 错误映射共用这份目录。\n\n")
 	if len(d.Errors) == 0 {
 		b.WriteString("_未声明错误原因。_\n")
 		return b.String()

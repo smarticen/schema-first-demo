@@ -44,7 +44,7 @@ func TestStreamContracts(t *testing.T) {
 			t.Fatalf("%s: %v\n%s", name, err, out)
 		}
 	}
-	put("go.mod", []byte("module example.com/demo\n\ngo 1.25.0\nrequire (\ngithub.com/go-kratos/kratos/v3 v3.0.0\ngithub.com/google/wire v0.7.0\ngithub.com/google/uuid v1.6.0\ngoogle.golang.org/grpc v1.83.2\ngoogle.golang.org/protobuf v1.36.12\n)\n"))
+	put("go.mod", []byte("module example.com/demo\n\ngo 1.26.11\nrequire (\ngithub.com/go-kratos/kratos/v3 v3.0.0\ngithub.com/google/wire v0.7.0\ngithub.com/google/uuid v1.6.0\ngoogle.golang.org/grpc v1.86.0\ngoogle.golang.org/protobuf v1.36.12\n)\n"))
 	put("schema/bindings/app.yaml", []byte("application: Application\n"))
 	put("stream.proto", read("testdata/streams/stream.proto"))
 	run("go", "mod", "download", "github.com/go-kratos/kratos/v3")

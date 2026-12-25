@@ -70,7 +70,7 @@ func (uc *TodoUsecase) ListTodos(ctx context.Context, opts ...ListOption) ([]*To
 }
 
 func (uc *TodoUsecase) CreateTodo(ctx context.Context, item *Todo) (*Todo, error) {
-	if item == nil || strings.TrimSpace(item.Title) == "" {
+	if item == nil {
 		return nil, ErrTodoInvalidArgument
 	}
 	item.Title = strings.TrimSpace(item.Title)
@@ -78,7 +78,7 @@ func (uc *TodoUsecase) CreateTodo(ctx context.Context, item *Todo) (*Todo, error
 }
 
 func (uc *TodoUsecase) UpdateTodo(ctx context.Context, item *Todo) (*Todo, error) {
-	if item == nil || strings.TrimSpace(item.Title) == "" || item.ID == uuid.Nil {
+	if item == nil || item.ID == uuid.Nil {
 		return nil, ErrTodoInvalidArgument
 	}
 	item.Title = strings.TrimSpace(item.Title)

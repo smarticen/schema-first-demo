@@ -290,6 +290,23 @@ func TestGenerateAllLayersFieldOptionsOverridesAndCustomTemplates(t *testing.T) 
 	if strings.Contains(string(regSrc), "AuditService") {
 		t.Errorf("server/register_gen.go must exclude internal AuditService:\n%s", string(regSrc))
 	}
+	validatorSrc, err := os.ReadFile(filepath.Join(root, "internal/server/validator_gen.go"))
+	if err != nil {
+		t.Fatalf("expected generated internal/server/validator_gen.go: %v", err)
+	}
+	for _, want := range []string{
+		"func NewProtoValidator() (protovalidate.Validator, error)",
+		"&articlev1.CreateArticleRequest{}",
+		"func validateRequest(protoValidator protovalidate.Validator) func(any) error",
+		"fieldbehavior.ValidateRequiredFields(msg)",
+	} {
+		if !strings.Contains(string(validatorSrc), want) {
+			t.Errorf("validator_gen.go missing %q:\n%s", want, string(validatorSrc))
+		}
+	}
+	if strings.Contains(string(validatorSrc), "Audit") {
+		t.Errorf("validator_gen.go must exclude internal service request messages:\n%s", string(validatorSrc))
+	}
 
 	// Verify default biz.go.tmpl injects depends_on *AuditUsecase into ArticleUsecase
 	defaultBiz, err := RenderTemplate("", "biz.go.tmpl", serviceRenderCtx{
@@ -322,7 +339,7 @@ func TestGenerateAllLayersFieldOptionsOverridesAndCustomTemplates(t *testing.T) 
 		t.Errorf("unexpected article_doc.md: err=%v body=%s", err, string(svcDoc))
 	}
 
-	// Verify PostgreSQL DDL dialect adaptation
+	// Verify PostgreSQL query dialect adaptation
 	model, err := ParseDescriptors(Options{GoModule: "example.com/demo", DB: "postgres"}, fds)
 	if err != nil {
 		t.Fatal(err)
@@ -332,13 +349,6 @@ func TestGenerateAllLayersFieldOptionsOverridesAndCustomTemplates(t *testing.T) 
 		if s.Resource == "Article" {
 			artSvc = s
 		}
-	}
-	pgDDL, err := RenderTemplate("", "sql_schema.sql.tmpl", serviceRenderCtx{Project: model, Service: artSvc, Dialect: "postgres"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(pgDDL), "published BOOLEAN NOT NULL DEFAULT FALSE") {
-		t.Errorf("expected postgres BOOLEAN column:\n%s", string(pgDDL))
 	}
 	pgQ, err := RenderTemplate("", "sql_queries.sql.tmpl", serviceRenderCtx{Project: model, Service: artSvc, Dialect: "postgres"})
 	if err != nil {

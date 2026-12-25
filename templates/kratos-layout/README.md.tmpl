@@ -2,6 +2,8 @@
 
 Built with `sf` using the official **kratos-layout v3** structure (`api/`, `cmd/server/`, `configs/`, `internal/{conf,server,service,biz,data}`) with **SQL + sqlc + Atlas + Google Wire**.
 
+Requests are validated at the HTTP/gRPC boundary with [Protovalidate](https://protovalidate.com): declare rules as `buf.validate` annotations in `api/**/*.proto`, then run `sf generate` to refresh `internal/server/validator_gen.go`.
+
 ## Quick start
 
 ```bash

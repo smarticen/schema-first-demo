@@ -6,6 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"schema-first-demo/internal/lint"
+	"schema-first-demo/templates"
+
+	"go.yaml.in/yaml/v3"
 )
 
 func TestGeneratedFilesSkippedByComplexityAndSecrets(t *testing.T) {
@@ -165,5 +170,89 @@ func TestFindAstGrepIgnoresShadowUtilsSG(t *testing.T) {
 	}
 	if got := findAstGrep([]string{"PATH=" + binDir}); got != fakeAst {
 		t.Fatalf("expected real ast-grep sg to be detected, got %q", got)
+	}
+}
+
+func TestDepguardRulesMatchCanonicalLayerBoundaries(t *testing.T) {
+	const mod = "example.com/demo"
+	rendered := RenderGolangCILintYAML(Spec{GoModule: mod, Preset: "standard", ExcludeGenerated: true})
+	if !strings.Contains(string(rendered), RenderDepguardRules(mod)) {
+		t.Fatalf("rendered golangci config is missing canonical depguard rules:\n%s", rendered)
+	}
+	if !strings.Contains(string(rendered), "max-complexity: 12") || !strings.Contains(string(rendered), "lines: 80") {
+		t.Fatalf("rendered golangci config is missing complexity thresholds:\n%s", rendered)
+	}
+	for _, boundary := range lint.LayerBoundaries(mod) {
+		if !strings.Contains(string(rendered), boundary.Name+":") {
+			t.Errorf("rendered golangci config is missing depguard rule %q", boundary.Name)
+		}
+	}
+
+	raw, err := templates.FS.ReadFile("kratos-layout/.golangci.yml.tmpl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := strings.ReplaceAll(string(raw), "{{.GoModule}}", mod)
+	if !strings.Contains(tmpl, RenderDepguardRules(mod)) {
+		t.Fatalf(".golangci.yml.tmpl depguard rules drifted from internal/lint.LayerBoundaries:\n%s", tmpl)
+	}
+}
+
+func TestEffectiveGolangCIConfigInjectsSFThresholds(t *testing.T) {
+	root := t.TempDir()
+	original := `version: "2"
+linters:
+  default: none
+  enable:
+    - govet
+  disable:
+    - cyclop
+  settings:
+    govet:
+      enable-all: true
+`
+	if err := os.WriteFile(filepath.Join(root, ".golangci.yml"), []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath, cleanup, err := effectiveGolangCIConfig(root, Spec{
+		Preset:       "strict",
+		GoModule:     "example.com/demo",
+		MaxCCN:       10,
+		MaxFuncLines: 60,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	linters := yamlMap(doc, "linters")
+	enabled := yamlList(linters, "enable")
+	for _, want := range []string{"govet", "cyclop", "funlen"} {
+		if !yamlListContains(enabled, want) {
+			t.Fatalf("effective config missing enabled linter %q:\n%s", want, raw)
+		}
+	}
+	if yamlListContains(yamlList(linters, "disable"), "cyclop") {
+		t.Fatalf("effective config must override disabled cyclop:\n%s", raw)
+	}
+	settings := yamlMap(linters, "settings")
+	cyclop := yamlMap(settings, "cyclop")
+	funlen := yamlMap(settings, "funlen")
+	govet := yamlMap(settings, "govet")
+	if fmt.Sprint(cyclop["max-complexity"]) != "10" || fmt.Sprint(funlen["lines"]) != "60" || fmt.Sprint(funlen["statements"]) != "60" {
+		t.Fatalf("effective config did not inject sf.yaml thresholds:\n%s", raw)
+	}
+	if fmt.Sprint(govet["enable-all"]) != "true" {
+		t.Fatalf("effective config dropped project settings:\n%s", raw)
+	}
+	cleanup()
+	if _, err := os.Stat(cfgPath); !os.IsNotExist(err) {
+		t.Fatalf("temporary config was not removed: %v", err)
 	}
 }

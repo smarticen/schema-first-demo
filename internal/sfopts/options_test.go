@@ -3,130 +3,77 @@ package sfopts
 import (
 	"testing"
 
-	"google.golang.org/protobuf/encoding/protowire"
+	sfv1 "schema-first-demo/internal/sfopts/sfv1"
+
+	"google.golang.org/genproto/googleapis/api/annotations"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
-func wrapExt(extNum protowire.Number, body []byte) []byte {
-	var b []byte
-	b = protowire.AppendTag(b, extNum, protowire.BytesType)
-	b = protowire.AppendBytes(b, body)
-	return b
-}
-
-func appendStr(b []byte, num protowire.Number, s string) []byte {
-	b = protowire.AppendTag(b, num, protowire.BytesType)
-	return protowire.AppendString(b, s)
-}
-
-func appendBool(b []byte, num protowire.Number, v bool) []byte {
-	b = protowire.AppendTag(b, num, protowire.VarintType)
-	if v {
-		return protowire.AppendVarint(b, 1)
-	}
-	return protowire.AppendVarint(b, 0)
-}
-
-func appendUint(b []byte, num protowire.Number, v uint64) []byte {
-	b = protowire.AppendTag(b, num, protowire.VarintType)
-	return protowire.AppendVarint(b, v)
-}
-
-func appendMsg(b []byte, num protowire.Number, inner []byte) []byte {
-	b = protowire.AppendTag(b, num, protowire.BytesType)
-	return protowire.AppendBytes(b, inner)
-}
-
 func TestDecodeAllExtensions(t *testing.T) {
-	// ServiceOptions
-	var resRaw []byte
-	resRaw = appendStr(resRaw, 1, "Article")
-	resRaw = appendStr(resRaw, 2, "cms_articles")
-	resRaw = appendBool(resRaw, 3, true)
-	resRaw = appendBool(resRaw, 4, true)
-	resRaw = appendStr(resRaw, 5, "space_id")
-	resRaw = appendStr(resRaw, 6, "version")
-	var svcRaw []byte
-	svcRaw = appendStr(svcRaw, 1, "cms")
-	svcRaw = appendStr(svcRaw, 2, "team-cms")
-	svcRaw = appendStr(svcRaw, 3, "Article management")
-	svcRaw = appendMsg(svcRaw, 4, resRaw)
-	svcRaw = appendStr(svcRaw, 5, "audit.v1.AuditService")
-	svcRaw = appendStr(svcRaw, 5, "db:cms_articles")
-	svcRaw = appendStr(svcRaw, 6, "cms-api")
-	svcRaw = appendBool(svcRaw, 7, true)
-	svcRaw = appendStr(svcRaw, 8, "cms.v1.ArticlePublished")
-	var svcMeta []byte
-	svcMeta = appendStr(svcMeta, 1, "tier")
-	svcMeta = appendStr(svcMeta, 2, "core")
-	svcRaw = appendMsg(svcRaw, 9, svcMeta)
 	svcOpts := &descriptorpb.ServiceOptions{}
-	if err := proto.Unmarshal(wrapExt(ExtService, svcRaw), svcOpts); err != nil {
-		t.Fatal(err)
-	}
+	proto.SetExtension(svcOpts, sfv1.E_Service, &sfv1.ServiceOptions{
+		Domain:  "cms",
+		Owner:   "team-cms",
+		Summary: "Article management",
+		Resource: &sfv1.ResourceSpec{
+			Name:         "Article",
+			Table:        "cms_articles",
+			SoftDelete:   true,
+			GenerateCrud: true,
+			ScopeField:   "space_id",
+			VersionField: "version",
+		},
+		DependsOn:      []string{"audit.v1.AuditService", "db:cms_articles"},
+		DeploymentUnit: "cms-api",
+		Internal:       true,
+		ConsumesEvents: []string{"cms.v1.ArticlePublished"},
+		Meta:           map[string]string{"tier": "core"},
+	})
 
-	// MethodOptions
-	var authRaw []byte
-	authRaw = appendBool(authRaw, 1, false)
-	authRaw = appendStr(authRaw, 2, "article:write")
-	authRaw = appendStr(authRaw, 3, "editor")
-	authRaw = appendStr(authRaw, 4, "space_id")
-	var rlRaw []byte
-	rlRaw = appendUint(rlRaw, 1, 120)
-	rlRaw = appendStr(rlRaw, 2, "user")
-	var cacheRaw []byte
-	cacheRaw = appendUint(cacheRaw, 1, 30)
-	cacheRaw = appendStr(cacheRaw, 2, "id")
-	var mtdMeta []byte
-	mtdMeta = appendStr(mtdMeta, 1, "mcp_tool")
-	mtdMeta = appendStr(mtdMeta, 2, "cms_create")
-	var mtdRaw []byte
-	mtdRaw = appendMsg(mtdRaw, 1, authRaw)
-	mtdRaw = appendMsg(mtdRaw, 2, rlRaw)
-	mtdRaw = appendMsg(mtdRaw, 3, cacheRaw)
-	mtdRaw = appendBool(mtdRaw, 4, true)
-	mtdRaw = appendBool(mtdRaw, 5, true)
-	mtdRaw = appendUint(mtdRaw, 6, 2500)
-	mtdRaw = appendStr(mtdRaw, 7, "required")
-	mtdRaw = appendStr(mtdRaw, 8, "cms.v1.ArticleCreated")
-	mtdRaw = appendMsg(mtdRaw, 9, mtdMeta)
 	mtdOpts := &descriptorpb.MethodOptions{}
-	if err := proto.Unmarshal(wrapExt(ExtMethod, mtdRaw), mtdOpts); err != nil {
-		t.Fatal(err)
-	}
+	proto.SetExtension(mtdOpts, sfv1.E_Method, &sfv1.MethodOptions{
+		Auth: &sfv1.AuthPolicy{
+			Permissions: []string{"article:write"},
+			Roles:       []string{"editor"},
+			ScopeField:  "space_id",
+		},
+		RateLimit:   &sfv1.RateLimitPolicy{RequestsPerMinute: 120, Scope: "user"},
+		Cache:       &sfv1.CachePolicy{TtlSeconds: 30, KeyFields: []string{"id"}},
+		Idempotent:  true,
+		AuditLog:    true,
+		TimeoutMs:   2500,
+		Transaction: "required",
+		EmitsEvents: []string{"cms.v1.ArticleCreated"},
+		Meta:        map[string]string{"mcp_tool": "cms_create"},
+	})
+	proto.SetExtension(mtdOpts, annotations.E_Http, &annotations.HttpRule{
+		Pattern: &annotations.HttpRule_Post{Post: "/v1/articles"},
+		Body:    "article",
+	})
 
-	// FieldOptions
-	var fldMeta []byte
-	fldMeta = appendStr(fldMeta, 1, "ui")
-	fldMeta = appendStr(fldMeta, 2, "email")
-	var fldRaw []byte
-	fldRaw = appendBool(fldRaw, 1, true)
-	fldRaw = appendBool(fldRaw, 2, true)
-	fldRaw = appendBool(fldRaw, 3, true)
-	fldRaw = appendBool(fldRaw, 4, true)
-	fldRaw = appendStr(fldRaw, 5, "author_email")
-	fldRaw = appendStr(fldRaw, 6, "VARCHAR(128)")
-	fldRaw = appendBool(fldRaw, 7, true)
-	fldRaw = appendBool(fldRaw, 8, true)
-	fldRaw = appendBool(fldRaw, 9, true)
-	fldRaw = appendMsg(fldRaw, 10, fldMeta)
 	fldOpts := &descriptorpb.FieldOptions{}
-	if err := proto.Unmarshal(wrapExt(ExtField, fldRaw), fldOpts); err != nil {
-		t.Fatal(err)
-	}
+	proto.SetExtension(fldOpts, sfv1.E_Field, &sfv1.FieldOptions{
+		Pii:        true,
+		Filterable: true,
+		Sortable:   true,
+		Immutable:  true,
+		Column:     "author_email",
+		SqlType:    "VARCHAR(128)",
+		Unique:     true,
+		Index:      true,
+		Json:       true,
+		Meta:       map[string]string{"ui": "email"},
+	})
 
-	// ErrorOptions
-	var errRaw []byte
-	errRaw = appendUint(errRaw, 1, 409)
-	errRaw = appendStr(errRaw, 2, "already exists")
-	errRaw = appendBool(errRaw, 3, true)
-	errRaw = appendStr(errRaw, 4, "err.article.exists")
 	errOpts := &descriptorpb.EnumValueOptions{}
-	if err := proto.Unmarshal(wrapExt(ExtError, errRaw), errOpts); err != nil {
-		t.Fatal(err)
-	}
+	proto.SetExtension(errOpts, sfv1.E_Error, &sfv1.ErrorOptions{
+		HttpStatus: 409,
+		Message:    "already exists",
+		Retryable:  true,
+		I18NKey:    "err.article.exists",
+	})
 
 	fdp := &descriptorpb.FileDescriptorProto{
 		Name:    proto.String("cms/v1/article.proto"),
@@ -176,17 +123,21 @@ func TestDecodeAllExtensions(t *testing.T) {
 	}
 	mo, ok := GetMethodOptions(fd.Services().Get(0).Methods().Get(0))
 	if !ok || mo.Auth == nil || len(mo.Auth.Permissions) != 1 || mo.Auth.Roles[0] != "editor" || mo.Auth.ScopeField != "space_id" ||
-		mo.RateLimit.RequestsPerMinute != 120 || mo.Cache.TTLSeconds != 30 || !mo.Idempotent || !mo.AuditLog || mo.TimeoutMS != 2500 || mo.Transaction != "required" ||
+		mo.RateLimit.RequestsPerMinute != 120 || mo.Cache.TtlSeconds != 30 || !mo.Idempotent || !mo.AuditLog || mo.TimeoutMs != 2500 || mo.Transaction != "required" ||
 		len(mo.EmitsEvents) != 1 || mo.EmitsEvents[0] != "cms.v1.ArticleCreated" ||
 		mo.Meta["mcp_tool"] != "cms_create" {
 		t.Fatalf("unexpected method options: ok=%t %+v", ok, mo)
 	}
+	hr, ok := GetHTTPRule(fd.Services().Get(0).Methods().Get(0))
+	if !ok || hr.Method != "POST" || hr.Path != "/v1/articles" || hr.Body != "article" {
+		t.Fatalf("unexpected HTTP rule: ok=%t %+v", ok, hr)
+	}
 	fo, ok := GetFieldOptions(fd.Messages().Get(0).Fields().Get(0))
-	if !ok || !fo.PII || !fo.Filterable || !fo.Sortable || !fo.Immutable || fo.Column != "author_email" || fo.SQLType != "VARCHAR(128)" || !fo.Unique || !fo.Index || !fo.JSON || fo.Meta["ui"] != "email" {
+	if !ok || !fo.Pii || !fo.Filterable || !fo.Sortable || !fo.Immutable || fo.Column != "author_email" || fo.SqlType != "VARCHAR(128)" || !fo.Unique || !fo.Index || !fo.Json || fo.Meta["ui"] != "email" {
 		t.Fatalf("unexpected field options: ok=%t %+v", ok, fo)
 	}
 	eo, ok := GetErrorOptions(fd.Enums().Get(0).Values().Get(1))
-	if !ok || eo.HTTPStatus != 409 || eo.Message != "already exists" || !eo.Retryable || eo.I18nKey != "err.article.exists" {
+	if !ok || eo.HttpStatus != 409 || eo.Message != "already exists" || !eo.Retryable || eo.I18NKey != "err.article.exists" {
 		t.Fatalf("unexpected error options: ok=%t %+v", ok, eo)
 	}
 }

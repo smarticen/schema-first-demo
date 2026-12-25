@@ -76,7 +76,7 @@ func NewWithOptions(opts NewOptions) error {
 			return err
 		}
 		if fileExists(filepath.Join(absTarget, "buf.yaml")) || dirExists(filepath.Join(absTarget, "third_party")) {
-			if err := SyncSFOptionsProto(absTarget, opts.GoModule); err != nil {
+			if err := SyncCompileTimeProtos(absTarget, opts.GoModule); err != nil {
 				return err
 			}
 		}
@@ -110,7 +110,7 @@ func NewWithOptions(opts NewOptions) error {
 	if err != nil {
 		return err
 	}
-	if err := SyncSFOptionsProto(absTarget, opts.GoModule); err != nil {
+	if err := SyncCompileTimeProtos(absTarget, opts.GoModule); err != nil {
 		return err
 	}
 

@@ -2,7 +2,6 @@ package biz
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	v1 "{{.GoModule}}/api/todo/v1"
@@ -71,8 +70,8 @@ func (uc *TodoUsecase) ListTodos(ctx context.Context, opts ...ListOption) ([]*To
 
 // CreateTodo creates a todo.
 func (uc *TodoUsecase) CreateTodo(ctx context.Context, todo *Todo) (*Todo, error) {
-	if err := validateTodo(todo); err != nil {
-		return nil, err
+	if todo == nil {
+		return nil, ErrTodoInvalidArgument
 	}
 	return uc.repo.CreateTodo(ctx, todo)
 }
@@ -81,9 +80,6 @@ func (uc *TodoUsecase) CreateTodo(ctx context.Context, todo *Todo) (*Todo, error
 func (uc *TodoUsecase) UpdateTodo(ctx context.Context, todo *Todo) (*Todo, error) {
 	if todo == nil || todo.ID == uuid.Nil {
 		return nil, ErrTodoInvalidArgument
-	}
-	if err := validateTodo(todo); err != nil {
-		return nil, err
 	}
 	return uc.repo.UpdateTodo(ctx, todo)
 }
@@ -94,11 +90,4 @@ func (uc *TodoUsecase) DeleteTodo(ctx context.Context, id uuid.UUID) error {
 		return ErrTodoInvalidArgument
 	}
 	return uc.repo.DeleteTodo(ctx, id)
-}
-
-func validateTodo(todo *Todo) error {
-	if todo == nil || strings.TrimSpace(todo.Title) == "" {
-		return ErrTodoInvalidArgument
-	}
-	return nil
 }

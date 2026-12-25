@@ -76,6 +76,17 @@ func TestGeneratedTodoPolicyAndErrors(t *testing.T) {
 		t.Fatalf("expected 401 for anonymous CreateTodo, got %v", err)
 	}
 
+	noAuthMW := v1.NewTodoServiceMiddleware(v1.TodoServicePolicyConfig{})
+	noAuthHandler := noAuthMW(func(_ context.Context, _ any) (any, error) {
+		return &v1.Todo{Id: "t1", Title: "ok"}, nil
+	})
+	if _, err := noAuthHandler(transport.NewServerContext(context.Background(), &fakeTransporter{op: "/todo.v1.TodoService/CreateTodo", reqH: fakeHeader{}, reply: fakeHeader{}}), &v1.CreateTodoRequest{}); kerrors.Code(err) != 401 {
+		t.Fatalf("expected protected CreateTodo to fail closed without Auth config, got %v", err)
+	}
+	if _, err := noAuthHandler(transport.NewServerContext(context.Background(), &fakeTransporter{op: "/todo.v1.TodoService/ListTodos", reqH: fakeHeader{}, reply: fakeHeader{}}), &v1.ListTodosRequest{}); err != nil {
+		t.Fatalf("expected public ListTodos to pass without Auth config, got %v", err)
+	}
+
 	trReader := &fakeTransporter{op: "/todo.v1.TodoService/CreateTodo", reqH: fakeHeader{"X-Role": "reader"}, reply: fakeHeader{}}
 	if _, err := handler(transport.NewServerContext(context.Background(), trReader), &v1.CreateTodoRequest{}); kerrors.Code(err) != 403 {
 		t.Fatalf("expected 403 for reader CreateTodo, got %v", err)
@@ -110,5 +121,12 @@ func TestGeneratedTodoPolicyAndErrors(t *testing.T) {
 	}
 	if trGet1.reply.Get("X-Cache") != "MISS" || trGet2.reply.Get("X-Cache") != "HIT" || cacheCalls != 1 {
 		t.Fatalf("unexpected cache behavior: r1=%q r2=%q calls=%d", trGet1.reply.Get("X-Cache"), trGet2.reply.Get("X-Cache"), cacheCalls)
+	}
+	trGetWriter := &fakeTransporter{op: "/todo.v1.TodoService/GetTodo", reqH: fakeHeader{"X-Role": "writer"}, reply: fakeHeader{}}
+	if _, err := cacheHandler(transport.NewServerContext(context.Background(), trGetWriter), &v1.GetTodoRequest{Id: "t2"}); err != nil {
+		t.Fatalf("GetTodo writer failed: %v", err)
+	}
+	if trGetWriter.reply.Get("X-Cache") != "MISS" || cacheCalls != 2 {
+		t.Fatalf("cache must be scoped by principal: reply=%q calls=%d", trGetWriter.reply.Get("X-Cache"), cacheCalls)
 	}
 }

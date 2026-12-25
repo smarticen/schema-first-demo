@@ -23,6 +23,7 @@ func runDoctorWithOptions(strictQuality bool) error {
 		{"protoc-gen-go", []string{"--version"}, false},
 		{"protoc-gen-go-grpc", []string{"--version"}, false},
 		{"protoc-gen-go-http", []string{"--version"}, false},
+		{"protoc-gen-go-errors", []string{"--version"}, false},
 		{"protoc-gen-openapi", []string{"--help"}, false},
 	}
 

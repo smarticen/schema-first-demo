@@ -3,14 +3,19 @@ package server
 import (
 	"{{.GoModule}}/internal/conf"
 
+	"buf.build/go/protovalidate"
 	"github.com/go-kratos/kratos/v3/middleware"
 	"github.com/go-kratos/kratos/v3/middleware/recovery"
+	"github.com/go-kratos/kratos/v3/middleware/validate"
 	"github.com/go-kratos/kratos/v3/transport/grpc"
 )
 
 // NewGRPCServer creates a gRPC server and registers all discovered services and policy middlewares.
-func NewGRPCServer(c *conf.Server, registrar *Registrar) *grpc.Server {
-	chain := []middleware.Middleware{recovery.Recovery()}
+func NewGRPCServer(c *conf.Server, registrar *Registrar, protoValidator protovalidate.Validator) *grpc.Server {
+	chain := []middleware.Middleware{
+		recovery.Recovery(),
+		validate.Validator(validateRequest(protoValidator)),
+	}
 	chain = append(chain, registrar.Middlewares()...)
 	opts := []grpc.ServerOption{
 		grpc.Middleware(chain...),

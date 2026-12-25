@@ -4,26 +4,18 @@ import (
 	"{{.GoModule}}/internal/biz"
 	"{{.GoModule}}/internal/conf"
 
+	"buf.build/go/protovalidate"
 	"github.com/go-kratos/kratos/v3/middleware"
 	"github.com/go-kratos/kratos/v3/middleware/recovery"
 	"github.com/go-kratos/kratos/v3/middleware/validate"
 	"github.com/go-kratos/kratos/v3/transport/http"
-	"go.einride.tech/aip/fieldbehavior"
-	"google.golang.org/protobuf/proto"
 )
 
 // NewHTTPServer creates an HTTP server and registers all discovered services and policy middlewares.
-func NewHTTPServer(c *conf.Server, registrar *Registrar, work *biz.{{.Bindings.Application}}) *http.Server {
+func NewHTTPServer(c *conf.Server, registrar *Registrar, work *biz.{{.Bindings.Application}}, protoValidator protovalidate.Validator) *http.Server {
 	chain := []middleware.Middleware{
 		recovery.Recovery(), {{if .Bindings.Middleware}}access(work),{{end}}
-		validate.Validator(func(req any) error {
-			if msg, ok := req.(proto.Message); ok {
-				if err := fieldbehavior.ValidateRequiredFields(msg); err != nil {
-					return err
-				}
-			}
-			return nil
-		}),
+		validate.Validator(validateRequest(protoValidator)),
 	}
 	chain = append(chain, registrar.Middlewares()...)
 	opts := []http.ServerOption{

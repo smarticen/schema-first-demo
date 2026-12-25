@@ -1,4 +1,8 @@
-// Package lint enforces kratos-layout Clean Architecture import boundaries using Go's AST parser.
+// Package lint enforces kratos-layout Clean Architecture import boundaries.
+//
+// LayerBoundaries is the canonical rule spec. It is rendered into golangci-lint
+// depguard configuration (internal/quality) and also drives the zero-dependency
+// AST checker used when golangci-lint is not installed.
 package lint
 
 import (
@@ -11,6 +15,49 @@ import (
 	"strconv"
 	"strings"
 )
+
+// DenyRule forbids imports matching Prefix from one layer.
+type DenyRule struct {
+	Prefix string // module-relative import prefix, e.g. "/internal/data"
+	Reason string
+}
+
+// LayerBoundary is one Clean Architecture import boundary.
+type LayerBoundary struct {
+	Name  string // depguard rule name, e.g. "service-no-data"
+	Layer string // directory under internal/, e.g. "service"
+	Deny  []DenyRule
+}
+
+// LayerBoundaries returns the canonical Clean Architecture import boundaries
+// for a Go module. Both `sf lint` and golangci-lint depguard render from it.
+func LayerBoundaries(goModule string) []LayerBoundary {
+	return []LayerBoundary{
+		{
+			Name:  "service-no-data",
+			Layer: "service",
+			Deny: []DenyRule{
+				{Prefix: "/internal/data", Reason: "service must depend on biz, never data"},
+			},
+		},
+		{
+			Name:  "biz-pure",
+			Layer: "biz",
+			Deny: []DenyRule{
+				{Prefix: "/internal/service", Reason: "biz must remain independent of service"},
+				{Prefix: "/internal/data", Reason: "biz must remain independent of data"},
+			},
+		},
+		{
+			Name:  "data-no-service-or-api",
+			Layer: "data",
+			Deny: []DenyRule{
+				{Prefix: "/internal/service", Reason: "data must not depend on service"},
+				{Prefix: "/api", Reason: "data must not depend on api DTO packages"},
+			},
+		},
+	}
+}
 
 // Violation describes one forbidden cross-layer import.
 type Violation struct {
@@ -29,32 +76,10 @@ func (v Violation) String() string {
 //   - biz must not import internal/service or internal/data
 //   - data must not import internal/service or api/ DTO packages
 func CheckLayers(root, goModule string) ([]Violation, error) {
-	rules := []struct {
-		layer    string
-		prefixes []string
-		reason   string
-	}{
-		{
-			layer:    "service",
-			prefixes: []string{goModule + "/internal/data"},
-			reason:   "service must depend on biz, never data",
-		},
-		{
-			layer:    "biz",
-			prefixes: []string{goModule + "/internal/service", goModule + "/internal/data"},
-			reason:   "biz must remain independent of service and data",
-		},
-		{
-			layer:    "data",
-			prefixes: []string{goModule + "/internal/service", goModule + "/api/"},
-			reason:   "data must not depend on service or api DTOs",
-		},
-	}
-
 	var violations []Violation
 	fset := token.NewFileSet()
-	for _, r := range rules {
-		dir := filepath.Join(root, "internal", r.layer)
+	for _, boundary := range LayerBoundaries(goModule) {
+		dir := filepath.Join(root, "internal", boundary.Layer)
 		if _, err := os.Stat(dir); os.IsNotExist(err) {
 			continue
 		}
@@ -75,13 +100,14 @@ func CheckLayers(root, goModule string) ([]Violation, error) {
 				if err != nil {
 					continue
 				}
-				for _, prefix := range r.prefixes {
-					if val == prefix || strings.HasPrefix(val, prefix+"/") || (strings.HasSuffix(prefix, "/") && strings.HasPrefix(val, prefix)) {
+				for _, deny := range boundary.Deny {
+					prefix := goModule + deny.Prefix
+					if val == prefix || strings.HasPrefix(val, prefix+"/") {
 						violations = append(violations, Violation{
 							File:   filepath.ToSlash(rel),
-							Layer:  r.layer,
+							Layer:  boundary.Layer,
 							Import: val,
-							Rule:   r.reason,
+							Rule:   deny.Reason,
 						})
 					}
 				}

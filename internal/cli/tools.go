@@ -16,11 +16,12 @@ func runToolsInstall() error {
 		mod string
 	}{
 		{"buf", "github.com/bufbuild/buf/cmd/buf@v1.76.0"},
-		{"sqlc", "github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1"},
+		{"sqlc", "github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0"},
 		{"wire", "github.com/google/wire/cmd/wire@v0.7.0"},
 		{"protoc-gen-go", "google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12"},
 		{"protoc-gen-go-grpc", "google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2"},
 		{"protoc-gen-go-http", "github.com/go-kratos/kratos/cmd/protoc-gen-go-http/v3@v3.0.0-20261123032133-56cfd65deee9"},
+		{"protoc-gen-go-errors", "github.com/go-kratos/kratos/cmd/protoc-gen-go-errors/v3@v3.0.0-20261123032133-56cfd65deee9"},
 		{"protoc-gen-openapi", "github.com/google/gnostic/cmd/protoc-gen-openapi@v0.7.1"},
 	}
 	env := buildToolEnv()
@@ -53,7 +54,7 @@ func runToolsInstall() error {
 		return err
 	}
 	goos, goarch := runtime.GOOS, runtime.GOARCH
-	url := fmt.Sprintf("https://release.ariga.io/atlas/atlas-%s-%s-v0.38.0", goos, goarch)
+	url := fmt.Sprintf("https://release.ariga.io/atlas/atlas-%s-%s-v1.4.0", goos, goarch)
 	if goos == "windows" {
 		url += ".exe"
 	}

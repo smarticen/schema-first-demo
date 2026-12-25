@@ -22,7 +22,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y protobuf-compiler
-          go install github.com/go-task/task/v3/cmd/task@v3.45.5
+          go install github.com/go-task/task/v3/cmd/task@v3.55.0
           go install ./cmd/sf
           sf tools install
           sf doctor

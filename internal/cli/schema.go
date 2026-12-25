@@ -146,7 +146,7 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 	if err := BootstrapSkeleton(outDir, cfg); err != nil {
 		return err
 	}
-	if err := SyncSFOptionsProto(outDir, cfg.GoModule); err != nil {
+	if err := SyncCompileTimeProtos(outDir, cfg.GoModule); err != nil {
 		return err
 	}
 	return nil

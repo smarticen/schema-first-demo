@@ -41,11 +41,16 @@ func Lint(projectDir string, checkBreaking bool) error {
 
 	fmt.Printf("[%s] Running buf lint...\n", cfg.Name)
 	if fileExists(filepath.Join(absDir, "buf.yaml")) && !fileExists(filepath.Join(absDir, "third_party", "sf", "v1", "options.proto")) {
-		if err := SyncSFOptionsProto(absDir, cfg.GoModule); err != nil {
+		if err := SyncCompileTimeProtos(absDir, cfg.GoModule); err != nil {
 			return err
 		}
 	}
-	if !fileExists(filepath.Join(absDir, "buf.lock")) {
+	if fileExists(filepath.Join(absDir, "buf.yaml")) {
+		if _, err := EnsureBufProtovalidateDep(absDir); err != nil {
+			return err
+		}
+	}
+	if bufLockNeedsUpdate(absDir) {
 		if err := runCmd(absDir, env, "buf", "dep", "update"); err != nil {
 			return err
 		}
@@ -148,17 +153,8 @@ func Lint(projectDir string, checkBreaking bool) error {
 	}
 
 	fmt.Printf("[%s] Checking Clean Architecture layer boundaries...\n", cfg.Name)
-	violations, err := lint.CheckLayers(absDir, cfg.GoModule)
-	if err != nil {
-		return err
-	}
-	if len(violations) > 0 {
-		var b strings.Builder
-		fmt.Fprintf(&b, "[%s] layer lint FAILED:\n", cfg.Name)
-		for _, v := range violations {
-			fmt.Fprintf(&b, "  - %s\n", v.String())
-		}
-		return fmt.Errorf("%s", b.String())
+	if err := checkLayerBoundaries(absDir, cfg.GoModule, env); err != nil {
+		return fmt.Errorf("[%s] %w", cfg.Name, err)
 	}
 
 	fmt.Printf("[%s] sf lint PASSED!\n", cfg.Name)
