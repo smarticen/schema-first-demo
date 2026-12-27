@@ -1,0 +1,28 @@
+-- Review this SQLite migration before applying it.
+CREATE TABLE{{if .IfNotExists}} IF NOT EXISTS{{end}} "{{.Table}}" (
+    id TEXT NOT NULL PRIMARY KEY,
+{{- range .Fields}}
+    {{sqlIdentifier "sqlite" .Column.ColumnName}} {{sqlColumnDef "sqlite" .SQLiteColumn}},
+{{- end}}
+{{- if .SoftDelete}}
+    status INTEGER NOT NULL DEFAULT 1 CHECK (status IN (1, 2)),
+{{- end}}
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+{{- if .SoftDelete}}
+CREATE INDEX{{if .IfNotExists}} IF NOT EXISTS{{end}} "idx_{{.Table}}_status_id" ON "{{.Table}}" (status, id);
+{{- end}}
+{{- range .Fields}}
+{{- if and .Column.Index (not .SQLiteColumn.Unique)}}
+CREATE INDEX{{if $.IfNotExists}} IF NOT EXISTS{{end}} {{sqlIdentifier "sqlite" (printf "idx_%s_column_%s" $.Table .Column.ColumnName)}} ON "{{$.Table}}" ({{sqlIdentifier "sqlite" .Column.ColumnName}});
+{{- end}}
+{{- end}}
+{{- range .ActiveUniqueIndexes}}
+{{.SQL}};
+{{- end}}
+{{- if and .Starter (not .IfNotExists)}}
+
+{{.StorageCatalog}}
+{{.StorageRegistration}}
+{{- end}}

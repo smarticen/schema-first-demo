@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+package {{.Name}}.v1;
+
+import "sf/arch/v2/arch.proto";
+
+// The owner keeps the data resident. A stage receives a small reference.
+// Deployment language comes from the project, so this contract is portable.
+option (sf.arch.v2.file_arch) = {
+  manifest: {
+    arch_id: "{{.Name}}-pipeline"
+    version: "2.0.0"
+    topology: {
+      name: "{{.Name}}"
+      combinators: [COMPOSITION_COMBINATOR_PIPELINE]
+{{- range .Stages}}
+{{- if .Previous}}
+      channels: {
+        id: "{{$.Name}}-to-{{.Name}}"
+        src: { cell: "{{$.Name}}.v1.{{.Previous}}" port: "out" }
+        dst: { cell: "{{$.Name}}.v1.{{.Service}}" port: "in" }
+        message_type: "{{$.Name}}.v1.{{$.Type}}BatchRef"
+        interaction: INTERACTION_KIND_ASYNC_MESSAGE
+        delivery: DELIVERY_GUARANTEE_AT_MOST_ONCE
+        transport: WIRE_TRANSPORT_IN_PROCESS_DIRECT
+        locality: LOCALITY_MODE_MOVE_COMPUTE_TO_DATA
+        combinator: COMPOSITION_COMBINATOR_PIPELINE
+        backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_BLOCK capacity: {{$.Capacity}} }
+      }
+{{- end}}
+{{- end}}
+    }
+  }
+};
+
+// Bounds-check each range against a live slot and generation. Keep the
+// underlying storage leased until all processing of this batch has settled.
+message {{.Type}}BatchRef {
+  option (sf.arch.v2.type_contract) = { algebra_kind: TYPE_ALGEBRA_KIND_COMMAND };
+  // Index in the data owner's resident pool.
+  uint32 slot = 1;
+  // Lease version. Increment before reusing the slot.
+  uint64 generation = 2;
+  // First element in the slot, in units defined by the owner.
+  uint32 offset = 3;
+  // Nonzero element count within the slot.
+  uint32 length = 4;
+}
+{{range .Stages}}
+service {{.Service}} {
+  option (sf.arch.v2.cell) = {
+    internal: true
+    domain: "{{$.Name}}"
+    state: { access_mode: STATE_ACCESS_MODE_SHARED_READ_VIEW }
+    concurrency: { model: CONCURRENCY_MODEL_DATAFLOW_PIPELINE parallelism: {{.Workers}} }
+    codegen_boundary: { boundary: CODEGEN_BOUNDARY_PURE_KERNEL_HOOK kernel_contract: "{{.Service}}Kernel" }
+    ports: [
+      {
+        port_name: "in"
+        direction: PORT_DIRECTION_IN
+        message_type: "{{$.Name}}.v1.{{$.Type}}BatchRef"
+        interaction: INTERACTION_KIND_ASYNC_MESSAGE
+{{- if not .Previous}}
+        backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_BLOCK capacity: {{$.Capacity}} }
+{{- end}}
+      },
+      {
+        port_name: "out"
+        direction: PORT_DIRECTION_OUT
+        message_type: "{{$.Name}}.v1.{{$.Type}}BatchRef"
+        interaction: INTERACTION_KIND_ASYNC_MESSAGE
+      }
+    ]
+  };
+}
+{{end}}

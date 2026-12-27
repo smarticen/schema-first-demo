@@ -1,0 +1,168 @@
+syntax = "proto3";
+
+package article.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+import "sf/arch/v2/arch.proto";
+
+option go_package = "example.com/articles/api/article/v1;v1";
+
+// ArticleService 提供文章的创建、查询、更新和软删除。
+service ArticleService {
+  option (sf.arch.v2.cell) = {
+    domain: "article"
+    owner: "core"
+    meta: { key: "sf.starter" value: "crud" }
+    meta: { key: "title" value: "文章管理" }
+    summary: "文章管理"
+    state: {
+      state_message: "article.v1.Article"
+      access_mode: STATE_ACCESS_MODE_EXTERNAL_STORE
+      durability: { storage_ref: "db:articles" }
+    }
+  };
+
+  rpc CreateArticle (CreateArticleRequest) returns (Article) {
+    option (google.api.http) = {
+      post: "/v1/articles/create"
+      body: "article"
+    };
+    option (sf.arch.v2.port) = {
+      policy: {
+        auth: { permissions: ["article:write"] }
+        idempotent: true
+        audit_log: true
+      }
+    };
+  }
+
+  rpc ListArticles (ListArticlesRequest) returns (ArticleSet) {
+    option (google.api.http) = {
+      get: "/v1/articles/list"
+    };
+    option (sf.arch.v2.port) = {
+      policy: {
+        auth: { permissions: ["article:read"] }
+        cache: { ttl_seconds: 15, key_fields: ["page_size", "page_token", "filter", "order_by"] }
+      }
+    };
+  }
+
+  rpc GetArticle (GetArticleRequest) returns (Article) {
+    option (google.api.http) = {
+      get: "/v1/articles/{id}"
+    };
+    option (sf.arch.v2.port) = {
+      policy: {
+        auth: { permissions: ["article:read"] }
+        cache: { ttl_seconds: 30, key_fields: ["id"] }
+      }
+    };
+  }
+
+  rpc UpdateArticle (UpdateArticleRequest) returns (Article) {
+    option (google.api.http) = {
+      put: "/v1/articles/update"
+      body: "article"
+    };
+    option (sf.arch.v2.port) = {
+      policy: {
+        auth: { permissions: ["article:write"] }
+        audit_log: true
+      }
+    };
+  }
+
+  rpc DeleteArticle (DeleteArticleRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      delete: "/v1/articles/{id}"
+    };
+    option (sf.arch.v2.port) = {
+      policy: {
+        auth: { permissions: ["article:write"] }
+        audit_log: true
+      }
+    };
+  }
+}
+
+enum ArticleStatus {
+  ARTICLE_STATUS_UNSPECIFIED = 0;
+  ARTICLE_STATUS_ACTIVE = 1;
+  ARTICLE_STATUS_DELETED = 2;
+}
+
+message Article {
+  string id = 1 [(buf.validate.field) = { string: { uuid: true }, ignore: IGNORE_IF_ZERO_VALUE }];
+  string title = 2 [(sf.arch.v2.field_contract) = {
+    filterable: true, sortable: true, meta: { key: "label" value: "标题" }
+  }];
+  bool published = 3 [(sf.arch.v2.field_contract) = {
+    filterable: true, sortable: true, meta: { key: "label" value: "已发布" }
+  }];
+  int64 views = 4 [(sf.arch.v2.field_contract) = {
+    filterable: true, sortable: true, meta: { key: "label" value: "浏览量" }
+  }];
+  google.protobuf.Timestamp publish_at = 5 [(sf.arch.v2.field_contract) = {
+    filterable: true, sortable: true, meta: { key: "label" value: "发布时间" }
+  }];
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp updated_at = 7;
+  ArticleStatus status = 8;
+}
+
+message ArticleSet {
+  repeated Article articles = 1;
+  string next_page_token = 2;
+}
+
+message CreateArticleRequest {
+  Article article = 1 [(google.api.field_behavior) = REQUIRED];
+  option (buf.validate.message).cel = {
+    id: "article.create.title"
+    message: "标题不能为空"
+    expression: "has(this.article) && this.article.title != ''"
+  };
+}
+
+message GetArticleRequest {
+  string id = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message ListArticlesRequest {
+  int32 page_size = 1 [(buf.validate.field).int32 = { gte: 0, lte: 100 }];
+  string page_token = 2;
+  string filter = 3;
+  string order_by = 4;
+}
+
+message UpdateArticleRequest {
+  Article article = 1 [(google.api.field_behavior) = REQUIRED];
+  google.protobuf.FieldMask update_mask = 2 [(google.api.field_behavior) = REQUIRED];
+  option (buf.validate.message).cel = {
+    id: "article.update.identity"
+    message: "article.id and at least one update_mask path are required"
+    expression: "has(this.article) && this.article.id != '' && this.update_mask.paths.size() > 0"
+  };
+  // 只改发布状态等其他字段时，客户端可以省略标题。
+  option (buf.validate.message).cel = {
+    id: "article.update.title"
+    message: "标题不能为空"
+    expression: "!('title' in this.update_mask.paths || '*' in this.update_mask.paths) || this.article.title != ''"
+  };
+}
+
+message DeleteArticleRequest {
+  string id = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.uuid = true
+  ];
+}

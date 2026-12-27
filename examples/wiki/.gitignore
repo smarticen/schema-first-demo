@@ -15,6 +15,7 @@
 /out/wiki/internal/biz/*
 !/out/wiki/internal/biz/handbook.json
 !/out/wiki/internal/biz/accounts.go
+!/out/wiki/internal/biz/architecture.go
 !/out/wiki/internal/biz/actions_accounts.go
 !/out/wiki/internal/biz/actions_library.go
 !/out/wiki/internal/biz/actions_meta_schema.go

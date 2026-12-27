@@ -1,0 +1,37 @@
+{{- if or (and .State.Symbol (not .Counter)) (and .Output.Symbol (ne .Command .Output)) -}}
+import { Code, ConnectError } from "@connectrpc/connect";
+{{end -}}
+import type { CellContext, Commands{{if .State.Symbol}}, States{{end}}{{if .Output.Symbol}}, Outputs{{end}} } from "../gen/cells.js";
+
+type Command = Commands[{{quote .FullName}}];
+{{- if .State.Symbol}}
+type State = States[{{quote .FullName}}];
+
+export async function handle({{if not .Counter}}_{{end}}command: Command, {{if not .Counter}}_{{end}}state: State, _context: CellContext): Promise<State> {
+{{- if .Counter}}
+  state.value = BigInt.asUintN(64, state.value + command.value);
+  return state;
+{{- else}}
+  throw new ConnectError("implement the state transition", Code.Unimplemented);
+{{- end}}
+}
+{{- else if .Output.Symbol}}
+type Output = Outputs[{{quote .FullName}}];
+
+export async function handle({{if ne .Command .Output}}_{{end}}command: Command, _context: CellContext): Promise<Output> {
+{{- if eq .Command .Output}}
+  return command;
+{{- else}}
+  throw new ConnectError("implement the pipeline transformation", Code.Unimplemented);
+{{- end}}
+}
+{{- else}}
+
+export async function handle(command: Command, _context: CellContext) {
+{{- if .Counter}}
+  return { ...command, value: BigInt.asUintN(64, command.value * 2n) };
+{{- else}}
+  return command;
+{{- end}}
+}
+{{- end}}

@@ -1,6 +1,6 @@
 env "local" {
-{{if eq .DB "postgres"}}  dev = "docker://postgres/17/dev"
-{{else if eq .DB "mysql"}}  dev = "docker://mysql/8/dev"
+{{if eq .DB "postgres"}}  dev = "docker://postgres/17/dev?search_path=public"
+{{else if eq .DB "mysql"}}  dev = "docker://mysql/8.4/dev"
 {{else}}  dev = "sqlite://file?mode=memory&_fk=1"
 {{end}}  migration {
     dir = "file://migrations"

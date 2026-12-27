@@ -16,27 +16,29 @@ import (
 // TemplateFuncMap exposes shared helpers to built-in, overridden, and custom templates.
 func TemplateFuncMap() template.FuncMap {
 	return template.FuncMap{
-		"lower":           strings.ToLower,
-		"upper":           strings.ToUpper,
-		"upperSnake":      upperSnake,
-		"pascal":          toPascal,
-		"snake":           toSnake,
-		"lowerFirst":      lowerFirst,
-		"plural":          pluralize,
-		"join":            strings.Join,
-		"quote":           func(s string) string { return fmt.Sprintf("%q", s) },
-		"quoteAll":        quoteAll,
-		"sqlIDType":       sqlIDType,
+		"lower":            strings.ToLower,
+		"upper":            strings.ToUpper,
+		"upperSnake":       upperSnake,
+		"pascal":           PascalName,
+		"snake":            toSnake,
+		"lowerFirst":       lowerFirst,
+		"plural":           PluralName,
+		"join":             strings.Join,
+		"quote":            func(s string) string { return fmt.Sprintf("%q", s) },
+		"quoteAll":         quoteAll,
+		"sqlIDType":        sqlIDType,
 		"sqlTimestampType": sqlTimestampType,
-		"sqlIntType":      sqlIntType,
-		"sqlColumnDef":    sqlColumnDefWithCustom,
-		"sqlSelectCols":   sqlSelectColumns,
-		"sqlPlaceholder":  sqlPlaceholder,
-		"sqlToDomain":     sqlToDomainExpr,
-		"domainToSQL":     domainToSQLExpr,
-		"sampleBizValue":  sampleBizValue,
-		"add":             func(a, b int) int { return a + b },
-		"hasPolicyAny":    hasPolicyAny,
+		"sqlIntType":       sqlIntType,
+		"sqlColumnDef":     sqlColumnDefWithCustom,
+		"sqlSelectCols":    sqlSelectColumns,
+		"sqlIdentifier":    sqlIdentifier,
+		"sqlQueryCols":     sqlQueryColumns,
+		"sqlPlaceholder":   sqlPlaceholder,
+		"sqlToDomain":      sqlToDomainExpr,
+		"domainToSQL":      domainToSQLExpr,
+		"sampleBizValue":   sampleBizValue,
+		"add":              func(a, b int) int { return a + b },
+		"hasPolicyAny":     hasPolicyAny,
 	}
 }
 
@@ -102,74 +104,78 @@ func RenderTemplate(overrideDir, name string, data any) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// RenderCustomDir renders all *.tmpl files in templateDir into outDir.
-// Filenames containing "__service__" are expanded once per service with svc as template data.
-// All other templates are rendered once with model as template data.
+// RenderCustomDir writes the same files that the standalone template plugin
+// emits, rooted at outDir. A template cannot escape through a nested symlink.
 func RenderCustomDir(templateDir, outDir string, model *ProjectModel) error {
-	return filepath.WalkDir(templateDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".tmpl") {
+	if err := os.MkdirAll(outDir, 0755); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(outDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	return RenderTemplates(templateDir, model, func(name string, body []byte) error {
+		path := filepath.FromSlash(name)
+		if err := root.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(templateDir, p)
+		return root.WriteFile(path, body, 0644)
+	})
+}
+
+// RenderTemplates expands __service__ once per service. All other files
+// receive the project model. Both CLI and protoc use this implementation.
+func RenderTemplates(dir string, model *ProjectModel, emit func(string, []byte) error) error {
+	seen := map[string]string{}
+	return filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(entry.Name(), ".tmpl") {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
 		if err != nil {
 			return err
 		}
-		raw, err := os.ReadFile(p)
+		raw, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		tmpl, err := template.New(rel).Funcs(TemplateFuncMap()).Parse(string(raw))
+		t, err := template.New(rel).Funcs(TemplateFuncMap()).Parse(string(raw))
 		if err != nil {
 			return fmt.Errorf("parse custom template %s: %w", rel, err)
 		}
-		outRelTmpl := strings.TrimSuffix(filepath.ToSlash(rel), ".tmpl")
-
-		if strings.Contains(outRelTmpl, "__service__") {
-			for _, svc := range model.Services {
-				var buf bytes.Buffer
-				ctx := struct {
-					Project *ProjectModel
-					Service *ServiceModel
-				}{Project: model, Service: svc}
-				if err := tmpl.Execute(&buf, ctx); err != nil {
-					return fmt.Errorf("render custom template %s for %s: %w", rel, svc.GoName, err)
-				}
-				body := buf.Bytes()
-				outRel := strings.ReplaceAll(outRelTmpl, "__service__", svc.Slug)
-				if strings.HasSuffix(outRel, ".go") {
-					formatted, err := format.Source(body)
-					if err != nil {
-						return fmt.Errorf("gofmt %s: %w", outRel, err)
-					}
-					body = formatted
-				}
-				dst := filepath.Join(outDir, filepath.FromSlash(outRel))
-				if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-					return err
-				}
-				if err := os.WriteFile(dst, body, 0o644); err != nil {
-					return err
-				}
+		out := strings.TrimSuffix(filepath.ToSlash(rel), ".tmpl")
+		render := func(name string, data any) error {
+			if !fs.ValidPath(name) || name == "." || !filepath.IsLocal(name) {
+				return fmt.Errorf("invalid output path %q for %s", name, rel)
 			}
-			return nil
-		}
-
-		var buf bytes.Buffer
-		if err := tmpl.Execute(&buf, model); err != nil {
-			return fmt.Errorf("render custom template %s: %w", rel, err)
-		}
-		body := buf.Bytes()
-		if strings.HasSuffix(outRelTmpl, ".go") {
-			formatted, err := format.Source(body)
-			if err != nil {
-				return fmt.Errorf("gofmt %s: %w", outRelTmpl, err)
+			if prior, ok := seen[name]; ok {
+				return fmt.Errorf("duplicate generated file %s from %s and %s", name, prior, rel)
 			}
-			body = formatted
+			seen[name] = rel
+			var buf bytes.Buffer
+			if err := t.Execute(&buf, data); err != nil {
+				return fmt.Errorf("render %s for %s: %w", rel, name, err)
+			}
+			body := buf.Bytes()
+			if strings.HasSuffix(name, ".go") {
+				formatted, err := format.Source(body)
+				if err != nil {
+					return fmt.Errorf("gofmt %s: %w", name, err)
+				}
+				body = formatted
+			}
+			return emit(name, body)
 		}
-		dst := filepath.Join(outDir, filepath.FromSlash(outRelTmpl))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
+		if !strings.Contains(out, "__service__") {
+			return render(out, model)
 		}
-		return os.WriteFile(dst, body, 0o644)
+		for _, svc := range model.Services {
+			context := serviceRenderCtx{Project: model, Service: svc, Dialect: model.DB}
+			if err := render(strings.ReplaceAll(out, "__service__", svc.Slug), context); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }

@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package {{.Name}}.v1;
+
+import "errors/errors.proto";
+import "sf/arch/v2/arch.proto";
+{{if .GoPackage}}
+option go_package = {{quote .GoPackage}};
+{{end}}
+enum ErrorReason {
+  {{upper .Name}}_UNSPECIFIED = 0;
+  {{upper .Name}}_NOT_FOUND = 1 [(errors.code) = 404, (sf.arch.v2.error_contract) = {
+    message: "{{.Name}} not found"
+    i18n_key: "err.{{.Name}}.not_found"
+  }];
+  {{upper .Name}}_INVALID_ARGUMENT = 2 [(errors.code) = 400, (sf.arch.v2.error_contract) = {
+    message: "invalid {{.Name}} argument"
+    i18n_key: "err.{{.Name}}.invalid_argument"
+  }];
+}

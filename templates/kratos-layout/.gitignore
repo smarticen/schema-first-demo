@@ -13,6 +13,14 @@ coverage.*
 # Local scratch, caches & temp files
 !/.sf/
 /.sf/*
+# Source ownership must survive a fresh checkout.
+!/.sf/crud-contracts.json
+!/.sf/crud-layers.json
+!/.sf/schema-models.json
+!/.sf/schema-inputs.json
+!/.sf/schema-imports.json
+!/.sf/schema-config.json
+!/.sf/go-bindings.json
 !/.sf/rules/
 /.sf/rules/*
 !/.sf/rules/go-quality.yml
@@ -41,3 +49,5 @@ configs/*secret*.yaml
 .idea/
 .DS_Store
 Thumbs.db
+node_modules/
+.build/

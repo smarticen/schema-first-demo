@@ -23,7 +23,8 @@ type participant struct {
 	send    func(*wiki.LiveDocumentResponse) error
 }
 
-// Coalesce notifications. The durable cursor, not the signal count, determines replay.
+// The durable cursor drives replay of opaque Yjs updates. Browser replicas merge
+// the bytes, so these in-memory notifications can be coalesced or lost.
 func (r *liveRooms) change(p *participant, leave bool, position *wiki.LiveDocumentRequest) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -4,17 +4,21 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"os"
-	"path/filepath"
+{{if eq .DB "sqlite"}}	"net/url"
+{{end}}	"os"
+{{if eq .DB "sqlite"}}	"path/filepath"
 	"strings"
-
+{{else}}	"strconv"
+	"time"
+{{end}}
 	"{{.GoModule}}/internal/conf"
 	"{{.GoModule}}/internal/data/db"
 
 	"github.com/go-kratos/kratos/v3/log"
 {{if eq .DB "postgres"}}	_ "github.com/jackc/pgx/v5/stdlib"
-{{end}}{{if eq .DB "mysql"}}	_ "github.com/go-sql-driver/mysql"
-{{end}}	_ "modernc.org/sqlite"
+{{else if eq .DB "mysql"}}	_ "github.com/go-sql-driver/mysql"
+{{else}}	_ "modernc.org/sqlite"
+{{end -}}
 )
 
 type ctxTxKey struct{}
@@ -35,9 +39,10 @@ func (d *Data) InTx(ctx context.Context, fn func(ctx context.Context) error) err
 	if err != nil {
 		return err
 	}
+	// Also release the connection on panic. Rollback is harmless after Commit.
+	defer func() { _ = tx.Rollback() }()
 	txCtx := context.WithValue(ctx, ctxTxKey{}, tx)
 	if err := fn(txCtx); err != nil {
-		_ = tx.Rollback()
 		return err
 	}
 	return tx.Commit()
@@ -59,7 +64,7 @@ func (d *Data) QueryContext(ctx context.Context, query string, args ...any) (*sq
 	return d.db.QueryContext(ctx, query, args...)
 }
 
-func ensureSQLiteDir(source string) error {
+{{if eq .DB "sqlite"}}func ensureSQLiteDir(source string) error {
 	if source == ":memory:" || strings.HasPrefix(source, "file:") {
 		return nil
 	}
@@ -73,36 +78,83 @@ func ensureSQLiteDir(source string) error {
 	return nil
 }
 
-func configureSQLite(conn *sql.DB) error {
-	conn.SetMaxOpenConns(1)
-	_, err := conn.Exec("PRAGMA foreign_keys = ON;")
-	return err
+// Configure every physical connection, including those opened after a
+// reconnect. Explicit modernc.org/sqlite options take precedence.
+func sqliteSource(source string) (string, error) {
+	path, raw, _ := strings.Cut(source, "?")
+	options, err := url.ParseQuery(raw)
+	if err != nil {
+		return "", err
+	}
+	if path == "" {
+		path = "file:" // Anonymous temporary database.
+	}
+	setDefault := func(name, alias, value string) {
+		if options.Has("_"+name) || options.Has(alias) {
+			return
+		}
+		for _, pragma := range options["_pragma"] {
+			if strings.HasPrefix(strings.ToLower(strings.TrimSpace(pragma)), name) {
+				return
+			}
+		}
+		options.Set("_"+name, value)
+	}
+	setDefault("busy_timeout", "_timeout", "2000")
+	setDefault("foreign_keys", "_fk", "on")
+	return path + "?" + options.Encode(), nil
+}
+{{else}}
+// Size the pool per process against the database's connection budget.
+func configurePool(conn *sql.DB) error {
+	const key = "SF_DB_POOL_SIZE"
+	maxOpen := 16
+	if s := os.Getenv(key); s != "" {
+		// Accept only positive decimal values representable by Go and Node.
+		n, err := strconv.ParseUint(s, 10, min(53, strconv.IntSize - 1))
+		if err != nil || n == 0 {
+			return fmt.Errorf("%s must be a positive integer", key)
+		}
+		maxOpen = int(n)
+	}
+	conn.SetMaxOpenConns(maxOpen)
+	conn.SetMaxIdleConns(min(8, maxOpen))
+	conn.SetConnMaxLifetime(3 * time.Minute)
+	conn.SetConnMaxIdleTime(time.Minute)
+	return nil
 }
 
-// NewData opens the SQL database and returns a cleanup func.
+{{end}}// NewData opens the SQL database and returns a cleanup func.
 func NewData(c *conf.Data) (*Data, func(), error) {
 	dc := c.GetDatabase()
 	driver := dc.GetDriver()
 	source := dc.GetSource()
-	if driver == "" {
-		driver = "sqlite"
+	if driver == ""{{if eq .DB "postgres"}} || driver == "postgres"{{end}} {
+		driver = "{{if eq .DB "postgres"}}pgx{{else}}{{.DB}}{{end}}"
 	}
-	if driver == "sqlite" {
-		if err := ensureSQLiteDir(source); err != nil {
+{{if eq .DB "sqlite"}}	if driver == "sqlite" {
+		path, _, _ := strings.Cut(source, "?")
+		if err := ensureSQLiteDir(path); err != nil {
+			return nil, nil, err
+		}
+		var err error
+		source, err = sqliteSource(source)
+		if err != nil {
 			return nil, nil, err
 		}
 	}
-	conn, err := sql.Open(driver, source)
+{{end}}	conn, err := sql.Open(driver, source)
 	if err != nil {
 		return nil, nil, err
 	}
-	if driver == "sqlite" {
-		if err := configureSQLite(conn); err != nil {
-			_ = conn.Close()
-			return nil, nil, err
-		}
+{{if eq .DB "sqlite"}}	if driver == "sqlite" {
+		conn.SetMaxOpenConns(1)
 	}
-	if err := conn.Ping(); err != nil {
+{{else}}	if err := configurePool(conn); err != nil {
+		_ = conn.Close()
+		return nil, nil, err
+	}
+{{end}}	if err := conn.Ping(); err != nil {
 		_ = conn.Close()
 		return nil, nil, err
 	}

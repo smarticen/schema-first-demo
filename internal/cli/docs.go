@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/dbsnapshot"
 	"schema-first-demo/internal/plugin/sftopology"
 
@@ -123,7 +124,7 @@ func buildDocs(dir, out string, public bool) error {
 	if err != nil {
 		return err
 	}
-	hasAPI := dirExists(filepath.Join(root, "api")) || dirExists(filepath.Join(root, "schema", "api"))
+	hasAPI := dirExists(apiRoot(root))
 	if hasAPI {
 		ref, err := buildReference(root, tmp, cfg)
 		if err != nil {
@@ -182,17 +183,23 @@ func buildReference(root, tmp string, cfg *ProjectConfig) (*reference, error) {
 		return nil, err
 	}
 	plan := fmt.Sprintf(`version: v2
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: generated.local/api
 plugins:
   - local: protoc-gen-openapi
     out: .
     strategy: all
     opt: [fq_schema_naming=true, default_response=false]
   - local: [%q, "_plugin", "topology"]
+    opt: default_language=%s
     out: .
     strategy: all
-`, filepath.ToSlash(exe))
+`, filepath.ToSlash(exe), strings.ToLower(strings.TrimPrefix(cfg.language().String(), "TARGET_LANGUAGE_")))
 	env := buildToolEnv()
-	if err := runCmd(root, env, "buf", "generate", "api", "--template", plan, "--output", tmp); err != nil {
+	if err := runCmd(root, env, "buf", "generate", protoPaths(root).api, "--template", plan, "--output", tmp); err != nil {
 		return nil, err
 	}
 	spec, err := os.ReadFile(filepath.Join(tmp, "openapi.yaml"))
@@ -239,7 +246,7 @@ plugins:
 	if err != nil {
 		return nil, err
 	}
-	rich, err := buildRichDocs(descRaw)
+	rich, err := buildRichDocs(descRaw, cfg, apiInputs(root))
 	if err != nil {
 		return nil, err
 	}
@@ -329,7 +336,7 @@ func validDocSlug(slug string) bool {
 		if seg == "" || seg == "." || seg == ".." {
 			return false
 		}
-		if !validNameRe.MatchString(strings.ReplaceAll(seg, "-", "_")) {
+		if !codegen.ValidIdentifier(strings.ReplaceAll(seg, "-", "_")) {
 			return false
 		}
 	}
@@ -441,7 +448,7 @@ func (ref *reference) pagesForSite(site docSite) []docPage {
 	}
 
 	add("reference/models", groupRef, "数据模型", "接口使用的消息模式与字段", ref.modelsMarkdown(), "", "", "")
-	add("architecture/topology", groupArch, "架构拓扑", "由 Protobuf (sf.v1) 自动生成的分层、可交互 LikeC4 架构图", ref.architectureMarkdown(), ref.architectureMDX("architecture/topology"), "", "")
+	add("architecture/topology", groupArch, "架构拓扑", "从 Protobuf 契约生成的交互式 LikeC4 架构图", ref.architectureMarkdown(), ref.architectureMDX("architecture/topology"), "", "")
 	if ref.Docs != nil {
 		for _, svc := range ref.Docs.Services {
 			slug := "services/" + svc.Slug

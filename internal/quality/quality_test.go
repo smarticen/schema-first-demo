@@ -256,3 +256,55 @@ linters:
 		t.Fatalf("temporary config was not removed: %v", err)
 	}
 }
+
+func TestNodeQualityDoesNotRequireGoTools(t *testing.T) {
+	root := t.TempDir()
+	spec := Spec{TypeScriptOnly: true, WebDir: "client", ExcludeGenerated: true}
+	env := []string{"PATH=" + t.TempDir()}
+	if _, err := Init(root, spec, false, env); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".golangci.yml", "sgconfig.yml", ".sf/rules/go-quality.yml"} {
+		if fileExists(filepath.Join(root, name)) {
+			t.Errorf("unexpected Go configuration %s", name)
+		}
+	}
+	report, err := Check(CheckOptions{Root: root, Spec: spec, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range report.Steps {
+		if s.Tool == "golangci-lint" || s.Tool == "deadcode" || s.Tool == "go-complexity" {
+			t.Errorf("unexpected Go tool %s", s.Tool)
+		}
+	}
+	for _, path := range []string{"client/src/gen/sdk.ts", "client/server/gen/cells.ts", "client/.build/app.js", "client/node_modules/lib/index.js", "internal/server/webdist/assets/chunk.js"} {
+		if !MatchesIgnore(path, spec) {
+			t.Errorf("generated file counted as handwritten: %s", path)
+		}
+	}
+	if MatchesIgnore("client/server/handlers/app.ts", spec) {
+		t.Fatal("business handler excluded from quality checks")
+	}
+}
+
+func TestQualityFailsWhenConfiguredToolCannotRun(t *testing.T) {
+	root := t.TempDir()
+	rep := &Report{Passed: true}
+	runDeadcode(rep, root, Spec{}, nil, filepath.Join(root, "missing-deadcode"))
+	if rep.Passed || len(rep.Steps) != 1 || rep.Steps[0].Status != "fail" {
+		t.Fatalf("failed deadcode execution must fail the report: %+v", rep)
+	}
+	for _, file := range []string{"tsconfig.json", "biome.json"} {
+		if err := os.WriteFile(filepath.Join(root, file), []byte("{}"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, strict := range []bool{true, false} {
+		rep = &Report{Passed: true}
+		checkWebTools(rep, root, "full", nil, strict)
+		if rep.Passed == strict || len(rep.Steps) != 2 {
+			t.Fatalf("strict=%v: %+v", strict, rep)
+		}
+	}
+}

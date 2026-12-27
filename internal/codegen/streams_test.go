@@ -44,15 +44,18 @@ func TestStreamContracts(t *testing.T) {
 			t.Fatalf("%s: %v\n%s", name, err, out)
 		}
 	}
-	put("go.mod", []byte("module example.com/demo\n\ngo 1.26.11\nrequire (\ngithub.com/go-kratos/kratos/v3 v3.0.0\ngithub.com/google/wire v0.7.0\ngithub.com/google/uuid v1.6.0\ngoogle.golang.org/grpc v1.86.0\ngoogle.golang.org/protobuf v1.36.12\n)\n"))
+	put("go.mod", []byte("module example.com/demo\n\ngo 1.26.11\nrequire (\ngithub.com/go-kratos/kratos/v3 v3.0.1-0.20261123032133-56cfd65deee9\ngithub.com/google/wire v0.7.0\ngithub.com/google/uuid v1.6.0\ngoogle.golang.org/grpc v1.86.0\ngoogle.golang.org/protobuf v1.36.12\n)\n"))
 	put("schema/bindings/app.yaml", []byte("application: Application\n"))
-	put("stream.proto", read("testdata/streams/stream.proto"))
+	put("stream.proto", read("../../proto/testdata/stream/v1/stream.proto"))
 	run("go", "mod", "download", "github.com/go-kratos/kratos/v3")
-	cache, err := exec.Command("go", "env", "GOMODCACHE").Output()
+	location := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/go-kratos/kratos/v3")
+	location.Dir = root
+	location.Env = append(os.Environ(), "GOWORK=off")
+	cache, err := location.Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	run("protoc", "-I.", "-I"+filepath.Join(string(bytes.TrimSpace(cache)), "github.com/go-kratos/kratos/v3@v3.0.0/third_party"), "--include_imports", "--go-http_out=.", "--go-http_opt=module=example.com/demo", "--descriptor_set_out=api.pb", "--go_out=.", "--go_opt=module=example.com/demo", "--go-grpc_out=.", "--go-grpc_opt=module=example.com/demo", "stream.proto")
+	run("protoc", "-I.", "-I"+filepath.Join(string(bytes.TrimSpace(cache)), "third_party"), "--include_imports", "--go-http_out=.", "--go-http_opt=module=example.com/demo", "--descriptor_set_out=api.pb", "--go_out=.", "--go_opt=module=example.com/demo", "--go-grpc_out=.", "--go-grpc_opt=module=example.com/demo", "stream.proto")
 	var fds descriptorpb.FileDescriptorSet
 	if err := proto.Unmarshal(read(filepath.Join(root, "api.pb")), &fds); err != nil {
 		t.Fatal(err)

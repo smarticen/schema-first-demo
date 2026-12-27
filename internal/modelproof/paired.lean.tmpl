@@ -1,0 +1,69 @@
+{{template "header" .Go}}-- Peer {{.Node.Language}} ({{.Node.Scope}})
+import SfCore
+
+namespace Go
+{{template "body" .Go}}end Go
+
+namespace Node
+{{template "body" .Node}}end Node
+
+open SfCore
+namespace Comparison
+set_option maxRecDepth 4096
+
+-- The same registered work must be present, even on a backend without RPCs.
+theorem occupied : 0 < Go.Application.server.length + Go.Application.mailboxes.length +
+    Go.Application.workers.length + Go.Application.emittedPaths.length := by decide +kernel
+
+theorem input : Go.Application.rawInput = Node.Application.rawInput ∧
+    Go.Application.roots = Node.Application.roots ∧ Go.Application.language = 1 ∧
+    Node.Application.language = 4 := ⟨rfl, rfl, rfl, rfl⟩
+
+theorem source :
+    Go.Application.descriptor = Node.Application.descriptor ∧
+    Go.Application.schema = Node.Application.schema ∧ Go.Application.methods = Node.Application.methods ∧
+    Go.Application.faults = Node.Application.faults := ⟨rfl, rfl, rfl, rfl⟩
+
+theorem execution :
+    Go.Application.model = Node.Application.model ∧ Go.Application.catalog = Node.Application.catalog ∧
+    Go.Application.paths = Node.Application.paths ∧ Go.Application.emittedPaths = Node.Application.emittedPaths ∧
+    Go.Application.mailboxes = Node.Application.mailboxes ∧ Go.Application.workers = Node.Application.workers :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem services : Go.Application.server = Node.Application.server :=
+  Go.Application.serverMatches.exactRows.symm.trans Node.Application.serverMatches.exactRows
+
+theorem admission : Go.Application.access = Node.Application.access :=
+  Go.Application.accessChecked.symm.trans
+    ((congrArg Access.expected services).trans Node.Application.accessChecked)
+
+theorem wire : Go.Application.backendSchema = Node.Application.backendSchema :=
+  Go.Application.backendMatches.exactRows.symm.trans Node.Application.backendMatches.exactRows
+
+theorem field (name : String) (tag : Nat) :
+    Wire.fieldAt Go.Application.backendSchema name tag = Wire.fieldAt Node.Application.backendSchema name tag :=
+  congrArg (fun s => Wire.fieldAt s name tag) wire
+
+theorem errors : Go.Application.backendFaults = Node.Application.backendFaults :=
+  Go.Application.backendErrors.agree Node.Application.backendErrors
+{{if .Go.BackendResponses}}
+theorem replies : Go.Application.backendResponses = Node.Application.backendResponses := by
+  rw [← Go.Application.connectMatches, ← Node.Application.connectMatches, errors]
+
+theorem browserErrors : Go.Application.clientResponses = Node.Application.backendResponses :=
+  Go.Application.connectAgree.symm.trans replies
+{{end}}{{if .Go.ClientSchema}}
+theorem client : Go.Application.clientSchema = Node.Application.backendSchema :=
+  Go.Application.clientMatches.exactRows.symm.trans Node.Application.backendMatches.exactRows
+{{end}}{{if .Go.SDK}}
+theorem clients : Go.Application.sdk = Node.Application.sdk ∧ Go.Application.browser = Node.Application.browser :=
+  ⟨Go.Application.sdkMatches.exactRows.symm.trans Node.Application.sdkMatches.exactRows,
+   Go.Application.browserMatches.exactRows.symm.trans Node.Application.browserMatches.exactRows⟩
+{{end}}{{if .Node.SDK}}
+theorem callable {e : Translation.Endpoint} (h : e ∈ Go.Application.server) (fetch : e.clientStream = false) :
+    e ∈ Node.Application.browser :=
+  Node.Application.callable (services ▸ h) fetch
+{{end}}
+end Comparison
+
+#audit_sfcore

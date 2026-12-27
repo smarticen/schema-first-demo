@@ -20,7 +20,7 @@ func checkLayerBoundaries(absDir, goModule string, env []string) error {
 		cfgPath, err := writeLayerLintConfig(goModule)
 		if err == nil {
 			defer func() { _ = os.Remove(cfgPath) }()
-			out, runErr := runCmdOutput(absDir, env, bin, "run", "--config", cfgPath, "--enable-only", "depguard", "./...")
+			out, runErr := runCmdOutput(absDir, env, bin, "run", "--allow-serial-runners", "--config", cfgPath, "--enable-only", "depguard", "./...")
 			if runErr == nil {
 				return nil
 			}

@@ -1,0 +1,40 @@
+import SfCore.Syntax
+import SfCore.Semantics
+import SfCore.Universality
+import SfCore.Paradigms
+import SfCore.CodegenSoundness
+import SfCore.Certificate
+import SfCore.Flow
+import SfCore.Progress
+import SfCore.Examples
+import SfCore.Trace
+import SfCore.TraceExamples
+import SfCore.Correspondence
+import SfCore.Routing
+import SfCore.Interfaces
+import SfCore.Access
+import SfCore.Mailboxes
+import SfCore.ActorTrace
+import SfCore.Wire
+import SfCore.Coverage
+import SfCore.Faults
+import SfCore.Proto
+import SfCore.ProtoProofs
+import SfCore.ProtoCodec
+import SfCore.Partition
+import SfCore.ProtoExtensions
+import SfCore.ProtoMethods
+import SfCore.ProtoSchema
+import SfCore.ProtoModel
+import SfCore.ProtoSource
+import SfCore.ReadOptions
+import SfCore.ReadHTTP
+import SfCore.ReadGo
+import SfCore.ReadWire
+import SfCore.ReadTS
+import SfCore.ReadConstructors
+import SfCore.ReadInput
+import SfCore.Audit
+
+/-! Build fails if any SF-Core declaration uses an axiom outside the core allowlist. -/
+#audit_sfcore

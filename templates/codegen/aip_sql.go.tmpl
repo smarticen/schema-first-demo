@@ -22,11 +22,13 @@ const (
 	aipColInt
 	aipColFloat
 	aipColTimestamp
+	aipColUint64
 )
 
 type aipColumnSpec struct {
 	Column string
 	Kind   aipColumnKind
+	FilterOnly, OrderOnly bool
 }
 
 func buildAIPListQuery(
@@ -71,15 +73,20 @@ func buildAIPListQuery(
 	hasID := false
 	for _, f := range orderBy.Fields {
 		spec, ok := allowedCols[f.Path]
-		if !ok {
+		if !ok || spec.FilterOnly {
 			return "", nil, errors.BadRequest("INVALID_ORDER_BY", fmt.Sprintf("unsupported order_by field %q", f.Path))
 		}
 		dir := "ASC"
 		if f.Desc {
 			dir = "DESC"
 		}
-		if spec.Column == "id" {
+		if f.Path == "id" {
 			hasID = true
+		}
+		// uint64 values retain their bits in a signed BIGINT. The high half
+		// is negative in SQL, but both halves keep their internal order.
+		if spec.Kind == aipColUint64 {
+			orderParts = append(orderParts, "("+spec.Column+" < 0) "+dir)
 		}
 		orderParts = append(orderParts, spec.Column+" "+dir)
 	}
@@ -116,7 +123,7 @@ func (b *aipSQLBuilder) exprToSQL(e *expr.Expr) (string, error) {
 	switch k := e.ExprKind.(type) {
 	case *expr.Expr_IdentExpr:
 		spec, ok := b.allowed[k.IdentExpr.GetName()]
-		if !ok {
+		if !ok || spec.OrderOnly {
 			return "", fmt.Errorf("unsupported filter field %q", k.IdentExpr.GetName())
 		}
 		if spec.Kind != aipColBool {
@@ -196,12 +203,19 @@ func (b *aipSQLBuilder) compareExpr(fn string, args []*expr.Expr) (string, error
 		return "", fmt.Errorf("left operand of %q must be a field identifier", fn)
 	}
 	spec, ok := b.allowed[ident.IdentExpr.GetName()]
-	if !ok {
+	if !ok || spec.OrderOnly {
 		return "", fmt.Errorf("unsupported filter field %q", ident.IdentExpr.GetName())
 	}
 	val, err := b.evalConst(args[1], spec.Kind)
 	if err != nil {
 		return "", err
+	}
+	if spec.Kind == aipColUint64 {
+		// The AIP parser admits signed int64 literals. A negative literal
+		// must never alias an encoded value in the high half of uint64.
+		if n, ok := val.(int64); !ok || n < 0 {
+			return "", fmt.Errorf("uint64 filters require an integer from 0 to 9223372036854775807")
+		}
 	}
 	if fn == filtering.FunctionHas {
 		s, ok := val.(string)
@@ -225,7 +239,16 @@ func (b *aipSQLBuilder) compareExpr(fn string, args []*expr.Expr) (string, error
 	case filtering.FunctionGreaterEquals:
 		op = ">="
 	}
-	return spec.Column + " " + op + " " + b.bind(val), nil
+	clause := spec.Column + " " + op + " " + b.bind(val)
+	if spec.Kind == aipColUint64 {
+		switch op {
+		case "<", "<=":
+			return "(" + spec.Column + " >= 0 AND " + clause + ")", nil
+		case ">", ">=":
+			return "(" + spec.Column + " < 0 OR " + clause + ")", nil
+		}
+	}
+	return clause, nil
 }
 
 func (b *aipSQLBuilder) evalConst(e *expr.Expr, kind aipColumnKind) (any, error) {
@@ -269,6 +292,15 @@ func (b *aipSQLBuilder) evalConst(e *expr.Expr, kind aipColumnKind) (any, error)
 	default:
 		return nil, fmt.Errorf("right operand must be a constant, got %T", e.ExprKind)
 	}
+}
+
+// An empty SQL string represents an absent protobuf Timestamp. The zero
+// time itself is a valid timestamp and must round-trip as year one.
+func encodeSQLTimestamp(v *time.Time) string {
+	if v == nil {
+		return ""
+	}
+	return v.UTC().Format(time.RFC3339Nano)
 }
 
 func encodeJSONText(v any, empty string) string {

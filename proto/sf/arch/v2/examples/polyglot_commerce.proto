@@ -1,0 +1,253 @@
+syntax = "proto3";
+
+package sf.arch.v2.examples.commerce;
+
+import "sf/arch/v2/arch.proto";
+
+// Polyglot distributed commerce system generated from one unified Protobuf schema:
+//   - Go (Kratos v3): Edge Gateway / BFF
+//   - Rust: Lock-free Inventory reservation engine
+//   - Java (JVM): Durable Saga Billing Ledger
+//   - TypeScript: Local-first CRDT shopping cart client
+option (sf.arch.v2.file_arch) = {
+  manifest: {
+    arch_id: "polyglot-commerce"
+    version: "2.0.0"
+    summary: "Four-language architecture generated from a single language-agnostic SF-Core schema."
+    topology: {
+      name: "polyglot-mesh"
+      combinators: [COMPOSITION_COMBINATOR_PARALLEL, COMPOSITION_COMBINATOR_PIPELINE]
+      units: [
+        {
+          id: "edge-go"
+          language: TARGET_LANGUAGE_GO
+          locality_zone: "az-1"
+          runtime_profile: "kratos-v3"
+          cells: ["sf.arch.v2.examples.commerce.CheckoutGateway"]
+        },
+        {
+          id: "inventory-rust"
+          language: TARGET_LANGUAGE_RUST
+          locality_zone: "az-1"
+          runtime_profile: "tokio-single-writer"
+          cells: ["sf.arch.v2.examples.commerce.InventoryEngine"]
+        },
+        {
+          id: "billing-java"
+          language: TARGET_LANGUAGE_JAVA
+          locality_zone: "az-1"
+          runtime_profile: "temporal-saga-jvm"
+          cells: ["sf.arch.v2.examples.commerce.BillingSagaLedger"]
+        },
+        {
+          id: "cart-ts"
+          language: TARGET_LANGUAGE_TYPESCRIPT
+          locality_zone: "client-browser"
+          runtime_profile: "local-first-crdt"
+          cells: ["sf.arch.v2.examples.commerce.CartCrdtClient"]
+        }
+      ]
+      channels: [
+        {
+          id: "cart-to-gateway"
+          src: { cell: "sf.arch.v2.examples.commerce.CartCrdtClient" port: "checkout_submit" }
+          dst: { cell: "sf.arch.v2.examples.commerce.CheckoutGateway" port: "checkout" }
+          message_type: "sf.arch.v2.examples.commerce.CheckoutRequest"
+          interaction: INTERACTION_KIND_SYNC_RPC
+          delivery: DELIVERY_GUARANTEE_AT_LEAST_ONCE
+          transport: WIRE_TRANSPORT_HTTP_REST
+        },
+        {
+          id: "gateway-to-inventory"
+          src: { cell: "sf.arch.v2.examples.commerce.CheckoutGateway" port: "reserve_call" }
+          dst: { cell: "sf.arch.v2.examples.commerce.InventoryEngine" port: "reserve_stock" }
+          message_type: "sf.arch.v2.examples.commerce.ReserveStockRequest"
+          interaction: INTERACTION_KIND_SYNC_RPC
+          delivery: DELIVERY_GUARANTEE_EXACTLY_ONCE
+          transport: WIRE_TRANSPORT_GRPC
+        },
+        {
+          id: "gateway-to-billing"
+          src: { cell: "sf.arch.v2.examples.commerce.CheckoutGateway" port: "charge_call" }
+          dst: { cell: "sf.arch.v2.examples.commerce.BillingSagaLedger" port: "charge_order" }
+          message_type: "sf.arch.v2.examples.commerce.ChargeRequest"
+          interaction: INTERACTION_KIND_SYNC_RPC
+          delivery: DELIVERY_GUARANTEE_EXACTLY_ONCE
+          transport: WIRE_TRANSPORT_GRPC
+        }
+      ]
+    }
+  }
+};
+
+message CartItemDelta {
+  option (sf.arch.v2.type_contract) = {
+    algebra_kind: TYPE_ALGEBRA_KIND_CRDT_STATE
+    crdt_join: CRDT_JOIN_SEMANTICS_PN_COUNTER
+  };
+  string sku = 1 [(sf.arch.v2.field_contract) = { partition_key: true }];
+  int32 delta_qty = 2 [(sf.arch.v2.field_contract) = { crdt_join: CRDT_JOIN_SEMANTICS_PN_COUNTER }];
+}
+
+message CheckoutRequest {
+  string order_id = 1 [(sf.arch.v2.field_contract) = { immutable: true }];
+  string user_id = 2 [(sf.arch.v2.field_contract) = { pii: true }];
+  repeated CartItemDelta items = 3;
+}
+
+message CheckoutResponse {
+  string order_id = 1;
+  string status = 2;
+}
+
+message ReserveStockRequest {
+  string order_id = 1;
+  string sku = 2 [(sf.arch.v2.field_contract) = { partition_key: true }];
+  int32 qty = 3;
+}
+
+message ReserveStockResponse {
+  bool reserved = 1;
+}
+
+message ChargeRequest {
+  string order_id = 1;
+  int64 amount_cents = 2;
+}
+
+message ChargeResponse {
+  string receipt_id = 1;
+}
+
+service CartCrdtClient {
+  option (sf.arch.v2.cell) = {
+    cell_id: "cart_client"
+    domain: "commerce"
+    owner: "web"
+    summary: "Local-first CRDT shopping cart running offline in the browser."
+    state: { access_mode: STATE_ACCESS_MODE_CRDT_REPLICATED }
+    concurrency: { model: CONCURRENCY_MODEL_CRDT_CONCURRENT }
+    codegen_boundary: { boundary: CODEGEN_BOUNDARY_PURE_KERNEL_HOOK kernel_contract: "CartViewKernel" }
+    deployment: { unit: "cart-ts" language: TARGET_LANGUAGE_TYPESCRIPT locality_zone: "client-browser" }
+    ports: [
+      {
+        port_name: "checkout_submit"
+        direction: PORT_DIRECTION_OUT
+        message_type: "sf.arch.v2.examples.commerce.CheckoutRequest"
+        interaction: INTERACTION_KIND_SYNC_RPC
+      }
+    ]
+  };
+
+  rpc MergeDelta (CartItemDelta) returns (CheckoutResponse) {
+    option (sf.arch.v2.port) = {
+      port_name: "merge_delta"
+      interaction: INTERACTION_KIND_ASYNC_MESSAGE
+      delivery: DELIVERY_GUARANTEE_CAUSAL
+    };
+  }
+}
+
+service CheckoutGateway {
+  option (sf.arch.v2.cell) = {
+    cell_id: "checkout_gateway"
+    domain: "commerce"
+    owner: "api-platform"
+    summary: "Go/Kratos v3 edge orchestrator enforcing auth, rate limit, and idempotency."
+    state: { access_mode: STATE_ACCESS_MODE_STATELESS }
+    concurrency: { model: CONCURRENCY_MODEL_STATELESS_PARALLEL }
+    codegen_boundary: { boundary: CODEGEN_BOUNDARY_PURE_KERNEL_HOOK kernel_contract: "CheckoutOrchestrator" }
+    deployment: { unit: "edge-go" language: TARGET_LANGUAGE_GO locality_zone: "az-1" }
+    depends_on: [
+      "sf.arch.v2.examples.commerce.InventoryEngine",
+      "sf.arch.v2.examples.commerce.BillingSagaLedger"
+    ]
+    ports: [
+      {
+        port_name: "reserve_call"
+        direction: PORT_DIRECTION_OUT
+        message_type: "sf.arch.v2.examples.commerce.ReserveStockRequest"
+        interaction: INTERACTION_KIND_SYNC_RPC
+      },
+      {
+        port_name: "charge_call"
+        direction: PORT_DIRECTION_OUT
+        message_type: "sf.arch.v2.examples.commerce.ChargeRequest"
+        interaction: INTERACTION_KIND_SYNC_RPC
+      }
+    ]
+  };
+
+  rpc Checkout (CheckoutRequest) returns (CheckoutResponse) {
+    option (sf.arch.v2.port) = {
+      port_name: "checkout"
+      interaction: INTERACTION_KIND_SYNC_RPC
+      delivery: DELIVERY_GUARANTEE_EXACTLY_ONCE
+      policy: {
+        auth: { permissions: ["orders:write"] }
+        rate_limit: { requests_per_minute: 600 scope: "user" }
+        idempotent: true
+        audit_log: true
+        timeout_ms: 3000
+      }
+    };
+  }
+}
+
+service InventoryEngine {
+  option (sf.arch.v2.cell) = {
+    cell_id: "inventory_engine"
+    domain: "inventory"
+    owner: "fulfillment"
+    summary: "Rust lock-free per-SKU stock reservation core."
+    internal: true
+    state: { access_mode: STATE_ACCESS_MODE_OWNED_EXCLUSIVE }
+    concurrency: { model: CONCURRENCY_MODEL_SINGLE_WRITER partition_key_expr: "msg.sku" pin_cpu_core: true }
+    codegen_boundary: { boundary: CODEGEN_BOUNDARY_PURE_KERNEL_HOOK kernel_contract: "InventoryKernel" }
+    deployment: { unit: "inventory-rust" language: TARGET_LANGUAGE_RUST locality_zone: "az-1" }
+  };
+
+  rpc ReserveStock (ReserveStockRequest) returns (ReserveStockResponse) {
+    option (sf.arch.v2.port) = {
+      port_name: "reserve_stock"
+      interaction: INTERACTION_KIND_SYNC_RPC
+      delivery: DELIVERY_GUARANTEE_EXACTLY_ONCE
+      policy: { idempotent: true compensation_method: "ReleaseStock" }
+    };
+  }
+
+  rpc ReleaseStock (ReserveStockRequest) returns (ReserveStockResponse);
+}
+
+service BillingSagaLedger {
+  option (sf.arch.v2.cell) = {
+    cell_id: "billing_saga"
+    domain: "billing"
+    owner: "payments"
+    summary: "Java/JVM durable Saga ledger managing double-entry charges and refunds."
+    internal: true
+    state: {
+      access_mode: STATE_ACCESS_MODE_APPEND_ONLY_LOG
+      durability: { wal_enabled: true storage_ref: "db:ledger_entries" }
+    }
+    concurrency: { model: CONCURRENCY_MODEL_DURABLE_WORKFLOW partition_key_expr: "msg.order_id" }
+    codegen_boundary: { boundary: CODEGEN_BOUNDARY_PURE_KERNEL_HOOK kernel_contract: "BillingSagaKernel" }
+    deployment: { unit: "billing-java" language: TARGET_LANGUAGE_JAVA locality_zone: "az-1" }
+  };
+
+  rpc ChargeOrder (ChargeRequest) returns (ChargeResponse) {
+    option (sf.arch.v2.port) = {
+      port_name: "charge_order"
+      interaction: INTERACTION_KIND_SYNC_RPC
+      delivery: DELIVERY_GUARANTEE_EXACTLY_ONCE
+      policy: {
+        idempotent: true
+        audit_log: true
+        retry: { max_attempts: 3 initial_backoff_ms: 100 max_backoff_ms: 1000 }
+        compensation_method: "RefundOrder"
+      }
+    };
+  }
+
+  rpc RefundOrder (ChargeRequest) returns (ChargeResponse);
+}

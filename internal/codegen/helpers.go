@@ -19,6 +19,50 @@ func sqlSelectColumns(svc *ServiceModel) []string {
 	return cols
 }
 
+// Quote reserved identifiers consistently across sqlc, AIP lists and fixtures.
+func sqlIdentifier(dialect, name string) string {
+	switch dialect {
+	case "mysql":
+		return "`" + strings.ReplaceAll(name, "`", "``") + "`"
+	case "sqlite", "postgres":
+		return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+	default:
+		return name
+	}
+}
+
+func sqlQueryColumns(dialect string, svc *ServiceModel) []string {
+	cols := sqlSelectColumns(svc)
+	for i := range cols {
+		cols[i] = sqlIdentifier(dialect, cols[i])
+	}
+	return cols
+}
+
+// SQLListColumn keeps the two independent AIP allowlists on one physical
+// column. A column may be sortable without being a valid filter operand.
+type SQLListColumn struct {
+	*FieldModel
+	FilterOnly, OrderOnly bool
+}
+
+func (s *ServiceModel) SQLListColumns() []SQLListColumn {
+	var columns []SQLListColumn
+	index := make(map[*FieldModel]int)
+	for _, f := range s.FilterableFields() {
+		index[f] = len(columns)
+		columns = append(columns, SQLListColumn{FieldModel: f, FilterOnly: true})
+	}
+	for _, f := range s.SortableFields() {
+		if i, ok := index[f]; ok {
+			columns[i].FilterOnly = false
+		} else {
+			columns = append(columns, SQLListColumn{FieldModel: f, OrderOnly: true})
+		}
+	}
+	return columns
+}
+
 func sqlIDType(dialect string) string {
 	if dialect == "mysql" {
 		return "VARCHAR(36)"
@@ -118,7 +162,7 @@ func sqlToDomainExpr(dialect string, f *FieldModel) string {
 	case protoreflect.Uint64Kind, protoreflect.Fixed64Kind:
 		return "uint64(po." + f.SQLGoName + ")"
 	case protoreflect.FloatKind:
-		if dialect == "sqlite" {
+		if dialect == "sqlite" || dialect == "mysql" {
 			return "float32(po." + f.SQLGoName + ")"
 		}
 		return "po." + f.SQLGoName
@@ -139,7 +183,10 @@ func domainToSQLExpr(dialect, varName string, f *FieldModel) string {
 		return "encodeJSONText(" + varName + "." + f.GoName + ", " + empty + ")"
 	}
 	if f.IsTimestamp {
-		return varName + "." + f.GoName + ".UTC().Format(time.RFC3339Nano)"
+		if f.IsCreatedAt || f.IsUpdatedAt {
+			return varName + "." + f.GoName + ".UTC().Format(time.RFC3339Nano)"
+		}
+		return "encodeSQLTimestamp(" + varName + "." + f.GoName + ")"
 	}
 	if f.IsBool && dialect == "sqlite" {
 		return lowerFirst(f.GoName) + "DB"
@@ -159,7 +206,7 @@ func domainToSQLExpr(dialect, varName string, f *FieldModel) string {
 	case protoreflect.Uint32Kind, protoreflect.Fixed32Kind, protoreflect.Uint64Kind, protoreflect.Fixed64Kind:
 		return "int64(" + varName + "." + f.GoName + ")"
 	case protoreflect.FloatKind:
-		if dialect == "sqlite" {
+		if dialect == "sqlite" || dialect == "mysql" {
 			return "float64(" + varName + "." + f.GoName + ")"
 		}
 		return varName + "." + f.GoName
@@ -183,7 +230,10 @@ func sampleBizValue(f *FieldModel, variant int) string {
 		}
 	}
 	if f.IsTimestamp {
-		return "time.Now().UTC()"
+		if f.IsCreatedAt || f.IsUpdatedAt {
+			return "time.Now().UTC()"
+		}
+		return "new(time.Now().UTC())"
 	}
 	if f.IsBool {
 		if variant == 1 {

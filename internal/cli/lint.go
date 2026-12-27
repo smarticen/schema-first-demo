@@ -7,21 +7,31 @@ import (
 	"path/filepath"
 	"strings"
 
+	"schema-first-demo/internal/archir"
+	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/lint"
+	"schema-first-demo/internal/semantics"
 
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
-// Lint runs buf lint (optional breaking check), SQLite migration replay,
+// Lint runs buf lint (optional breaking check), Atlas migration replay,
 // Protobuf topology/dependency validation, docs/site.yaml reference checks, and Clean Architecture import boundary checks.
 func Lint(projectDir string, checkBreaking bool) error {
+	return lintProject(projectDir, checkBreaking, false)
+}
+
+func lintProject(projectDir string, checkBreaking, strictAuth bool) error {
+	return lintTarget(projectDir, "", "", checkBreaking, strictAuth)
+}
+
+func lintTarget(projectDir, target, db string, checkBreaking, strictAuth bool) error {
 	absDir, err := filepath.Abs(projectDir)
 	if err != nil {
 		return err
 	}
 	origDir := absDir
-	cfg, err := LoadConfig(absDir)
+	cfg, err := loadBuildConfig(absDir, target, db)
 	if err != nil {
 		return err
 	}
@@ -35,40 +45,77 @@ func Lint(projectDir string, checkBreaking bool) error {
 			return err
 		}
 		absDir = tmpDir
-		checkBreaking = false
 	}
 	env := buildToolEnv()
 
 	fmt.Printf("[%s] Running buf lint...\n", cfg.Name)
-	if fileExists(filepath.Join(absDir, "buf.yaml")) && !fileExists(filepath.Join(absDir, "third_party", "sf", "v1", "options.proto")) {
-		if err := SyncCompileTimeProtos(absDir, cfg.GoModule); err != nil {
-			return err
-		}
-	}
-	if fileExists(filepath.Join(absDir, "buf.yaml")) {
-		if _, err := EnsureBufProtovalidateDep(absDir); err != nil {
-			return err
-		}
-	}
-	if bufLockNeedsUpdate(absDir) {
-		if err := runCmd(absDir, env, "buf", "dep", "update"); err != nil {
-			return err
-		}
+	if err := prepareModelWorkspace(absDir, cfg, env); err != nil {
+		return err
 	}
 	if err := runCmd(absDir, env, "buf", "lint"); err != nil {
 		return err
 	}
+	if hasCRUDModels(absDir) {
+		if err := runCmd(absDir, env, "buf", "lint", crudModels, "--config", modelConfig); err != nil {
+			return err
+		}
+	}
 	if checkBreaking {
 		fmt.Printf("[%s] Running buf breaking...\n", cfg.Name)
-		if err := runCmd(absDir, env, "buf", "breaking", "api", "--against", ".git#ref=HEAD,subdir=api"); err != nil {
+		if err := checkAPIBreaking(origDir, absDir, cfg, env); err != nil {
 			return err
 		}
 	}
 
+	var fds *descriptorpb.FileDescriptorSet
+	if dirExists(apiRoot(absDir)) {
+		fds, err = buildAPIDescriptors(absDir, env)
+		if err != nil {
+			return err
+		}
+	}
+	include := apiInputs(absDir)
+	goPlan, err := appGoBufPlan(absDir, cfg, fds)
+	if err != nil {
+		return err
+	}
+	var arch *archir.Architecture
+	var starters []*codegen.ResourceSpec
+	if fds != nil {
+		if cfg.Target == targetTypeScript {
+			arch, err = archir.BuildForInputs(fds, cfg.language(), include)
+			if err != nil {
+				return err
+			}
+			starters, err = codegen.StarterResources(arch, cfg.language())
+			if err != nil {
+				return err
+			}
+			if !serverDB(cfg.DB) {
+				starters = nil
+			}
+		} else {
+			model, err := codegen.ParseDescriptors(codegen.Options{
+				IncludeFile: include, GoMappings: goPlan.mappings, GoOnly: true, GoModule: cfg.GoModule, DB: cfg.DB,
+			}, fds)
+			if err != nil {
+				return err
+			}
+			if cfg.DB == dbNone {
+				if err := model.LoadBindings(absDir); err != nil {
+					return err
+				}
+			}
+			if starters, err = model.StarterStorage(); err != nil {
+				return err
+			}
+			arch = model.Arch
+		}
+	}
 	var dbTables map[string]bool
 	dir := migrationDir(absDir)
-	if dirExists(filepath.Dir(dir)) {
-		_, metadata, err := inspectHistory(dir, cfg)
+	if len(starters) != 0 || dirExists(filepath.Dir(dir)) {
+		_, metadata, err := inspectResourceHistory(absDir, cfg, starters, false)
 		if err != nil {
 			return fmt.Errorf("migration replay failed: %w", err)
 		}
@@ -91,27 +138,15 @@ func Lint(projectDir string, checkBreaking bool) error {
 		fmt.Printf("  verified %d table(s)\n", len(dbTables))
 	}
 
-	if dirExists(filepath.Join(absDir, "api")) {
+	if fds != nil {
 		fmt.Printf("[%s] Checking Protobuf topology, dependencies & events...\n", cfg.Name)
-		sfTmp := filepath.Join(absDir, ".sf")
-		if err := os.MkdirAll(sfTmp, 0o755); err != nil {
-			return err
-		}
-		descPath := filepath.Join(sfTmp, "api.binpb")
-		if err := runCmd(absDir, env, "buf", "build", "api", "-o", descPath); err != nil {
-			return err
-		}
-		rawDesc, err := os.ReadFile(descPath)
-		if err != nil {
-			return err
-		}
-		var fds descriptorpb.FileDescriptorSet
-		if err := proto.Unmarshal(rawDesc, &fds); err != nil {
-			return fmt.Errorf("unmarshal api.binpb: %w", err)
-		}
-		topoViolations, err := lint.CheckTopology(&fds, dbTables)
-		if err != nil {
-			return err
+		topoViolations := lint.CheckArchitecture(arch, dbTables)
+		if strictAuth {
+			auth, err := lint.CheckExplicitAuthInFiles(fds, cfg.language(), include)
+			if err != nil {
+				return err
+			}
+			topoViolations = append(topoViolations, auth...)
 		}
 		if siteCfg := filepath.Join(origDir, "docs", "site.yaml"); fileExists(siteCfg) {
 			site, err := readSite(origDir, cfg.Name, false)
@@ -136,7 +171,7 @@ func Lint(projectDir string, checkBreaking bool) error {
 					}
 				}
 			}
-			docViolations, err := lint.CheckProductDocRefs(&fds, refs)
+			docViolations, err := lint.CheckProductDocRefs(fds, refs)
 			if err != nil {
 				return err
 			}
@@ -150,8 +185,15 @@ func Lint(projectDir string, checkBreaking bool) error {
 			}
 			return fmt.Errorf("%s", b.String())
 		}
+		if _, err = semantics.Check(fds, cfg.language(), include, arch); err != nil {
+			return err
+		}
 	}
 
+	if cfg.Target == targetTypeScript {
+		fmt.Printf("[%s] sf lint PASSED!\n", cfg.Name)
+		return nil
+	}
 	fmt.Printf("[%s] Checking Clean Architecture layer boundaries...\n", cfg.Name)
 	if err := checkLayerBoundaries(absDir, cfg.GoModule, env); err != nil {
 		return fmt.Errorf("[%s] %w", cfg.Name, err)

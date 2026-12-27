@@ -1,0 +1,28 @@
+import { type ServiceHandlers, services } from "../../src/gen/sdk.js";
+import type { RegistryOptions } from "../gen/registry.js";
+import { openResource } from "../resource.js";
+
+export async function open(options: RegistryOptions) {
+  const schema = services[{{quote .FullName}}].method.create{{.Type}}.output;
+  const records = await openResource(options, schema);
+  const service: ServiceHandlers[{{quote .FullName}}] = {
+    create{{.Type}}(req, ctx) {
+      return records.create(ctx, req.{{.Property}});
+    },
+    get{{.Type}}(req, ctx) {
+      return records.get(ctx, req.id);
+    },
+    update{{.Type}}(req, ctx) {
+      return records.update(ctx, req.{{.Property}}, req.updateMask?.paths);
+    },
+    async delete{{.Type}}(req, ctx) {
+      await records.remove(ctx, req.id);
+      return {};
+    },
+    async list{{.Collection}}(req, ctx) {
+      const { rows, nextPageToken } = await records.list(ctx, req);
+      return { {{.Items}}: rows, nextPageToken };
+    },
+  };
+  return { service, async close() {} };
+}

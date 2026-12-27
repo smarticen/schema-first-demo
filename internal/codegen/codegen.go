@@ -6,25 +6,35 @@ package codegen
 import (
 	"fmt"
 	"go/format"
+	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
+
+	"schema-first-demo/gen/go/sf/arch/v2"
 
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
 // CustomTemplate configures an extra user-defined template directory rendered during `sf generate`.
 type CustomTemplate struct {
-	Name        string
-	TemplateDir string
-	Out         string
+	Name        string `yaml:"name"`
+	TemplateDir string `yaml:"template_dir"`
+	Out         string `yaml:"out"`
 }
 
 // Options configures project-level generation settings.
 type Options struct {
-	GoModule    string
-	DB          string // "sqlite" | "postgres" | "mysql"
-	TemplateDir string // Optional override dir (e.g. <root>/.sf/templates)
-	Custom      []CustomTemplate
+	IncludeFile     func(string) bool       // Select API roots while retaining all imports for resolution.
+	GoMappings      []string                // protoc-gen-go Mfile=import/path[;pkg] options, in declaration order.
+	DefaultLanguage sfarchv2.TargetLanguage // Default for cells without an explicit deployment.
+	WebDir          string                  // Full-stack UI source directory, if configured.
+	Connect         bool                    // Serve browser RPCs through the Kratos chain.
+	GoOnly          bool                    // Limit Go infrastructure generation to Go cells. Custom protoc templates see all languages.
+	GoModule        string
+	DB              string // "sqlite" | "postgres" | "mysql" | "none"
+	TemplateDir     string // Optional override dir (e.g. <root>/.sf/templates)
+	Custom          []CustomTemplate
 }
 
 type serviceRenderCtx struct {
@@ -39,8 +49,38 @@ type methodRenderCtx struct {
 	Method  *MethodModel
 }
 
+// LoadBindings validates the model against its data providers without writing
+// files. Lint uses this same check on schema-only services before generation.
+func (model *ProjectModel) LoadBindings(root string) error {
+	if err := model.readBindings(root); err != nil {
+		return err
+	}
+	return model.checkBindings()
+}
+
+func (model *ProjectModel) checkBindings() error {
+	if model.DB != "none" {
+		return nil
+	}
+	if b := model.Bindings; b != nil && (len(b.Queries) != 0 || len(b.Scopes) != 0) {
+		return fmt.Errorf("db: none cannot provide SQL queries or scopes in schema/bindings/app.yaml")
+	}
+	for _, service := range model.Services {
+		switch {
+		case len(service.DBDeps) != 0:
+			return fmt.Errorf("%s references db:%s with db: none, configure a database and supply migrations", service.FullName, service.DBDeps[0])
+		case service.NeedsTx:
+			return fmt.Errorf("%s requires a transaction with db: none, configure a database and supply migrations", service.FullName)
+		case service.IsCRUD:
+			return fmt.Errorf("%s requires a CRUD repository with db: none, configure a database and supply migrations", service.FullName)
+		}
+	}
+	return nil
+}
+
 // Generate parses fds and generates/syncs all kratos-layout layers under root.
 func Generate(root string, opts Options, fds *descriptorpb.FileDescriptorSet) error {
+	opts.GoOnly = true
 	if opts.DB == "" {
 		opts.DB = "sqlite"
 	}
@@ -48,155 +88,244 @@ func Generate(root string, opts Options, fds *descriptorpb.FileDescriptorSet) er
 	if err != nil {
 		return err
 	}
-	if len(model.Services) == 0 {
+	return model.RenderGo(opts, GoOutput{Root: root})
+}
+
+// GoOutput selects one destination. Root enables project-aware ownership,
+// incremental stubs and application bindings. Emit receives a fresh set of
+// slash-separated files without reading or writing an application tree.
+type GoOutput struct {
+	Root   string
+	Emit   func(name string, body []byte) error
+	layers *crudLayers
+}
+
+func (out GoOutput) path(name string) string {
+	return filepath.Join(out.Root, filepath.FromSlash(name))
+}
+
+func (out GoOutput) exists(name string) bool {
+	return out.Emit == nil && fileExists(out.path(name))
+}
+
+func (out GoOutput) writeGo(name string, body []byte) error {
+	if out.Emit != nil {
+		formatted, err := formattedGo(name, body)
+		if err != nil {
+			return err
+		}
+		return out.Emit(name, formatted)
+	}
+	return writeFormattedGo(out.path(name), body)
+}
+
+func (out GoOutput) generate(dir, template, name string, value any) error {
+	body, err := RenderTemplate(dir, template, value)
+	if err != nil {
+		return err
+	}
+	return out.writeGo(name, body)
+}
+
+// Application-owned files are rendered once. Never require a working
+// template to preserve an existing hand-written implementation.
+func (out GoOutput) create(dir, template, name string, ctx serviceRenderCtx) error {
+	if out.layers == nil && out.exists(name) {
 		return nil
 	}
-
-	model.HasWebIndex = fileExists(filepath.Join(root, "internal", "server", "index.html"))
-	model.HasWebDist = fileExists(filepath.Join(root, "internal", "server", "webdist", "index.html"))
-	overrideDir := opts.TemplateDir
-	if err := model.bind(root, overrideDir); err != nil {
+	body, err := RenderTemplate(dir, template, ctx)
+	if err != nil {
 		return err
 	}
-
-	// 1. Always-regenerated infrastructure files
-	if src, err := RenderTemplate(overrideDir, "aip_sql.go.tmpl", model); err != nil {
-		return err
-	} else if err := writeFormattedGo(filepath.Join(root, "internal", "data", "aip_sql_gen.go"), src); err != nil {
-		return err
+	if filepath.Ext(name) == ".go" {
+		body, err = formattedGo(name, body)
+		if err != nil {
+			return err
+		}
 	}
-
-	if src, err := RenderTemplate(overrideDir, "validator.go.tmpl", model); err != nil {
-		return err
-	} else if err := writeFormattedGo(filepath.Join(root, "internal", "server", "validator_gen.go"), src); err != nil {
-		return err
+	if out.Emit != nil {
+		return out.Emit(name, body)
 	}
-
-	if src, err := RenderTemplate(overrideDir, "biz_provider.go.tmpl", model); err != nil {
-		return err
-	} else if err := writeFormattedGo(filepath.Join(root, "internal", "biz", "provider_gen.go"), src); err != nil {
-		return err
+	if out.layers != nil {
+		return out.layers.plan(name, body)
 	}
+	_, err = createFileIfMissing(out.path(name), body)
+	return err
+}
 
-	if src, err := RenderTemplate(overrideDir, "data_provider.go.tmpl", model); err != nil {
-		return err
-	} else if err := writeFormattedGo(filepath.Join(root, "internal", "data", "provider_gen.go"), src); err != nil {
-		return err
+// RenderGo emits the same Go layers and SQL queries for protoc and sf generate.
+func (model *ProjectModel) RenderGo(opts Options, out GoOutput) error {
+	if out.Emit != nil && (out.Root != "" || len(opts.Custom) != 0 || model.Bindings != nil) {
+		return fmt.Errorf("incremental bindings and custom outputs require a project directory")
 	}
-
-	if src, err := RenderTemplate(overrideDir, "service_provider.go.tmpl", model); err != nil {
-		return err
-	} else if err := writeFormattedGo(filepath.Join(root, "internal", "service", "provider_gen.go"), src); err != nil {
-		return err
+	if len(model.Services) == 0 {
+		return fmt.Errorf("no Go services in the application model, select a matching target or declare a Go cell")
 	}
-
-	if src, err := RenderTemplate(overrideDir, "server_register.go.tmpl", model); err != nil {
-		return err
-	} else if err := writeFormattedGo(filepath.Join(root, "internal", "server", "register_gen.go"), src); err != nil {
-		return err
-	}
-
-	// 2. Per-service create-if-missing files + incremental RPC method stub sync
+	// Resources can be supplied by legacy sf.v1 options. Check their Go
+	// identifiers and filenames before emitting or touching any project file.
+	slugs := map[string]string{"provider_gen": "Wire providers", "crud_helpers_gen": "CRUD helpers"}
 	for _, svc := range model.Services {
-		ctx := serviceRenderCtx{Project: model, Service: svc, Dialect: opts.DB}
-
-		if svc.IsCRUD {
-			queryPath := filepath.Join(root, "internal", "data", "sql", "queries", svc.Slug+".sql")
-			if !fileExists(queryPath) {
-				b, err := RenderTemplate(overrideDir, "sql_queries.sql.tmpl", ctx)
-				if err != nil {
-					return err
-				}
-				if _, err := createFileIfMissing(queryPath, b); err != nil {
-					return err
-				}
-			}
+		if !token.IsIdentifier(svc.Resource+"Usecase") || !filepath.IsLocal(svc.Slug+".go") {
+			return fmt.Errorf("%s has invalid Go resource %q", svc.FullName, svc.Resource)
 		}
+		if prior, ok := slugs[svc.Slug]; ok {
+			return fmt.Errorf("duplicate generated file internal/biz/%s.go for %s and %s", svc.Slug, prior, svc.FullName)
+		}
+		slugs[svc.Slug] = svc.FullName
+	}
+	for _, warning := range model.PipelineWarnings {
+		fmt.Fprintln(os.Stderr, "[codegen]", warning)
+	}
+	for _, ch := range model.RemoteRPCs {
+		fmt.Fprintf(os.Stderr, "[codegen] %s -> %s (%s) requires an application-provided remote client. Wire will not inject a local usecase.\n",
+			ch.Src.Cell, ch.Dst.Cell, ch.Transport)
+	}
 
-		bizFile := filepath.Join(root, "internal", "biz", svc.Slug+".go")
-		if !fileExists(bizFile) {
-			tmplName := "biz_noncrud.go.tmpl"
-			if svc.IsCRUD {
-				tmplName = "biz.go.tmpl"
-			}
-			b, err := RenderTemplate(overrideDir, tmplName, ctx)
-			if err != nil {
+	dir := opts.TemplateDir
+	if out.Emit == nil {
+		if err := model.readBindings(out.Root); err != nil {
+			return err
+		}
+	}
+	if err := model.checkBindings(); err != nil {
+		return err
+	}
+	model.HasWebIndex = out.exists("internal/server/index.html")
+	model.HasWebDist = out.exists("internal/server/webdist/index.html")
+	if err := model.bind(out.Root, dir); err != nil {
+		return err
+	}
+
+	if model.DB != "none" {
+		index, err := model.storageTableIndex()
+		if err != nil {
+			return err
+		}
+		model.renderTables = index
+		defer func() { model.renderTables = nil }()
+		if err := out.generate(dir, "aip_sql.go.tmpl", "internal/data/aip_sql_gen.go", model); err != nil {
+			return err
+		}
+		if err := out.generate(dir, "data_provider.go.tmpl", "internal/data/provider_gen.go", model); err != nil {
+			return err
+		}
+	}
+	for _, file := range []struct{ template, name string }{
+		{"validator.go.tmpl", "internal/server/validator_gen.go"},
+		{"biz_provider.go.tmpl", "internal/biz/provider_gen.go"},
+		{"service_provider.go.tmpl", "internal/service/provider_gen.go"},
+	} {
+		if err := out.generate(dir, file.template, file.name, model); err != nil {
+			return err
+		}
+	}
+	helpers := "internal/service/crud_helpers_gen.go"
+	if slices.ContainsFunc(model.PublicServices(), func(s *ServiceModel) bool { return s.IsCRUD }) {
+		if err := out.boundFile(dir, helpers, "crud_helpers", model); err != nil {
+			return err
+		}
+	} else if out.Emit == nil {
+		if err := removeOwnedAdapter(out.path(helpers)); err != nil {
+			return err
+		}
+	}
+	for _, adapter := range []struct {
+		name    string
+		enabled bool
+	}{
+		{"streams", model.HasStreams()},
+		{"connect", model.HasConnectRoutes()},
+	} {
+		name := "internal/server/" + adapter.name + "_gen.go"
+		if adapter.enabled {
+			if err := out.boundFile(dir, name, adapter.name, model); err != nil {
 				return err
 			}
-			if _, err := createFormattedGoIfMissing(bizFile, b); err != nil {
+		} else if out.Emit == nil {
+			if err := removeOwnedAdapter(out.path(name)); err != nil {
 				return err
-			}
-		}
-
-		if model.Bindings != nil {
-			if err := model.adapters(root, overrideDir, svc); err != nil {
-				return err
-			}
-			continue
-		}
-		if svc.IsCRUD {
-			dataFile := filepath.Join(root, "internal", "data", svc.Slug+".go")
-			if !fileExists(dataFile) {
-				b, err := RenderTemplate(overrideDir, "data.go.tmpl", ctx)
-				if err != nil {
-					return err
-				}
-				if _, err := createFormattedGoIfMissing(dataFile, b); err != nil {
-					return err
-				}
-			}
-			dataTestFile := filepath.Join(root, "internal", "data", svc.Slug+"_test.go")
-			if !fileExists(dataTestFile) {
-				b, err := RenderTemplate(overrideDir, "data_test.go.tmpl", ctx)
-				if err != nil {
-					return err
-				}
-				if _, err := createFormattedGoIfMissing(dataTestFile, b); err != nil {
-					return err
-				}
-			}
-		}
-
-		if svc.Internal {
-			// Internal modules stay strictly in-process (internal/biz + optional internal/data);
-			// never generate HTTP/gRPC transport handlers under internal/service/.
-			continue
-		}
-
-		svcFile := filepath.Join(root, "internal", "service", svc.Slug+".go")
-		if !fileExists(svcFile) {
-			tmplName := "service_noncrud.go.tmpl"
-			if svc.IsCRUD {
-				tmplName = "service.go.tmpl"
-			}
-			b, err := RenderTemplate(overrideDir, tmplName, ctx)
-			if err != nil {
-				return err
-			}
-			if _, err := createFormattedGoIfMissing(svcFile, b); err != nil {
-				return err
-			}
-			if svc.IsCRUD {
-				svcTestFile := filepath.Join(root, "internal", "service", svc.Slug+"_test.go")
-				if !fileExists(svcTestFile) {
-					tb, err := RenderTemplate(overrideDir, "service_test.go.tmpl", ctx)
-					if err != nil {
-						return err
-					}
-					if _, err := createFormattedGoIfMissing(svcTestFile, tb); err != nil {
-						return err
-					}
-				}
-			}
-		} else {
-			if err := syncMissingMethods(root, overrideDir, model, svc); err != nil {
-				return fmt.Errorf("sync missing methods for %s: %w", svc.GoName, err)
 			}
 		}
 	}
+	if err := model.generateArchitecture(out, dir); err != nil {
+		return err
+	}
+	var layers *crudLayers
+	if out.Emit == nil && len(model.renderTables) > 0 && model.Bindings == nil {
+		var err error
+		layers, err = loadCRUDLayers(out.Root)
+		if err != nil {
+			return err
+		}
+	}
+	for _, svc := range model.Services {
+		serviceOut := out
+		if spec := model.renderTables[svc.TableName]; spec != nil && spec.FullName == svc.FullName {
+			serviceOut.layers = layers
+		}
+		if err := model.renderService(serviceOut, dir, svc); err != nil {
+			return err
+		}
+	}
+	if layers != nil {
+		if err := layers.write(); err != nil {
+			return err
+		}
+	}
+	if err := model.RenderCustom(out.Root, opts.Custom); err != nil {
+		return err
+	}
+	if opts.Connect && opts.WebDir != "" {
+		model.HasWebDist = out.exists(filepath.Join(opts.WebDir, "index.html"))
+	}
+	return out.generate(dir, "server_register.go.tmpl", "internal/server/register_gen.go", model)
+}
 
-	// 3. User-defined custom template directories (sf.yaml codegen.custom)
-	for _, ct := range opts.Custom {
+func (model *ProjectModel) renderService(out GoOutput, dir string, svc *ServiceModel) error {
+	ctx := serviceRenderCtx{Project: model, Service: svc, Dialect: model.DB}
+	biz, service := "biz_noncrud.go.tmpl", "service_noncrud.go.tmpl"
+	if svc.IsCRUD {
+		biz, service = "biz.go.tmpl", "service.go.tmpl"
+		if err := out.create(dir, "sql_queries.sql.tmpl", "internal/data/sql/queries/"+svc.Slug+".sql", ctx); err != nil {
+			return err
+		}
+	}
+	if err := out.create(dir, biz, "internal/biz/"+svc.Slug+".go", ctx); err != nil {
+		return err
+	}
+	if model.Bindings != nil {
+		return model.adapters(out.Root, dir, svc)
+	}
+	if svc.IsCRUD {
+		if err := out.create(dir, "data.go.tmpl", "internal/data/"+svc.Slug+".go", ctx); err != nil {
+			return err
+		}
+		if err := out.create(dir, "data_test.go.tmpl", "internal/data/"+svc.Slug+"_test.go", ctx); err != nil {
+			return err
+		}
+	}
+	if svc.Internal {
+		return nil
+	}
+	name := "internal/service/" + svc.Slug + ".go"
+	if out.layers == nil && out.exists(name) {
+		if err := syncMissingMethods(out.Root, dir, model, svc); err != nil {
+			return fmt.Errorf("sync missing methods for %s: %w", svc.GoName, err)
+		}
+		return nil
+	}
+	if err := out.create(dir, service, name, ctx); err != nil {
+		return err
+	}
+	if svc.IsCRUD {
+		return out.create(dir, "service_test.go.tmpl", "internal/service/"+svc.Slug+"_test.go", ctx)
+	}
+	return nil
+}
+
+// RenderCustom applies project-defined templates to either language target.
+func (model *ProjectModel) RenderCustom(root string, custom []CustomTemplate) error {
+	for _, ct := range custom {
 		if ct.TemplateDir == "" || ct.Out == "" {
 			continue
 		}
@@ -210,10 +339,18 @@ func Generate(root string, opts Options, fds *descriptorpb.FileDescriptorSet) er
 	return nil
 }
 
-func writeFormattedGo(path string, src []byte) error {
+func formattedGo(path string, src []byte) ([]byte, error) {
 	formatted, err := format.Source(src)
 	if err != nil {
-		return fmt.Errorf("gofmt %s: %w\n%s", path, err, string(src))
+		return nil, fmt.Errorf("gofmt %s: %w\n%s", path, err, src)
+	}
+	return formatted, nil
+}
+
+func writeFormattedGo(path string, src []byte) error {
+	formatted, err := formattedGo(path, src)
+	if err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -225,28 +362,30 @@ func createFormattedGoIfMissing(path string, src []byte) (bool, error) {
 	if fileExists(path) {
 		return false, nil
 	}
-	formatted, err := format.Source(src)
+	formatted, err := formattedGo(path, src)
 	if err != nil {
-		return false, fmt.Errorf("gofmt %s: %w\n%s", path, err, string(src))
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return false, err
 	}
-	if err := os.WriteFile(path, formatted, 0o644); err != nil {
-		return false, err
-	}
-	fmt.Printf("[codegen] created %s\n", path)
-	return true, nil
+	return createFileIfMissing(path, formatted)
 }
 
 func createFileIfMissing(path string, content []byte) (bool, error) {
-	if fileExists(path) {
-		return false, nil
-	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return false, err
 	}
-	if err := os.WriteFile(path, content, 0o644); err != nil {
+	// A manual file may appear between template selection and publication.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if os.IsExist(err) && fileExists(path) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, err = f.Write(content)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
 		return false, err
 	}
 	fmt.Printf("[codegen] created %s\n", path)

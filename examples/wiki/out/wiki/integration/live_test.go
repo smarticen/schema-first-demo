@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"example.com/wiki/internal/server"
 	"example.com/wiki/internal/service"
 	khttp "github.com/go-kratos/kratos/v3/transport/http"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 type liveTest struct {
@@ -23,6 +25,8 @@ type liveTest struct {
 	ctx       context.Context
 	client    pb.WikiServiceHTTPClient
 	space, id string
+	url       string
+	work      *biz.Workspace
 }
 
 func (l liveTest) connect(token string) pb.WikiService_LiveDocumentClient {
@@ -60,7 +64,8 @@ func newLiveTest(t *testing.T) (liveTest, *fixture, string, string) {
 	}
 	events := biz.NewEventBus()
 	spaces := biz.NewSpaceUsecase(data.NewSpaceRepo(store.port), store, events, biz.NewAuditUsecase(events))
-	work := biz.NewWorkspace(store, spaces, nil, nil, nil, nil, nil)
+	pages := biz.NewWikiPageUsecase(data.NewWikiPageRepo(store.port), events, spaces)
+	work := biz.NewWorkspace(store, spaces, nil, pages, nil, nil, nil)
 	_, owner, err := work.Signup(ctx, "a@example.org", "Alice", rand.Text())
 	if err != nil {
 		t.Fatal(err)
@@ -70,18 +75,21 @@ func newLiveTest(t *testing.T) (liveTest, *fixture, string, string) {
 		t.Fatal(err)
 	}
 	app := biz.NewApplication(work, nil)
-	registrar := server.NewRegistrar(&server.ServerOptions{}, nil, nil, nil, nil, service.NewWikiService(nil, app), nil)
+	opts := server.NewServerOptions(slog.Default(), app)
+	registrar := server.NewRegistrar(opts, service.NewSpaceService(spaces, app), nil, nil, nil, service.NewWikiService(pages, app), nil)
 	protoValidator, err := server.NewProtoValidator()
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(server.NewHTTPServer(&conf.Server{Http: &conf.Server_HTTP{}}, registrar, app, protoValidator))
+	// Match configs/config.yaml. Changing a password runs two bcrypt operations.
+	cfg := &conf.Server{Http: &conf.Server_HTTP{Timeout: durationpb.New(5 * time.Second)}}
+	srv := httptest.NewServer(server.NewHTTPServer(cfg, registrar, app, protoValidator))
 	t.Cleanup(srv.Close)
 	transport, err := khttp.NewClient(ctx, khttp.WithEndpoint(srv.URL))
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := liveTest{T: t, ctx: ctx, client: pb.NewWikiServiceHTTPClient(transport)}
+	l := liveTest{T: t, ctx: ctx, url: srv.URL, work: work, client: pb.NewWikiServiceHTTPClient(transport)}
 	if err = store.db.QueryRowContext(ctx, "SELECT space_id,id FROM library_items JOIN members USING(space_id) WHERE email='a@example.org' LIMIT 1").Scan(&l.space, &l.id); err != nil {
 		t.Fatal(err)
 	}

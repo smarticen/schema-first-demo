@@ -3,6 +3,7 @@ providers: [NewWorkspace, NewState]
 overrides: [CreateSpace, UpdateMetaSchema, DeleteMetaSchema, DeleteSource, CreateWikiPage, UpdateWikiPage]
 scopes: {Space: VisibleSpaces}
 middleware: Authenticate
+principal: Principal
 cookie: wiki_session
 schedule: "* * * * *"
 downloads: /downloads

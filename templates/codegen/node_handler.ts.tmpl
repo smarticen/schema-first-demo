@@ -1,0 +1,15 @@
+{{if .Methods}}import { Code, ConnectError } from "@connectrpc/connect";
+{{end -}}
+import type { ServiceHandlers } from "../../src/gen/sdk.js";
+import type { RegistryOptions } from "../gen/registry.js";
+
+export async function open(_options: RegistryOptions) {
+  const service: ServiceHandlers[{{quote .FullName}}] = {
+{{- range .Methods}}
+    {{if not .Stream}}async {{end}}{{.Name}}(_request, _context) {
+      throw new ConnectError({{quote .Operation}}, Code.Unimplemented);
+    },
+{{- end}}
+  };
+  return { service, async close() {} };
+}

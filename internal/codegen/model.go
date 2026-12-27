@@ -2,12 +2,18 @@ package codegen
 
 import (
 	"fmt"
+	"go/token"
 	"path"
+	"reflect"
 	"sort"
 	"strings"
 
+	sfarchv2 "schema-first-demo/gen/go/sf/arch/v2"
+	"schema-first-demo/internal/archir"
 	"schema-first-demo/internal/sfopts"
 
+	"go.einride.tech/aip/fieldbehavior"
+	"google.golang.org/genproto/googleapis/api/annotations"
 	"google.golang.org/protobuf/compiler/protogen"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -17,12 +23,24 @@ import (
 
 // ProjectModel is the parsed representation of all services under api/.
 type ProjectModel struct {
-	Bindings    *Bindings
-	HasWebIndex bool
-	HasWebDist  bool
-	GoModule    string
-	DB          string
-	Services    []*ServiceModel
+	// Bound only while rendering, so fixture templates share a single graph.
+	renderTables          map[string]*ResourceSpec
+	PipelineWarnings      []string
+	Connect               bool
+	GoOnly                bool
+	RemoteRPCs            []*archir.Channel
+	Bindings              *Bindings
+	HasWebIndex           bool
+	HasWebDist            bool
+	GoModule              string
+	DB                    string
+	Arch                  *archir.Architecture
+	Services              []*ServiceModel
+	LocalPipelines        []GoPipeline
+	LocalActors           []GoActor
+	LocalStages           []GoStage
+	PipelineImports       []RequestPackageModel
+	PipelineFieldBehavior bool
 }
 
 // ServiceModel represents one Protobuf service and its inferred CRUD resource metadata.
@@ -58,6 +76,7 @@ type ServiceModel struct {
 	HasPolicy         bool
 	NeedsTx           bool
 	NeedsEventBus     bool
+	Cell              *archir.Cell
 	StatusEnum        *EnumModel
 	ResourceMsg       *MessageModel
 	ListRespMsg       string // e.g., "ArticleSet"
@@ -85,45 +104,49 @@ type EnumModel struct {
 
 // MessageModel describes a CRUD resource message.
 type MessageModel struct {
-	GoName string
-	Fields []*FieldModel
+	GoName          string
+	Fields          []*FieldModel
+	HasOutputOnly   bool
+	HasAIPImmutable bool
 }
 
 // FieldModel describes one field on a resource message.
 type FieldModel struct {
-	ProtoName   string
-	GoName      string
-	ColumnName  string
-	SQLGoName   string
-	SQLType     string
-	Kind        protoreflect.Kind
-	GoType      string
-	AIPType     string
-	AIPColKind  string
-	IsID        bool
-	IsCreatedAt bool
-	IsUpdatedAt bool
-	IsStatus    bool
-	IsTimestamp bool
-	IsBool      bool
-	IsEnum      bool
-	EnumGoName  string
-	IsRepeated  bool
-	IsList      bool
-	IsOneof     bool
-	IsMap       bool
-	IsOptional  bool
-	IsJSON      bool
-	JSONKind    string // "", "string_slice", "string_map", "raw"
-	MsgGoName   string
-	IsSupported bool
-	PII         bool
-	Filterable  bool
-	Sortable    bool
-	Immutable   bool
-	Unique      bool
-	Index       bool
-	Meta        map[string]string
+	ProtoName    string
+	GoName       string
+	ColumnName   string
+	SQLGoName    string
+	SQLType      string
+	Kind         protoreflect.Kind
+	GoType       string
+	AIPType      string
+	AIPColKind   string
+	IsID         bool
+	IsCreatedAt  bool
+	IsUpdatedAt  bool
+	IsStatus     bool
+	IsTimestamp  bool
+	IsBool       bool
+	IsEnum       bool
+	EnumGoName   string
+	IsRepeated   bool
+	IsList       bool
+	IsOneof      bool
+	IsMap        bool
+	IsOptional   bool
+	IsJSON       bool
+	JSONKind     string // "", "string_slice", "string_map", "raw"
+	MsgGoName    string
+	IsSupported  bool
+	PII          bool
+	Filterable   bool
+	Sortable     bool
+	Immutable    bool
+	AIPImmutable bool
+	OutputOnly   bool
+	Unique       bool
+	Index        bool
+	Meta         map[string]string
 }
 
 // MethodFieldModel exposes request field details to custom templates.
@@ -146,6 +169,8 @@ type MethodModel struct {
 	InputGoName  string
 	OutputGoName string
 	InputImport  string
+	InputAlias   string
+	OutputAlias  string
 	OutputImport string
 	InputFields  []MethodFieldModel
 	ClientStream bool
@@ -209,11 +234,14 @@ func projectCachePolicy(in *sfopts.CachePolicy) *CachePolicy {
 	return &CachePolicy{TTLSeconds: in.TtlSeconds, KeyFields: append([]string(nil), in.KeyFields...)}
 }
 
-// ErrorReasonModel describes an error enum value in the same proto package.
+// ErrorReasonModel describes a constructor available in the same Go package.
 type ErrorReasonModel struct {
+	Official   bool // Constructor supplied by protoc-gen-go-errors.
 	RawName    string
 	HelperFunc string
 	HTTPStatus uint32
+	GRPCCode   uint32
+	FaultClass int32
 	Message    string
 	Retryable  bool
 	I18nKey    string
@@ -397,26 +425,25 @@ func (s *ServiceModel) SortableFields() []*FieldModel {
 	return out
 }
 
-// HasNotFoundReason reports whether Error<Resource>NotFound exists in ErrorReasons.
-func (s *ServiceModel) HasNotFoundReason() bool {
-	want := "Error" + s.Resource + "NotFound"
-	for _, er := range s.ErrorReasons {
-		if er.HelperFunc == want {
-			return true
+// ResourceError looks up the error constructor available for this resource.
+func (s *ServiceModel) ResourceError(suffix string) *ErrorReasonModel {
+	want := "Error" + s.Resource + suffix
+	for i := range s.ErrorReasons {
+		if s.ErrorReasons[i].HelperFunc == want {
+			return &s.ErrorReasons[i]
 		}
 	}
-	return false
+	return nil
+}
+
+// HasNotFoundReason reports whether Error<Resource>NotFound exists in ErrorReasons.
+func (s *ServiceModel) HasNotFoundReason() bool {
+	return s.ResourceError("NotFound") != nil
 }
 
 // HasInvalidArgReason reports whether Error<Resource>InvalidArgument exists in ErrorReasons.
 func (s *ServiceModel) HasInvalidArgReason() bool {
-	want := "Error" + s.Resource + "InvalidArgument"
-	for _, er := range s.ErrorReasons {
-		if er.HelperFunc == want {
-			return true
-		}
-	}
-	return false
+	return s.ResourceError("InvalidArgument") != nil
 }
 
 // HasCustomMethods reports whether any non-CRUD RPC exists.
@@ -440,10 +467,25 @@ func (p *ProjectModel) PublicServices() []*ServiceModel {
 	return out
 }
 
+// HasConnectRoutes limits the web transport to unary and server streaming methods.
+func (p *ProjectModel) HasConnectRoutes() bool {
+	if p.Connect {
+		for _, svc := range p.PublicServices() {
+			for _, m := range svc.Methods {
+				if !m.ClientStream {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // RequestMessageModel identifies an RPC input message for Protovalidate precompilation.
 type RequestMessageModel struct {
-	PkgAlias string
-	GoName   string
+	PkgAlias      string
+	GoName        string
+	ResourceField string
 }
 
 // RequestPackageModel identifies the Go package that owns public RPC request messages.
@@ -454,16 +496,13 @@ type RequestPackageModel struct {
 
 // RequestPackages returns the distinct Go packages of public RPC request messages.
 func (p *ProjectModel) RequestPackages() []RequestPackageModel {
-	seen := map[string]bool{}
 	var out []RequestPackageModel
 	for _, s := range p.PublicServices() {
-		if len(s.Methods) == 0 || seen[s.PkgAlias] {
-			continue
+		for _, m := range s.Methods {
+			out = append(out, RequestPackageModel{m.InputAlias, m.InputImport})
 		}
-		seen[s.PkgAlias] = true
-		out = append(out, RequestPackageModel{PkgAlias: s.PkgAlias, PkgImportPath: s.PkgImportPath})
 	}
-	return out
+	return uniquePackages(out)
 }
 
 // RequestMessages returns the distinct request messages of every public RPC, in declaration order.
@@ -472,35 +511,255 @@ func (p *ProjectModel) RequestMessages() []RequestMessageModel {
 	var out []RequestMessageModel
 	for _, s := range p.PublicServices() {
 		for _, m := range s.Methods {
-			key := s.PkgAlias + "." + m.InputGoName
+			key := m.InputAlias + "." + m.InputGoName
 			if seen[key] {
 				continue
 			}
 			seen[key] = true
-			out = append(out, RequestMessageModel{PkgAlias: s.PkgAlias, GoName: m.InputGoName})
+			req := RequestMessageModel{PkgAlias: m.InputAlias, GoName: m.InputGoName}
+			if m.Input != nil {
+				req.ResourceField = MaskedResource(m.Input.Desc)
+			}
+			out = append(out, req)
 		}
 	}
 	return out
 }
 
-// ParseDescriptors converts a FileDescriptorSet into a ProjectModel using protogen.
-func ParseDescriptors(opts Options, fds *descriptorpb.FileDescriptorSet) (*ProjectModel, error) {
-	var fileNames []string
-	var mappings []string
-	for _, f := range fds.File {
-		name := f.GetName()
-		if strings.HasPrefix(name, "google/") || strings.HasPrefix(name, "buf/") || strings.HasPrefix(name, "sf/") {
-			continue
-		}
-		fileNames = append(fileNames, name)
-		if f.GetOptions().GetGoPackage() == "" {
-			dir := path.Dir(name)
-			mappings = append(mappings, fmt.Sprintf("M%s=%s/api/%s;%s", name, opts.GoModule, dir, path.Base(dir)))
+// SingleWriterCells returns services/cells declaring CONCURRENCY_MODEL_SINGLE_WRITER.
+func (p *ProjectModel) SingleWriterCells() []*ServiceModel {
+	var out []*ServiceModel
+	for _, s := range p.Services {
+		if s.Cell != nil && s.Cell.Concurrency.Model == sfarchv2.ConcurrencyModel_CONCURRENCY_MODEL_SINGLE_WRITER {
+			out = append(out, s)
 		}
 	}
+	return out
+}
+
+// ShardedCells returns services/cells declaring CONCURRENCY_MODEL_PARTITIONED_SHARDED.
+func (p *ProjectModel) ShardedCells() []*ServiceModel {
+	var out []*ServiceModel
+	for _, s := range p.Services {
+		if s.Cell != nil && s.Cell.Concurrency.Model == sfarchv2.ConcurrencyModel_CONCURRENCY_MODEL_PARTITIONED_SHARDED {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// PipelineCells returns services/cells declaring CONCURRENCY_MODEL_DATAFLOW_PIPELINE.
+// UnboundPipelineCells retain generic adapters for custom composition.
+// A typed standalone worker has a single schema-bound entry point.
+func (p *ProjectModel) UnboundPipelineCells() []*ServiceModel {
+	typed := map[*ServiceModel]bool{}
+	for _, op := range p.LocalStages {
+		typed[op.Service] = true
+	}
+	var out []*ServiceModel
+	for _, s := range p.PipelineCells() {
+		if !typed[s] {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (p *ProjectModel) PipelineCells() []*ServiceModel {
+	var out []*ServiceModel
+	for _, s := range p.Services {
+		if s.Cell != nil && s.Cell.Concurrency.Model == sfarchv2.ConcurrencyModel_CONCURRENCY_MODEL_DATAFLOW_PIPELINE {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// CRDTCells returns services/cells declaring CONCURRENCY_MODEL_CRDT_CONCURRENT.
+func (p *ProjectModel) CRDTCells() []*ServiceModel {
+	var out []*ServiceModel
+	for _, s := range p.Services {
+		if s.Cell != nil && s.Cell.Concurrency.Model == sfarchv2.ConcurrencyModel_CONCURRENCY_MODEL_CRDT_CONCURRENT {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// RingBufferChannels returns channels configured with a bounded SPSC/MPSC lock-free ring buffer.
+func (p *ProjectModel) RingBufferChannels() []*archir.Channel {
+	if p.Arch == nil {
+		return nil
+	}
+	var out []*archir.Channel
+	for _, ch := range p.Arch.Channels {
+		if ch.Backpressure.IsRingBuffer() && (!p.GoOnly || p.Arch.IsLocalGoChannel(ch)) {
+			out = append(out, ch)
+		}
+	}
+	return out
+}
+
+// NeedsSuture reports whether generated code needs github.com/thejerf/suture/v4.
+func (p *ProjectModel) NeedsSuture() bool {
+	return len(p.SingleWriterCells()) > 0 || len(p.ShardedCells()) > 0
+}
+
+// NeedsDisruptor reports whether generated code needs github.com/smarty/go-disruptor.
+func (p *ProjectModel) NeedsDisruptor() bool {
+	return len(p.RingBufferChannels()) > 0
+}
+
+// NeedsStreams reports whether generated code needs github.com/reugn/go-streams.
+func (p *ProjectModel) NeedsStreams() bool {
+	return len(p.PipelineCells()) > 0
+}
+
+// NeedsCRDT reports whether generated code needs the CRDT JoinSemilattice shell.
+func (p *ProjectModel) NeedsCRDT() bool {
+	return len(p.CRDTCells()) > 0
+}
+
+// HasArchRuntime reports whether any SF-Core runtime wrapper should be generated.
+func (p *ProjectModel) HasArchRuntime() bool {
+	return p.NeedsSuture() || p.NeedsDisruptor() || p.NeedsStreams() || p.NeedsCRDT()
+}
+
+// RingBufferWriterCount returns 1 for SPSC or 2 for MPSC channels.
+func (p *ProjectModel) RingBufferWriterCount(ch *archir.Channel) uint8 {
+	if ch.Backpressure.Kind == sfarchv2.BackpressureKind_BACKPRESSURE_KIND_BOUNDED_RING_BUFFER_MPSC {
+		return 2
+	}
+	return 1
+}
+
+// ChannelGoName converts a channel ID into a PascalCase Go identifier suffix.
+func (p *ProjectModel) ChannelGoName(ch *archir.Channel) string {
+	id := ch.ID
+	if id == "" {
+		id = "channel"
+	}
+	repl := strings.NewReplacer("-", "_", ".", "_", "/", "_", " ", "_")
+	return PascalName(repl.Replace(id))
+}
+
+// ShardCount returns a positive shard count for a cell (defaulting to 4).
+func (s *ServiceModel) ShardCount() uint32 {
+	if s.Cell != nil {
+		return s.Cell.Concurrency.EffectiveShardCount()
+	}
+	return archir.ConcurrencySpec{}.EffectiveShardCount()
+}
+
+// FailureThreshold returns a positive suture FailureThreshold (defaulting to 5).
+func (s *ServiceModel) FailureThreshold() uint32 {
+	if s.Cell != nil && s.Cell.Supervision.MaxRestarts > 0 {
+		return s.Cell.Supervision.MaxRestarts
+	}
+	return 5
+}
+
+// FailureDecay returns a positive suture FailureDecay window in seconds (defaulting to 60).
+func (s *ServiceModel) FailureDecay() uint32 {
+	if s.Cell != nil && s.Cell.Supervision.WindowSeconds > 0 {
+		return s.Cell.Supervision.WindowSeconds
+	}
+	return 60
+}
+
+// CellParallelism returns pipeline parallelism (1 when pinned/single-writer).
+func (s *ServiceModel) CellParallelism() int {
+	if s.Cell != nil && !s.Cell.Concurrency.PinCPUCore && s.Cell.Concurrency.Parallelism > 0 {
+		return int(s.Cell.Concurrency.Parallelism)
+	}
+	return 1
+}
+
+// MissingGoPackages supplies only missing go_package options. A directory
+// can split a single Go package across service and message files. Reuse
+// explicit package aliases for that import path regardless of file order.
+// Leave all user-provided M options to protogen, including conflicts.
+func MissingGoPackages(module string, files []*descriptorpb.FileDescriptorProto, options []string) map[string]string {
+	if module == "" {
+		module = "generated.local"
+	}
+	mapped := make(map[string]string)
+	for _, option := range options {
+		key, value, ok := strings.Cut(option, "=")
+		if ok && strings.HasPrefix(key, "M") {
+			mapped[key[1:]] = value
+		}
+	}
+	aliases := map[string]string{}
+	for _, file := range files {
+		imp, alias, _ := strings.Cut(file.GetOptions().GetGoPackage(), ";")
+		if v, ok := mapped[file.GetName()]; ok {
+			dest, pkg, _ := strings.Cut(v, ";")
+			if dest != "" {
+				imp = dest
+			}
+			if pkg != "" {
+				alias = pkg
+			}
+		}
+		if imp != "" && alias != "" {
+			aliases[imp] = alias
+		}
+	}
+	missing := map[string]string{}
+	for _, file := range files {
+		name := file.GetName()
+		if _, ok := mapped[name]; ok || file.GetOptions().GetGoPackage() != "" {
+			continue
+		}
+		imp := path.Join(module, "api", path.Dir(name))
+		alias := aliases[imp]
+		if alias == "" {
+			alias = path.Base(imp)
+		}
+		if token.IsIdentifier(alias) && alias != "_" {
+			imp += ";" + alias
+		}
+		missing[name] = imp
+	}
+	return missing
+}
+
+// DescriptorInputs shares the explicit mappings and fallback paths between
+// Buf generators and the in-process model.
+func (opts Options) DescriptorInputs(fds *descriptorpb.FileDescriptorSet) (fileNames, mappings []string) {
+	missing := MissingGoPackages(opts.GoModule, fds.GetFile(), opts.GoMappings)
+	mappings = append(mappings, opts.GoMappings...)
+	// protogen resolves all imports, including message-only dependencies.
+	// TypeScript templates need a descriptor identity even without go_package.
+	// Go targets must use a real import path for third-party bindings.
+	typescript := !opts.GoOnly && opts.DefaultLanguage == sfarchv2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT
+	for _, f := range fds.GetFile() {
+		name := f.GetName()
+		input := len(f.Service) > 0 || proto.HasExtension(f.GetOptions(), sfarchv2.E_FileArch) ||
+			(!strings.HasPrefix(name, "google/") && !strings.HasPrefix(name, "buf/") && !strings.HasPrefix(name, "sf/"))
+		if opts.IncludeFile != nil {
+			input = opts.IncludeFile(name)
+		}
+		if input {
+			fileNames = append(fileNames, name)
+		}
+		if pkg := missing[name]; pkg != "" && (input || typescript) {
+			mappings = append(mappings, "M"+name+"="+pkg)
+		}
+	}
+	return fileNames, mappings
+}
+
+// NewPlugin builds the in-process equivalent of a protoc invocation, with
+// explicit application roots and the same import mappings as protoc-gen-go.
+func (opts Options) NewPlugin(fds *descriptorpb.FileDescriptorSet) (*protogen.Plugin, error) {
+	fileNames, mappings := opts.DescriptorInputs(fds)
 	req := &pluginpb.CodeGeneratorRequest{
 		FileToGenerate: fileNames,
-		ProtoFile:      fds.File,
+		// protogen resolves custom options in-place. Keep the source
+		// descriptors independent of which plugins have already run.
+		ProtoFile: proto.CloneOf(fds).File,
 	}
 	if len(mappings) > 0 {
 		req.Parameter = proto.String(strings.Join(mappings, ","))
@@ -508,6 +767,15 @@ func ParseDescriptors(opts Options, fds *descriptorpb.FileDescriptorSet) (*Proje
 	gen, err := (protogen.Options{}).New(req)
 	if err != nil {
 		return nil, fmt.Errorf("protogen.New: %w", err)
+	}
+	return gen, nil
+}
+
+// ParseDescriptors converts a FileDescriptorSet into a ProjectModel using protogen.
+func ParseDescriptors(opts Options, fds *descriptorpb.FileDescriptorSet) (*ProjectModel, error) {
+	gen, err := opts.NewPlugin(fds)
+	if err != nil {
+		return nil, err
 	}
 	return ParsePlugin(opts, gen)
 }
@@ -527,29 +795,21 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 		}
 		for _, e := range f.Enums {
 			enumsByPkg[f.GoImportPath][string(e.Desc.Name())] = e
-			en := string(e.Desc.Name())
-			if strings.HasSuffix(en, "ErrorReason") || strings.HasSuffix(en, "ErrorCode") || strings.HasSuffix(f.Desc.Path(), "_reason.proto") {
-				for _, v := range e.Values {
-					vn := string(v.Desc.Name())
-					if strings.HasSuffix(vn, "_UNSPECIFIED") || v.Desc.Number() == 0 {
-						continue
-					}
-					er := ErrorReasonModel{
-						RawName:    vn,
-						HelperFunc: "Error" + toPascal(vn),
-					}
-					if code, ok := sfopts.EffectiveErrorStatus(e.Desc, v.Desc); ok {
-						er.HTTPStatus = code
-					}
-					if eo, ok := sfopts.GetErrorOptions(v.Desc); ok {
-						er.Message = eo.Message
-						er.Retryable = eo.Retryable
-						er.I18nKey = eo.I18NKey
-					}
+			for _, v := range e.Values {
+				if er, ok := ProjectErrorReason(e, v); ok {
 					errorsByPkg[f.GoImportPath] = append(errorsByPkg[f.GoImportPath], er)
 				}
 			}
 		}
+	}
+
+	var fdsFiles []protoreflect.FileDescriptor
+	for _, f := range gen.Files {
+		fdsFiles = append(fdsFiles, f.Desc)
+	}
+	archModel, err := archir.BuildFromFilesForInputs(fdsFiles, opts.DefaultLanguage, func(path string) bool { return gen.FilesByPath[path].Generate })
+	if err != nil {
+		return nil, fmt.Errorf("build archir: %w", err)
 	}
 
 	var services []*ServiceModel
@@ -558,23 +818,26 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 			continue
 		}
 		for _, svc := range f.Services {
-			so, _ := sfopts.GetServiceOptions(svc.Desc)
+			cell := archModel.CellByFullName[string(svc.Desc.FullName())]
+			if cell == nil || (opts.GoOnly && cell.Deployment.Language != sfarchv2.TargetLanguage_TARGET_LANGUAGE_GO) {
+				continue
+			}
 			resource := strings.TrimSuffix(svc.GoName, "Service")
 			if resource == "" {
 				resource = svc.GoName
 			}
-			if so != nil && so.Resource != nil && so.Resource.Name != "" {
-				resource = so.Resource.Name
+			if cell.ResourceName != "" {
+				resource = cell.ResourceName
 			}
 			slug := toSnake(resource)
-			plural := pluralize(resource)
+			plural := PluralName(resource)
 			table := toSnake(plural)
-			if so != nil && so.Resource != nil && so.Resource.Table != "" {
-				table = so.Resource.Table
+			if tableRef, ok := strings.CutPrefix(cell.State.StorageRef, "db:"); ok {
+				table = tableRef
 			}
 			alias := strings.ReplaceAll(slug, "_", "") + "v1"
-			poType := "db." + toPascal(singularizeTable(table))
-			if strings.EqualFold(table, toSnake(pluralize(resource))) {
+			poType := "db." + PascalName(singularizeTable(table))
+			if strings.EqualFold(table, toSnake(PluralName(resource))) {
 				poType = "db." + resource
 			}
 
@@ -592,26 +855,12 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 				IDFieldName:    "Id",
 				ErrorReasons:   errorsByPkg[f.GoImportPath],
 			}
-			if so != nil {
-				sm.Domain = so.Domain
-				sm.Owner = so.Owner
-				sm.Summary = so.Summary
-				sm.DeploymentUnit = so.DeploymentUnit
-				sm.Internal = so.Internal
-				sm.DependsOn = append([]string(nil), so.DependsOn...)
-				sm.ConsumesEvents = append([]string(nil), so.ConsumesEvents...)
-				sm.Meta = so.Meta
-				if len(so.ConsumesEvents) > 0 {
-					sm.NeedsEventBus = true
-				}
-				if so.Resource != nil {
-					sm.ScopeField = so.Resource.ScopeField
-					sm.VersionField = so.Resource.VersionField
-				}
-			}
-			if sm.DeploymentUnit == "" {
-				sm.DeploymentUnit = "monolith"
-			}
+			sm.Cell = cell
+			sm.Domain, sm.Owner, sm.Summary = cell.Domain, cell.Owner, cell.Summary
+			sm.DeploymentUnit, sm.Internal = cell.Deployment.Unit, cell.Internal
+			sm.DependsOn, sm.ConsumesEvents, sm.Meta = cell.DependsOn, cell.ConsumesEvents, cell.Meta
+			sm.NeedsEventBus = len(cell.ConsumesEvents) > 0
+			sm.ScopeField, sm.VersionField = cell.State.ScopeField, cell.State.VersionField
 			emittedSet := map[string]bool{}
 
 			for _, m := range svc.Methods {
@@ -630,7 +879,7 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 					mm.HTTPMethod = hr.Method
 					mm.HTTPPath = hr.Path
 				}
-				if mo, ok := sfopts.GetMethodOptions(m.Desc); ok {
+				if mo, ok := sfopts.EffectiveMethodOptions(m.Desc); ok {
 					sm.HasPolicy = true
 					mm.Auth = projectAuthPolicy(mo.Auth)
 					mm.RateLimit = projectRateLimitPolicy(mo.RateLimit)
@@ -658,6 +907,14 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 						mm.CRUDRole = "create"
 						sm.CreateMethod = mm
 						sm.ResourceMsg = buildMessageModel(m.Output)
+						if sm.Meta["sf.starter"] == "crud" {
+							for _, field := range sm.ResourceMsg.Fields {
+								fd := m.Output.Desc.Fields().ByName(protoreflect.Name(field.ProtoName))
+								if fd != nil && proto.HasExtension(fd.Options(), annotations.E_ResourceReference) {
+									field.Index, field.Filterable = true, true
+								}
+							}
+						}
 						for _, fld := range m.Input.Fields {
 							if fld.Message != nil && fld.Message.GoIdent.GoName == resource {
 								sm.CreateInField = fld.GoName
@@ -722,6 +979,9 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 
 	sort.Slice(services, func(i, j int) bool { return services[i].Slug < services[j].Slug })
 
+	resolveMessageImports(services)
+	local, remote := projectRPCs(archModel, opts.GoOnly)
+
 	// Resolve depends_on into ServiceDeps, DBDeps, ExternalDeps and sort topologically.
 	byFull := map[string]*ServiceModel{}
 	for _, s := range services {
@@ -732,9 +992,13 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 			switch {
 			case strings.HasPrefix(dep, "db:"):
 				s.DBDeps = append(s.DBDeps, strings.TrimPrefix(dep, "db:"))
-			case strings.HasPrefix(dep, "cache:"), strings.HasPrefix(dep, "mq:"), strings.HasPrefix(dep, "ext:"):
+			case strings.HasPrefix(dep, "cache:"), strings.HasPrefix(dep, "mq:"), strings.HasPrefix(dep, "ext:"), strings.HasPrefix(dep, "log:"), strings.HasPrefix(dep, "kv:"):
 				s.ExternalDeps = append(s.ExternalDeps, dep)
 			default:
+				if opts.GoOnly && !local[[2]string{s.FullName, dep}] {
+					s.ExternalDeps = append(s.ExternalDeps, dep)
+					continue
+				}
 				if target, ok := byFull[dep]; ok && target != s {
 					s.ServiceDeps = append(s.ServiceDeps, target)
 				}
@@ -761,11 +1025,39 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 		visit(s)
 	}
 
-	return &ProjectModel{
-		GoModule: opts.GoModule,
-		DB:       opts.DB,
-		Services: ordered,
-	}, nil
+	model := &ProjectModel{
+		GoModule:   opts.GoModule,
+		Connect:    opts.Connect,
+		GoOnly:     opts.GoOnly,
+		RemoteRPCs: remote,
+		DB:         opts.DB,
+		Arch:       archModel,
+		Services:   ordered,
+	}
+	if opts.GoOnly {
+		// The AIP runtime imports the official binding. Linking a second
+		// implementation panics at init, before the first validation.
+		for _, f := range gen.Files {
+			behavior := sfopts.FieldBehavior(f.Desc)
+			if behavior == nil {
+				continue
+			}
+			official := reflect.TypeFor[annotations.FieldBehavior]().PkgPath()
+			for _, file := range []protoreflect.FileDescriptor{f.Desc, behavior.Enum().ParentFile()} {
+				binding := gen.FilesByPath[file.Path()]
+				if binding == nil || string(binding.GoImportPath) != official {
+					return nil, fmt.Errorf("google.api.field_behavior requires the official Go binding for %s to avoid duplicate Protobuf registration, set M%s=%s", file.Path(), file.Path(), official)
+				}
+			}
+			model.PipelineFieldBehavior = true
+		}
+	}
+	if opts.GoOnly && (model.NeedsStreams() || model.NeedsSuture()) {
+		if err := model.projectLocalWorkers(gen.Files); err != nil {
+			return nil, err
+		}
+	}
+	return model, nil
 }
 
 func buildMethodFields(m *protogen.Message) []MethodFieldModel {
@@ -801,6 +1093,7 @@ func buildMethodFields(m *protogen.Message) []MethodFieldModel {
 		}
 		out = append(out, MethodFieldModel{
 			ProtoName: string(f.Desc.Name()),
+			Required:  fieldbehavior.Has(f.Desc, annotations.FieldBehavior_REQUIRED),
 			GoName:    f.GoName,
 			Type:      typ,
 			JSONType:  jsonTyp,
@@ -832,6 +1125,10 @@ func buildStatusEnum(e *protogen.Enum) *EnumModel {
 func buildMessageModel(m *protogen.Message) *MessageModel {
 	mm := &MessageModel{GoName: m.GoIdent.GoName}
 	for _, f := range m.Fields {
+		outputOnly := fieldbehavior.Has(f.Desc, annotations.FieldBehavior_OUTPUT_ONLY)
+		immutable := fieldbehavior.Has(f.Desc, annotations.FieldBehavior_IMMUTABLE)
+		mm.HasOutputOnly = mm.HasOutputOnly || outputOnly
+		mm.HasAIPImmutable = mm.HasAIPImmutable || immutable
 		if realChoice(f) {
 			if f != f.Oneof.Fields[0] {
 				continue
@@ -842,25 +1139,27 @@ func buildMessageModel(m *protogen.Message) *MessageModel {
 		}
 		pn := string(f.Desc.Name())
 		fm := &FieldModel{
-			ProtoName:   pn,
-			GoName:      f.GoName,
-			ColumnName:  pn,
-			Kind:        f.Desc.Kind(),
-			IsID:        pn == "id",
-			IsCreatedAt: pn == "created_at",
-			IsUpdatedAt: pn == "updated_at",
-			IsStatus:    pn == "status" && f.Enum != nil,
-			IsList:      f.Desc.IsList(),
-			IsMap:       f.Desc.IsMap(),
-			IsRepeated:  f.Desc.IsList() || f.Desc.IsMap(),
-			IsOptional:  f.Desc.HasOptionalKeyword(),
-			IsSupported: true,
+			ProtoName:    pn,
+			GoName:       f.GoName,
+			ColumnName:   pn,
+			Kind:         f.Desc.Kind(),
+			IsID:         pn == "id",
+			IsCreatedAt:  pn == "created_at",
+			IsUpdatedAt:  pn == "updated_at",
+			IsStatus:     pn == "status" && f.Enum != nil,
+			IsList:       f.Desc.IsList(),
+			IsMap:        f.Desc.IsMap(),
+			IsRepeated:   f.Desc.IsList() || f.Desc.IsMap(),
+			IsOptional:   f.Desc.HasOptionalKeyword(),
+			IsSupported:  true,
+			AIPImmutable: immutable,
+			OutputOnly:   outputOnly,
 		}
 		if f.Message != nil && !fm.IsMap {
 			fm.MsgGoName = f.Message.GoIdent.GoName
 		}
 		explicitJSON := false
-		if fo, ok := sfopts.GetFieldOptions(f.Desc); ok {
+		if fo, ok := sfopts.EffectiveFieldOptions(f.Desc); ok {
 			fm.PII = fo.Pii
 			fm.Filterable = fo.Filterable
 			fm.Sortable = fo.Sortable
@@ -874,6 +1173,7 @@ func buildMessageModel(m *protogen.Message) *MessageModel {
 			}
 			fm.SQLType = fo.SqlType
 		}
+		fm.Immutable = fm.Immutable || fm.AIPImmutable || fm.OutputOnly
 		fm.SQLGoName = sqlcGoName(fm.ColumnName)
 		switch {
 		case fm.IsList && f.Desc.Kind() == protoreflect.StringKind:
@@ -891,7 +1191,12 @@ func buildMessageModel(m *protogen.Message) *MessageModel {
 		case f.Message != nil:
 			if string(f.Message.Desc.FullName()) == "google.protobuf.Timestamp" {
 				fm.IsTimestamp = true
-				fm.GoType = "time.Time"
+				// Resource timestamps have presence, including the valid instant
+				// 0001-01-01T00:00:00Z. Lifecycle timestamps are server-owned.
+				fm.GoType = "*time.Time"
+				if fm.IsCreatedAt || fm.IsUpdatedAt {
+					fm.GoType = "time.Time"
+				}
 				fm.AIPType = "filtering.TypeTimestamp"
 				fm.AIPColKind = "aipColTimestamp"
 			} else {
@@ -931,7 +1236,7 @@ func buildMessageModel(m *protogen.Message) *MessageModel {
 			case protoreflect.Uint64Kind, protoreflect.Fixed64Kind:
 				fm.GoType = "uint64"
 				fm.AIPType = "filtering.TypeInt"
-				fm.AIPColKind = "aipColInt"
+				fm.AIPColKind = "aipColUint64"
 			case protoreflect.FloatKind:
 				fm.GoType = "float32"
 				fm.AIPType = "filtering.TypeFloat"
@@ -949,6 +1254,9 @@ func buildMessageModel(m *protogen.Message) *MessageModel {
 	return mm
 }
 
+// ResourceDomain derives the conventional service and directory name.
+func ResourceDomain(typ string) string { return toSnake(typ) }
+
 func toSnake(s string) string {
 	var b strings.Builder
 	for i, r := range s {
@@ -965,7 +1273,8 @@ func toSnake(s string) string {
 	return strings.ToLower(b.String())
 }
 
-func toPascal(s string) string {
+// PascalName converts a resource identifier to its Protobuf type name.
+func PascalName(s string) string {
 	parts := strings.FieldsFunc(s, func(r rune) bool { return r == '_' || r == '-' || r == '.' })
 	var b strings.Builder
 	for _, p := range parts {
@@ -1011,7 +1320,8 @@ func upperSnake(s string) string {
 	return strings.ToUpper(s)
 }
 
-func pluralize(s string) string {
+// PluralName applies the same collection naming rules to RPCs, routes and SQL tables.
+func PluralName(s string) string {
 	if s == "" {
 		return s
 	}

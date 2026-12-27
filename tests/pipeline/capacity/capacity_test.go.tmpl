@@ -1,0 +1,67 @@
+package biz
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	v1 "example.com/flow/api/frames/v1"
+)
+
+// Hold the last kernel open. Submit work synchronously to the generated
+// input queue so that the number of admitted references is observable.
+func TestCertifiedCapacity(t *testing.T) {
+	type ref = *v1.FramesBatchRef
+	const budget = 3*32 + 2 + 4 + 1
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	release := make(chan struct{})
+	pass := func(_ context.Context, r ref) (ref, error) { return r, nil }
+	p := NewFramesDecodeLocalPipeline(pass, pass, func(ctx context.Context, r ref) (ref, error) {
+		select {
+		case <-release:
+			return r, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	p.Launch(ctx)
+	defer p.Close()
+	reply := make(chan pipelineResult[ref], budget+1)
+	refs := make(map[ref]bool)
+	for i := range budget {
+		r := &v1.FramesBatchRef{Slot: uint32(i), Generation: 1, Length: 1}
+		refs[r] = true
+		if err := p.in.send(ctx, pipelineJob[ref, ref]{ctx: ctx, value: r, reply: reply}); err != nil {
+			t.Fatalf("admitted only %d: %v", i, err)
+		}
+	}
+	if len(reply) != 0 {
+		t.Fatal("a job finished before release")
+	}
+	timeout, cancelOffer := context.WithTimeout(ctx, 25*time.Millisecond)
+	defer cancelOffer()
+	if err := p.in.send(timeout, pipelineJob[ref, ref]{ctx: ctx, value: &v1.FramesBatchRef{Slot: budget, Generation: 1, Length: 1}, reply: reply}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("104th offer: %v", err)
+	}
+	p.Close()
+	close(release)
+	if err := p.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(reply) != budget {
+		t.Fatalf("got %d results", len(reply))
+	}
+	for range budget {
+		result := <-reply
+		if result.err != nil || !refs[result.value] {
+			t.Fatalf("unrecognized or duplicate reply: %v", result.err)
+		}
+		delete(refs, result.value)
+	}
+	if len(refs) != 0 {
+		t.Fatalf("lost %d references", len(refs))
+	}
+	t.Log("Go: 103 accepted, offer 104 blocked until deadline, 103 unique receipts after drain")
+}

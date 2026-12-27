@@ -1,0 +1,35 @@
+
+-- The executable phase deliberately runs after the kernel checks the
+-- declarations above. No observed JSON or file is interpreted as Lean.
+private def insist {α : Type} (x : Except String α) : IO α :=
+  match x with
+  | .ok a => pure a
+  | .error e => throw (IO.userError e)
+
+def main : IO Unit := do
+  let input ← IO.FS.readBinFile "descriptor.binpb"
+  let roots ← insist (Lean.Json.parse (← IO.FS.readFile "entries.json"))
+  let expected : List String ← insist (Lean.fromJson? roots)
+  unless expected == {{.Source}}.roots do throw (IO.userError "FileToGenerate scope differs")
+  let checkedInput ← insist (SfCore.ReadInput.source input (← IO.FS.readBinFile "reference.binpb") {{.Source}}.rawInput {{.Source}}.roots {{.AllInputs}}
+    {{.Source}}.descriptor {{.Source}}.catalog {{.Source}}.methods {{.Source}}.schema)
+{{range .Views}}{{$a := .Namespace}}{{if .Go}}
+  let report ← IO.FS.readFile "go.json"
+  let goFiles ← insist (SfCore.ReadGo.check report {{.Connect}}
+    {{$a}}.descriptor {{$a}}.catalog {{$a}}.server {{$a}}.access
+    {{$a}}.backendFaults {{if .Connect}}{{$a}}.backendResponses{{else}}[]{{end}}
+    checkedInput {{$a}}.roots)
+  insist (SfCore.ReadConstructors.check report (← IO.FS.readFile "go-runtime.txt")
+    {{$a}}.descriptor {{$a}}.emittedPaths {{$a}}.mailboxes {{$a}}.workers)
+  insist (SfCore.ReadInput.reflection goFiles false checkedInput {{$a}}.roots
+    {{$a}}.descriptor {{$a}}.catalog {{$a}}.methods {{$a}}.backendSchema)
+{{end}}{{if .Web}}{{$f := .Faults}}
+  let webFiles ← insist (SfCore.ReadTS.check (← IO.FS.readFile "{{.File}}") {{.Node}}
+    {{$a}}.descriptor {{$a}}.catalog {{$a}}.server {{if .SDK}}{{$a}}.sdk {{$a}}.browser{{else}}[] []{{end}}
+    {{$a}}.access {{$a}}.{{$f}}Faults {{if .Connect}}{{$a}}.{{$f}}Responses{{else}}({{$a}}.{{$f}}Faults.map SfCore.Faults.Fault.response){{end}}
+    {{$a}}.emittedPaths {{$a}}.mailboxes {{$a}}.workers
+    (← IO.FS.readFile "{{.Challenge}}") {{$a}}.{{$f}}Schema)
+  insist (SfCore.ReadInput.reflection webFiles true checkedInput {{$a}}.roots
+    {{$a}}.descriptor {{$a}}.catalog {{$a}}.methods {{$a}}.{{$f}}Schema)
+{{end}}{{end}}
+  IO.println "Checked original Protobuf bytes and {{.Count}} raw probe report(s)."

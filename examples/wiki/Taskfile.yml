@@ -1,5 +1,14 @@
 version: "3"
 
+vars:
+  SF_DEFAULT:
+    sh: |
+      if [ -f ../../cmd/sf/main.go ] && [ -f ../../proto/sf/arch/v2/arch.proto ]; then
+        echo 'go run ../../cmd/sf'
+      else
+        echo sf
+      fi
+
 tasks:
   default:
     cmds:
@@ -14,53 +23,63 @@ tasks:
       - npm run build
 
   generate:
+    vars: &sf
+      SF_CMD: '{{if .SF_BIN}}{{.SF_BIN | shellQuote}}{{else}}{{.SF_DEFAULT}}{{end}}'
     deps: [web:build]
     desc: 生成独立 Kratos v3 应用到 out/wiki
     cmds:
-      - go run ../../cmd/sf generate
+      - '{{.SF_CMD}} generate'
 
   dev:
+    vars: *sf
     env:
       WIKI_DEV_MAIL: "1"
     deps: [web:build]
     desc: 生成代码、迁移数据库并启动前后端 http://localhost:8000
     cmds:
-      - go run ../../cmd/sf dev
+      - '{{.SF_CMD}} dev'
 
   lint:
+    vars: *sf
     desc: 检查契约、产品文档引用、迁移与架构分层
     cmds:
-      - go run ../../cmd/sf lint
+      - '{{.SF_CMD}} lint'
 
   verify:
+    vars: *sf
     deps: [web:build]
     desc: 在应用目录完成生成、检查、测试、编译与质量门禁
     cmds:
       - npm --prefix web test
-      - go run ../../cmd/sf verify --out out/wiki
+      - '{{.SF_CMD}} verify --prove --out out/wiki'
 
   quality:
+    vars: *sf
     desc: 在生成目录执行质量左移检查
     deps: [generate]
     cmds:
-      - go run ../../cmd/sf quality check --dir out/wiki --full
+      - '{{.SF_CMD}} quality check --dir out/wiki --full'
 
   docs:build:
+    vars: *sf
     desc: 独立构建完整产品与工程文档站到 out/wiki-docs
     cmds:
-      - go run ../../cmd/sf docs build
+      - '{{.SF_CMD}} docs build'
 
   docs:serve:
+    vars: *sf
     desc: 本地预览已构建的文档站
     cmds:
-      - go run ../../cmd/sf docs serve {{.CLI_ARGS}}
+      - '{{.SF_CMD}} docs serve{{range .CLI_ARGS_LIST}} {{. | shellQuote}}{{end}}'
 
   docs:export:
+    vars: *sf
     desc: 导出单文件离线 Markdown PRD 到 out/wiki-prd.md
     cmds:
-      - go run ../../cmd/sf docs export
+      - '{{.SF_CMD}} docs export'
 
   docs:public:
+    vars: *sf
     desc: 独立构建对外公开文档站到 out/wiki-public
     cmds:
-      - go run ../../cmd/sf docs build --public
+      - '{{.SF_CMD}} docs build --public'

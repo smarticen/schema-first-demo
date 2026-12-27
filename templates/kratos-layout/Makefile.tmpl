@@ -1,31 +1,26 @@
-GOHOSTOS:=$(shell go env GOHOSTOS)
-GOPATH:=$(shell go env GOPATH)
 VERSION=$(shell git describe --tags --always 2>/dev/null || echo dev)
 
 .PHONY: init
 # init env
 init:
-	go install github.com/google/wire/cmd/wire@v0.7.0
-	go install github.com/bufbuild/buf/cmd/buf@v1.76.0
-	go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0
-	go install github.com/go-kratos/kratos/cmd/protoc-gen-go-errors/v3@v3.0.0-20261123032133-56cfd65deee9
+	sf tools install
 
 .PHONY: config
-# generate internal proto
+# generate configuration bindings from proto/conf
 config:
 	buf generate --template buf.gen.config.yaml
 
-.PHONY: api
-# generate api proto
-api:
-	buf generate --template buf.gen.yaml
+.PHONY: api generate
+# Keep package mappings, plugins and the browser SDK in sync.
+api generate:
+	sf generate
 
-.PHONY: sql
+{{if ne .DB "none"}}.PHONY: sql
 # generate sqlc database code
 sql:
 	sf generate
 
-.PHONY: wire
+{{end}}.PHONY: wire
 # generate wire dependency injection code
 wire:
 	wire ./cmd/server

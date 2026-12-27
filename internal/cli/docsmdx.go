@@ -445,12 +445,7 @@ func (ref *reference) productOverviewMDX(site docSite, slug string) string {
 		}
 		list := make([]jsPersona, 0, len(site.Personas))
 		for _, p := range site.Personas {
-			list = append(list, jsPersona{
-				Name:        p.Name,
-				Role:        p.Role,
-				Description: p.Description,
-				Permissions: p.Permissions,
-			})
+			list = append(list, jsPersona(p))
 		}
 		raw, _ := json.Marshal(list)
 		fmt.Fprintf(&b, "<PersonaGrid personas={%s} />\n\n", string(raw))
@@ -701,9 +696,10 @@ func (ref *reference) architectureMDX(slug string) string {
 		}
 		b.WriteString(mdxTable([]string{"起点", "关系", "终点"}, eRows))
 	}
-	if len(g.TopologicalOrder) > 0 {
-		b.WriteString("\n### 拓扑顺序\n\n")
-		fmt.Fprintf(&b, "`%s`\n", strings.Join(g.TopologicalOrder, "` → `"))
+	b.WriteString(ref.pipelineTables("###", mdxTable))
+	if order := ref.dependencyOrder(); len(order) > 0 {
+		b.WriteString("\n### 服务依赖顺序\n\n")
+		fmt.Fprintf(&b, "`%s`\n", strings.Join(order, "` → `"))
 	}
 	b.WriteString("\n</TabItem>\n")
 	if strings.TrimSpace(ref.Mermaid) != "" {
@@ -739,6 +735,9 @@ func (ref *reference) serviceMDX(s *richService, slug string) string {
 		{"**域**", mdxCell(s.Domain)},
 		{"**负责人**", mdxCell(s.Owner)},
 		{"**部署单元**", "`" + s.DeploymentUnit + "`"},
+	}
+	for _, row := range s.architectureRows() {
+		rows = append(rows, []string{row[0], mdxCell(row[1])})
 	}
 	if len(s.DependsOn) > 0 {
 		links := make([]string, 0, len(s.DependsOn))
@@ -970,7 +969,7 @@ func (ref *reference) piiMDX(slug string) string {
 	_ = slug
 	d := ref.Docs
 	var b strings.Builder
-	b.WriteString(":::caution[自动脱敏保障]\n标记 `(sf.v1.field).pii = true` 的字段会在生成的 `sf policy` 中间件层自动脱敏，防止敏感数据进入日志或审计载荷。\n:::\n\n")
+	b.WriteString(":::caution[自动脱敏保障]\n标记 `(sf.arch.v2.field_contract).pii = true` 的字段由生成的审计策略保护。自定义日志仍需独立审查。\n:::\n\n")
 	if len(d.PII) == 0 {
 		return b.String() + "_未声明 PII 字段。_\n"
 	}
@@ -1106,7 +1105,7 @@ func (ref *reference) aiIndexMDX(slug string) string {
 			desc = fmt.Sprintf("domain: %s · %d 个 RPC", s.Domain, len(s.Methods))
 		}
 		fmt.Fprintf(&b, "<LinkCard title={%s} description={%s} href={%s} />\n",
-			jsonString(s.Name+" · "+s.DeploymentUnit),
+			jsonString(s.FullName+" · "+s.DeploymentUnit),
 			jsonString(desc),
 			jsonString("/ai-context/"+s.Slug+"/"),
 		)

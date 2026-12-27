@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"schema-first-demo/internal/lint"
+	"schema-first-demo/templates"
 )
 
 // Spec captures normalized quality gate settings derived from sf.yaml.
@@ -25,6 +26,7 @@ type Spec struct {
 	ExtraIgnore      []string
 	WebDir           string
 	HasWebPackage    bool
+	TypeScriptOnly   bool
 }
 
 // NormalizeSpec fills default thresholds based on Preset.
@@ -74,6 +76,7 @@ func GeneratedIgnorePatterns() []string {
 		"**/*.pb.go",
 		"**/*_gen.go",
 		"internal/data/db/**",
+		"internal/server/webdist/**",
 		"cmd/server/wire_gen.go",
 		"internal/conf/*.pb.go",
 		"openapi.yaml",
@@ -86,7 +89,8 @@ func GeneratedIgnorePatterns() []string {
 		"bin/**",
 		"web/src/gen/**",
 		"web/dist/**",
-		"web/node_modules/**",
+		"web/node_modules/**", "web/.build/**", "web/server/gen/**",
+		"**/node_modules/**", "**/.build/**",
 	}
 }
 
@@ -100,13 +104,14 @@ func IsGeneratedPath(rel string) bool {
 	}
 	for _, prefix := range []string{
 		"internal/data/db/",
+		"internal/server/webdist/",
 		"internal/data/sql/snapshot/",
 		".sf/",
 		"out/",
 		"bin/",
 		"web/src/gen/",
 		"web/dist/",
-		"web/node_modules/",
+		"web/node_modules/", "web/.build/", "web/server/gen/",
 	} {
 		if strings.HasPrefix(p, prefix) {
 			return true
@@ -129,6 +134,11 @@ func IsGeneratedPath(rel string) bool {
 // MatchesIgnore reports whether rel should be ignored given Spec.
 func MatchesIgnore(rel string, spec Spec) bool {
 	p := filepath.ToSlash(strings.TrimPrefix(rel, "./"))
+	if spec.ExcludeGenerated && spec.WebDir != "" && spec.WebDir != "web" {
+		if rest, ok := strings.CutPrefix(p, filepath.ToSlash(spec.WebDir)+"/"); ok && IsGeneratedPath("web/"+rest) {
+			return true
+		}
+	}
 	if spec.ExcludeGenerated && IsGeneratedPath(p) {
 		return true
 	}
@@ -236,9 +246,14 @@ func RenderDepguardRules(goModule string) string {
 // RenderJSCPDJSON emits .jscpd.json ignoring generated output and tests.
 func RenderJSCPDJSON(s Spec) []byte {
 	s = NormalizeSpec(s)
-	ignore := []string{"**/*_test.go", ".git/**"}
+	ignore := []string{"**/*_test.go", "**/*.test.mjs", ".git/**"}
 	if s.ExcludeGenerated {
-		ignore = append(ignore, GeneratedIgnorePatterns()...)
+		for _, pattern := range GeneratedIgnorePatterns() {
+			if suffix, ok := strings.CutPrefix(pattern, "web/"); ok {
+				pattern = filepath.ToSlash(filepath.Join(s.WebDir, suffix))
+			}
+			ignore = append(ignore, pattern)
+		}
 	}
 	ignore = append(ignore, s.ExtraIgnore...)
 	cfg := map[string]any{
@@ -268,6 +283,8 @@ paths = [
   '''^\.sf/''',
   '''^out/''',
   '''^internal/data/sql/snapshot/''',
+  '''(^|/)node_modules/''',
+  '''(^|/)\.build/''',
   '''\.jscpd-baseline\.json$''',
 ]
 `)
@@ -346,30 +363,18 @@ pre-push:
 
 // RenderBiomeJSON emits a minimal Biome config excluding generated SDK and dist output.
 func RenderBiomeJSON() []byte {
-	cfg := map[string]any{
-		"$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
-		"files": map[string]any{
-			"ignore": []string{"src/gen/**", "dist/**", "node_modules/**"},
-		},
-		"linter": map[string]any{
-			"enabled": true,
-			"rules":   map[string]any{"recommended": true},
-		},
-		"formatter": map[string]any{
-			"enabled":     true,
-			"indentStyle": "space",
-			"indentWidth": 2,
-		},
+	raw, err := templates.FS.ReadFile("typescript/biome.json")
+	if err != nil {
+		panic(err)
 	}
-	raw, _ := json.MarshalIndent(cfg, "", "  ")
-	return append(raw, '\n')
+	return raw
 }
 
 // RenderKnipJSON emits a minimal Knip config excluding generated SDK files.
 func RenderKnipJSON() []byte {
 	cfg := map[string]any{
 		"$schema": "https://unpkg.com/knip@5/schema.json",
-		"ignore":  []string{"src/gen/**", "dist/**"},
+		"ignore":  []string{"src/gen/**", "server/gen/**", "dist/**", ".build/**"},
 	}
 	raw, _ := json.MarshalIndent(cfg, "", "  ")
 	return append(raw, '\n')

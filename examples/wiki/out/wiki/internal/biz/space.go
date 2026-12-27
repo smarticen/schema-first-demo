@@ -2,11 +2,11 @@ package biz
 
 import (
 	"context"
-	"github.com/robfig/cron/v3"
 	"time"
 
 	spacev1 "example.com/wiki/api/space/v1"
 	"github.com/google/uuid"
+	"github.com/robfig/cron/v3"
 )
 
 var (
@@ -73,14 +73,21 @@ func (uc *SpaceUsecase) ListSpaces(ctx context.Context, opts ...ListOption) ([]*
 	return uc.repo.ListSpaces(ctx, opts...)
 }
 
-func (uc *SpaceUsecase) CreateSpace(ctx context.Context, item *Space) (*Space, error) {
+func validateSpace(item *Space) error {
 	if item == nil {
-		return nil, ErrSpaceInvalidArgument
+		return ErrSpaceInvalidArgument
 	}
 	if item.RefreshSchedule != "" && item.RefreshSchedule != "manual" {
 		if _, err := cron.ParseStandard(item.RefreshSchedule); err != nil {
-			return nil, invalid("请输入五段式 Cron 或 manual")
+			return invalid("请输入五段式 Cron 或 manual")
 		}
+	}
+	return nil
+}
+
+func (uc *SpaceUsecase) CreateSpace(ctx context.Context, item *Space) (*Space, error) {
+	if err := validateSpace(item); err != nil {
+		return nil, err
 	}
 	return uc.repo.CreateSpace(ctx, item)
 }
@@ -89,10 +96,8 @@ func (uc *SpaceUsecase) UpdateSpace(ctx context.Context, item *Space) (*Space, e
 	if item == nil || item.ID == uuid.Nil {
 		return nil, ErrSpaceInvalidArgument
 	}
-	if item.RefreshSchedule != "" && item.RefreshSchedule != "manual" {
-		if _, err := cron.ParseStandard(item.RefreshSchedule); err != nil {
-			return nil, invalid("请输入五段式 Cron 或 manual")
-		}
+	if err := validateSpace(item); err != nil {
+		return nil, err
 	}
 	return uc.repo.UpdateSpace(ctx, item)
 }

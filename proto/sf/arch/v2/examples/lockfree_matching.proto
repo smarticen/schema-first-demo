@@ -1,0 +1,208 @@
+syntax = "proto3";
+
+package sf.arch.v2.examples.matching;
+
+import "sf/arch/v2/arch.proto";
+
+// High-concurrency lock-free order matching engine (LMAX Disruptor / thread-per-core).
+// Zero mutexes on the hot path: bounded SPSC/MPSC ring buffers + single-writer core + WAL.
+option (sf.arch.v2.file_arch) = {
+  manifest: {
+    arch_id: "lockfree-order-matcher"
+    version: "2.0.0"
+    summary: "Deterministic thread-per-core order matching engine connected by bounded ring buffers."
+    topology: {
+      name: "disruptor-ring"
+      combinators: [COMPOSITION_COMBINATOR_PIPELINE, COMPOSITION_COMBINATOR_SHARDED]
+      units: [
+        {
+          id: "matcher-core"
+          language: TARGET_LANGUAGE_RUST
+          locality_zone: "numa-node-0"
+          runtime_profile: "thread-per-core-disruptor"
+          cells: [
+            "sf.arch.v2.examples.matching.OrderIngressCell",
+            "sf.arch.v2.examples.matching.MatchingEngineCell",
+            "sf.arch.v2.examples.matching.JournalWriterCell"
+          ]
+        }
+      ]
+      channels: [
+        {
+          id: "ingress-to-matcher"
+          src: { cell: "sf.arch.v2.examples.matching.OrderIngressCell" port: "validated_out" }
+          dst: { cell: "sf.arch.v2.examples.matching.MatchingEngineCell" port: "match_order" }
+          message_type: "sf.arch.v2.examples.matching.OrderCommand"
+          interaction: INTERACTION_KIND_ASYNC_MESSAGE
+          delivery: DELIVERY_GUARANTEE_TOTAL_ORDER
+          backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_RING_BUFFER_MPSC capacity: 65536 }
+          locality: LOCALITY_MODE_ZERO_COPY_SHARED_MEM
+          transport: WIRE_TRANSPORT_IN_PROCESS_RING_BUFFER
+          combinator: COMPOSITION_COMBINATOR_PIPELINE
+          partition_key_expr: "msg.symbol"
+        },
+        {
+          id: "matcher-to-journal"
+          src: { cell: "sf.arch.v2.examples.matching.MatchingEngineCell" port: "fill_out" }
+          dst: { cell: "sf.arch.v2.examples.matching.JournalWriterCell" port: "append_fill" }
+          message_type: "sf.arch.v2.examples.matching.FillEvent"
+          interaction: INTERACTION_KIND_ASYNC_MESSAGE
+          delivery: DELIVERY_GUARANTEE_EXACTLY_ONCE
+          backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_RING_BUFFER_SPSC capacity: 65536 }
+          locality: LOCALITY_MODE_ZERO_COPY_SHARED_MEM
+          transport: WIRE_TRANSPORT_IN_PROCESS_RING_BUFFER
+          combinator: COMPOSITION_COMBINATOR_PIPELINE
+        }
+      ]
+    }
+  }
+};
+
+enum Side {
+  SIDE_UNSPECIFIED = 0;
+  SIDE_BUY = 1;
+  SIDE_SELL = 2;
+}
+
+message OrderCommand {
+  option (sf.arch.v2.type_contract) = {
+    algebra_kind: TYPE_ALGEBRA_KIND_COMMAND
+    layout: MEMORY_LAYOUT_HINT_PACKED_SOA
+  };
+  uint64 seq_no = 1 [(sf.arch.v2.field_contract) = { causal_clock: true }];
+  string symbol = 2 [(sf.arch.v2.field_contract) = { partition_key: true }];
+  Side side = 3;
+  int64 price_ticks = 4;
+  int64 qty = 5;
+}
+
+message OrderBookState {
+  option (sf.arch.v2.type_contract) = {
+    algebra_kind: TYPE_ALGEBRA_KIND_STATE_SNAPSHOT
+    layout: MEMORY_LAYOUT_HINT_PACKED_SOA
+    invariants: ["best_bid < best_ask || book_empty"]
+  };
+  string symbol = 1 [(sf.arch.v2.field_contract) = { partition_key: true }];
+  int64 best_bid = 2;
+  int64 best_ask = 3;
+  uint64 last_seq_no = 4;
+}
+
+message FillEvent {
+  option (sf.arch.v2.type_contract) = {
+    algebra_kind: TYPE_ALGEBRA_KIND_EVENT
+    layout: MEMORY_LAYOUT_HINT_PACKED_SOA
+  };
+  uint64 match_seq = 1;
+  string symbol = 2;
+  int64 fill_price_ticks = 3;
+  int64 fill_qty = 4;
+}
+
+message EmptyAck {}
+
+service OrderIngressCell {
+  option (sf.arch.v2.cell) = {
+    cell_id: "order_ingress"
+    domain: "trading"
+    owner: "core-matching"
+    summary: "Stateless lock-free validator fanning orders into per-symbol MPSC ring buffers."
+    state: { access_mode: STATE_ACCESS_MODE_STATELESS }
+    concurrency: { model: CONCURRENCY_MODEL_STATELESS_PARALLEL }
+    codegen_boundary: { boundary: CODEGEN_BOUNDARY_GENERATED_ONLY }
+    deployment: { unit: "matcher-core" language: TARGET_LANGUAGE_RUST locality_zone: "numa-node-0" }
+    ports: [
+      {
+        port_name: "validated_out"
+        direction: PORT_DIRECTION_OUT
+        message_type: "sf.arch.v2.examples.matching.OrderCommand"
+        interaction: INTERACTION_KIND_ASYNC_MESSAGE
+        backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_RING_BUFFER_MPSC capacity: 65536 }
+        locality: LOCALITY_MODE_ZERO_COPY_SHARED_MEM
+      }
+    ]
+  };
+
+  rpc SubmitOrder (OrderCommand) returns (EmptyAck) {
+    option (sf.arch.v2.port) = {
+      port_name: "submit_order"
+      interaction: INTERACTION_KIND_ASYNC_MESSAGE
+      delivery: DELIVERY_GUARANTEE_AT_LEAST_ONCE
+      backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_RING_BUFFER_MPSC capacity: 65536 }
+      locality: LOCALITY_MODE_ZERO_COPY_SHARED_MEM
+    };
+  }
+}
+
+service MatchingEngineCell {
+  option (sf.arch.v2.cell) = {
+    cell_id: "matching_engine"
+    domain: "trading"
+    owner: "core-matching"
+    summary: "Pinned single-writer deterministic limit order book kernel."
+    internal: true
+    state: {
+      state_message: "sf.arch.v2.examples.matching.OrderBookState"
+      access_mode: STATE_ACCESS_MODE_OWNED_EXCLUSIVE
+      durability: { wal_enabled: true snapshot_every_n_events: 100000 storage_ref: "log:matching-wal" }
+    }
+    concurrency: {
+      model: CONCURRENCY_MODEL_SINGLE_WRITER
+      partition_key_expr: "msg.symbol"
+      pin_cpu_core: true
+    }
+    codegen_boundary: {
+      boundary: CODEGEN_BOUNDARY_PURE_KERNEL_HOOK
+      kernel_contract: "LimitOrderBookKernel"
+    }
+    deployment: { unit: "matcher-core" language: TARGET_LANGUAGE_RUST locality_zone: "numa-node-0" }
+    ports: [
+      {
+        port_name: "fill_out"
+        direction: PORT_DIRECTION_OUT
+        message_type: "sf.arch.v2.examples.matching.FillEvent"
+        interaction: INTERACTION_KIND_ASYNC_MESSAGE
+        backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_RING_BUFFER_SPSC capacity: 65536 }
+        locality: LOCALITY_MODE_ZERO_COPY_SHARED_MEM
+      }
+    ]
+  };
+
+  rpc MatchOrder (OrderCommand) returns (FillEvent) {
+    option (sf.arch.v2.port) = {
+      port_name: "match_order"
+      interaction: INTERACTION_KIND_ASYNC_MESSAGE
+      delivery: DELIVERY_GUARANTEE_TOTAL_ORDER
+      backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_RING_BUFFER_MPSC capacity: 65536 }
+      locality: LOCALITY_MODE_ZERO_COPY_SHARED_MEM
+      emits_events: ["sf.arch.v2.examples.matching.FillEvent"]
+    };
+  }
+}
+
+service JournalWriterCell {
+  option (sf.arch.v2.cell) = {
+    cell_id: "journal_writer"
+    domain: "trading"
+    owner: "core-matching"
+    summary: "Append-only sequential WAL writer fed by a zero-lock SPSC ring buffer."
+    internal: true
+    state: {
+      access_mode: STATE_ACCESS_MODE_APPEND_ONLY_LOG
+      durability: { wal_enabled: true storage_ref: "log:matching-wal" }
+    }
+    concurrency: { model: CONCURRENCY_MODEL_SINGLE_WRITER batch_size: 256 pin_cpu_core: true }
+    codegen_boundary: { boundary: CODEGEN_BOUNDARY_GENERATED_ONLY }
+    deployment: { unit: "matcher-core" language: TARGET_LANGUAGE_RUST locality_zone: "numa-node-0" }
+  };
+
+  rpc AppendFill (FillEvent) returns (EmptyAck) {
+    option (sf.arch.v2.port) = {
+      port_name: "append_fill"
+      interaction: INTERACTION_KIND_BATCH
+      delivery: DELIVERY_GUARANTEE_EXACTLY_ONCE
+      backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_RING_BUFFER_SPSC capacity: 65536 }
+      locality: LOCALITY_MODE_ZERO_COPY_SHARED_MEM
+    };
+  }
+}

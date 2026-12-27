@@ -1,0 +1,122 @@
+-- This specification is independent of the runtime logs. Each successful
+-- invoice adds a unit, doubles the count, then adds a charge of three.
+def success (id n : Nat) : Trace.Case := ⟨id, [n, n+1, (n+1)*2, (n+1)*2+3], .ok⟩
+
+def expected : List Trace.Case := [
+  success 11 5, success 12 12,
+  ⟨13, [3,4], .failed⟩,        -- explicit error in Price
+  ⟨14, [4,5], .cancelled⟩,     -- active reader
+  ⟨15, [], .invalid⟩,          -- invalid entry
+  ⟨16, [6], .invalid⟩,         -- invalid Count
+  ⟨17, [7,8], .invalid⟩,       -- invalid Subtotal
+  ⟨18, [8,9,18], .invalid⟩,    -- invalid Total
+  ⟨19, [], .cancelled⟩,        -- cancelled before entry
+  success 20 10,
+  ⟨21, [], .rejected⟩          -- closed
+]
+
+-- Pin a concrete constructor observed in both independent programs.
+theorem actual_errors :
+    backendFaults = [⟨"invoice.v1.ErrorReason", "INVOICE_THROTTLED", "INVOICE_THROTTLED",
+      1, 429, 8, "invoice busy", "invoice.busy", true, 2⟩] := by decide +kernel
+
+-- Check non-alphabetic wiring, message changes and the default worker count.
+theorem actual_chain :
+    route0 = [2,1,0] ∧ chain0.stages = [⟨1,0,2,1⟩, ⟨0,2,2,3⟩, ⟨2,3,1,2⟩] ∧
+    FlatPipeline.budget chain0.stages = 11 := by decide +kernel
+
+-- The single writer leaves pressure unspecified. The sharded actor leaves
+-- shard_count at zero but requests one DROP_NEWEST slot per shard.
+theorem actual_mailboxes :
+    actors = [
+      ⟨3, "invoice.v1.VaultCommand", "invoice.v1.VaultState", "", false, 0, 0, 0⟩,
+      ⟨4, "invoice.v1.VaultCommand", "invoice.v1.VaultState", "account_key", true, 0, 6, 1⟩] ∧
+    mailboxes = [
+      ⟨3, "invoice.v1.VaultCommand", "invoice.v1.VaultState", "", 256, 1, 1, true⟩,
+      ⟨4, "invoice.v1.VaultCommand", "invoice.v1.VaultState", "account_key", 1, 1, 4, false⟩] := by
+  rw [← mailboxesMatch.exactRows]
+  decide +kernel
+
+-- The single bare input owns one waiting slot beside two running workers.
+theorem actual_operators :
+    operators = [⟨5, ⟨"in", "invoice.v1.ZscoreCommand", 1, 2, 0, 0, 0, 6, 1⟩, 2⟩] ∧
+    workers = [⟨5, "invoice.v1.ZscoreCommand", "", "", 1, 2, 1, false⟩] := by
+  rw [← workersMatch.exactRows]
+  decide +kernel
+
+theorem go_valid : Trace.Valid chain0 expected goLog :=
+  Trace.sound chain0 expected goLog chain0Valid (by decide +kernel)
+
+theorem ts_valid : Trace.Valid chain0 expected tsLog :=
+  Trace.sound chain0 expected tsLog chain0Valid (by decide +kernel)
+
+-- Both logs are accepted on the actually observed constructor, not only
+-- the projected IR. The shell harness compares the two modules first.
+theorem go_emitted : Trace.Valid (Translation.observed bindings0) expected goLog :=
+  chain0Emitted.trace.mpr go_valid
+theorem ts_emitted : Trace.Valid (Translation.observed bindings0) expected tsLog :=
+  chain0Emitted.trace.mpr ts_valid
+
+theorem different_schedules : goLog ≠ tsLog := by decide +kernel
+
+theorem agree (id : Nat) : Trace.project id goLog = Trace.project id tsLog :=
+  Trace.Valid.agree go_valid ts_valid id
+
+-- Retag the first entry as another live request. Insert a duplicate reply
+-- or declare the same ID twice. Even matching overall counts cannot hide it.
+theorem retagged :
+    Trace.check chain0 expected (goLog.set 0 (.enter 12 0 5)) = false := by decide +kernel
+
+theorem repeated :
+    Trace.check chain0 expected (tsLog ++ [.reply 11 .ok 15]) = false ∧
+    Trace.check chain0 (success 12 12 :: expected) tsLog = false := by decide +kernel
+
+-- A separate state-machine oracle for the invoice mailboxes. Keys here are
+-- UTF-8 octets. The two key collisions are consequences of the emitted count.
+open ActorTrace
+
+abbrev Journal := Nat × List Nat
+abbrev Command := List Nat × Nat × Bool
+def ocean := [233,155,170,240,159,140,138]
+def snow := [233,155,170]
+def vaultRules : Rules Journal Command where
+  initial := (0,[])
+  key := Prod.fst
+  accept := fun cmd => !cmd.1.isEmpty && decide (0 < cmd.2.1)
+  update := fun state cmd =>
+    if cmd.2.2 then none else some (state.1 + cmd.2.1, state.2 ++ [cmd.2.1])
+  validate := fun state => decide (state.1 < 1000)
+
+def call (n : Nat) (key := ocean) : Attempt Command := .deliver (key,n,false)
+def common : List (Attempt Command) :=
+  [call 2, call 3, call 0, .deliver (ocean,4,true), call 1000]
+def vaultCalls : List (Attempt Command) :=
+  common ++ [.cancel (ocean,16,false), call 7 [99], call 11 snow, call 1, .closed]
+def zoneCalls : List (Attempt Command) :=
+  common ++ [.full, call 11 snow, .cancel (ocean,16,false), call 7 [99], call 1, .closed]
+
+def vault := mailboxes[0]'(by decide +kernel)
+def zone := mailboxes[1]'(by decide +kernel)
+
+theorem observed_shards :
+    slot zone ocean = 2 ∧ slot zone [99] = 2 ∧ slot zone snow = 1 ∧
+    slot vault ocean = 0 ∧ slot vault snow = 0 := by decide +kernel
+
+def vaultCheck := ActorTrace.check vaultRules vault id (0,[]) vaultCalls
+def zoneCheck := ActorTrace.check vaultRules zone id (0,[]) zoneCalls
+
+theorem go_commits : vaultCheck goVault = true ∧ zoneCheck goZone = true := by decide +kernel
+theorem ts_commits : vaultCheck tsVault = true ∧ zoneCheck tsZone = true := by decide +kernel
+
+theorem same_snapshots : goVault = tsVault ∧ goZone = tsZone :=
+  ⟨ActorTrace.agree vaultRules vault go_commits.1 ts_commits.1,
+    ActorTrace.agree vaultRules zone go_commits.2 ts_commits.2⟩
+
+-- Replaying a rejected write into a reply or leaking another shard's state
+-- must fail even when all status codes and receipt counts are unchanged.
+theorem committed_failure :
+    vaultCheck (goVault.set 6 (0,16,[2,3,4,7])) = false ∧
+    zoneCheck (tsZone.set 6 (0,16,[2,3,11])) = false := by decide +kernel
+
+end Observed
+#audit_sfcore

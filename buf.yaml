@@ -1,0 +1,23 @@
+version: v2
+modules:
+  - path: proto
+    excludes: [proto/testdata]
+  - path: proto/testdata
+    lint:
+      # Transport fixtures intentionally exercise non-standard RPC shapes.
+      use: [MINIMAL]
+deps:
+  - buf.build/googleapis/googleapis
+lint:
+  use: [STANDARD]
+  ignore_only:
+    # Keep upstream Kratos and the published sample contracts wire compatible.
+    PACKAGE_VERSION_SUFFIX: [proto/errors/errors.proto, proto/sf/arch/v2/examples]
+    PACKAGE_DIRECTORY_MATCH: [proto/sf/arch/v2/examples]
+    DIRECTORY_SAME_PACKAGE: [proto/sf/arch/v2/examples]
+    SERVICE_SUFFIX: [proto/sf/arch/v2/examples]
+    RPC_REQUEST_STANDARD_NAME: [proto/sf/arch/v2/examples]
+    RPC_RESPONSE_STANDARD_NAME: [proto/sf/arch/v2/examples]
+    RPC_REQUEST_RESPONSE_UNIQUE: [proto/sf/arch/v2/examples]
+breaking:
+  use: [FILE]

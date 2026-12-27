@@ -3,7 +3,9 @@
   "minTokens": 50,
   "minLines": 5,
   "mode": "mild",
-  "reporters": ["json"],
+  "reporters": [
+    "json"
+  ],
   "output": ".sf/jscpd-report",
   "ignore": [
     "**/*_test.go",
@@ -23,7 +25,19 @@
     "bin/**",
     "web/src/gen/**",
     "web/dist/**",
-    "web/node_modules/**"
+    "web/node_modules/**",
+    "internal/server/webdist/**",
+    "web/server/gen/**",
+    "web/.build/**",
+    "**/node_modules/**",
+    "**/.build/**",
+    "**/*.test.mjs"
   ],
-  "format": ["go", "typescript", "javascript", "tsx", "jsx"]
+  "format": [
+    "go",
+    "typescript",
+    "javascript",
+    "tsx",
+    "jsx"
+  ]
 }

@@ -10,6 +10,7 @@ out/
 *.out
 *.prof
 coverage.*
+!formal/lean/SfCore/Coverage.lean
 
 # Tooling & runtime caches
 .sf/
@@ -46,3 +47,6 @@ Thumbs.db
 examples/*/out/
 examples/*/dist/
 examples/*/.sf/
+
+# Lean 4 build caches
+.lake/

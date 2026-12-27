@@ -1,0 +1,161 @@
+syntax = "proto3";
+
+// Retain the workload's original Protobuf package for existing references.
+package sf.arch.v2.examples.etl;
+
+import "sf/arch/v2/arch.proto";
+
+// An optional analytical workload on a sharded pipeline. The Rust worker
+// must implement the Arrow transport, placement, recovery, and delivery
+// guarantees requested here. See ../pipeline.proto for the portable model.
+option (sf.arch.v2.file_arch) = {
+  manifest: {
+    arch_id: "compute-near-data-etl"
+    version: "2.0.0"
+    summary: "Partitioned analytical pipeline keeping heavy scans local via Arrow zero-copy batches."
+    topology: {
+      name: "local-shard-pipeline"
+      combinators: [COMPOSITION_COMBINATOR_SHARDED, COMPOSITION_COMBINATOR_PIPELINE]
+      units: [
+        {
+          id: "storage-compute-shard"
+          language: TARGET_LANGUAGE_RUST
+          locality_zone: "storage-rack-{shard}"
+          runtime_profile: "arrow-dataflow-worker"
+          cells: [
+            "sf.arch.v2.examples.etl.LocalScanOperator",
+            "sf.arch.v2.examples.etl.WindowAggregateOperator"
+          ]
+        }
+      ]
+      channels: [
+        {
+          id: "scan-to-aggregate"
+          src: { cell: "sf.arch.v2.examples.etl.LocalScanOperator" port: "batch_out" }
+          dst: { cell: "sf.arch.v2.examples.etl.WindowAggregateOperator" port: "aggregate_batch" }
+          message_type: "sf.arch.v2.examples.etl.ArrowRecordBatchRef"
+          interaction: INTERACTION_KIND_STREAM
+          delivery: DELIVERY_GUARANTEE_EXACTLY_ONCE
+          backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_BLOCK capacity: 128 }
+          locality: LOCALITY_MODE_MOVE_COMPUTE_TO_DATA
+          transport: WIRE_TRANSPORT_SHM_MMAP_ARROW
+          combinator: COMPOSITION_COMBINATOR_PIPELINE
+          partition_key_expr: "msg.shard_id"
+        }
+      ]
+    }
+  }
+};
+
+message ArrowRecordBatchRef {
+  option (sf.arch.v2.type_contract) = {
+    algebra_kind: TYPE_ALGEBRA_KIND_EVENT
+    layout: MEMORY_LAYOUT_HINT_ARROW_BATCH
+  };
+  string shard_id = 1 [(sf.arch.v2.field_contract) = { partition_key: true }];
+  uint64 shm_handle = 2;
+  uint32 row_count = 3;
+  int64 watermark_ms = 4 [(sf.arch.v2.field_contract) = { causal_clock: true }];
+}
+
+message AggregateResult {
+  option (sf.arch.v2.type_contract) = {
+    algebra_kind: TYPE_ALGEBRA_KIND_STATE_SNAPSHOT
+    layout: MEMORY_LAYOUT_HINT_ARROW_BATCH
+  };
+  string shard_id = 1 [(sf.arch.v2.field_contract) = { partition_key: true }];
+  int64 window_end_ms = 2;
+  int64 total_rows = 3;
+  double metric_sum = 4;
+}
+
+message ScanQuery {
+  string shard_id = 1 [(sf.arch.v2.field_contract) = { partition_key: true }];
+  string predicate_expr = 2;
+}
+
+service LocalScanOperator {
+  option (sf.arch.v2.cell) = {
+    cell_id: "local_scan"
+    domain: "analytics"
+    owner: "data-infra"
+    summary: "Co-located Parquet/columnar shard scanner emitting zero-copy Arrow handles."
+    internal: true
+    state: { access_mode: STATE_ACCESS_MODE_SHARED_READ_VIEW }
+    concurrency: {
+      model: CONCURRENCY_MODEL_PARTITIONED_SHARDED
+      partition_key_expr: "msg.shard_id"
+      shard_count: 64
+      batch_size: 8192
+    }
+    codegen_boundary: {
+      boundary: CODEGEN_BOUNDARY_PURE_KERNEL_HOOK
+      kernel_contract: "ShardScanKernel"
+    }
+    deployment: {
+      unit: "storage-compute-shard"
+      language: TARGET_LANGUAGE_RUST
+      locality_zone: "storage-rack-{shard}"
+      data_affinity: "store:parquet-shard-{shard}"
+    }
+    ports: [
+      {
+        port_name: "batch_out"
+        direction: PORT_DIRECTION_OUT
+        message_type: "sf.arch.v2.examples.etl.ArrowRecordBatchRef"
+        interaction: INTERACTION_KIND_STREAM
+        locality: LOCALITY_MODE_ZERO_COPY_SHARED_MEM
+      }
+    ]
+  };
+
+  rpc ScanShard (ScanQuery) returns (stream ArrowRecordBatchRef) {
+    option (sf.arch.v2.port) = {
+      port_name: "scan_shard"
+      interaction: INTERACTION_KIND_STREAM
+      delivery: DELIVERY_GUARANTEE_EXACTLY_ONCE
+      locality: LOCALITY_MODE_MOVE_COMPUTE_TO_DATA
+    };
+  }
+}
+
+service WindowAggregateOperator {
+  option (sf.arch.v2.cell) = {
+    cell_id: "window_aggregate"
+    domain: "analytics"
+    owner: "data-infra"
+    summary: "Watermarked local pre-aggregation operator running in the same storage rack."
+    internal: true
+    state: {
+      state_message: "sf.arch.v2.examples.etl.AggregateResult"
+      access_mode: STATE_ACCESS_MODE_OWNED_EXCLUSIVE
+      durability: { wal_enabled: false snapshot_every_n_events: 100 storage_ref: "kv:agg-checkpoints" }
+    }
+    concurrency: {
+      model: CONCURRENCY_MODEL_DATAFLOW_PIPELINE
+      partition_key_expr: "msg.shard_id"
+      shard_count: 64
+      batch_size: 8192
+      watermark_ms: 5000
+    }
+    codegen_boundary: {
+      boundary: CODEGEN_BOUNDARY_PURE_KERNEL_HOOK
+      kernel_contract: "WindowAggKernel"
+    }
+    deployment: {
+      unit: "storage-compute-shard"
+      language: TARGET_LANGUAGE_RUST
+      locality_zone: "storage-rack-{shard}"
+      data_affinity: "store:parquet-shard-{shard}"
+    }
+  };
+
+  rpc AggregateBatch (stream ArrowRecordBatchRef) returns (AggregateResult) {
+    option (sf.arch.v2.port) = {
+      port_name: "aggregate_batch"
+      interaction: INTERACTION_KIND_STREAM
+      delivery: DELIVERY_GUARANTEE_EXACTLY_ONCE
+      locality: LOCALITY_MODE_MOVE_COMPUTE_TO_DATA
+    };
+  }
+}

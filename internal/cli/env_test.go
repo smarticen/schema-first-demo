@@ -78,7 +78,7 @@ func TestSyncCompileTimeProtosWritesSourcesOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	found := map[string]bool{}
-	err := filepath.WalkDir(filepath.Join(dir, "third_party"), func(path string, entry os.DirEntry, err error) error {
+	err := filepath.WalkDir(filepath.Join(dir, "proto/third_party"), func(path string, entry os.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
@@ -95,12 +95,12 @@ func TestSyncCompileTimeProtosWritesSourcesOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"third_party/sf/v1/options.proto", "third_party/errors/errors.proto"} {
+	for _, want := range []string{"proto/third_party/sf/v1/options.proto", "proto/third_party/errors/errors.proto"} {
 		if !found[want] {
 			t.Errorf("missing synced source %s", want)
 		}
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "third_party/sf/v1/options.proto"))
+	raw, err := os.ReadFile(filepath.Join(dir, "proto/third_party/sf/v1/options.proto"))
 	if err != nil {
 		t.Fatal(err)
 	}

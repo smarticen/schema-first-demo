@@ -1,5 +1,6 @@
 name: {{.Name}}
-go_module: {{.GoModule}}
+{{if .Target}}target: {{.Target}}
+{{end}}go_module: {{.GoModule}}
 db: {{.DB}}
 codegen:
   # Override any built-in codegen template by placing a file with the same name here

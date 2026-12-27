@@ -3,58 +3,163 @@ package cli
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
+	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.yaml.in/yaml/v3"
 )
 
-// Dev runs the Kratos HTTP/gRPC server from projectDir.
-func Dev(projectDir string) error {
-	return DevTo(projectDir, "")
+// Dev generates and runs the selected project target.
+func Dev(projectDir string) error { return DevTo(projectDir, "") }
+
+// DevTo keeps schema sources clean and runs the compiled binary directly so
+// shutdown reaches Kratos and its registered background servers.
+func DevTo(projectDir, outDir string) error {
+	return devTarget(projectDir, outDir, "", "")
 }
 
-// DevTo runs the Kratos HTTP/gRPC server. For schema-only directories,
-// it materializes into outDir (defaulting to ./out/<name>) before running.
-func DevTo(projectDir, outDir string) error {
-	absDir, err := filepath.Abs(projectDir)
+func devTarget(projectDir, outDir, target, db string) error {
+	root, err := filepath.Abs(projectDir)
 	if err != nil {
 		return err
 	}
-	if isSchemaOnlyDir(absDir) {
-		cfg, err := LoadConfig(absDir)
-		if err != nil {
-			return err
-		}
-		if outDir == "" {
-			outDir = filepath.Join("out", cfg.Name)
-		}
-		absOut, err := filepath.Abs(outDir)
-		if err != nil {
-			return err
-		}
-		if err := GenerateTo(absDir, absOut); err != nil {
-			return err
-		}
-		absDir = absOut
+	cfg, err := loadBuildConfig(root, target, db)
+	if err != nil {
+		return err
 	}
-	if err := migrateDev(absDir); err != nil {
-		return fmt.Errorf("development migration: %w", err)
+	if isSchemaOnlyDir(root) && outDir == "" {
+		outDir = filepath.Join("out", cfg.Name)
+	}
+	if err := generateTarget(root, outDir, target, db); err != nil {
+		return err
+	}
+	if outDir != "" {
+		root, err = filepath.Abs(outDir)
+		if err != nil {
+			return err
+		}
+	}
+	cfg, err = LoadConfig(root)
+	if err != nil {
+		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	cmd := exec.CommandContext(ctx, "go", "run", "./cmd/server", "-conf", "./configs")
-	cmd.Dir = absDir
-	cmd.Env = buildToolEnv()
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	cmd.Stdin = os.Stdin
-	return cmd.Run()
+	env := buildToolEnv()
+	if _, ok := os.LookupEnv("SF_DEV_LOCAL"); !ok {
+		env = append(env, "SF_DEV_LOCAL=1")
+	}
+	var cmd *exec.Cmd
+	if cfg.Target == targetTypeScript {
+		if serverDB(cfg.DB) && dirExists(migrationDir(root)) {
+			if err := applyServerHistory(root, cfg.DB, os.Getenv("SF_DATABASE_URL"), true); err != nil {
+				return err
+			}
+		}
+		root = filepath.Join(root, cfg.Web.Dir)
+		entry := filepath.Join(root, ".build", "server", "main.js")
+		if !fileExists(entry) {
+			return fmt.Errorf("no Node entry point %s: add server/main.ts and compile it with the web build", entry)
+		}
+		cmd = exec.CommandContext(ctx, "node", entry)
+	} else {
+		if err := migrateDev(root); err != nil {
+			return fmt.Errorf("development migration: %w", err)
+		}
+		buildDir, err := os.MkdirTemp("", "sf-dev-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(buildDir)
+		bin := filepath.Join(buildDir, exeName("server"))
+		if err := runCmd(root, env, "go", "build", "-o", bin, "./cmd/server"); err != nil {
+			return err
+		}
+		for k, v := range map[string]string{"KRATOS_HTTP_ADDR": "127.0.0.1:8000", "KRATOS_GRPC_ADDR": "127.0.0.1:9000"} {
+			if _, ok := os.LookupEnv(k); !ok {
+				env = append(env, k+"="+v)
+			}
+		}
+		cmd = exec.CommandContext(ctx, bin, "-conf", "./configs")
+	}
+	cmd.Dir = root
+	cmd.Env = env
+	cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = 15 * time.Second
+	err = cmd.Run()
+	if ctx.Err() != nil && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+		return nil
+	}
+	return err
+}
+
+// The migration connection may use a different user. Refuse a different
+// host, port, database or search path before executing any DDL.
+func sameDevDatabase(driver, target, source string, node bool) bool {
+	u, err := url.Parse(target)
+	if err != nil || u.Scheme != driver || u.Hostname() == "" || len(u.Path) < 2 {
+		return false
+	}
+	port := u.Port()
+	if port == "" {
+		if driver == "postgres" {
+			port = "5432"
+		} else {
+			port = "3306"
+		}
+	}
+	address := net.JoinHostPort(u.Hostname(), port)
+	database := strings.TrimPrefix(u.Path, "/")
+	if node {
+		app, err := url.Parse(source)
+		if err != nil || app.Scheme != driver || app.Path != u.Path || app.Hostname() != u.Hostname() {
+			return false
+		}
+		if app.Port() != u.Port() {
+			return false
+		}
+		return u.Query().Get("search_path") == app.Query().Get("search_path")
+	}
+	if driver == "mysql" {
+		cfg, err := mysql.ParseDSN(source)
+		return err == nil && cfg.Net == "tcp" && cfg.Addr == address && cfg.DBName == database
+	}
+	cfg, err := pgconn.ParseConfig(source)
+	return err == nil && cfg.Database == database && cfg.Host == u.Hostname() && strconv.Itoa(int(cfg.Port)) == port && cfg.RuntimeParams["search_path"] == u.Query().Get("search_path")
+}
+
+func applyServerHistory(root, driver, source string, node bool) error {
+	if driver == "pgx" {
+		driver = "postgres"
+	}
+	target := os.Getenv("ATLAS_DATABASE_URL")
+	if node {
+		if target == "" {
+			target = source
+		}
+		if source == "" {
+			source = target
+		}
+	}
+	if !serverDB(driver) || target == "" {
+		return fmt.Errorf("set ATLAS_DATABASE_URL for the %s development database", driver)
+	}
+	if !sameDevDatabase(driver, target, source, node) {
+		return fmt.Errorf("ATLAS_DATABASE_URL and the %s application connection must point to the same development database and schema", driver)
+	}
+	return applyHistory(root, migrationDir(root), target, "")
 }
 
 // migrateDev uses the same project working directory and KRATOS_ placeholder
@@ -86,11 +191,7 @@ func migrateDev(root string) error {
 		}
 	}
 	if db.Driver != "sqlite" {
-		target := os.Getenv("ATLAS_DATABASE_URL")
-		if target == "" {
-			return fmt.Errorf("set ATLAS_DATABASE_URL for the %s development database", db.Driver)
-		}
-		return applyHistory(root, dir, target, "")
+		return applyServerHistory(root, db.Driver, source, false)
 	}
 	source = strings.TrimPrefix(source, "file:")
 	path, params, _ := strings.Cut(source, "?")

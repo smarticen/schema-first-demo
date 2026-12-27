@@ -99,6 +99,7 @@ func TestGeneratePolicy(t *testing.T) {
 				Name: proto.String("UserService"),
 				Method: []*descriptorpb.MethodDescriptorProto{
 					{Name: proto.String("CreateUser"), InputType: proto.String(".user.v1.CreateUserRequest"), OutputType: proto.String(".user.v1.User"), Options: createOpts},
+					{Name: proto.String("UpdateUser"), InputType: proto.String(".user.v1.CreateUserRequest"), OutputType: proto.String(".user.v1.User"), Options: createOpts},
 					{Name: proto.String("GetUser"), InputType: proto.String(".user.v1.GetUserRequest"), OutputType: proto.String(".user.v1.User"), Options: getOpts},
 				},
 			},
@@ -124,11 +125,15 @@ func TestGeneratePolicy(t *testing.T) {
 		t.Fatalf("expected 1 generated file, got %d", len(resp.File))
 	}
 	got := resp.File[0].GetContent()
+	if count := strings.Count(got, "case *CreateUserRequest:"); count != 1 {
+		t.Fatalf("expected one redactor case for both audited RPCs, got %d", count)
+	}
 	for _, want := range []string{
 		"package v1",
 		"func RedactCreateUserRequest(",
 		"var UserServicePolicies = map[string]UserServiceMethodPolicy{",
 		`"/user.v1.UserService/CreateUser"`,
+		`"/user.v1.UserService/UpdateUser"`,
 		`"/user.v1.UserService/GetUser"`,
 		"func NewUserServiceMiddleware(cfg UserServicePolicyConfig)",
 		"func ContextWithUserServicePrincipal(",

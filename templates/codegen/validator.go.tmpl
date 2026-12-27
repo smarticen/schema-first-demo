@@ -3,9 +3,18 @@
 package server
 
 import (
+	"sync"
+{{- if or .HasStreams (hasPolicyAny .PublicServices)}}
+	"context"
+	"github.com/go-kratos/kratos/v3/middleware"
+	"github.com/go-kratos/kratos/v3/middleware/validate"
+{{- end}}
 	"buf.build/go/protovalidate"
 	"go.einride.tech/aip/fieldbehavior"
 	"google.golang.org/protobuf/proto"
+{{- if .MaskedUpdateRequests}}
+	updatepb "google.golang.org/protobuf/types/known/fieldmaskpb"
+{{- end}}
 {{- range .RequestPackages}}
 	{{.PkgAlias}} {{quote .PkgImportPath}}
 {{- end}}
@@ -13,6 +22,10 @@ import (
 
 // NewProtoValidator precompiles the buf.validate rules declared on every public RPC request message.
 func NewProtoValidator() (protovalidate.Validator, error) {
+	return compiledValidator()
+}
+
+var compiledValidator = sync.OnceValues(func() (protovalidate.Validator, error) {
 	return protovalidate.New(
 		protovalidate.WithMessages(
 {{- range .RequestMessages}}
@@ -20,8 +33,37 @@ func NewProtoValidator() (protovalidate.Validator, error) {
 {{- end}}
 		),
 		protovalidate.WithDisableLazy(),
+		protovalidate.WithFailFast(),
 	)
+})
+{{- with .MaskedUpdateRequests}}
+
+// REQUIRED on the request envelope and identity always applies. Only
+// selected resource fields participate in a partial update. Protovalidate
+// still evaluates the complete request, including application CEL rules.
+func validateRequired(msg proto.Message) error {
+	var mask *updatepb.FieldMask
+	var field string
+	switch request := msg.(type) {
+{{- range .}}
+	case *{{.PkgAlias}}.{{.GoName}}:
+		field, mask = {{quote .ResourceField}}, request.GetUpdateMask()
+{{- end}}
+	}
+	if len(mask.GetPaths()) == 0 {
+		return fieldbehavior.ValidateRequiredFields(msg)
+	}
+	paths := make([]string, 0, len(mask.Paths)+3)
+	paths = append(paths, field, "update_mask", field+".id")
+	for _, path := range mask.Paths {
+		if path == "*" {
+			return fieldbehavior.ValidateRequiredFields(msg)
+		}
+		paths = append(paths, field+"."+path)
+	}
+	return fieldbehavior.ValidateRequiredFieldsWithMask(msg, &updatepb.FieldMask{Paths: paths})
 }
+{{- end}}
 
 // validateRequest applies AIP field behavior and buf.validate rules to decoded request messages.
 func validateRequest(protoValidator protovalidate.Validator) func(any) error {
@@ -30,9 +72,38 @@ func validateRequest(protoValidator protovalidate.Validator) func(any) error {
 		if !ok {
 			return nil
 		}
-		if err := fieldbehavior.ValidateRequiredFields(msg); err != nil {
+		if err := {{if .MaskedUpdateRequests}}validateRequired{{else}}fieldbehavior.ValidateRequiredFields{{end}}(msg); err != nil {
 			return err
 		}
 		return protoValidator.Validate(msg)
 	}
 }
+
+{{- if or .HasStreams (hasPolicyAny .PublicServices)}}
+
+// Direct middleware callers and streaming Recv share the same precompiled
+// validator as the normal HTTP and gRPC constructors.
+var defaultRequestCheck = sync.OnceValues(func() (middleware.Handler, error) {
+	v, err := NewProtoValidator()
+	if err != nil { return nil, err }
+	return validate.Validator(validateRequest(v))(func(context.Context, any) (any, error) {
+		return nil, nil
+	}), nil
+})
+
+func checkDefaultRequest(ctx context.Context, req any) error {
+	check, err := defaultRequestCheck()
+	if err != nil { return err }
+	_, err = check(ctx, req)
+	return err
+}
+{{- if .HasStreams}}
+
+func validateDefaultRequest(next middleware.Handler) middleware.Handler {
+	return func(ctx context.Context, req any) (any, error) {
+		if err := checkDefaultRequest(ctx, req); err != nil { return nil, err }
+		return next(ctx, req)
+	}
+}
+{{- end}}
+{{- end}}

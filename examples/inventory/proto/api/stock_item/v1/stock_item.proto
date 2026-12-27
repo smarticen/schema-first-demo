@@ -1,0 +1,217 @@
+syntax = "proto3";
+
+package stock_item.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+import "sf/arch/v2/arch.proto";
+
+// StockItemService provides AIP-style CRUD endpoints for stock_item resources.
+service StockItemService {
+  option (sf.arch.v2.cell) = {
+    domain: "stock_item"
+    owner: "core"
+    meta: {
+      key: "title"
+      value: "库存"
+    }
+    meta: {
+      key: "sf.starter"
+      value: "crud"
+    }
+    summary: "StockItem management service"
+    state: {
+      state_message: "stock_item.v1.StockItem"
+      access_mode: STATE_ACCESS_MODE_EXTERNAL_STORE
+      durability: {storage_ref: "db:stock_items"}
+    }
+  };
+
+  rpc CreateStockItem(CreateStockItemRequest) returns (StockItem) {
+    option (google.api.http) = {
+      post: "/v1/stock_items/create"
+      body: "stock_item"
+    };
+    option (sf.arch.v2.port) = {
+      policy: {
+        auth: {
+          permissions: ["stock_item:write"]
+        }
+        idempotent: true
+        audit_log: true
+      }
+    };
+  }
+
+  rpc ListStockItems(ListStockItemsRequest) returns (StockItemSet) {
+    option (google.api.http) = {get: "/v1/stock_items/list"};
+    option (sf.arch.v2.port) = {
+      policy: {
+        auth: {
+          permissions: ["stock_item:read"]
+        }
+        cache: {
+          ttl_seconds: 15
+          key_fields: [
+            "page_size",
+            "page_token",
+            "filter",
+            "order_by"
+          ]
+        }
+      }
+    };
+  }
+
+  rpc GetStockItem(GetStockItemRequest) returns (StockItem) {
+    option (google.api.http) = {get: "/v1/stock_items/{id}"};
+    option (sf.arch.v2.port) = {
+      policy: {
+        auth: {
+          permissions: ["stock_item:read"]
+        }
+        cache: {
+          ttl_seconds: 30
+          key_fields: ["id"]
+        }
+      }
+    };
+  }
+
+  rpc UpdateStockItem(UpdateStockItemRequest) returns (StockItem) {
+    option (google.api.http) = {
+      put: "/v1/stock_items/update"
+      body: "stock_item"
+    };
+    option (sf.arch.v2.port) = {
+      policy: {
+        auth: {
+          permissions: ["stock_item:write"]
+        }
+        audit_log: true
+      }
+    };
+  }
+
+  rpc DeleteStockItem(DeleteStockItemRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {delete: "/v1/stock_items/{id}"};
+    option (sf.arch.v2.port) = {
+      policy: {
+        auth: {
+          permissions: ["stock_item:write"]
+        }
+        audit_log: true
+      }
+    };
+  }
+}
+
+enum StockItemStatus {
+  STOCK_ITEM_STATUS_UNSPECIFIED = 0;
+  STOCK_ITEM_STATUS_ACTIVE = 1;
+  STOCK_ITEM_STATUS_DELETED = 2;
+}
+
+message StockItem {
+  string id = 1 [(buf.validate.field) = {
+    string: {uuid: true}
+    ignore: IGNORE_IF_ZERO_VALUE
+  }];
+  string label = 2 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field) = {
+      string: {
+        min_len: 1
+        max_len: 100
+      }
+      ignore: IGNORE_IF_ZERO_VALUE
+    },
+    (sf.arch.v2.field_contract) = {
+      column: "display_name"
+      index: true
+      filterable: true
+      sortable: true
+      meta: {
+        key: "label"
+        value: "名称"
+      }
+    }
+  ];
+  bool available = 3 [(sf.arch.v2.field_contract) = {
+    filterable: true
+    sortable: true
+    meta: {
+      key: "label"
+      value: "可用"
+    }
+  }];
+  int64 count = 4 [
+    (buf.validate.field).int64.gte = 0,
+    (sf.arch.v2.field_contract) = {
+      filterable: true
+      sortable: true
+      meta: {
+        key: "label"
+        value: "数量"
+      }
+    }
+  ];
+  google.protobuf.Timestamp release_date = 5 [(sf.arch.v2.field_contract) = {
+    filterable: true
+    sortable: true
+    meta: {
+      key: "label"
+      value: "上架时间"
+    }
+  }];
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp updated_at = 7;
+  StockItemStatus status = 8;
+}
+
+message StockItemSet {
+  repeated StockItem stock_items = 1;
+  string next_page_token = 2;
+}
+
+message CreateStockItemRequest {
+  StockItem stock_item = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetStockItemRequest {
+  string id = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message ListStockItemsRequest {
+  int32 page_size = 1 [(buf.validate.field).int32 = {
+    gte: 0
+    lte: 100
+  }];
+  string page_token = 2;
+  string filter = 3;
+  string order_by = 4;
+}
+
+message UpdateStockItemRequest {
+  StockItem stock_item = 1 [(google.api.field_behavior) = REQUIRED];
+  google.protobuf.FieldMask update_mask = 2 [(google.api.field_behavior) = REQUIRED];
+  option (buf.validate.message).cel = {
+    id: "stock_item.update.identity"
+    message: "stock_item.id and at least one update_mask path are required"
+    expression: "has(this.stock_item) && this.stock_item.id != '' && this.update_mask.paths.size() > 0"
+  };
+}
+
+message DeleteStockItemRequest {
+  string id = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.uuid = true
+  ];
+}

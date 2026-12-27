@@ -1,0 +1,222 @@
+syntax = "proto3";
+
+package invoice.v1;
+
+import "buf/validate/validate.proto";
+import "errors/errors.proto";
+import "sf/arch/v2/arch.proto";
+
+// The service names sort in the opposite order to the data flow.
+// Link declarations are reversed, and the last parallelism is left at zero.
+option (sf.arch.v2.file_arch) = {
+  manifest: {
+    arch_id: "invoice"
+    version: "1.0.0"
+    topology: {
+      name: "invoice"
+      combinators: [COMPOSITION_COMBINATOR_PIPELINE]
+      channels: {
+        id: "to-invoice"
+        src: { cell: "invoice.v1.PriceService" port: "out" }
+        dst: { cell: "invoice.v1.InvoiceService" port: "in" }
+        message_type: "invoice.v1.Subtotal"
+        interaction: INTERACTION_KIND_ASYNC_MESSAGE
+        delivery: DELIVERY_GUARANTEE_AT_MOST_ONCE
+        transport: WIRE_TRANSPORT_IN_PROCESS_DIRECT
+        combinator: COMPOSITION_COMBINATOR_PIPELINE
+        backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_BLOCK capacity: 2 }
+      }
+      channels: {
+        id: "to-price"
+        src: { cell: "invoice.v1.ReadService" port: "out" }
+        dst: { cell: "invoice.v1.PriceService" port: "in" }
+        message_type: "invoice.v1.Count"
+        interaction: INTERACTION_KIND_ASYNC_MESSAGE
+        delivery: DELIVERY_GUARANTEE_AT_MOST_ONCE
+        transport: WIRE_TRANSPORT_IN_PROCESS_DIRECT
+        combinator: COMPOSITION_COMBINATOR_PIPELINE
+        backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_BLOCK capacity: 3 }
+      }
+    }
+  }
+};
+
+// The explicit Kratos code wins over both the enum and the SF fallback.
+// Keep the error table nonempty even though all workers are internal.
+enum ErrorReason {
+  option (errors.default_code) = 503;
+  ERROR_REASON_UNSPECIFIED = 0;
+  INVOICE_THROTTLED = 1 [
+    (errors.code) = 429,
+    (sf.arch.v2.error_contract) = {
+      status_code: 400
+      message: "invoice busy"
+      i18n_key: "invoice.busy"
+      retryable: true
+      fault_class: FAULT_CLASS_TRANSIENT
+    }
+  ];
+}
+
+message Request {
+  uint32 request_id = 1 [(buf.validate.field).uint32.gt = 0];
+  uint32 units = 2 [(buf.validate.field).uint32.gt = 0];
+}
+
+message Count {
+  uint32 request_id = 1 [(buf.validate.field).uint32.gt = 0];
+  uint32 count = 2 [(buf.validate.field).uint32.gt = 0];
+}
+
+message Subtotal {
+  uint32 request_id = 1 [(buf.validate.field).uint32.gt = 0];
+  uint32 subtotal = 2 [(buf.validate.field).uint32.gt = 0];
+}
+
+message Total {
+  uint32 request_id = 1 [(buf.validate.field).uint32.gt = 0];
+  uint32 total = 2 [(buf.validate.field).uint32.gt = 0];
+}
+
+service ReadService {
+  option (sf.arch.v2.cell) = {
+    internal: true
+    domain: "invoice"
+    state: { access_mode: STATE_ACCESS_MODE_STATELESS }
+    concurrency: { model: CONCURRENCY_MODEL_DATAFLOW_PIPELINE parallelism: 2 }
+    codegen_boundary: { boundary: CODEGEN_BOUNDARY_PURE_KERNEL_HOOK kernel_contract: "ReadKernel" }
+    ports: [
+      {
+        port_name: "in"
+        direction: PORT_DIRECTION_IN
+        message_type: "invoice.v1.Request"
+        interaction: INTERACTION_KIND_ASYNC_MESSAGE
+        backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_BLOCK capacity: 1 }
+      },
+      {
+        port_name: "out"
+        direction: PORT_DIRECTION_OUT
+        message_type: "invoice.v1.Count"
+        interaction: INTERACTION_KIND_ASYNC_MESSAGE
+      }
+    ]
+  };
+}
+
+service PriceService {
+  option (sf.arch.v2.cell) = {
+    internal: true
+    domain: "invoice"
+    state: { access_mode: STATE_ACCESS_MODE_STATELESS }
+    concurrency: { model: CONCURRENCY_MODEL_DATAFLOW_PIPELINE parallelism: 2 }
+    codegen_boundary: { boundary: CODEGEN_BOUNDARY_PURE_KERNEL_HOOK kernel_contract: "PriceKernel" }
+    ports: [
+      {
+        port_name: "in"
+        direction: PORT_DIRECTION_IN
+        message_type: "invoice.v1.Count"
+        interaction: INTERACTION_KIND_ASYNC_MESSAGE
+      },
+      {
+        port_name: "out"
+        direction: PORT_DIRECTION_OUT
+        message_type: "invoice.v1.Subtotal"
+        interaction: INTERACTION_KIND_ASYNC_MESSAGE
+      }
+    ]
+  };
+}
+
+service InvoiceService {
+  option (sf.arch.v2.cell) = {
+    internal: true
+    domain: "invoice"
+    state: { access_mode: STATE_ACCESS_MODE_STATELESS }
+    concurrency: { model: CONCURRENCY_MODEL_DATAFLOW_PIPELINE parallelism: 0 }
+    codegen_boundary: { boundary: CODEGEN_BOUNDARY_PURE_KERNEL_HOOK kernel_contract: "InvoiceKernel" }
+    ports: [
+      {
+        port_name: "in"
+        direction: PORT_DIRECTION_IN
+        message_type: "invoice.v1.Subtotal"
+        interaction: INTERACTION_KIND_ASYNC_MESSAGE
+      },
+      {
+        port_name: "out"
+        direction: PORT_DIRECTION_OUT
+        message_type: "invoice.v1.Total"
+        interaction: INTERACTION_KIND_ASYNC_MESSAGE
+      }
+    ]
+  };
+}
+
+// Both independent workers own the same state type. The repeated field
+// makes a shallow copy of the draft or the reply detectable.
+message VaultCommand {
+  string account_key = 1 [(buf.validate.field).string.min_len = 1];
+  uint32 units = 2 [(buf.validate.field).uint32.gt = 0];
+  bool fail = 3;
+  bool hold = 4;
+}
+
+message VaultState {
+  uint32 credits = 1 [(buf.validate.field).uint32.lt = 1000];
+  repeated uint32 journal = 2;
+}
+
+service VaultService {
+  option (sf.arch.v2.cell) = {
+    internal: true
+    domain: "invoice"
+    state: { access_mode: STATE_ACCESS_MODE_OWNED_EXCLUSIVE state_message: "invoice.v1.VaultState" }
+    concurrency: { model: CONCURRENCY_MODEL_SINGLE_WRITER }
+    codegen_boundary: { boundary: CODEGEN_BOUNDARY_PURE_KERNEL_HOOK kernel_contract: "VaultKernel" }
+    ports: [{
+      port_name: "in"
+      direction: PORT_DIRECTION_IN
+      message_type: "invoice.v1.VaultCommand"
+      interaction: INTERACTION_KIND_ASYNC_MESSAGE
+    }]
+  };
+}
+
+service ZoneService {
+  option (sf.arch.v2.cell) = {
+    internal: true
+    domain: "invoice"
+    state: { access_mode: STATE_ACCESS_MODE_OWNED_EXCLUSIVE state_message: "invoice.v1.VaultState" }
+    concurrency: { model: CONCURRENCY_MODEL_PARTITIONED_SHARDED partition_key_expr: "msg.account_key" }
+    codegen_boundary: { boundary: CODEGEN_BOUNDARY_PURE_KERNEL_HOOK kernel_contract: "ZoneKernel" }
+    ports: [{
+      port_name: "in"
+      direction: PORT_DIRECTION_IN
+      message_type: "invoice.v1.VaultCommand"
+      interaction: INTERACTION_KIND_ASYNC_MESSAGE
+      backpressure: { kind: BACKPRESSURE_KIND_DROP_NEWEST capacity: 1 }
+    }]
+  };
+}
+
+// A standalone operator has one typed input and an application-defined result.
+message ZscoreCommand {
+  uint32 units = 1 [(buf.validate.field).uint32.gt = 0];
+  repeated uint32 weights = 2 [(buf.validate.field).repeated.min_items = 1];
+}
+
+service ZscoreService {
+  option (sf.arch.v2.cell) = {
+    internal: true
+    domain: "invoice"
+    state: { access_mode: STATE_ACCESS_MODE_STATELESS }
+    concurrency: { model: CONCURRENCY_MODEL_DATAFLOW_PIPELINE parallelism: 2 }
+    codegen_boundary: { boundary: CODEGEN_BOUNDARY_PURE_KERNEL_HOOK kernel_contract: "ZscoreKernel" }
+    ports: [{
+      port_name: "in"
+      direction: PORT_DIRECTION_IN
+      message_type: "invoice.v1.ZscoreCommand"
+      interaction: INTERACTION_KIND_ASYNC_MESSAGE
+      backpressure: { kind: BACKPRESSURE_KIND_DROP_NEWEST capacity: 1 }
+    }]
+  };
+}

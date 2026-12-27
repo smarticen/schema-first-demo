@@ -22,7 +22,7 @@ task dev            # sf dev，自动生成并执行待应用的迁移
 | 命令 | 用途 |
 | --- | --- |
 | `task lint` | 检查契约、迁移和分层 |
-| `task verify` | 在临时目录生成、测试并编译 |
+| `task verify` | 在 `out/todo` 生成、测试并编译 |
 | `task build` | 生成并编译独立业务服务到 `out/todo/bin/` |
 | `task docs:build` | 独立生成文档并编译到 `out/todo-docs/` |
 | `task docs:open` | 构建文档服务并在默认浏览器打开 http://127.0.0.1:8081/ |
@@ -36,7 +36,7 @@ task dev            # sf dev，自动生成并执行待应用的迁移
 
 ## 源文件与生成结果
 
-- `schema/api/`、`schema/conf/` 定义服务与配置。`web/index.html` 嵌入 Go 服务，与 API 同源。
+- `proto/api/`、`proto/conf/` 定义服务与配置。`web/index.html` 嵌入 Go 服务，与 API 同源。
 - `schema/sql/migrations/` 保存手写 SQL 和 `atlas.sum`。第一版建表，第二版添加部分索引，第三版通过建新表、复制数据和重建索引显式约束主键非空。
 - `schema/sql/queries/` 保存 sqlc 命名查询。列表的 AIP 筛选和排序由 Go 动态构建。
 - `out/todo/internal/data/sql/snapshot/` 保存回放后的 `schema.sql` 和 `schema.json`。SQL 快照只包含结构，供 sqlc 和测试使用。种子数据与回填逻辑由 Atlas 执行。
@@ -68,7 +68,17 @@ sf migrate status --url sqlite://out/todo/data/todo.db
 全新数据库直接运行 `task dev`。已有 Atlas 版本记录的数据库会自动应用待执行版本，不需要再设置基线。
 
 
-## 服务拓扑
+## 创建、审计与验证
 
-- 公开服务 `todo.v1.TodoService` 通过 `(sf.v1.service).depends_on` 声明依赖 `db:todos` 与进程内模块 `audit.v1.AuditService`，通过 `(sf.v1.method).emits_events` 声明事件 `todo.v1.TodoCreatedEvent`。
-- 进程内模块 `audit.v1.AuditService` 标记 `internal: true`，消费 `todo.v1.TodoCreatedEvent`，不暴露 HTTP/gRPC 接口，由 Google Wire 自动注入到 `TodoUsecase`。
+`todo.v1.TodoService` 通过 `(sf.arch.v2.cell)` 声明数据库表与内部审计模块，通过 `(sf.arch.v2.port)` 声明 `todo.v1.TodoCreatedEvent`。Wire 注入共享的事件总线，Kratos 启停 `NewAuditSupervisor` 托管的单写者。审计模块没有对外路由。
+
+- `sf dev` 的同源本机网页使用 `X-SF-Local: 1`。独立启动的服务默认拒绝受保护的请求，设置 `SF_TODO_TOKEN` 后可通过 Bearer 凭证调用。
+- 插入成功才发布创建事件。审计只记录序号、任务 ID 和创建时间。邮箱有 256 个位置，等待入队最多 25 毫秒。进程内投递至多一次，丢弃时记录 `todo.audit_dropped`，已经提交的创建仍返回成功。需要可靠审计时可把待发送事件与任务写入同一个事务。
+- `codegen.business_dir` 指向 `out/todo`。完整示例在临时验收时也会带入[手写业务](out/todo/internal/biz/todo.go)及[测试](out/todo/internal/biz/title_test.go)。单独复制契约、不带这个目录时可生成标准 CRUD 骨架，手写审计与标题规范化逻辑只在完整示例中生效。
+
+在本目录执行 `sf verify` 可在临时目录完成验收。保留生成结果并检查并发行为时使用以下命令。
+
+```sh
+sf verify --out out/todo
+go -C out/todo test -race ./internal/biz/... -run TestAuditOnlyRecordsCommittedCreates
+```

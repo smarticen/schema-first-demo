@@ -1,0 +1,138 @@
+import Application
+
+{{define "obligations"}}open SfCore Application
+
+-- Allow structural comparison of large literal lists across module boundaries.
+set_option maxRecDepth 4096
+
+-- Assert the actual graph and chain data, independently of the generated
+-- proofs. A different but valid graph is not a proof of this application.
+example : model.ranks = [{{numbers .Ranks}}] := rfl
+example : model.edges = [{{range $i, $e := .Edges}}{{if $i}},
+                         {{end}}⟨{{$e.Src}}, {{$e.Dst}}, {{$e.Sync}}, {{if $e.Bounded}}some {{$e.Capacity}}{{else}}none{{end}}⟩{{end}}] := rfl
+example : 0 < model.ranks.length := Application.nonempty
+example : model.Safe := Application.valid
+
+example : descriptor = {{.Descriptor}} := rfl
+example : descriptor.Agrees model := Application.corresponds
+example : Translation.Routed descriptor := Application.routed
+example : actors = {{.Actors}} := rfl
+example : Translation.Actors descriptor actors := Application.actorsValid
+{{if .Mailboxes}}example : mailboxes = {{.Mailboxes}} := rfl
+example : Translation.Mailboxes descriptor actors mailboxes := Application.mailboxesMatch
+{{end}}example : methods = {{.Methods}} := rfl
+example : Translation.Interface descriptor methods := Application.declared
+example : schema = {{.Schema}} := rfl
+example : schema.Valid := Application.schemaValid
+example : faults = {{.Faults}} := rfl
+example : Faults.Declared schema faults := Application.faultsValid
+example : Wire.References schema descriptor methods actors := Application.referenced
+example : operators = {{.Operators}} := rfl
+example : Translation.Operators descriptor actors operators := Application.operatorsValid
+example : ∀ op ∈ operators, op.ingress.payload ∈ Wire.available schema := Application.operatorTypes
+{{if .Server}}example : workers = {{.Workers}} := rfl
+example : Translation.Workers descriptor actors operators workers := Application.workersMatch
+example : backendSchema = {{.BackendSchema}} := rfl
+example : Wire.Matches schema backendSchema := Application.backendMatches
+example : backendFaults = {{.BackendFaults}} := rfl
+example : Faults.Matches schema faults backendFaults := Application.backendErrors
+example {f : Faults.Fault} (h : f ∈ backendFaults) :
+    400 ≤ f.status ∧ f.status ≤ 599 ∧ f.rpc = Faults.rpcCode f.status ∧ 1 ≤ f.rpc ∧ f.rpc ≤ 16 :=
+  Application.errorTransport h
+{{if .BackendResponses}}example : backendResponses = {{.BackendResponses}} := rfl
+example : backendFaults.map Faults.Fault.response = backendResponses := Application.connectMatches
+example {f : Faults.Fault} (h : f ∈ backendFaults) (hidden : f.rpc = 13 ∨ f.rpc = 2) :
+    f.response ∈ backendResponses ∧ f.response.code = f.rpc ∧ f.response.message = "internal server error" :=
+  Application.redacted h hidden
+{{end}}{{if .ClientSchema}}example : clientFaults = {{.ClientFaults}} := rfl
+example : Faults.Matches schema faults clientFaults := Application.clientErrors
+example : backendFaults = clientFaults := Application.errorsAgree
+{{if .ClientResponses}}example : clientResponses = {{.ClientResponses}} := rfl
+example : clientFaults.map Faults.Fault.response = clientResponses := Application.sdkResponses
+example : backendResponses = clientResponses := Application.connectAgree
+{{end}}example : clientSchema = {{.ClientSchema}} := rfl
+example : Wire.Matches schema clientSchema := Application.clientMatches
+example (name : String) (tag : Nat) : Wire.fieldAt backendSchema name tag = Wire.fieldAt clientSchema name tag :=
+  Application.interoperable name tag
+{{end}}example : server = {{.Server}} := rfl
+example : Translation.Matches descriptor methods .server server := Application.serverMatches
+example : access = {{.Access}} := rfl
+example : Access.expected server = access := Application.accessChecked
+example : Access.expected (Translation.expose .server methods) = access := Application.accessMatches
+example {e : Translation.Endpoint} (h : e ∈ server) :
+    ∃ u, (⟨e.service, e.method, u, Access.invalid⟩ : Access.Trial) ∈ access :=
+  Application.validationReached h
+example {e : Translation.Endpoint} (h : e ∈ server) (closed : e.policy.publicAccess = false) :
+    ⟨e.service, e.method, Access.guest, Access.unauthenticated⟩ ∈ access :=
+  Application.authBeforeValidation h closed
+example {e : Translation.Endpoint} (h : e ∈ server)
+    (closed : e.policy.publicAccess = false) {a : String} (required : a ∈ e.policy.permissions) :
+    ⟨e.service, e.method, Access.substituted e.policy a, Access.permissionDenied⟩ ∈ access :=
+  Application.substitutedDenied h closed required
+example {e : Translation.Endpoint} (h : e ∈ server)
+    (closed : e.policy.publicAccess = false) (roles : e.policy.roles ≠ []) :
+    ⟨e.service, e.method, Access.withRole e.policy (Access.foreignGrant e.policy), Access.roleDenied⟩ ∈ access :=
+  Application.foreignRoleDenied h closed roles
+example {e : Translation.Endpoint} (h : e ∈ server) :
+    e.input ∈ Wire.available backendSchema ∧ e.output ∈ Wire.available backendSchema :=
+  Application.serverTyped h
+{{if .SDK}}example : sdk = {{.SDK}} := rfl
+example : browser = {{.Browser}} := rfl
+example : Translation.Matches descriptor methods .sdk sdk := Application.sdkMatches
+example : Translation.Matches descriptor methods .browser browser := Application.browserMatches
+example {e : Translation.Endpoint} (h : e ∈ server) (upload : e.clientStream = false) :
+    e ∈ browser := Application.callable h upload
+{{end}}{{end}}{{range $i, $p := .Pipelines}}
+example : declarations{{$i}} = {{$p.Declarations}} := rfl
+example : Translation.Path descriptor declarations{{$i}} model route{{$i}} chain{{$i}} := Application.chain{{$i}}Corresponds
+{{if $p.Emitted}}example : bindings{{$i}} = {{$p.Emitted}} := rfl
+example : Translation.Emitted declarations{{$i}} model route{{$i}} chain{{$i}} bindings{{$i}} := Application.chain{{$i}}Emitted
+{{end}}
+example : route{{$i}} = [{{numbers $p.Nodes}}] := rfl
+example : chain{{$i}}.stages = [{{range $j, $s := $p.Stages}}{{if $j}}, {{end}}⟨{{$s.Input}}, {{$s.Output}}, {{$s.Workers}}, {{$s.Capacity}}⟩{{end}}] := rfl
+example : chain{{$i}}.Safe := Application.chain{{$i}}Valid
+example : chain{{$i}}.SafeIn model route{{$i}} := Application.chain{{$i}}Connected
+example : FlatPipeline.budget chain{{$i}}.stages = {{$p.Budget}} := Application.chain{{$i}}Budget
+example {x : FlatPipeline.Load} {a b : Nat} (h : FlatPipeline.Run chain{{$i}} x a b) :
+    FlatPipeline.occupancy chain{{$i}}.stages x ≤ {{$p.Budget}} ∧ b ≤ a ∧ a ≤ b + {{$p.Budget}} :=
+  Application.chain{{$i}}Bound h
+example {x : FlatPipeline.Load} {a b : Nat} (h : FlatPipeline.Run chain{{$i}} x a b) :
+    ∃ y, FlatPipeline.Advances chain{{$i}} x y (FlatPipeline.effort chain{{$i}}.stages x) ∧
+      FlatPipeline.Idle chain{{$i}} y ∧ FlatPipeline.Run chain{{$i}} y a a :=
+  Application.chain{{$i}}Drain h
+example : FlatPipeline.Run chain{{$i}} (FlatPipeline.enqueue FlatPipeline.empty 0) 1 0 :=
+  Application.chain{{$i}}FirstEntry
+example {x y : FlatPipeline.Load} {a b n : Nat}
+    (run : FlatPipeline.Run chain{{$i}} x a b) (path : FlatPipeline.Advances chain{{$i}} x y n)
+    (done : n = FlatPipeline.effort chain{{$i}}.stages x ∨ FlatPipeline.Stopped chain{{$i}} y) :
+    n = FlatPipeline.effort chain{{$i}}.stages x ∧ FlatPipeline.Idle chain{{$i}} y ∧
+      FlatPipeline.Run chain{{$i}} y a a ∧ ∀ k, FlatPipeline.Run chain{{$i}} y a k → k = a :=
+  Application.chain{{$i}}DrainAll run path done
+{{end}}
+example : rawInput = {{.Raw}} := rfl
+example : roots = {{.Roots}} := rfl
+example : language = {{.Target}} := rfl
+example : Protobuf.Verified rawInput roots language descriptor catalog methods schema faults :=
+  Application.fromProtobuf
+example : Protobuf.Reads rawInput roots := Application.completeInput
+example : catalog = {{.Catalog}} := rfl
+example : paths = [{{range $i, $p := .Pipelines}}{{if $i}}, {{end}}declarations{{$i}}{{end}}] := rfl
+example : unbound = {{.Unbound}} := rfl
+example : catalog.gaps (Translation.declaredNodes methods actors operators paths) = unbound := Application.gaps
+example : Translation.Coverage catalog descriptor schema methods actors operators paths {{.Uncovered}} :=
+  Application.coverage
+{{if not .Uncovered}}example :
+    ∀ l ∈ descriptor.allLinks, catalog.localPipeline l = true →
+      ∃ path ∈ paths, (∃ a ∈ path, a.node = l.src) ∧ (∃ b ∈ path, b.node = l.dst) :=
+  Application.complete
+{{end}}{{if .Server}}example :
+    (catalog.actors descriptor schema).map Translation.Actor.lower = mailboxes ∧
+    (catalog.operators descriptor).map Translation.Operator.lower = workers :=
+  Application.constructors
+example : emittedPaths = [{{range $i, $p := .Pipelines}}{{if $i}}, {{end}}bindings{{$i}}{{end}}] := rfl
+example : Translation.Wiring descriptor model paths emittedPaths := Application.wiring
+example : catalog.gaps (Translation.observedNodes server mailboxes workers emittedPaths) = unbound :=
+  Application.observedGaps
+{{if not .Uncovered}}example : Translation.Realized catalog descriptor model paths emittedPaths := Application.realized
+{{end}}{{end}}
+{{end}}{{template "obligations" .}}#audit_sfcore

@@ -3,10 +3,11 @@
 package server
 
 import (
+	"sync"
 {{- if hasPolicyAny .PublicServices}}
 	"context"
 {{- end}}
-{{- if .HasWebIndex}}
+{{- if and .HasWebIndex (not .HasWebDist)}}
 	_ "embed"
 {{- end}}
 {{- if .HasWebDist}}
@@ -19,28 +20,65 @@ import (
 {{- if .HasWebDist}}
 	"strings"
 {{- end}}
-{{- range .PublicServices}}
+{{- range .PublicPackages}}
 	{{.PkgAlias}} {{quote .PkgImportPath}}
 {{- end}}
+{{- if .HasArchRuntime}}
+	{{quote (printf "%s/internal/biz" .GoModule)}}
+{{- end}}
+{{- if .PublicServices}}
 	{{quote (printf "%s/internal/service" .GoModule)}}
+{{- end}}
 	"github.com/go-kratos/kratos/v3/middleware"
+	"github.com/go-kratos/kratos/v3/middleware/recovery"
 {{- if hasPolicyAny .PublicServices}}
 	"github.com/go-kratos/kratos/v3/transport"
 {{- end}}
-	"github.com/go-kratos/kratos/v3/transport/grpc"
+	"google.golang.org/grpc"
 	"github.com/go-kratos/kratos/v3/transport/http"
 )
 
+{{- $hasStarters := false}}
+{{- range .PublicServices}}
+{{- if eq (index .Meta "sf.starter") "crud"}}{{$hasStarters = true}}{{end}}
+{{- end}}
+{{if $hasStarters}}
+// The editable authentication hook uses this exact service allow-list.
+// Rebuilding the model never copies credentials to unmarked services.
+func starterDomain(service string) string {
+	switch service {
+{{- range .PublicServices}}
+{{- if eq (index .Meta "sf.starter") "crud"}}
+	case {{quote .FullName}}: return {{quote .Domain}}
+{{- end}}
+{{- end}}
+	}
+	return ""
+}
+
+{{end}}
 // Registrar binds all public services, policy middlewares, custom routes, and optional web assets to Kratos servers.
 type Registrar struct {
+	chainOnce sync.Once
+	chain []middleware.Middleware
 	opts *ServerOptions
+	// WrapGRPCRegistrar optionally instruments registration at startup.
+	// Configure it before creating the server.
+	WrapGRPCRegistrar func(grpc.ServiceRegistrar) grpc.ServiceRegistrar
 {{- range .PublicServices}}
 	{{.Slug}} *service.{{.GoName}}
 {{- end}}
 }
 
 // NewRegistrar creates a Registrar with ServerOptions hooks and all generated public service handlers.
-func NewRegistrar(opts *ServerOptions{{range .PublicServices}}, {{.Slug}} *service.{{.GoName}}{{end}}) *Registrar {
+func NewRegistrar(opts *ServerOptions{{range .PublicServices}}, {{.Slug}} *service.{{.GoName}}{{end}}{{if .HasArchRuntime}}, runtimes ...*biz.ArchRuntime{{end}}) *Registrar {
+{{- if .HasArchRuntime}}
+	if opts != nil {
+		for _, rt := range runtimes {
+			opts.ExtraServers = append(opts.ExtraServers, rt)
+		}
+	}
+{{- end}}
 	return &Registrar{
 		opts: opts,
 {{- range .PublicServices}}
@@ -59,9 +97,12 @@ var webDistFS embed.FS
 {{end}}
 // RegisterHTTP registers all public services, custom routes, and optional static web UI.
 func (r *Registrar) RegisterHTTP(srv *http.Server) {
+{{- if .HasConnectRoutes}}
+	r.registerConnect(srv)
+{{- end}}
 {{- range .PublicServices}}
 {{- if .HasHTTPRoutes}}
-	{{.PkgAlias}}.Register{{.GoName}}HTTPServer(srv, r.{{.Slug}})
+	{{.PkgAlias}}.Register{{.GoName}}HTTPServer(srv, {{if .HasClientStream}}&guarded{{.GoName}}{ {{.GoName}}:r.{{.Slug}} }{{else}}r.{{.Slug}}{{end}})
 {{- end}}
 {{- end}}
 	if r.opts != nil && r.opts.ExtraHTTPRoutes != nil {
@@ -71,7 +112,7 @@ func (r *Registrar) RegisterHTTP(srv *http.Server) {
 	if sub, err := fs.Sub(webDistFS, "webdist"); err == nil {
 		fileSrv := stdhttp.FileServer(stdhttp.FS(sub))
 		srv.HandlePrefix("/", stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, req *stdhttp.Request) {
-			if strings.HasPrefix(req.URL.Path, "/v1/") {
+			if strings.HasPrefix(req.URL.Path, "/v1/") || strings.HasPrefix(req.URL.Path, "/rpc/") || (req.Method != "GET" && req.Method != "HEAD") {
 				stdhttp.NotFound(w, req)
 				return
 			}
@@ -94,26 +135,83 @@ func (r *Registrar) RegisterHTTP(srv *http.Server) {
 }
 
 // RegisterGRPC registers all public services on the gRPC server.
-func (r *Registrar) RegisterGRPC(srv *grpc.Server) {
+func (r *Registrar) RegisterGRPC(srv grpc.ServiceRegistrar, chain ...middleware.Middleware) {
+	if r.WrapGRPCRegistrar != nil {
+		srv = r.WrapGRPCRegistrar(srv)
+	}
+{{- if .HasStreams}}
+	if len(chain) == 0 { chain = r.requestChain(validateDefaultRequest) }
+{{- end}}
 {{- range .PublicServices}}
-	{{.PkgAlias}}.Register{{.GoName}}Server(srv, r.{{.Slug}})
+	{{.PkgAlias}}.Register{{.GoName}}Server(srv, {{if .HasStreams}}&guarded{{.GoName}}{ {{.GoName}}:r.{{.Slug}}, guard:middleware.Chain(chain...) }{{else}}r.{{.Slug}}{{end}})
 {{- end}}
 }
 
-// Middlewares returns generated (sf.v1.method) policy middlewares wired with ServerOptions hooks.
+// requestChain shares policy state across HTTP, Connect and gRPC. Extra
+// application middleware can install credentials before policy evaluation.
+func (r *Registrar) requestChain(v middleware.Middleware, extra ...middleware.Middleware) []middleware.Middleware {
+	chain := []middleware.Middleware{recovery.Recovery()}
+	chain = append(chain, extra...)
+	chain = append(chain, validateAfterAuth(v))
+	return append(chain, r.Middlewares()...)
+}
+
+// validateAfterAuth delegates to the matching policy. Unannotated operations
+// and transports without an operation still run the same Kratos validator.
+func validateAfterAuth(v middleware.Middleware) middleware.Middleware {
+{{- if hasPolicyAny .PublicServices}}
+	check := v(func(context.Context, any) (any, error) { return nil, nil })
+	return func(next middleware.Handler) middleware.Handler {
+		direct := v(next)
+		return func(ctx context.Context, req any) (any, error) {
+			if tr, ok := transport.FromServerContext(ctx); ok && hasRequestPolicy(tr.Operation()) {
+				return next(context.WithValue(ctx, requestValidator{}, check), req)
+			}
+			return direct(ctx, req)
+		}
+	}
+{{- else}}
+	return v
+{{- end}}
+}
+{{if hasPolicyAny .PublicServices}}
+type requestValidator struct{}
+
+func hasRequestPolicy(op string) bool {
+{{- range .PublicServices}}
+{{- if .HasPolicy}}
+	if _, ok := {{.PkgAlias}}.{{.GoName}}Policies[op]; ok { return true }
+{{- end}}
+{{- end}}
+	return false
+}
+
+func validatePolicyRequest(ctx context.Context, req any) error {
+	if check, ok := ctx.Value(requestValidator{}).(middleware.Handler); ok {
+		_, err := check(ctx, req)
+		return err
+	}
+	// Direct registrar callers may not have installed the transport wrapper.
+	return checkDefaultRequest(ctx, req)
+}
+{{end}}
+// Middlewares shares rate limits, cache invalidation and idempotency across transports.
 func (r *Registrar) Middlewares() []middleware.Middleware {
-	return []middleware.Middleware{
+	r.chainOnce.Do(func() {
+	r.chain = []middleware.Middleware{
 {{- range .PublicServices}}
 {{- if .HasPolicy}}
 		r.{{.Slug}}Middleware(),
 {{- end}}
 {{- end}}
 	}
+	})
+	return r.chain
 }
 {{range .PublicServices}}
 {{- if .HasPolicy}}
 func (r *Registrar) {{.Slug}}Middleware() middleware.Middleware {
-	cfg := {{.PkgAlias}}.{{.GoName}}PolicyConfig{}
+	cfg := {{.PkgAlias}}.{{.GoName}}PolicyConfig{Validate: validatePolicyRequest}
 	if r.opts != nil {
 		cfg.Logger = r.opts.Logger
 		if r.opts.Auth != nil {

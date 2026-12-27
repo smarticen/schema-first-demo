@@ -18,6 +18,12 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           version: 10.15.0
+      - name: Install the Lean toolchain and check the formal library
+        uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: formal/lean
+          auto-config: "false"
+          build: "true"
       - name: Install build tools
         run: |
           sudo apt-get update
@@ -26,10 +32,14 @@ jobs:
           go install ./cmd/sf
           sf tools install
           sf doctor
-      - name: Verify framework and Todo
+      - name: Verify both targets, application models and resident pipelines
         run: task verify:all
       - name: Verify Wiki and browser client tests
         working-directory: examples/wiki
         run: task verify
+      - name: Check Go and Node starters in Chromium
+        run: task test:browser
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
       - name: Check tracked files
         run: git diff --exit-code

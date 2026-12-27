@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <title>完成</title>
+  <rect width="48" height="48" fill="#1c5849" rx="12"/>
+  <circle cx="32" cy="14" r="6" fill="#f8b262"/>
+  <path d="m9 26 9 9 18-18" stroke="#fffdf1" fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

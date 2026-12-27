@@ -43,7 +43,7 @@ func exportDocs(dir, out, format string, public bool) error {
 	if err != nil {
 		return err
 	}
-	if dirExists(filepath.Join(root, "api")) || dirExists(filepath.Join(root, "schema", "api")) {
+	if dirExists(apiRoot(root)) {
 		ref, err := buildReference(root, tmp, cfg)
 		if err != nil {
 			return err
@@ -79,57 +79,42 @@ func renderExportMarkdown(site docSite, public bool) string {
 		b.WriteString(strings.TrimSpace(site.Intro) + "\n\n")
 	}
 
-	b.WriteString("## 目录\n\n")
-	if !public {
-		b.WriteString("- [产品概览与模块全景](#产品概览与模块全景)\n")
-		if len(site.Workflows) > 0 {
-			b.WriteString("- [关键业务流程](#关键业务流程)\n")
-		}
-		b.WriteString("- [RBAC 与角色能力矩阵](#rbac-与角色能力矩阵)\n")
-	}
-	b.WriteString("- [API 接口](#api-接口)\n")
-	b.WriteString("- [数据模型](#数据模型)\n")
-	if !public {
-		b.WriteString("- [领域事件目录](#领域事件目录)\n")
-	}
-	b.WriteString("- [错误目录](#错误目录)\n")
-	if !public {
-		b.WriteString("- [架构拓扑与数据库](#架构拓扑与数据库)\n")
-		if len(site.Acceptance) > 0 {
-			b.WriteString("- [验收场景矩阵](#验收场景矩阵)\n")
-		}
-	}
-	b.WriteString("\n---\n\n")
-
 	ref := site.Reference
 	if ref == nil {
 		return b.String()
 	}
-
+	// Build the index and body together. Explicit, stable anchors keep a
+	// project name, translated heading or absent section from breaking links.
+	b.WriteString("## 目录\n\n")
+	var body strings.Builder
+	add := func(anchor, title, markdown string) {
+		fmt.Fprintf(&b, "- [%s](#sf-%s)\n", title, anchor)
+		fmt.Fprintf(&body, "\n---\n\n<a id=\"sf-%s\"></a>\n\n%s\n", anchor, strings.TrimSpace(markdown))
+	}
 	if !public && ref.Docs != nil {
-		b.WriteString(ref.productOverviewMarkdown(site) + "\n---\n\n")
+		add("overview", "产品概览与模块全景", ref.productOverviewMarkdown(site))
 		for _, mod := range site.Modules {
-			b.WriteString(ref.moduleMarkdown(mod) + "\n---\n\n")
+			body.WriteString("\n---\n\n" + ref.moduleMarkdown(mod))
 		}
 		if len(site.Workflows) > 0 {
-			b.WriteString(ref.workflowsMarkdown(site) + "\n---\n\n")
+			add("workflows", "关键业务流程", ref.workflowsMarkdown(site))
 		}
-		b.WriteString(ref.Docs.rbacMarkdown() + "\n---\n\n")
+		add("rbac", "RBAC 与策略矩阵", ref.Docs.rbacMarkdown())
 	}
-	b.WriteString(ref.apiMarkdown() + "\n---\n\n")
-	b.WriteString(ref.modelsMarkdown() + "\n---\n\n")
+	add("api", "API 接口", ref.apiMarkdown())
+	add("models", "数据模型", ref.modelsMarkdown())
 	if !public && ref.Docs != nil {
-		b.WriteString(ref.Docs.eventMarkdown() + "\n---\n\n")
+		add("events", "领域事件目录", ref.Docs.eventMarkdown())
 	}
 	if ref.Docs != nil {
-		b.WriteString(ref.Docs.errorMarkdown() + "\n---\n\n")
+		add("errors", "错误目录", ref.Docs.errorMarkdown())
 	}
 	if !public {
-		b.WriteString(ref.topologyMarkdown() + "\n---\n\n")
-		b.WriteString(ref.databaseMarkdown(func(name string) string { return "`" + name + "`" }) + "\n")
+		add("topology", "服务拓扑", ref.topologyMarkdown())
+		add("database", "数据库", ref.databaseMarkdown(func(name string) string { return "`" + name + "`" }))
 		if len(site.Acceptance) > 0 {
-			b.WriteString("\n---\n\n" + ref.acceptanceMarkdown(site) + "\n")
+			add("acceptance", "验收场景矩阵", ref.acceptanceMarkdown(site))
 		}
 	}
-	return b.String()
+	return b.String() + body.String()
 }

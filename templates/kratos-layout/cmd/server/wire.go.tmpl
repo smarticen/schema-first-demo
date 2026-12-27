@@ -10,7 +10,9 @@ import (
 
 	"{{.GoModule}}/internal/biz"
 	"{{.GoModule}}/internal/conf"
+{{- if ne .DB "none"}}
 	"{{.GoModule}}/internal/data"
+{{- end}}
 	"{{.GoModule}}/internal/server"
 	"{{.GoModule}}/internal/service"
 
@@ -18,7 +20,7 @@ import (
 	"github.com/google/wire"
 )
 
-// wireApp init kratos application.
-func wireApp(*conf.Server, *conf.Data, *slog.Logger) (*kratos.App, func(), error) {
-	panic(wire.Build(server.ProviderSet, data.ProviderSet, biz.ProviderSet, service.ProviderSet, newApp))
+// Group the layers so worker-only applications can leave the public service set empty.
+func wireApp(*conf.Server, {{if ne .DB "none"}}*conf.Data, {{end}}*slog.Logger) (*kratos.App, func(), error) {
+	panic(wire.Build(wire.NewSet(server.ProviderSet, {{if ne .DB "none"}}data.ProviderSet, {{end}}biz.ProviderSet, service.ProviderSet), newApp))
 }

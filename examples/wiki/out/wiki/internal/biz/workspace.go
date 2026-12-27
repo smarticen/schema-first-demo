@@ -42,16 +42,18 @@ type Store interface {
 	Failures(context.Context, string) (string, []string, error)
 }
 type Workspace struct {
-	retrieval *RetrievalUsecase
-	store     Store
-	spaces    *SpaceUsecase
-	sources   *SourceUsecase
-	pages     *WikiPageUsecase
-	schemas   *MetaSchemaUsecase
-	compiler  *CompilerUsecase
-	audit     *AuditUsecase
-	mu        sync.Mutex
-	active    map[string]string
+	retrieval    *RetrievalUsecase
+	store        Store
+	spaces       *SpaceUsecase
+	sources      *SourceUsecase
+	pages        *WikiPageUsecase
+	schemas      *MetaSchemaUsecase
+	compiler     *CompilerUsecase
+	audit        *AuditUsecase
+	auditWriter  *ActorRuntime[struct{}, auditRequest]
+	compilations *PipelineStage[refreshJob, refreshResult]
+	mu           sync.Mutex
+	active       map[string]string
 }
 
 func NewWorkspace(store Store, spaces *SpaceUsecase, sources *SourceUsecase, pages *WikiPageUsecase, schemas *MetaSchemaUsecase, compiler *CompilerUsecase, audit *AuditUsecase) *Workspace {

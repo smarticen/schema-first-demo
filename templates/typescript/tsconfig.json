@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node", "vite/client"],
+    "module": "NodeNext",
+    "jsx": "react-jsx",
+    "paths": { "@/*": ["./src/*", "./src/*.ts", "./src/*.tsx"] },
+    "rootDir": ".",
+    "outDir": ".build",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "verbatimModuleSyntax": true,
+    "noEmitOnError": true,
+    "skipLibCheck": true
+  },
+  "include": ["src", "server", "vite.config.ts"],
+  "exclude": ["server/cells/**", "server/handlers/**"]
+}

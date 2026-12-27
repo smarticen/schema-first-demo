@@ -12,7 +12,7 @@ import (
 
 	kratoserrors "github.com/go-kratos/kratos/v3/errors"
 	"github.com/google/uuid"
-{{- if .Service.HasUpdateMask}}
+{{- if and .Service.HasUpdateMask (gt (len .Service.MutableFields) 0)}}
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 {{- end}}
 )

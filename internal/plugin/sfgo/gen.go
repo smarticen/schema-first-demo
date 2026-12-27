@@ -1,0 +1,103 @@
+// Package sfgo emits the Go application layers of a Kratos project.
+// In buf.gen.yaml use strategy: all, local: [sf, _plugin, go] and
+// opt: go_module=example.com/app. Direct output is a fresh set of files.
+// Use sf generate for incremental updates to an existing application.
+package sfgo
+
+import (
+	"flag"
+	"fmt"
+
+	v2 "schema-first-demo/gen/go/sf/arch/v2"
+	"schema-first-demo/internal/archir"
+	"schema-first-demo/internal/codegen"
+	"schema-first-demo/internal/plugin"
+
+	"golang.org/x/mod/module"
+	"google.golang.org/protobuf/compiler/protogen"
+	"google.golang.org/protobuf/types/descriptorpb"
+)
+
+// Run consumes one CodeGeneratorRequest and writes only its response to stdout.
+func Run() error {
+	var opts codegen.Options
+	var flags flag.FlagSet
+	flags.StringVar(&opts.GoModule, "go_module", "", "application Go module")
+	flags.StringVar(&opts.TemplateDir, "dir", "", "template override directory")
+	flags.StringVar(&opts.DB, "db", "", "none, sqlite, postgres or mysql")
+	flags.BoolVar(&opts.Connect, "connect", false, "serve browser RPCs through Kratos")
+	return plugin.RunPortable(protogen.Options{ParamFunc: flags.Set}, func(gen *protogen.Plugin) error {
+		plan, err := prepare(gen, opts)
+		if err != nil {
+			return err
+		}
+		return plan.model.RenderGo(plan.opts, codegen.GoOutput{Emit: func(name string, body []byte) error {
+			_, err := gen.NewGeneratedFile(name, "").Write(body)
+			return err
+		}})
+	})
+}
+
+// Plan lets the application check storage and choose the frontend from the
+// same projection before writing any bindings. Render uses that exact model.
+type Plan struct {
+	Arch    *archir.Architecture
+	Storage []*codegen.ResourceSpec
+	model   *codegen.ProjectModel
+	opts    codegen.Options
+}
+
+func Prepare(opts codegen.Options, fds *descriptorpb.FileDescriptorSet) (*Plan, error) {
+	opts.GoOnly = true
+	gen, err := opts.NewPlugin(fds)
+	if err != nil {
+		return nil, err
+	}
+	return prepare(gen, opts)
+}
+
+// Render retains the ownership and incremental method rules of the destination.
+func (p *Plan) Render(root string) error {
+	return p.model.RenderGo(p.opts, codegen.GoOutput{Root: root})
+}
+
+func prepare(gen *protogen.Plugin, opts codegen.Options) (*Plan, error) {
+	if opts.GoModule == "" {
+		return nil, fmt.Errorf("sf _plugin go requires opt: go_module=<module>")
+	}
+	if err := module.CheckImportPath(opts.GoModule); err != nil {
+		return nil, fmt.Errorf("invalid go_module: %w", err)
+	}
+	switch opts.DB {
+	case "", "none", "sqlite", "postgres", "mysql":
+	default:
+		return nil, fmt.Errorf("unknown database dialect %q", opts.DB)
+	}
+	opts.GoOnly = true
+	opts.DefaultLanguage = v2.TargetLanguage_TARGET_LANGUAGE_GO
+	model, err := codegen.ParsePlugin(opts, gen)
+	if err != nil {
+		return nil, err
+	}
+	if err = plugin.ValidateProjection(gen, model.Arch, opts.DefaultLanguage); err != nil {
+		return nil, err
+	}
+	if model.DB == "" {
+		model.DB = "none"
+		starters, err := codegen.SelectStarters(model.Arch, opts.DefaultLanguage)
+		if err != nil {
+			return nil, err
+		}
+		if len(starters) > 0 {
+			model.DB = "sqlite"
+		}
+	}
+	storage, err := model.StarterStorage()
+	if err != nil {
+		return nil, err
+	}
+	if len(model.Services) == 0 {
+		return nil, fmt.Errorf("no Go services in the application model, select a matching target or declare a Go cell")
+	}
+	return &Plan{model: model, opts: opts, Arch: model.Arch, Storage: storage}, nil
+}

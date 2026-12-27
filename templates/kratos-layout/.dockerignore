@@ -1,0 +1,16 @@
+.git
+**/node_modules
+**/.build
+**/.cache
+**/.sf
+**/.env
+**/.env.*
+**/*.db
+**/*.db-*
+**/*.sqlite*
+**/*.log
+/bin
+/data
+/configs
+/out
+/web

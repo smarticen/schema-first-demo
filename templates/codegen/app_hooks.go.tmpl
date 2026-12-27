@@ -1,8 +1,9 @@
 package server
 
 import (
-{{if .Bindings.Middleware}}{{range .PublicServices}}{{if .HasClientStream}}{{.PkgAlias}} "{{.PkgImportPath}}"
-{{end}}{{end}}{{end}}"{{.GoModule}}/internal/biz";stdhttp "net/http";"strings";{{if .Bindings.Schedule}}"github.com/robfig/cron/v3";{{end}}{{if .Bindings.Middleware}}"github.com/go-kratos/kratos/v3/middleware";"google.golang.org/protobuf/proto";{{end}}{{if .Bindings.Local}}"net";"encoding/json";{{end}}{{if .Bindings.Downloads}}"time";"bytes";{{end}}
+{{if .Bindings.Principal}}"slices";"errors";{{end}}
+{{if .Bindings.Middleware}}{{range .ClientStreamInputPackages}}{{.PkgAlias}} "{{.PkgImportPath}}"
+{{end}}{{end}}"{{.GoModule}}/internal/biz";stdhttp "net/http";"strings";{{if .Bindings.Schedule}}"github.com/robfig/cron/v3";{{end}}{{if .Bindings.Middleware}}"github.com/go-kratos/kratos/v3/middleware";"google.golang.org/protobuf/proto";{{end}}{{if .Bindings.Local}}"net";"encoding/json";{{end}}{{if .Bindings.Downloads}}"time";"bytes";{{end}}
 	"context"
 	"log/slog"
 
@@ -29,7 +30,16 @@ type ServerOptions struct {
 	ExtraServers    []transport.Server
 }
 
-func NewServerOptions(logger *slog.Logger,work *biz.{{.Bindings.Application}})*ServerOptions{return &ServerOptions{Logger:logger,{{if .Bindings.Schedule}}ExtraServers:[]transport.Server{&scheduler{work:work,engine:cron.New(),logger:logger}},{{end}}ExtraHTTPRoutes:func(srv *http.Server){ {{range .Bindings.Routes}}{{.}}(srv);{{end}}
+func NewServerOptions(logger *slog.Logger,work *biz.{{.Bindings.Application}})*ServerOptions{return &ServerOptions{Logger:logger,
+{{if .Bindings.Principal}}Auth: func(ctx context.Context, _ transport.Header) (AuthPrincipal, error) {
+    id,roles,permissions,scopes,err:=work.{{.Bindings.Principal}}(ctx)
+    return AuthPrincipal{ID:id, Roles:roles, Permissions:permissions, Scopes:scopes},err
+},
+AuthorizeScope: func(_ context.Context, p AuthPrincipal, scope string, _,_ []string) error {
+    if scope=="" || !slices.Contains(p.Scopes,scope){return errors.New("scope denied")}
+    return nil
+},
+{{end}}{{if .Bindings.Schedule}}ExtraServers:[]transport.Server{&scheduler{work:work,engine:cron.New(),logger:logger}},{{end}}ExtraHTTPRoutes:func(srv *http.Server){ {{range .Bindings.Routes}}{{.}}(srv);{{end}}
 {{if .Bindings.Downloads}}srv.HandleFunc({{quote .Bindings.Downloads}},func(writer stdhttp.ResponseWriter,request *stdhttp.Request){body,name,mime,err:=work.Download(request.Context(),request.URL.Query());if err!=nil{stdhttp.Error(writer,err.Error(),403);return};writer.Header().Set("Cache-Control","private, no-store");writer.Header().Set("X-Content-Type-Options","nosniff");writer.Header().Set("Content-Type",mime);if name!=""{writer.Header().Set("Content-Disposition","attachment; filename="+name)};stdhttp.ServeContent(writer,request,name,time.Time{},bytes.NewReader(body))}){{end}}
 }}}
 {{if .Bindings.Middleware}}
@@ -37,7 +47,7 @@ func access(app *biz.{{.Bindings.Application}})middleware.Middleware{return func
  msg,ok:=input.(proto.Message)
  if !ok && input==nil {
  switch info.Operation(){
- {{range .PublicServices}}{{$svc:=.}}{{range .Methods}}{{if .ClientStream}}case "/{{$svc.FullName}}/{{.ProtoName}}": msg=&{{$svc.PkgAlias}}.{{.InputGoName}}{}
+ {{range .PublicServices}}{{$svc:=.}}{{range .Methods}}{{if .ClientStream}}case "/{{$svc.FullName}}/{{.ProtoName}}": msg=&{{.InputAlias}}.{{.InputGoName}}{}
  {{end}}{{end}}{{end}}
  }
  }

@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package wire.v1;
+
+import "sf/arch/v2/arch.proto";
+
+option go_package = "example.com/interop/api/wire/v1;wirev1";
+
+service WireService {
+  rpc Exchange(Packet) returns (Packet) {
+    option (sf.arch.v2.port) = {
+      policy: {
+        auth: {public: true}
+      }
+    };
+  }
+}
+
+message Packet {
+  repeated Frame frames = 1;
+  string sender = 2;
+}
+
+enum Colour {
+  COLOUR_UNSPECIFIED = 0;
+  COLOUR_BLUE = 1;
+}
+
+message Frame {
+  message Entry {
+    map<string, bytes> tags = 1;
+  }
+
+  optional uint32 revision = 1;
+  oneof content {
+    string title = 2;
+    bytes blob = 3;
+    sint64 delta = 4;
+  }
+  int64 low = 5;
+  int64 high = 6;
+  uint64 unsigned = 7;
+  sfixed32 signed_low = 8;
+  fixed32 unsigned_high = 9;
+  Colour colour = 10;
+  map<string, Entry> entries = 11;
+  bytes raw = 12;
+  repeated sint64 samples = 13;
+}

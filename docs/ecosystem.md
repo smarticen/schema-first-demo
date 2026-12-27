@@ -1,63 +1,73 @@
-# 生态对照
+# 生态选型和扩展边界
 
-本仓库遵循**生态优先**：每项能力先核对 Protobuf / Buf / Kratos / Go 生态是否已有成熟方案并直接复用；只有生态确实缺失时才自研，且自研插件必须遵循标准 `protoc` 插件协议（`protogen` 读取 `CodeGeneratorRequest`、写出 `CodeGeneratorResponse`，经 `buf.gen.yaml` 的 `local:` 接入）。生成的项目只依赖成熟开源库，不导入本仓库或任何自研运行时包。
+优先使用官方插件、社区维护的框架和标准接口。选择版本时同时检查上游维护状态、目标平台、锁文件和生成项目的实测结果。每个应用拥有业务代码和生成代码，运行时无需安装 `sf` 或导入本仓库。
 
-## 能力对照
+## Protobuf 与 Go
 
-| 能力 | 生态方案 | 本仓库的角色 |
-| :--- | :--- | :--- |
-| 字段 / 消息校验 | `buf.build/bufbuild/protovalidate`（`buf.validate` 注解）+ `buf.build/go/protovalidate v1.4.1` 运行时 CEL 校验器；Kratos `middleware/validate`；AIP `google.api.field_behavior` | 只生成 `internal/server/validator_gen.go`：`NewProtoValidator()` 用 `protovalidate.WithMessages(...)` 预编译公开 RPC 请求消息，`validateRequest()` 先跑 AIP 必填再跑 Protovalidate。**不生成校验代码、不手写规则**；Protovalidate 是运行时校验器，Go 不需要校验 codegen 插件 |
-| API / gRPC / HTTP / OpenAPI | `protoc-gen-go`、`protoc-gen-go-grpc`、`protoc-gen-go-http`、`protoc-gen-openapi` | 直接经 `buf.gen.yaml` 调用，不包装 |
-| 错误构造 | `protoc-gen-go-errors/v3`（读取 `(errors.code)` / `(errors.default_code)`） | 官方插件生成 `*_errors.pb.go` 的 `Error*` / `Is*`；`sf _plugin errors` 只补充官方注解无法表达的 `DefaultError*` / `i18n_key` / `retryable` 元数据（`*_error_helpers.pb.go`），不重复生成构造函数 |
-| 错误码 / HTTP 映射 | Kratos `errors` 包 + `(errors.code)` | `sfopts.EffectiveErrorStatus` 优先读取官方注解，兼容旧 `(sf.v1.error).http_status` |
-| 编译期选项解析 | 生成的 `internal/sfopts/sfv1/options.pb.go` 与 `internal/sfopts/kratoserrors/errors.pb.go`（`proto/` 下 `.proto` 为唯一源码）+ `proto.GetExtension` + `google.golang.org/genproto/googleapis/api/annotations` | 不再手写 `protowire` 线格式解析，`sf` CLI 自身不依赖 Kratos 运行时；源码协议目录不存放生成 Go 文件 |
-| Schema 构建 / lint / breaking | Buf v1.76.0 | `sf lint` 直接调用 `buf lint` / `buf build` / `buf breaking` |
-| 数据库访问 | sqlc v1.32.0 | 生成 `internal/data` 查询代码；`statements.go.tmpl` 的原始 SQL map 是绑定模式的逃生通道（见「已知重复」） |
-| 迁移 / 快照 | Atlas v1.4.0 CLI | 迁移回放、schema inspect、`schema.json` |
-| 依赖注入 | Google Wire v0.7.0 | 生成 `wire_gen.go` |
-| AIP 分页 / 过滤 / 排序 / FieldMask / 必填 | `go.einride.tech/aip v0.87.0` | 直接复用；`aip_sql.go.tmpl` 仅因 AIP 没有 SQL translator 而自研 |
-| 中间件（校验 / 恢复 / 日志 / 限流 / 熔断 / selector） | Kratos `middleware/*` | 直接复用；`sfpolicy` 只生成策略绑定与组合 |
-| 缓存 / 并发 / 限流原语 | `hashicorp/golang-lru/v2`（+expirable）、`golang.org/x/sync/singleflight`、`golang.org/x/time/rate` | 生成代码直接使用 |
-| 可观测性 | Kratos `contrib/otel/v3` | 直接复用 |
-| 分层导入边界 | golangci-lint `depguard`（v2.16.0） | `sf lint` 优先调用 golangci-lint depguard（用 `internal/lint.LayerBoundaries` 渲染的临时配置）；未安装或无法完成时回退内置 AST 检查 |
-| 复杂度 / 密钥扫描 | golangci-lint（`cyclop` / `funlen` / `gocognit` / `gosec`）+ gitleaks | `sf quality check` 优先调用外部工具，并把 `sf.yaml` 的复杂度阈值注入 golangci-lint 有效配置；内置 `gocomplexity.go` 与密钥正则仅在未安装外部工具时作为零依赖回退 |
-| 文档站点 | Astro Starlight + `starlight-openapi` + `astro-mermaid` + LikeC4 | 直接复用；`sf docs build` 只负责生成 Markdown 与模型 |
-| 拓扑图渲染 | Mermaid / LikeC4 | 直接复用渲染器；`sf _plugin topology` 只负责从 `sf.v1` 选项生成模型 |
+| 能力 | 采用的方案 | 脚手架负责的部分 |
+| --- | --- | --- |
+| 契约、兼容性 | [Buf](https://buf.build/docs/configuration/v2/buf-gen-yaml/)、标准 `protoc` 插件、`proto.GetExtension` | 解析 `sf.arch.v2` 和历史 `sf.v1`，建立统一拓扑，选择本地服务 |
+| 资源关联 | [Google 资源类型和引用](https://google.aip.dev/123)、`aipreflect`、[protoprint](https://pkg.go.dev/github.com/jhump/protoreflect/v2/protoprint) | 从消息扩展和描述符生成 CRUD 契约，按完整类型绑定本地 UUID 引用，保留原始字段号与校验 |
+| API | `protoc-gen-go`、`protoc-gen-go-grpc`、Kratos `protoc-gen-go-http`、`protoc-gen-openapi` | 传递 Buf 配置，补全 Go 包映射，组合服务和钩子 |
+| 浏览器访问 Go | [Connect-Go](https://github.com/connectrpc/connect-go) | 将 `/rpc` 对接 Kratos 的 operation、校验、授权和错误，复用业务方法 |
+| 校验与更新 | [Protovalidate](https://protovalidate.com/)、`go.einride.tech/aip`、`google.api.field_behavior`、Protobuf FieldMask | 按输入消息预编译校验，识别 [AIP-203](https://google.aip.dev/203) 的必填、不可变、仅输出字段，按[字段掩码](https://google.aip.dev/161)限制可写列 |
+| 错误 | `protoc-gen-go-errors/v3`、`(errors.code)` 和 `(errors.default_code)` | 复用官方 `Error*` 与 `Is*`，补充默认消息、国际化键和可重试标记 |
+| 持久化 | [Atlas](https://atlasgo.io/)、[sqlc](https://sqlc.dev/)、modernc SQLite、pgx、go-sql-driver/mysql | 从目标结构生成[增量迁移](https://atlasgo.io/versioned/diff)、回放历史、提取快照、生成查询和仓储。动态命名 SQL 仅用于应用绑定。AIP 过滤与排序转成参数化查询 |
+| 依赖和生命周期 | Kratos v3、Google Wire、`transport.Server` | 按需生成提供者和 `RegisterArchitecture` 接入点，统一管理启停 |
+| 策略和观测 | Kratos middleware、OpenTelemetry、`golang-lru/v2`、`x/sync/singleflight`、`x/time/rate` | 从方法注解生成授权、作用域、缓存、幂等、限流与审计。进程间状态共享由部署方提供 |
+| 监督与并发 | `suture/v4`、`go-disruptor`、`go-streams` | 按模型生成单写者、分片、环形缓冲与流水线，处理请求关联、取消和排空。CRDT 的合并函数由应用实现 |
+| 分层和质量 | golangci-lint、depguard、gitleaks、jscpd、ast-grep | 统一分层规则和工具配置，区分手写与生成文件 |
 
-## 自研插件与边界
+[Google Wire](https://github.com/google/wire) 上游已于 2025 年 8 月归档。仓库按已有 Kratos 模板约定固定 v0.7.0，将依赖集中在构建期。升级 Go 前需验证 `wire ./cmd/server` 和生成应用构建，定制 Layout 可以替换装配方式。
 
-以下能力生态中确实没有等价方案，因此保留自研，但全部遵循标准 `protoc` 插件协议，可独立接入任意 `buf.gen.yaml`：
+## TypeScript 与网页
 
-| 插件 | 为什么自研 | 接入方式 |
-| :--- | :--- | :--- |
-| `sf _plugin errors` | 官方 `protoc-gen-go-errors/v3` 只生成 `Error*` / `Is*`，不表达默认消息、i18n key、retryable | `protogen` 标准插件，`buf.gen.yaml` 的 `local:` |
-| `sf _plugin policy` | 生态没有从 Protobuf 选项生成 Kratos 鉴权 / 限流 / 幂等 / 缓存 / 审计中间件的等价插件；生成代码只组合 Kratos 与成熟库 | 同上 |
-| `sf _plugin topology` | 拓扑模型来自 `sf.v1` 自有选项，生态无等价插件；渲染交给 Mermaid / LikeC4 | 同上 |
-| `sf _plugin template` | 消费 `codegen.ProjectModel`、`__service__` 展开与增量同步，`protoc-gen-gotemplate` 不是 drop-in | 同上 |
-| `aip_sql.go.tmpl` | AIP 提供解析 / 分页 / FieldMask，但没有 SQL translator | 模板生成，不新增运行时依赖 |
+| 能力 | 采用的方案 | 集成方式 |
+| --- | --- | --- |
+| 消息与传输 | [Protobuf-ES](https://github.com/bufbuild/protobuf-es) 2、[Connect-Web](https://connectrpc.com/docs/web/choosing-a-protocol/)、Connect Node 2 | 两个后端共用浏览器 SDK。协议编解码、流和错误交给官方库 |
+| 请求状态 | [Connect Query](https://github.com/connectrpc/connect-query-es)、[TanStack Query](https://tanstack.com/query/latest) 5 | 生成 RPC 描述符，应用管理查询键、变更和刷新 |
+| 页面 | React 19、Vite 8、[Tailwind CSS 4](https://tailwindcss.com/docs/installation/using-vite) | CSS 主题变量和响应式布局。开发时 Vite 代理同源请求，构建后由服务直接提供静态文件 |
+| 交互与样式 | [Radix UI](https://www.radix-ui.com/)、Lucide、class-variance-authority、clsx、tailwind-merge | 复用对话框、复选框和切换组。提供 [shadcn/ui 配置](https://ui.shadcn.com/docs/installation/vite)和按钮组件，按需引入更多组件 |
+| Node 接口 | `@bufbuild/protovalidate`、Connect handler 和 interceptor、`lru-cache`、`limiter` | 生成策略与注册表。保留应用自己的鉴权入口，按消息检查流输入，审计只记录元数据 |
+| 并发与数据 | `p-queue`、`@sindresorhus/fnv1a`、Piscina、`node:sqlite`、[pg](https://node-postgres.com/features/pooling)、[mysql2](https://sidorares.github.io/node-mysql2/docs/examples/connections/create-pool) | PostgreSQL 和 MySQL 按需安装驱动，全部资源共用连接池。进程内队列和 UTF-8 分片。Todo 和 CRUD 资源以有界队列把 SQLite 操作移出事件循环。并行计算示例用 Piscina 共享预分配的帧缓冲区，见[流水线测试](../tests/pipeline/README.md) |
+| 工具链 | npm workspaces、TypeScript strict、Biome、Node Test Runner、Playwright、axe-core、Autocannon | 应用依赖固定在 [package-lock.json](../templates/typescript/package-lock.json)。浏览器与负载工具隔离在框架测试中 |
 
-## 零依赖回退
+## 插件与模板
 
-- **分层检查**：`sf lint` 优先运行 `golangci-lint run --enable-only depguard`（配置由 `internal/lint.LayerBoundaries` 经 `internal/quality.RenderDepguardRules` 渲染）。未安装 golangci-lint、或 schema-only 临时目录尚未生成快照导致无法加载包时，回退到 `internal/lint.CheckLayers`（Go AST）。两条路径由同一份规则 spec 驱动，测试保证 `.golangci.yml.tmpl` 与渲染结果不漂移。
-- **质量门禁**：`sf quality check` 以 golangci-lint（`cyclop` / `funlen` / `gocognit` / `gosec` / `depguard`）与 gitleaks 为主；`cyclop` / `funlen` 阈值由 `sf.yaml` 注入临时有效配置，不要求重写项目自身的 `.golangci.yml`。未安装外部工具时才运行内置复杂度与密钥检查，缺失工具会在报告中标注。
-- **schema-only 目录**：`sf lint` 在临时目录中运行，不要求 golangci-lint 存在。
+[Go 计划](../templates/kratos-layout/buf.gen.yaml)与 [TypeScript 计划](../templates/typescript/buf.gen.typescript.yaml)通过 `local` 运行插件。Go 的 [配置](../templates/kratos-layout/buf.gen.config.yaml)和[扩展绑定](../templates/kratos-layout/buf.gen.options.yaml)分别只调用 `protoc-gen-go`，防止把导入的外部服务当作应用入口，或用空文档覆盖 OpenAPI。每个 `sf _plugin` 从标准输入读取 `CodeGeneratorRequest`，向标准输出写入 `CodeGeneratorResponse`。同一 `sf` 二进制可接入已有 Buf 工作流。
 
-## 保留边界
+| 插件 | 项目特有的输出 |
+| --- | --- |
+| `go` | Go 应用层、依赖提供者、sqlc 查询、测试和本地流水线。独立调用返回标准插件响应，`sf generate` 复用同一实现并处理增量文件 |
+| `errors` | `*_error_helpers.pb.go` 的默认消息与附加元数据 |
+| `policy` | 按方法生成 Kratos 中间件及服务级状态 |
+| `topology` | 拓扑 JSON、Mermaid 和 LikeC4 模型 |
+| `template` | 自定义模板、服务名展开与描述符上下文 |
+| `typescript` | 公开服务索引、策略、Node 注册和应用处理器初稿。消息和查询方法由官方插件生成 |
 
-- `templates/codegen/statements.go.tmpl` 只服务 `schema/bindings/app.yaml` 的动态命名查询逃生通道；sqlc 生成静态方法，无法表达运行期按名字选择语句。常规 CRUD 一律使用 sqlc query 文件。
-- 迁移执行、校验与回放均由 Atlas 完成；`internal/dbsnapshot` 只为 `sf lint` 和文档生成提供零依赖的结构化表/关系元数据，不实现迁移引擎。
-- `proto/` 源码树只放 `.proto` 与嵌入入口；`proto/sf/v1/options.proto` 的生成类型位于 `internal/sfopts/sfv1/options.pb.go`，`proto/kratos/errors/errors.proto` 的生成类型位于 `internal/sfopts/kratoserrors/errors.pb.go`，生成项目则位于各自模块内。`sf` CLI 自身不依赖 `github.com/go-kratos/kratos/v3` 运行时，Kratos 仅由本地安装的官方 `protoc-gen-go-http` / `protoc-gen-go-errors` 插件和生成后的应用使用。
-- `sfpolicy` 的限流 / 缓存 / 幂等为进程内实现；多实例部署需要外部存储（如 Redis）或网关层限流。
+[Go 通用布局](../templates/kratos-layout/)、[TypeScript 通用布局](../templates/typescript/)、[多资源应用](../templates/resource/)和 [Todo 示例](../templates/todo/)各自维护。通用布局按目录装配。`sf new` 和 `sf template export --layout` 会组合相同的示例文件。
+
+[模板目录](../templates/codegen/)还包含 `resource.proto.tmpl`、`resource_error.proto.tmpl`、`resource_migration.sql.tmpl`、`cell.proto.tmpl`。它们由 `sf add` 创建可修改的输入。`sf generate` 根据输入生成目标代码。扩展项目布局用 `sf template export --layout`，修改生成规则用 `sf template export`。
+
+## 验收与回退
+
+- `sf lint` 使用 `buf lint` 和拓扑检查。Go 分层约束优先通过 depguard 执行，在工具缺失或包无法加载时回退 Go AST。两者读取同一份 [LayerBoundaries](../internal/lint/) 规则。
+- `sf quality check` 显示工具缺失或失败。缺少 golangci-lint 或 gitleaks 时可运行内置复杂度或密钥检查。`sf verify --strict-tools` 将本次检查所需的缺失工具视为失败。Node 独立项目跳过 Go 专用检查。
+- 运行时的本地缓存、幂等、邮箱和限流受单进程限制。多个实例需要按业务语义选择共享存储、网关或消息系统。`sf docs build` 通过 Astro Starlight、Mermaid 和 LikeC4 生成独立文档。
+
+## Kratos 路径参数
+
+Go 模板固定到 [Kratos 的 BuildPath 修订](https://github.com/go-kratos/kratos/blob/56cfd65deee9/transport/http/path.go)。HTTP 客户端将路径模板中的 Proto 字段名与请求字段匹配，允许 `space_id` 对应默认 JSON 名 `spaceId`。v3.0.0 的旧逻辑会漏填部分路径。Wiki 已移除为绕过此问题添加的 16 处 `json_name` 覆写，维持原有 JSON 协议。既有项目更新方式见[迁移说明](guide.md#目录和迁移)。
 
 ## 版本基线
 
-以下版本已对照本地 Go module cache 与 `goproxy.cn` 核实：
+下表列出模板与安装命令所选版本。可选 Go 并发库在首次生成实际导入时补齐依赖版本，保留应用已有的版本和替换设置。`sf tools install` 保留已经安装的工具，实际环境以 `sf doctor` 为准。TypeScript 版本见[网页清单](../templates/typescript/package.json)和[服务端清单](../templates/typescript/server/package.json)。
 
 | 组件 | 版本 |
 | :--- | :--- |
 | `buf.build/go/protovalidate` | v1.4.1 |
 | `buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go` | v1.36.12-20261204210525-474a40234d2e.2 |
-| `github.com/go-kratos/kratos/v3` | v3.0.0 |
+| `github.com/go-kratos/kratos/v3` | v3.0.1-0.20261123032133-56cfd65deee9 |
 | `github.com/go-kratos/kratos/cmd/protoc-gen-go-errors/v3` | v3.0.0-20261123032133-56cfd65deee9 |
 | `github.com/go-kratos/kratos/cmd/protoc-gen-go-http/v3` | v3.0.0-20261123032133-56cfd65deee9 |
 | `google.golang.org/protobuf` | v1.36.12 |
@@ -65,6 +75,7 @@
 | `github.com/google/gnostic/cmd/protoc-gen-openapi` | v0.7.1 |
 | `github.com/bufbuild/buf` | v1.76.0 |
 | `github.com/sqlc-dev/sqlc` | v1.32.0 |
+| `connectrpc.com/connect` | v1.21.1 |
 | `github.com/google/wire` | v0.7.0 |
 | Atlas | v1.4.0 |
 | `go.einride.tech/aip` | v0.87.0 |
@@ -74,6 +85,9 @@
 | Go | 1.26.11 |
 | Task | v3.55.0 |
 | `modernc.org/sqlite` | v1.64.0 |
+| `github.com/thejerf/suture/v4` | v4.0.6 |
+| `github.com/smarty/go-disruptor` | v0.5.0 |
+| `github.com/reugn/go-streams` | v0.13.0 |
 | `github.com/jackc/pgx/v5` | v5.14.0 |
 | `github.com/go-sql-driver/mysql` | v1.11.0 |
 | golangci-lint | v2.16.0 |

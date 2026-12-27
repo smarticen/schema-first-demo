@@ -23,6 +23,8 @@ personas:
     role: owner
     description: 空间创建者与最高管理者，负责空间生命周期、删除与角色授权。
     permissions:
+      - space:create
+      - space:join
       - space:read
       - space:write
       - space:delete
@@ -41,6 +43,8 @@ personas:
     role: admin
     description: 空间管理员，维护数据源连接、蓝图演进、统一刷新与只读凭证签发。
     permissions:
+      - space:create
+      - space:join
       - space:read
       - space:write
       - space:token
@@ -54,12 +58,25 @@ personas:
       - retrieval:read
       - refresh:read
       - refresh:trigger
+  - name: Editor
+    role: editor
+    description: 编辑页面和协作文档。
+    permissions:
+      - space:create
+      - space:join
+      - space:read
+      - schema:read
+      - wiki:read
+      - wiki:write
+      - retrieval:read
+      - refresh:read
   - name: Viewer
     role: viewer
     description: 只读成员，可浏览强结构化 Wiki 页面、溯源原件并执行多模态检索。
     permissions:
+      - space:create
+      - space:join
       - space:read
-      - source:read
       - schema:read
       - wiki:read
       - retrieval:read

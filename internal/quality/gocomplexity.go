@@ -30,7 +30,7 @@ func CheckGoComplexity(root string, spec Spec, onlyFiles []string) ([]Issue, err
 		if err != nil {
 			continue
 		}
-		if hasGeneratedBanner(f) {
+		if spec.ExcludeGenerated && ast.IsGenerated(f) {
 			continue
 		}
 		for _, decl := range f.Decls {
@@ -63,19 +63,6 @@ func CheckGoComplexity(root string, spec Spec, onlyFiles []string) ([]Issue, err
 		}
 	}
 	return issues, nil
-}
-
-func hasGeneratedBanner(f *ast.File) bool {
-	for _, cg := range f.Comments {
-		txt := cg.Text()
-		if strings.Contains(txt, "Code generated") && strings.Contains(txt, "DO NOT EDIT") {
-			return true
-		}
-		if cg.Pos() > f.Package {
-			break
-		}
-	}
-	return false
 }
 
 func calcCCN(body *ast.BlockStmt) int {

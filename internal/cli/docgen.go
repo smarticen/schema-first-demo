@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"schema-first-demo/internal/archir"
 	"schema-first-demo/internal/dbsnapshot"
 	"schema-first-demo/internal/sfopts"
 
@@ -19,6 +20,7 @@ import (
 // database connection or generated project is required.
 type richDocs struct {
 	Services []*richService
+	Models   map[string][]richField
 	Errors   []richError
 	Events   []richEvent
 	Config   []richConfig
@@ -27,6 +29,7 @@ type richDocs struct {
 }
 
 type richService struct {
+	Cell           *archir.Cell
 	FullName       string
 	Name           string
 	Slug           string
@@ -177,7 +180,7 @@ func sfRichFields(md protoreflect.MessageDescriptor) []richField {
 			Type:    sfFieldType(fd),
 			Comment: descriptorComment(fd),
 		}
-		if fo, ok := sfopts.GetFieldOptions(fd); ok {
+		if fo, ok := sfopts.EffectiveFieldOptions(fd); ok {
 			rf.PII = fo.Pii
 			rf.Filterable = fo.Filterable
 			rf.Sortable = fo.Sortable
@@ -192,7 +195,7 @@ func sfRichFields(md protoreflect.MessageDescriptor) []richField {
 	return fields
 }
 
-func buildRichDocs(raw []byte) (*richDocs, error) {
+func buildRichDocs(raw []byte, cfg *ProjectConfig, include func(string) bool) (*richDocs, error) {
 	var fds descriptorpb.FileDescriptorSet
 	if err := proto.Unmarshal(raw, &fds); err != nil {
 		return nil, fmt.Errorf("unmarshal descriptor set: %w", err)
@@ -201,7 +204,45 @@ func buildRichDocs(raw []byte) (*richDocs, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve descriptors: %w", err)
 	}
-	docs := &richDocs{}
+	arch, err := archir.BuildForInputs(&fds, cfg.language(), include)
+	if err != nil {
+		return nil, err
+	}
+	docs := &richDocs{Models: make(map[string][]richField)}
+	// OpenAPI only sees HTTP routes. Keep the message contracts used by
+	// local operators, events and RPC-only services in private references.
+	var record func(protoreflect.MessageDescriptor)
+	record = func(md protoreflect.MessageDescriptor) {
+		if md == nil || docSkipFile(md.ParentFile().Path()) {
+			return
+		}
+		name := string(md.FullName())
+		if _, seen := docs.Models[name]; seen {
+			return
+		}
+		docs.Models[name] = sfRichFields(md)
+		for i := 0; i < md.Fields().Len(); i++ {
+			field := md.Fields().Get(i)
+			if field.IsMap() {
+				field = field.MapValue()
+			}
+			record(field.Message())
+		}
+	}
+	recordByName := func(name string) {
+		if name == "" {
+			return
+		}
+		desc, err := files.FindDescriptorByName(protoreflect.FullName(strings.TrimPrefix(name, ".")))
+		if err == nil {
+			if md, ok := desc.(protoreflect.MessageDescriptor); ok {
+				record(md)
+			}
+		}
+	}
+	for _, ch := range arch.Channels {
+		recordByName(ch.MessageType)
+	}
 	events := map[string]*richEvent{}
 	eventFor := func(name string) *richEvent {
 		if e, ok := events[name]; ok {
@@ -222,25 +263,19 @@ func buildRichDocs(raw []byte) (*richDocs, error) {
 		}
 		for i := 0; i < fd.Services().Len(); i++ {
 			sd := fd.Services().Get(i)
-			so, _ := sfopts.GetServiceOptions(sd)
-			rs := &richService{
-				FullName:       string(sd.FullName()),
-				Name:           string(sd.Name()),
-				Source:         source,
-				DeploymentUnit: "monolith",
-				Methods:        []richMethod{},
+			cell := arch.CellByFullName[string(sd.FullName())]
+			if cell == nil {
+				continue
 			}
-			if so != nil {
-				rs.Domain = so.Domain
-				rs.Owner = so.Owner
-				rs.Summary = so.Summary
-				rs.Internal = so.Internal
-				if so.DeploymentUnit != "" {
-					rs.DeploymentUnit = so.DeploymentUnit
-				}
-				rs.DependsOn = append(rs.DependsOn, so.DependsOn...)
-				rs.ConsumesEvents = append(rs.ConsumesEvents, so.ConsumesEvents...)
-				rs.Meta = so.Meta
+			recordByName(cell.State.StateMessage)
+			for _, port := range cell.Ports {
+				recordByName(port.MessageType)
+			}
+			rs := &richService{
+				Cell: cell, FullName: cell.FullName, Name: cell.ShortName, Source: source,
+				Domain: cell.Domain, Owner: cell.Owner, Summary: cell.Summary, Internal: cell.Internal,
+				DeploymentUnit: cell.Deployment.Unit, DependsOn: cell.DependsOn,
+				ConsumesEvents: cell.ConsumesEvents, Meta: cell.Meta,
 			}
 			if rs.Domain == "" {
 				rs.Domain = strings.ToLower(strings.TrimSuffix(rs.Name, "Service"))
@@ -270,7 +305,7 @@ func buildRichDocs(raw []byte) (*richDocs, error) {
 				if hr, ok := sfopts.GetHTTPRule(md); ok {
 					m.HTTPMethod, m.HTTPPath = hr.Method, hr.Path
 				}
-				if mo, ok := sfopts.GetMethodOptions(md); ok {
+				if mo, ok := sfopts.EffectiveMethodOptions(md); ok {
 					if mo.Auth != nil {
 						m.HasAuth = true
 						m.Public = mo.Auth.Public
@@ -295,6 +330,8 @@ func buildRichDocs(raw []byte) (*richDocs, error) {
 				}
 				m.Request = sfRichFields(md.Input())
 				m.Response = sfRichFields(md.Output())
+				record(md.Input())
+				record(md.Output())
 				rs.Methods = append(rs.Methods, m)
 			}
 			docs.Services = append(docs.Services, rs)
@@ -352,7 +389,7 @@ func buildRichDocs(raw []byte) (*richDocs, error) {
 							docs.Config = append(docs.Config, richConfig{Key: key, Type: sfFieldType(fld), Comment: comment})
 						}
 					}
-					if fo, ok := sfopts.GetFieldOptions(fld); ok && fo.Pii {
+					if fo, ok := sfopts.EffectiveFieldOptions(fld); ok && fo.Pii {
 						fieldName := string(md.FullName()) + "." + string(fld.Name())
 						if !piiSeen[fieldName] {
 							piiSeen[fieldName] = true
@@ -378,7 +415,7 @@ func buildRichDocs(raw []byte) (*richDocs, error) {
 			for v := 0; v < ed.Values().Len(); v++ {
 				ev := ed.Values().Get(v)
 				status, hasStatus := sfopts.EffectiveErrorStatus(ed, ev)
-				eo, hasMeta := sfopts.GetErrorOptions(ev)
+				eo, hasMeta := sfopts.EffectiveErrorOptions(ev)
 				if !hasStatus && !hasMeta {
 					continue
 				}
@@ -506,6 +543,29 @@ func authLabel(m richMethod) string {
 	return "已声明"
 }
 
+func (s *richService) architectureRows() [][]string {
+	c := s.Cell
+	if c == nil || !c.HasArchV2 {
+		return nil
+	}
+	rows := [][]string{
+		{"**语言**", strings.TrimPrefix(c.Deployment.Language.String(), "TARGET_LANGUAGE_")},
+		{"**并发模型**", strings.TrimPrefix(c.Concurrency.Model.String(), "CONCURRENCY_MODEL_")},
+		{"**状态模式**", strings.TrimPrefix(c.State.AccessMode.String(), "STATE_ACCESS_MODE_")},
+	}
+	for _, row := range [][]string{
+		{"**本地区域**", c.Deployment.LocalityZone},
+		{"**监督策略**", strings.TrimPrefix(c.Supervision.Strategy.String(), "SUPERVISION_STRATEGY_")},
+		{"**生成边界**", strings.TrimPrefix(c.CodegenBoundary.String(), "CODEGEN_BOUNDARY_")},
+		{"**业务接口**", c.KernelContract},
+	} {
+		if row[1] != "" && row[1] != "UNSPECIFIED" {
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
+
 func (s *richService) markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n", s.Name)
@@ -517,6 +577,7 @@ func (s *richService) markdown() string {
 		{"**负责人**", s.Owner},
 		{"**部署单元**", s.DeploymentUnit},
 	}
+	rows = append(rows, s.architectureRows()...)
 	if s.Internal {
 		rows = append(rows, []string{"**类型**", "内部模块（不暴露 HTTP / gRPC）"})
 	} else {
@@ -595,9 +656,12 @@ func (s *richService) markdown() string {
 func (s *richService) aiContextMarkdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# AI Context Pack: %s\n\n", s.FullName)
-	b.WriteString("> 由 `sf docs` 根据 Protobuf、`sf.v1` 策略与拓扑自动生成。编辑业务代码前先把本页交给编码助手。\n\n")
+	b.WriteString("> 由 `sf docs` 根据 Protobuf、服务策略与拓扑自动生成。编辑业务代码前先把本页交给编码助手。\n\n")
 	b.WriteString("## 职责\n\n")
 	fmt.Fprintf(&b, "- **服务**：`%s`\n- **域**：%s\n- **负责人**：%s\n- **部署单元**：%s\n", s.FullName, s.Domain, s.Owner, s.DeploymentUnit)
+	for _, row := range s.architectureRows() {
+		fmt.Fprintf(&b, "- %s %s\n", row[0], row[1])
+	}
 	if s.Summary != "" {
 		fmt.Fprintf(&b, "- **说明**：%s\n", s.Summary)
 	}
@@ -666,7 +730,7 @@ func anyString(v any) string {
 	return s
 }
 
-func sortedKeys(m map[string]any) []string {
+func sortedKeys[T any](m map[string]T) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)
@@ -733,7 +797,6 @@ func bodyLabel(v any) string {
 func (ref *reference) apiMarkdown() string {
 	var b strings.Builder
 	b.WriteString("# API 接口\n\n")
-	b.WriteString("> 由 OpenAPI 契约生成。完整机器可读定义见 [openapi.yaml](../openapi.yaml)。\n\n")
 	paths := anyMap(ref.API["paths"])
 	if len(paths) == 0 {
 		b.WriteString("_未定义 HTTP 接口。_\n")
@@ -795,9 +858,16 @@ func (ref *reference) apiMarkdown() string {
 func (ref *reference) modelsMarkdown() string {
 	var b strings.Builder
 	b.WriteString("# 数据模型\n\n")
-	b.WriteString("> 由 OpenAPI 组件模式生成，字段类型与接口契约一致。\n\n")
 	schemas := anyMap(anyMap(ref.API["components"])["schemas"])
-	if len(schemas) == 0 {
+	if ref.Docs != nil && !ref.Public {
+		for _, name := range sortedKeys(ref.Docs.Models) {
+			if _, httpModel := schemas[name]; httpModel {
+				continue
+			}
+			fmt.Fprintf(&b, "## %s\n\n%s\n", name, fieldTable(ref.Docs.Models[name]))
+		}
+	}
+	if len(schemas) == 0 && (ref.Public || ref.Docs == nil || len(ref.Docs.Models) == 0) {
 		b.WriteString("_未定义数据模型。_\n")
 		return b.String()
 	}
@@ -838,10 +908,44 @@ func (ref *reference) modelsMarkdown() string {
 	return b.String()
 }
 
+func (ref *reference) pipelineTables(heading string, table func([]string, [][]string) string) string {
+	var b strings.Builder
+	for _, plan := range ref.Graph.Pipelines {
+		fmt.Fprintf(&b, "\n%s 本地流水线 `%s`\n\n", heading, plan.Entry)
+		var rows [][]string
+		for i, step := range plan.Stages {
+			rows = append(rows, []string{fmt.Sprint(i + 1), "`" + step.Service + "`", "`" + step.Input + "`", "`" + step.Output + "`", fmt.Sprint(step.Parallelism), fmt.Sprint(step.Capacity)})
+		}
+		b.WriteString(table([]string{"顺序", "阶段", "输入", "输出", "并行度", "输入队列容量"}, rows))
+	}
+	return b.String()
+}
+
+// Only show services involved in a dependency. Isolated cells have an
+// arbitrary order here, which would contradict the pipeline stage table.
+func (ref *reference) dependencyOrder() []string {
+	services := make(map[string]bool, len(ref.Graph.TopologicalOrder))
+	for _, id := range ref.Graph.TopologicalOrder {
+		services[id] = false
+	}
+	for _, edge := range ref.Graph.Edges {
+		if _, ok := services[edge.To]; ok && edge.Kind == "depends_on" {
+			services[edge.From], services[edge.To] = true, true
+		}
+	}
+	var order []string
+	for _, id := range ref.Graph.TopologicalOrder {
+		if services[id] {
+			order = append(order, id)
+		}
+	}
+	return order
+}
+
 func (ref *reference) topologyMarkdown() string {
 	var b strings.Builder
 	b.WriteString("# 服务拓扑\n\n")
-	b.WriteString("> 由 `(sf.v1.service).depends_on` / `consumes_events` 与 `(sf.v1.method).emits_events` 声明生成。\n\n")
+	b.WriteString("> 来自服务依赖、显式通道和事件声明。\n\n")
 	g := ref.Graph
 	if g == nil || (len(g.Nodes) == 0 && len(g.Edges) == 0) {
 		b.WriteString("_未定义服务依赖或事件。_\n")
@@ -859,9 +963,10 @@ func (ref *reference) topologyMarkdown() string {
 		rows = append(rows, []string{"`" + e.From + "`", e.Kind + " → " + e.Label, "`" + e.To + "`"})
 	}
 	b.WriteString(mdTable([]string{"起点", "关系", "终点"}, rows))
-	if len(g.TopologicalOrder) > 0 {
-		b.WriteString("\n## 拓扑顺序\n\n")
-		fmt.Fprintf(&b, "`%s`\n", strings.Join(g.TopologicalOrder, "` → `"))
+	b.WriteString(ref.pipelineTables("##", mdTable))
+	if order := ref.dependencyOrder(); len(order) > 0 {
+		b.WriteString("\n## 服务依赖顺序\n\n")
+		fmt.Fprintf(&b, "`%s`\n", strings.Join(order, "` → `"))
 	}
 	if len(g.Events) > 0 {
 		b.WriteString("\n## 事件\n\n")
@@ -884,7 +989,7 @@ func (ref *reference) architectureMarkdown() string {
 	if strings.TrimSpace(ref.C4) == "" {
 		return ref.topologyMarkdown()
 	}
-	return "> 交互式 LikeC4 架构图由 Protobuf 的 `(sf.v1.service)` 与 `(sf.v1.method)` 选项生成：点击元素查看详情与文档链接，使用左上角视图切换或展开部署单元查看内部拓扑。\n\n" +
+	return "> 点击 LikeC4 元素查看服务，展开部署单元查看内部拓扑。\n\n" +
 		"<div class=\"sf-wide-canvas sf-likec4-frame\">\n" +
 		"  <iframe src=\"/likec4/index.html#/view/index\" title=\"架构拓扑 (LikeC4)\" style=\"width: 100%; height: 100%; border: 0;\" loading=\"lazy\"></iframe>\n" +
 		"</div>\n\n" +
@@ -894,7 +999,7 @@ func (ref *reference) architectureMarkdown() string {
 func (d *richDocs) rbacMarkdown() string {
 	var b strings.Builder
 	b.WriteString("# RBAC 与策略矩阵\n\n")
-	b.WriteString("> 自动提取自 `(sf.v1.method)` 的鉴权、缓存、限流、幂等与审计声明。\n\n")
+	b.WriteString("> 自动提取自 `(sf.arch.v2.port).policy` 的鉴权、缓存、限流、幂等与审计声明。\n\n")
 	pivot := d.roleCapabilityMarkdown()
 	if len(d.RBAC) == 0 {
 		if pivot == "" {
@@ -923,7 +1028,7 @@ func yesNo(v bool) string {
 func (d *richDocs) errorMarkdown() string {
 	var b strings.Builder
 	b.WriteString("# 错误目录\n\n")
-	b.WriteString("> 自动提取自 `(errors.code)` / `(sf.v1.error)` 枚举值，Go 与 HTTP 错误映射共用这份目录。\n\n")
+	b.WriteString("> 自动提取自 `(errors.code)` / `(sf.arch.v2.error_contract)` 枚举值，Go 与 HTTP 错误映射共用这份目录。\n\n")
 	if len(d.Errors) == 0 {
 		b.WriteString("_未声明错误原因。_\n")
 		return b.String()
@@ -939,7 +1044,7 @@ func (d *richDocs) errorMarkdown() string {
 func (d *richDocs) eventMarkdown() string {
 	var b strings.Builder
 	b.WriteString("# 领域事件目录\n\n")
-	b.WriteString("> 自动提取自 `(sf.v1.method).emits_events` 与 `(sf.v1.service).consumes_events`。\n\n")
+	b.WriteString("> 自动提取自 `(sf.arch.v2.port).emits_events` 与 `(sf.arch.v2.cell).consumes_events`。\n\n")
 	if len(d.Events) == 0 {
 		b.WriteString("_未声明领域事件。_\n")
 		return b.String()
@@ -966,7 +1071,7 @@ func codeList(list []string) string {
 func (d *richDocs) configMarkdown() string {
 	var b strings.Builder
 	b.WriteString("# 配置参考\n\n")
-	b.WriteString("> 自动提取自 `internal/conf/conf.proto` 的字段。\n\n")
+	b.WriteString("> 自动提取自 `conf/conf.proto` 的字段。\n\n")
 	if len(d.Config) == 0 {
 		b.WriteString("_未定义配置项。_\n")
 		return b.String()
@@ -982,7 +1087,7 @@ func (d *richDocs) configMarkdown() string {
 func (d *richDocs) piiMarkdown() string {
 	var b strings.Builder
 	b.WriteString("# PII 数据治理清单\n\n")
-	b.WriteString("> 标记 `(sf.v1.field).pii = true` 的字段会在生成的策略层自动脱敏。\n\n")
+	b.WriteString("> 标记 `(sf.arch.v2.field_contract).pii = true` 的字段会在生成的策略层自动脱敏。\n\n")
 	if len(d.PII) == 0 {
 		b.WriteString("_未声明 PII 字段。_\n")
 		return b.String()

@@ -1,23 +1,57 @@
 package cli
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+
+	sfarchv2 "schema-first-demo/gen/go/sf/arch/v2"
+	"schema-first-demo/internal/codegen"
 
 	"go.yaml.in/yaml/v3"
+	"golang.org/x/mod/modfile"
 )
 
 // ProjectConfig holds the minimal project configuration in sf.yaml.
 type ProjectConfig struct {
-	Name     string        `yaml:"name"`
-	GoModule string        `yaml:"go_module"`
-	DB       string        `yaml:"db"`
-	Codegen  CodegenConfig `yaml:"codegen"`
-	Quality  QualityConfig `yaml:"quality"`
-	Web      WebConfig     `yaml:"web"`
+	protoOnly      bool // No sf.yaml or application workspace in the source.
+	targetOverride bool
+	dbOverride     bool
+	inferredNoDB   bool          // db omitted and schema/sql not yet created.
+	Name           string        `yaml:"name"`
+	Target         string        `yaml:"target"`
+	GoModule       string        `yaml:"go_module"`
+	DB             string        `yaml:"db"`
+	Codegen        CodegenConfig `yaml:"codegen"`
+	Quality        QualityConfig `yaml:"quality"`
+	Web            WebConfig     `yaml:"web"`
+}
+
+const (
+	targetGo         = "go"
+	targetFullStack  = "fullstack"
+	targetTypeScript = "typescript"
+	dbNone           = "none"
+)
+
+func validateTarget(t string) error {
+	switch t {
+	case "", targetGo, targetFullStack, targetTypeScript:
+		return nil
+	default:
+		return fmt.Errorf("unsupported target %q (choose go, fullstack or typescript)", t)
+	}
+}
+
+func (c *ProjectConfig) language() sfarchv2.TargetLanguage {
+	if c.Target == targetTypeScript {
+		return sfarchv2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT
+	}
+	return sfarchv2.TargetLanguage_TARGET_LANGUAGE_GO
+}
+
+func (c *ProjectConfig) hasTypeScript() bool {
+	return c.Target == targetFullStack || c.Target == targetTypeScript
 }
 
 // QualityConfig configures quality shift-left tools and thresholds.
@@ -51,18 +85,18 @@ func (q QualityConfig) ExcludesGenerated() bool {
 
 // CodegenConfig configures template overrides and custom template directories.
 type CodegenConfig struct {
+	BusinessDir string                 `yaml:"business_dir"`
 	TemplateDir string                 `yaml:"template_dir"`
 	Custom      []CustomTemplateConfig `yaml:"custom"`
 }
 
 // CustomTemplateConfig describes one user-defined template directory rendered during `sf generate`.
-type CustomTemplateConfig struct {
-	Name        string `yaml:"name"`
-	TemplateDir string `yaml:"template_dir"`
-	Out         string `yaml:"out"`
-}
+type CustomTemplateConfig = codegen.CustomTemplate
 
 func applyConfigDefaults(cfg *ProjectConfig) {
+	if cfg.Target == "" {
+		cfg.Target = targetGo
+	}
 	if cfg.DB == "" {
 		cfg.DB = "sqlite"
 	}
@@ -106,13 +140,53 @@ func applyConfigDefaults(cfg *ProjectConfig) {
 	}
 }
 
-// LoadConfig reads sf.yaml from projectDir, or falls back to go.mod when sf.yaml is absent.
+// LoadConfig accepts a configured project, a Go module or a directory of application protos.
 func LoadConfig(projectDir string) (*ProjectConfig, error) {
+	return loadConfigForTarget(projectDir, "")
+}
+
+func serverDB(db string) bool { return db == "postgres" || db == "mysql" }
+
+func loadBuildConfig(dir, target, db string) (*ProjectConfig, error) {
+	cfg, err := loadConfigForTarget(dir, target)
+	if err != nil || db == "" {
+		return cfg, err
+	}
+	if !serverDB(db) && db != "sqlite" {
+		return nil, fmt.Errorf("unsupported db %q (choose sqlite, postgres or mysql)", db)
+	}
+	if !isSchemaOnlyDir(dir) {
+		return nil, fmt.Errorf("--db requires a schema-only directory, built applications use their own sf.yaml")
+	}
+	if dirExists(filepath.Dir(migrationDir(dir))) && db != cfg.DB {
+		return nil, fmt.Errorf("--db %s conflicts with existing %s SQL history", db, cfg.DB)
+	}
+	cfg.DB, cfg.dbOverride = db, true
+	cfg.inferredNoDB = db == "sqlite" && cfg.Target != targetTypeScript && !dirExists(filepath.Dir(migrationDir(dir)))
+	return cfg, nil
+}
+
+// Resolve the target before applying language-specific defaults and checks.
+// Explicit deployment languages in Protobuf are unaffected. A materialized
+// project always uses its own target and cannot be converted in place.
+func loadConfigForTarget(projectDir, target string) (*ProjectConfig, error) {
+	if err := validateTarget(target); err != nil {
+		return nil, err
+	}
+	if target != "" && !isSchemaOnlyDir(projectDir) {
+		return nil, fmt.Errorf("--target requires a schema-only directory, built applications use their own sf.yaml")
+	}
+	if err := checkProtoLayout(projectDir); err != nil {
+		return nil, err
+	}
 	cfgPath := filepath.Join(projectDir, "sf.yaml")
 	raw, err := os.ReadFile(cfgPath)
 	if err != nil {
 		if !os.IsNotExist(err) {
 			return nil, fmt.Errorf("read %s: %w", cfgPath, err)
+		}
+		if isProtoSource(projectDir) {
+			return protoSourceConfig(projectDir, target), nil
 		}
 		return loadConfigFromGoMod(projectDir)
 	}
@@ -128,11 +202,42 @@ func LoadConfig(projectDir string) (*ProjectConfig, error) {
 			cfg.GoModule = gm
 		}
 	}
-	if cfg.GoModule == "" {
+	if err := validateTarget(cfg.Target); err != nil {
+		return nil, err
+	}
+	if target != "" && target != cfg.Target {
+		cfg.Target = target
+		cfg.targetOverride = true
+	}
+	if cfg.GoModule == "" && cfg.Target != targetTypeScript {
 		return nil, fmt.Errorf("%s: go_module is required", cfgPath)
 	}
+	if cfg.Target != targetTypeScript {
+		schemaOnly := isSchemaOnlyDir(projectDir)
+		sqlDir := filepath.Dir(migrationDir(projectDir))
+		if cfg.DB == "" && schemaOnly && !dirExists(sqlDir) {
+			cfg.inferredNoDB = true
+			cfg.DB = dbNone
+		}
+		if cfg.DB == dbNone && dirExists(sqlDir) {
+			return nil, fmt.Errorf("%s: db: none conflicts with SQL directory %s", cfgPath, sqlDir)
+		}
+	}
+	if cfg.DB != "" && cfg.DB != dbNone && cfg.DB != "sqlite" && !serverDB(cfg.DB) {
+		return nil, fmt.Errorf("unsupported db %q", cfg.DB)
+	}
 	applyConfigDefaults(&cfg)
+	if dir := cfg.Codegen.BusinessDir; dir != "" && !filepath.IsLocal(dir) {
+		return nil, fmt.Errorf("%s: codegen.business_dir must be within the project", cfgPath)
+	}
+	if cfg.hasTypeScript() && (!projectSubdir(cfg.Web.Dir) || !projectSubdir(cfg.Web.DistDir)) {
+		return nil, fmt.Errorf("%s: web.dir and web.dist_dir must be project subdirectories", cfgPath)
+	}
 	return &cfg, nil
+}
+
+func projectSubdir(dir string) bool {
+	return filepath.IsLocal(dir) && filepath.Clean(dir) != "."
 }
 
 func loadConfigFromGoMod(projectDir string) (*ProjectConfig, error) {
@@ -149,17 +254,12 @@ func loadConfigFromGoMod(projectDir string) (*ProjectConfig, error) {
 }
 
 func parseGoModModule(projectDir string) (string, error) {
-	f, err := os.Open(filepath.Join(projectDir, "go.mod"))
+	raw, err := os.ReadFile(filepath.Join(projectDir, "go.mod"))
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if strings.HasPrefix(line, "module ") {
-			return strings.TrimSpace(strings.TrimPrefix(line, "module ")), nil
-		}
+	if module := modfile.ModulePath(raw); module != "" {
+		return module, nil
 	}
 	return "", fmt.Errorf("module directive not found in go.mod")
 }

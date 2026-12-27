@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,6 +10,8 @@ import (
 	"strings"
 
 	sfproto "schema-first-demo/proto"
+
+	"go.yaml.in/yaml/v3"
 )
 
 func exeName(base string) string {
@@ -72,47 +75,49 @@ func findAtlasBin() string {
 	return ""
 }
 
-// SyncSFOptionsProto writes the embedded sf/v1/options.proto into third_party/sf/v1/options.proto,
-// binding its go_package to <goModule>/api/sf/v1;sfv1 so generated Go code stays 100% self-contained.
-func SyncSFOptionsProto(projectDir, goModule string) error {
-	raw, err := sfproto.FS.ReadFile("sf/v1/options.proto")
+// Sync the same canonical import paths as the framework's Buf module.
+// Bind the sf options to the application's own Go packages. The Kratos
+// schema keeps its upstream go_package and is never re-generated locally.
+func syncOptionSchema(root, name, module string) error {
+	raw, err := sfproto.FS.ReadFile(name)
 	if err != nil {
-		return fmt.Errorf("read embedded sf/v1/options.proto: %w", err)
+		return fmt.Errorf("read embedded %s: %w", name, err)
 	}
-	content := string(raw)
-	if goModule != "" {
-		content = strings.Replace(content, `option go_package = "schema-first-demo/internal/sfopts/sfv1;sfv1";`, fmt.Sprintf(`option go_package = "%s/api/sf/v1;sfv1";`, goModule), 1)
+	if module != "" {
+		const prefix = `option go_package = "schema-first-demo/gen/go/`
+		if bytes.Count(raw, []byte(prefix)) != 1 {
+			return fmt.Errorf("unexpected go_package in %s", name)
+		}
+		raw = bytes.Replace(raw, []byte(prefix), []byte(`option go_package = "`+module+"/api/"), 1)
 	}
-	dst := filepath.Join(projectDir, "third_party", "sf", "v1", "options.proto")
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	if existing, err := os.ReadFile(dst); err == nil && string(existing) == content {
+	dst := filepath.Join(root, protoPaths(root).deps, name)
+	if existing, err := os.ReadFile(dst); err == nil && bytes.Equal(existing, raw) {
 		return nil
 	}
-	return os.WriteFile(dst, []byte(content), 0o644)
+	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+		return err
+	}
+	return os.WriteFile(dst, raw, 0644)
 }
 
-// SyncKratosErrorsProto writes the Kratos v3 errors/errors.proto option schema into
-// third_party/errors/errors.proto for protoc-gen-go-errors.
+func SyncSFOptionsProto(projectDir, goModule string) error {
+	return syncOptionSchema(projectDir, "sf/v1/options.proto", goModule)
+}
+
+func SyncSFArchProto(projectDir, goModule string) error {
+	return syncOptionSchema(projectDir, "sf/arch/v2/arch.proto", goModule)
+}
+
 func SyncKratosErrorsProto(projectDir string) error {
-	raw, err := sfproto.FS.ReadFile("kratos/errors/errors.proto")
-	if err != nil {
-		return fmt.Errorf("read embedded kratos errors.proto: %w", err)
-	}
-	dst := filepath.Join(projectDir, "third_party", "errors", "errors.proto")
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	if existing, err := os.ReadFile(dst); err == nil && string(existing) == string(raw) {
-		return nil
-	}
-	return os.WriteFile(dst, raw, 0o644)
+	return syncOptionSchema(projectDir, "errors/errors.proto", "")
 }
 
 // SyncCompileTimeProtos installs the upstream option schemas consumed by code generation.
 func SyncCompileTimeProtos(projectDir, goModule string) error {
 	if err := SyncSFOptionsProto(projectDir, goModule); err != nil {
+		return err
+	}
+	if err := SyncSFArchProto(projectDir, goModule); err != nil {
 		return err
 	}
 	return SyncKratosErrorsProto(projectDir)
@@ -132,47 +137,48 @@ func EnsureBufProtovalidateDep(projectDir string) (bool, error) {
 		}
 		return false, err
 	}
-	content := string(raw)
-	if strings.Contains(content, bufProtovalidateDep) {
-		return false, nil
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return false, fmt.Errorf("parse %s: %w", path, err)
 	}
-	lines := strings.Split(content, "\n")
-	updated := ""
-	replaced := false
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "deps:") && strings.Contains(trimmed, "[") && strings.Contains(trimmed, "]") {
-			open := strings.Index(line, "[")
-			closeIdx := strings.LastIndex(line, "]")
-			inner := strings.TrimSpace(line[open+1 : closeIdx])
-			if inner != "" {
-				inner += ", "
-			}
-			line = line[:open+1] + inner + bufProtovalidateDep + line[closeIdx:]
-			replaced = true
-			updated += line + "\n"
-			continue
-		}
-		updated += line + "\n"
+	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return false, fmt.Errorf("expected a mapping in %s", path)
 	}
-	if !replaced {
-		if !strings.HasSuffix(updated, "\n") {
-			updated += "\n"
-		}
-		if strings.Contains(content, "\ndeps:") || strings.HasPrefix(content, "deps:") {
-			updated = strings.Replace(updated, "\ndeps:\n", "\ndeps:\n  - "+bufProtovalidateDep+"\n", 1)
-			if strings.HasPrefix(updated, "deps:\n") {
-				updated = strings.Replace(updated, "deps:\n", "deps:\n  - "+bufProtovalidateDep+"\n", 1)
-			}
-		} else {
-			updated += "deps:\n  - " + bufProtovalidateDep + "\n"
+	root := doc.Content[0]
+	var deps *yaml.Node
+	for i := 0; i < len(root.Content); i += 2 {
+		if root.Content[i].Value == "deps" {
+			deps = root.Content[i+1]
+			break
 		}
 	}
-	updated = strings.TrimRight(updated, "\n") + "\n"
-	return true, os.WriteFile(path, []byte(updated), 0o644)
+	if deps == nil {
+		deps = &yaml.Node{Kind: yaml.SequenceNode}
+		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "deps"}, deps)
+	}
+	if deps.Kind != yaml.SequenceNode {
+		return false, fmt.Errorf("expected a list in %s deps", path)
+	}
+	for _, dep := range deps.Content {
+		module, _, _ := strings.Cut(dep.Value, ":")
+		if module == bufProtovalidateDep {
+			return false, nil
+		}
+	}
+	deps.Content = append(deps.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: bufProtovalidateDep})
+	var encoded strings.Builder
+	encoder := yaml.NewEncoder(&encoded)
+	encoder.SetIndent(2)
+	if err := encoder.Encode(&doc); err != nil {
+		return false, err
+	}
+	if err := encoder.Close(); err != nil {
+		return false, err
+	}
+	return true, os.WriteFile(path, []byte(encoded.String()), 0644)
 }
 
-// bufLockNeedsUpdate reports whether buf.lock is missing or lacks a dependency declared in buf.yaml.
+// bufLockNeedsUpdate reports whether buf.lock is missing or lacks a declared module.
 func bufLockNeedsUpdate(projectDir string) bool {
 	lockRaw, err := os.ReadFile(filepath.Join(projectDir, "buf.lock"))
 	if err != nil {
@@ -182,12 +188,21 @@ func bufLockNeedsUpdate(projectDir string) bool {
 	if err != nil {
 		return false
 	}
-	lock := string(lockRaw)
-	for _, line := range strings.Split(string(yamlRaw), "\n") {
-		trimmed := strings.TrimSpace(line)
-		trimmed = strings.TrimPrefix(trimmed, "- ")
-		trimmed = strings.Trim(trimmed, `"',`)
-		if strings.HasPrefix(trimmed, "buf.build/") && !strings.Contains(lock, trimmed) {
+	var cfg struct{ Deps []string }
+	var lock struct {
+		Deps []struct{ Name, Commit string }
+	}
+	if yaml.Unmarshal(yamlRaw, &cfg) != nil || yaml.Unmarshal(lockRaw, &lock) != nil {
+		return true
+	}
+	locked := make(map[string]string, len(lock.Deps))
+	for _, dep := range lock.Deps {
+		locked[dep.Name] = dep.Commit
+	}
+	for _, dep := range cfg.Deps {
+		name, ref, _ := strings.Cut(dep, ":")
+		commit, found := locked[name]
+		if !found || len(ref) == 32 && ref != commit {
 			return true
 		}
 	}

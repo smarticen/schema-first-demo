@@ -1,0 +1,201 @@
+{{define "header"}}{{.Header}}
+-- FileDescriptorSet SHA-256 {{.Digest}}
+-- Proof sources SHA-256 {{.Checker}}
+-- Scope {{.Scope}}
+-- Target {{.Language}}
+{{range .Inputs}}-- FileToGenerate {{printf "%q" .}}
+{{else}}-- FileToGenerate all descriptors
+{{end}}{{end}}{{template "header" .}}import SfCore
+
+{{define "body"}}open SfCore
+namespace Application
+
+set_option maxRecDepth 4096
+
+{{range $id, $name := .Cells}}-- cell {{$id}} = {{$name}}
+{{end}}{{range $id, $name := .Messages}}-- message {{$id}} = {{$name}}
+{{end}}
+def model : Certificate := {
+  ranks := [{{numbers .Ranks}}]
+  edges := [{{range $i, $e := .Edges}}{{if $i}},
+            {{end}}⟨{{$e.Src}}, {{$e.Dst}}, {{$e.Sync}}, {{if $e.Bounded}}some {{$e.Capacity}}{{else}}none{{end}}⟩{{end}}]
+}
+-- Kernel reduction handles long dependency and pipeline chains without a native oracle.
+theorem nonempty : 0 < model.ranks.length := by decide +kernel
+theorem valid : model.Safe := Certificate.sound model (by decide +kernel)
+
+-- Independent source rows. Link tags are the original Protobuf enum numbers.
+def descriptor : Translation.Graph := {{.Descriptor}}
+theorem corresponds : descriptor.Agrees model :=
+  Translation.Graph.sound descriptor model (by decide +kernel)
+theorem routed : Translation.Routed descriptor :=
+  corresponds.routed (by decide +kernel)
+def actors : List Translation.Actor := {{.Actors}}
+theorem actorsValid : Translation.Actors descriptor actors :=
+  Translation.actorsSound descriptor actors (by decide +kernel)
+{{if .Mailboxes}}def mailboxes : List Translation.Mailbox := {{.Mailboxes}}
+theorem mailboxesMatch : Translation.Mailboxes descriptor actors mailboxes :=
+  ⟨actorsValid, by decide +kernel⟩
+{{end}}def methods : List Translation.Method := {{.Methods}}
+theorem declared : Translation.Interface descriptor methods :=
+  Translation.interfaceSound descriptor methods (by decide +kernel)
+
+def schema : Wire.Schema := {{.Schema}}
+theorem schemaValid : schema.Valid := Wire.Schema.sound schema (by decide +kernel)
+def faults : List Faults.Decl := {{.Faults}}
+theorem faultsValid : Faults.Declared schema faults := Faults.sound schema faults (by decide +kernel)
+theorem referenced : Wire.References schema descriptor methods actors :=
+  Wire.referenceSound schema descriptor methods actors (by decide +kernel)
+def operators : List Translation.Operator := {{.Operators}}
+theorem operatorsValid : Translation.Operators descriptor actors operators :=
+  Translation.operatorsSound descriptor actors operators (by decide +kernel)
+theorem operatorTypes : ∀ op ∈ operators, op.ingress.payload ∈ Wire.available schema :=
+  fun op mem => of_decide_eq_true (List.all_eq_true.mp
+    (show operators.all (fun o => decide (o.ingress.payload ∈ Wire.available schema)) = true
+      by decide +kernel) op mem)
+{{if .Server}}
+def workers : List Translation.Mailbox := {{.Workers}}
+theorem workersMatch : Translation.Workers descriptor actors operators workers :=
+  ⟨operatorsValid, by decide +kernel⟩
+def backendSchema : Wire.Schema := {{.BackendSchema}}
+theorem backendMatches : Wire.Matches schema backendSchema := ⟨schemaValid, by decide +kernel⟩
+def backendFaults : List Faults.Fault := {{.BackendFaults}}
+theorem backendErrors : Faults.Matches schema faults backendFaults := ⟨faultsValid, by decide +kernel⟩
+theorem errorTransport {f : Faults.Fault} (h : f ∈ backendFaults) :
+    400 ≤ f.status ∧ f.status ≤ 599 ∧ f.rpc = Faults.rpcCode f.status ∧ 1 ≤ f.rpc ∧ f.rpc ≤ 16 :=
+  backendErrors.transport h
+{{if .BackendResponses}}def backendResponses : List Faults.Response := {{.BackendResponses}}
+theorem connectMatches : backendFaults.map Faults.Fault.response = backendResponses := by decide +kernel
+theorem redacted {f : Faults.Fault} (h : f ∈ backendFaults) (hidden : f.rpc = 13 ∨ f.rpc = 2) :
+    f.response ∈ backendResponses ∧ f.response.code = f.rpc ∧ f.response.message = "internal server error" :=
+  backendErrors.redacted connectMatches h hidden
+{{end}}{{if .ClientSchema}}def clientFaults : List Faults.Fault := {{.ClientFaults}}
+theorem clientErrors : Faults.Matches schema faults clientFaults := ⟨faultsValid, by decide +kernel⟩
+theorem errorsAgree : backendFaults = clientFaults := backendErrors.agree clientErrors
+{{if .ClientResponses}}def clientResponses : List Faults.Response := {{.ClientResponses}}
+theorem sdkResponses : clientFaults.map Faults.Fault.response = clientResponses := by decide +kernel
+theorem connectAgree : backendResponses = clientResponses := by
+  rw [← connectMatches, ← sdkResponses, errorsAgree]
+{{end}}def clientSchema : Wire.Schema := {{.ClientSchema}}
+theorem clientMatches : Wire.Matches schema clientSchema := ⟨schemaValid, by decide +kernel⟩
+theorem interoperable (name : String) (tag : Nat) :
+    Wire.fieldAt backendSchema name tag = Wire.fieldAt clientSchema name tag :=
+  backendMatches.interoperable clientMatches name tag
+{{end}}def server : List Translation.Endpoint := {{.Server}}
+theorem serverMatches : Translation.Matches descriptor methods .server server :=
+  ⟨declared, by decide +kernel⟩
+def access : List Access.Trial := {{.Access}}
+theorem accessChecked : Access.expected server = access := by decide +kernel
+theorem accessMatches : Access.expected (Translation.expose .server methods) = access := by
+  rw [serverMatches.exactRows, accessChecked]
+theorem validationReached {e : Translation.Endpoint} (h : e ∈ server) :
+    ∃ u, (⟨e.service, e.method, u, Access.invalid⟩ : Access.Trial) ∈ access :=
+  Access.exercised accessChecked h
+theorem authBeforeValidation {e : Translation.Endpoint} (h : e ∈ server)
+    (closed : e.policy.publicAccess = false) :
+    ⟨e.service, e.method, Access.guest, Access.unauthenticated⟩ ∈ access :=
+  Access.anonymous accessChecked h closed
+theorem substitutedDenied {e : Translation.Endpoint} (h : e ∈ server)
+    (closed : e.policy.publicAccess = false) {a : String} (required : a ∈ e.policy.permissions) :
+    ⟨e.service, e.method, Access.substituted e.policy a, Access.permissionDenied⟩ ∈ access :=
+  Access.testedSubstitution accessChecked h closed required
+theorem foreignRoleDenied {e : Translation.Endpoint} (h : e ∈ server)
+    (closed : e.policy.publicAccess = false) (roles : e.policy.roles ≠ []) :
+    ⟨e.service, e.method, Access.withRole e.policy (Access.foreignGrant e.policy), Access.roleDenied⟩ ∈ access :=
+  Access.testedForeignRole accessChecked h closed roles
+theorem serverTyped {e : Translation.Endpoint} (h : e ∈ server) :
+    e.input ∈ Wire.available backendSchema ∧ e.output ∈ Wire.available backendSchema :=
+  backendMatches.typedRPC referenced serverMatches h
+{{if .SDK}}
+def sdk : List Translation.Endpoint := {{.SDK}}
+def browser : List Translation.Endpoint := {{.Browser}}
+theorem sdkMatches : Translation.Matches descriptor methods .sdk sdk :=
+  ⟨declared, by decide +kernel⟩
+theorem browserMatches : Translation.Matches descriptor methods .browser browser :=
+  ⟨declared, by decide +kernel⟩
+theorem callable {e : Translation.Endpoint} (h : e ∈ server) (upload : e.clientStream = false) :
+    e ∈ browser := browserMatches.browser_server serverMatches h upload
+{{end}}{{end}}{{range $i, $p := .Pipelines}}
+-- {{$p.Name}}
+def chain{{$i}} : FlatPipeline := {
+  stages := [{{range $j, $s := $p.Stages}}{{if $j}}, {{end}}⟨{{$s.Input}}, {{$s.Output}}, {{$s.Workers}}, {{$s.Capacity}}⟩{{end}}]
+}
+def route{{$i}} : List Nat := [{{numbers $p.Nodes}}]
+
+theorem chain{{$i}}Valid : chain{{$i}}.Safe := FlatPipeline.sound chain{{$i}} (by decide +kernel)
+theorem chain{{$i}}Connected : chain{{$i}}.SafeIn model route{{$i}} :=
+  FlatPipeline.soundIn chain{{$i}} model route{{$i}} chain{{$i}}Valid valid (by decide +kernel)
+def declarations{{$i}} : List Translation.Decl := {{$p.Declarations}}
+theorem chain{{$i}}Corresponds : Translation.Path descriptor declarations{{$i}} model route{{$i}} chain{{$i}} :=
+  Translation.pathSound descriptor declarations{{$i}} model route{{$i}} chain{{$i}} corresponds chain{{$i}}Connected (by decide +kernel)
+{{if $p.Emitted}}def bindings{{$i}} : List Translation.Binding := {{$p.Emitted}}
+theorem chain{{$i}}Emitted : Translation.Emitted declarations{{$i}} model route{{$i}} chain{{$i}} bindings{{$i}} :=
+  chain{{$i}}Corresponds.emitted (by decide +kernel)
+{{end}}theorem chain{{$i}}Budget : FlatPipeline.budget chain{{$i}}.stages = {{$p.Budget}} := by decide +kernel
+theorem chain{{$i}}Bound {x : FlatPipeline.Load} {a b : Nat} (h : FlatPipeline.Run chain{{$i}} x a b) :
+    FlatPipeline.occupancy chain{{$i}}.stages x ≤ {{$p.Budget}} ∧ b ≤ a ∧ a ≤ b + {{$p.Budget}} := by
+  simpa only [chain{{$i}}Budget] using h.bound
+theorem chain{{$i}}Drain {x : FlatPipeline.Load} {a b : Nat} (h : FlatPipeline.Run chain{{$i}} x a b) :
+    ∃ y, FlatPipeline.Advances chain{{$i}} x y (FlatPipeline.effort chain{{$i}}.stages x) ∧
+      FlatPipeline.Idle chain{{$i}} y ∧ FlatPipeline.Run chain{{$i}} y a a :=
+  h.drain chain{{$i}}Valid
+theorem chain{{$i}}FirstEntry :
+    FlatPipeline.Run chain{{$i}} (FlatPipeline.enqueue FlatPipeline.empty 0) 1 0 :=
+  chain{{$i}}Valid.first_entry
+theorem chain{{$i}}DrainAll {x y : FlatPipeline.Load} {a b n : Nat}
+    (run : FlatPipeline.Run chain{{$i}} x a b) (path : FlatPipeline.Advances chain{{$i}} x y n)
+    (done : n = FlatPipeline.effort chain{{$i}}.stages x ∨ FlatPipeline.Stopped chain{{$i}} y) :
+    n = FlatPipeline.effort chain{{$i}}.stages x ∧ FlatPipeline.Idle chain{{$i}} y ∧
+      FlatPipeline.Run chain{{$i}} y a a ∧ ∀ k, FlatPipeline.Run chain{{$i}} y a k → k = a :=
+  run.drain_all chain{{$i}}Valid path done
+{{end}}
+-- Independently select the eligible services from the complete IR catalog.
+def catalog : Translation.Catalog := {{.Catalog}}
+-- Consecutive pieces of the full original FileDescriptorSet.
+-- Piece boundaries have no relation to fields, messages or files.
+def rawInput : Protobuf.Bytes := {{.Raw}}
+def roots : List String := {{.Roots}}
+def language : Nat := {{.Target}}
+{{with .ChunkProof}}def deployments : List Protobuf.UnitDecl := {{.Units}}
+{{range $i,$ch := .Chunks}}def packets{{$i}} : List Protobuf.Packet := {{$ch.Packets}}
+def services{{$i}} : List Protobuf.Service := {{$ch.Services}}
+theorem readBlock{{$i}} : Protobuf.readServices deployments language packets{{$i}} = some services{{$i}} :=
+  by first | decide +kernel | fail "decide failed for service block {{$i}}"
+{{end}}{{end}}-- Independent wire decoding checks all service and message fields together.
+set_option maxHeartbeats 2000000 in
+theorem fromProtobuf : Protobuf.Verified rawInput roots language descriptor catalog methods schema faults :=
+  ⟨{{with .ChunkProof}}Protobuf.decode_from_chunks
+      (by first | decide +kernel | fail "decide failed for Protobuf packet coverage")
+      {{.Decoded}}
+      (by first | decide +kernel | fail "decide failed for deployment or service links"){{else}}by first | decide +kernel | fail "decide failed for raw Protobuf service, topology or error declarations"{{end}},
+    by decide +kernel,
+    by first | decide +kernel | fail "decide failed for Protobuf field declarations",
+    by first | decide +kernel | fail "decide failed for Protobuf extension declarations"⟩
+theorem completeInput : Protobuf.Reads rawInput roots := fromProtobuf.reads
+def paths : List (List Translation.Decl) := [{{range $i, $p := .Pipelines}}{{if $i}}, {{end}}declarations{{$i}}{{end}}]
+def unbound : List String := {{.Unbound}}
+theorem gaps : catalog.gaps (Translation.declaredNodes methods actors operators paths) = unbound :=
+  by decide +kernel
+theorem coverage : Translation.Coverage catalog descriptor schema methods actors operators paths {{.Uncovered}} :=
+  Translation.Catalog.sound (by decide +kernel)
+{{if not .Uncovered}}theorem complete :
+    ∀ l ∈ descriptor.allLinks, catalog.localPipeline l = true →
+      ∃ path ∈ paths, (∃ a ∈ path, a.node = l.src) ∧ (∃ b ∈ path, b.node = l.dst) :=
+  coverage.complete
+{{end}}{{if .Server}}theorem constructors :
+    (catalog.actors descriptor schema).map Translation.Actor.lower = mailboxes ∧
+    (catalog.operators descriptor).map Translation.Operator.lower = workers :=
+  coverage.constructors mailboxesMatch workersMatch
+def emittedPaths : List (List Translation.Binding) := [{{range $i, $p := .Pipelines}}{{if $i}}, {{end}}bindings{{$i}}{{end}}]
+theorem wiring : Translation.Wiring descriptor model paths emittedPaths :=
+{{range $i, $p := .Pipelines}}  .cons chain{{$i}}Corresponds chain{{$i}}Emitted <|
+{{end}}  .nil
+theorem observedGaps :
+    catalog.gaps (Translation.observedNodes server mailboxes workers emittedPaths) = unbound :=
+  (congrArg catalog.gaps (Translation.bound_nodes serverMatches mailboxesMatch workersMatch wiring)).symm.trans gaps
+{{if not .Uncovered}}theorem realized : Translation.Realized catalog descriptor model paths emittedPaths :=
+  coverage.realized wiring
+{{end}}{{end}}
+end Application
+{{end}}{{template "body" .}}
+#audit_sfcore

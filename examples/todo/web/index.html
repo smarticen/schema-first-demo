@@ -47,7 +47,7 @@ let items = [], filter = 0
 
 async function api(path, method = 'GET', data) {
   const response = await fetch('/v1/todos/' + path, {
-    method, headers: {'Content-Type':'application/json'}, body: JSON.stringify(data)
+    method, headers: {'Content-Type':'application/json', 'X-SF-Local':'1'}, body: JSON.stringify(data)
   })
   const body = await response.text()
   if (!response.ok) throw Error(body || response.statusText)

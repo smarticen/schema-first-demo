@@ -1,0 +1,471 @@
+// This program is compiled alongside the existing application using a Go
+// overlay. It constructs the servers but never starts them or invokes an RPC.
+package main
+
+import (
+	"encoding/json"
+	stdhttp "net/http"
+	"net/url"
+	"os"
+	"reflect"
+	"slices"
+	"runtime"
+	"strings"
+
+	{{- if .Errors}}
+	"fmt"
+	{{- end}}
+	{{- if or .Errors .Access}}
+	kerrors "github.com/go-kratos/kratos/v3/errors"
+	{{- end}}
+	{{- if .Access}}
+	"context"
+	kmiddle "github.com/go-kratos/kratos/v3/middleware"
+	"github.com/go-kratos/kratos/v3/transport"
+	{{- end}}
+	grpcgo "google.golang.org/grpc"
+	"github.com/go-kratos/kratos/v3/transport/grpc"
+	"github.com/go-kratos/kratos/v3/transport/http"
+	"github.com/gorilla/mux"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
+
+    {{- if .Constructors}}
+    biz {{printf "%q" (print .Module "/internal/biz")}}
+    {{- end}}
+	conf {{printf "%q" (print .Module "/internal/conf")}}
+	server {{printf "%q" (print .Module "/internal/server")}}
+	{{- range .API}}
+	{{.Alias}} {{printf "%q" .Import}}
+	{{- end}}
+)
+
+func file(fd protoreflect.FileDescriptor) []byte {
+	raw, err := (proto.MarshalOptions{Deterministic:true}).Marshal(protodesc.ToFileDescriptorProto(fd))
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}
+
+// Resolve from the application's linked types only. Importing DTO packages
+// here would hide a missing runtime binding. Synthetic map entries live in
+// their parent descriptor and have no standalone Go type.
+func importedFiles(names ...protoreflect.FullName) map[string][]byte {
+	files := map[string][]byte{}
+	for _, name := range names {
+		d, err := protoregistry.GlobalFiles.FindDescriptorByName(name)
+		if err != nil {
+			panic("missing compiled Go descriptor " + string(name))
+		}
+		switch typ := d.(type) {
+		case protoreflect.MessageDescriptor:
+			if !typ.IsMapEntry() {
+				m, err := protoregistry.GlobalTypes.FindMessageByName(name)
+				if err != nil { panic("missing compiled Go message " + string(name)) }
+				d = m.Descriptor()
+			}
+		case protoreflect.EnumDescriptor:
+			e, err := protoregistry.GlobalTypes.FindEnumByName(name)
+			if err != nil { panic("missing compiled Go enum " + string(name)) }
+			d = e.Descriptor()
+		default:
+			panic("unexpected compiled Go descriptor " + string(name))
+		}
+		fd := d.ParentFile()
+		if _, seen := files[fd.Path()]; !seen {
+			files[fd.Path()] = file(fd)
+		}
+	}
+	return files
+}
+
+{{if .Errors}}
+func probeError(enum protoreflect.FullName, name protoreflect.Name, makeError func(string, ...any) *kerrors.Error, is func(error) bool, defaultError func() *kerrors.Error) map[string]any {
+	typ, err := protoregistry.GlobalTypes.FindEnumByName(enum)
+	if err != nil { panic(err) }
+	v := typ.Descriptor().Values().ByName(name)
+	if v == nil { panic(fmt.Sprintf("missing compiled Go enum value %s.%s", enum, name)) }
+	reason := typ.New(v.Number()).(fmt.Stringer).String()
+	custom := makeError("quota %s %% %d", "95%", 7)
+	var fallback *kerrors.Error
+	if defaultError != nil {
+		fallback = defaultError()
+	}
+	ok := custom != nil && is(custom) && is(fmt.Errorf("wrapped: %w", custom)) &&
+		is(kerrors.New(int(custom.Code), custom.Reason, "")) && !is(nil) &&
+		!is(kerrors.New(int(custom.Code)+1, custom.Reason, custom.Message)) &&
+		!is(kerrors.New(int(custom.Code), custom.Reason+"_OTHER", custom.Message)) &&
+		(defaultError == nil || fallback != nil && is(fallback))
+	result := map[string]any{
+		"Enum": typ.Descriptor().FullName(), "Name": v.Name(), "Number": v.Number(), "Reason": reason,
+		"Custom": custom, "Default": fallback, "Matches": ok,
+	}
+	if custom != nil {
+		code := custom.GRPCStatus().Code()
+		result["GRPCCode"] = uint32(code)
+		{{- if .Connect}}
+		probe := fallback
+		if probe == nil {
+			probe = makeError("")
+		}
+		reply := server.SFObserveConnectError(probe)
+		// Count details without copying their potentially sensitive contents.
+		result["ConnectDetails"] = len(reply.Details())
+		meta := reply.Meta()
+		for k, vs := range meta {
+			// Accept only canonical keys. An alias with alternate casing can
+			// otherwise serialize as a second value of an allowed header.
+			switch k {
+			case "X-Error-Reason", "X-I18n-Key", "X-Retryable", "X-Fault-Class":
+			default:
+				panic("unexpected Connect error metadata")
+			}
+			if len(vs) != 1 || vs[0] == "" || meta.Get(k) != vs[0] {
+				panic("invalid Connect error metadata")
+			}
+		}
+		result["Response"] = map[string]any{
+			"Enum": typ.Descriptor().FullName(), "Name": v.Name(),
+			"Code": uint32(reply.Code()), "Message": reply.Message(),
+			"Reason": meta.Get("X-Error-Reason"), "I18nKey": meta.Get("X-I18n-Key"),
+			"Retryable": meta.Get("X-Retryable"), "FaultClass": meta.Get("X-Fault-Class"),
+		}
+		{{- end}}
+		result["Matches"] = ok && (fallback == nil || fallback.GRPCStatus().Code() == code)
+	}
+	return result
+}
+{{end}}
+
+// Custom layouts can inject extra dependencies, such as *biz.Application.
+// Bind by type, providing zero-valued instances for service receivers and
+// other application-owned pointers. No database or application is started.
+func construct[T any](provider any, dependencies ...any) T {
+	constructor := reflect.ValueOf(provider)
+	var args []reflect.Value
+	for i := range constructor.Type().NumIn() {
+		if constructor.Type().IsVariadic() && i == constructor.Type().NumIn()-1 {
+			break
+		}
+		t := constructor.Type().In(i)
+		v := reflect.Zero(t)
+		if t.Kind() == reflect.Pointer {
+			v = reflect.New(t.Elem())
+		}
+		for _, dep := range dependencies {
+			if value := reflect.ValueOf(dep); value.IsValid() && value.Type().AssignableTo(t) {
+				v = value
+				break
+			}
+		}
+		args = append(args, v)
+	}
+	return constructor.Call(args)[0].Interface().(T)
+}
+
+{{define "dispatch"}}
+// Collect the live method table through gRPC's public ServiceRegistrar API.
+// Forward the exact descriptor and implementation to the real server.
+// Retain its method slices as well as an immediate observation, since
+// restoring a global descriptor later can hide a different registration.
+type recordingRegistrar struct {
+	server grpcgo.ServiceRegistrar
+	atRegistration dispatchTable
+	descriptors []grpcgo.ServiceDesc
+}
+
+func (r *recordingRegistrar) wrap(primary grpcgo.ServiceRegistrar) grpcgo.ServiceRegistrar {
+	if r.server != nil { panic("multiple gRPC registrars") }
+	r.server, r.atRegistration = primary, dispatchTable{}
+	return r
+}
+
+func (r *recordingRegistrar) RegisterService(sd *grpcgo.ServiceDesc, impl any) {
+	r.server.RegisterService(sd, impl)
+	r.atRegistration.RegisterService(sd, nil)
+	r.descriptors = append(r.descriptors, *sd)
+}
+
+func (r *recordingRegistrar) snapshot(server grpcgo.ServiceRegistrar) dispatchTable {
+	if r.server != server { panic("gRPC registrations did not reach the observed server") }
+	current := dispatchTable{}
+	for i := range r.descriptors { current.RegisterService(&r.descriptors[i], nil) }
+	if !reflect.DeepEqual(current, r.atRegistration) { panic("gRPC dispatch changed after registration") }
+	return current
+}
+
+type dispatchMethod struct{ Handler, Input, Output string }
+type dispatchTable map[string]dispatchMethod
+
+func messageType(t reflect.Type) string {
+	msg := reflect.New(t.Elem()).Interface().(proto.Message)
+	return string(msg.ProtoReflect().Descriptor().FullName())
+}
+
+func (d dispatchTable) RegisterService(sd *grpcgo.ServiceDesc, _ any) {
+	service := reflect.TypeOf(sd.HandlerType).Elem()
+	record := func(name string, h any, clientStream, serverStream bool) {
+		op := "/" + sd.ServiceName + "/" + name
+		if _, exists := d[op]; exists { panic("duplicate gRPC dispatch " + op) }
+		method, ok := service.MethodByName(name)
+		fn := runtime.FuncForPC(reflect.ValueOf(h).Pointer())
+		if !ok || fn == nil { panic("missing gRPC dispatch " + op) }
+		var input, output reflect.Type
+		if !clientStream && !serverStream {
+			input, output = method.Type.In(1), method.Type.Out(0)
+		} else {
+			stream := method.Type.In(method.Type.NumIn()-1)
+			input = method.Type.In(0)
+			if clientStream {
+				recv, ok := stream.MethodByName("Recv")
+				if !ok { panic("missing gRPC receive type " + op) }
+				input = recv.Type.Out(0)
+			}
+			sendName := "Send"
+			if !serverStream { sendName = "SendAndClose" }
+			send, ok := stream.MethodByName(sendName)
+			if !ok { panic("missing gRPC send type " + op) }
+			output = send.Type.In(0)
+		}
+		d[op] = dispatchMethod{fn.Name(), messageType(input), messageType(output)}
+	}
+	for _, m := range sd.Methods { record(m.MethodName, m.Handler, false, false) }
+	for _, s := range sd.Streams { record(s.StreamName, s.Handler, s.ClientStreams, s.ServerStreams) }
+}
+{{end}}
+
+{{if .Access}}
+{{template "dispatch" .}}
+
+type headers struct{ stdhttp.Header }
+func (headers) Keys() []string { return nil }
+
+type request string
+func (request) Kind() transport.Kind { return transport.KindGRPC }
+func (request) Endpoint() string { return "grpc://probe" }
+func (op request) Operation() string { return string(op) }
+func (request) RequestHeader() transport.Header { return headers{stdhttp.Header{}} }
+func (request) ReplyHeader() transport.Header { return headers{stdhttp.Header{}} }
+
+func probeAccess(op request, input protoreflect.FullName, auth, invalid bool, permissions, roles []string) map[string]any {
+	opts := &server.ServerOptions{}
+	var identity server.AuthPrincipal
+	if auth {
+		opts.Auth = func(context.Context, transport.Header) (server.AuthPrincipal,error) {
+			// Snapshot the principal actually issued by Auth before handing
+			// the middleware mutable slices. An unused callback issues none.
+			p := server.AuthPrincipal{ID:"probe", Permissions:permissions, Roles:roles}
+			identity = p
+			identity.Permissions, identity.Roles = slices.Clone(p.Permissions), slices.Clone(p.Roles)
+			return p,nil
+		}
+	}
+	registrar := construct[*server.Registrar](server.NewRegistrar, opts)
+	rpc, err := protoregistry.GlobalTypes.FindMessageByName(input)
+	if err != nil { panic(err) }
+	calls, validations := 0, 0
+	chain := server.SFObserveChain(registrar, func(next kmiddle.Handler) kmiddle.Handler {
+		return func(ctx context.Context, req any) (any, error) {
+			validations++
+			if invalid { return nil, kerrors.BadRequest("VALIDATOR", "probe validation fault") }
+			return next(ctx, req)
+		}
+	})
+	handler := kmiddle.Chain(chain...)(func(_ context.Context, req any) (any,error) {
+		calls++
+		return req,nil
+	})
+	ctx := transport.NewServerContext(context.Background(),op)
+	tr, ok := transport.FromServerContext(ctx)
+	if !ok { panic("missing access probe transport") }
+	service, method, _ := strings.Cut(strings.TrimPrefix(tr.Operation(), "/"), "/")
+	_, err = handler(ctx,rpc.New().Interface())
+	result := map[string]any{
+		"Service":service, "Method":method, "Invalid":invalid,
+		"Authenticated":identity.ID!="", "Permissions":identity.Permissions, "Roles":identity.Roles,
+		"Calls":calls, "Validations":validations,
+	}
+	if err != nil {
+		status := kerrors.FromError(err)
+		result["HTTP"], result["Code"], result["Reason"] = int(status.Code), int(status.GRPCStatus().Code()), status.Reason
+		{{- if .Connect}}
+		reply := server.SFObserveConnectError(err)
+		reason := reply.Meta().Values("X-Error-Reason")
+		if len(reason)!=1 { panic("policy execution for "+tr.Operation()+": missing or duplicate Connect error reason") }
+		result["Connect"] = map[string]any{
+			"Code":int(reply.Code()), "Reason":reason[0],
+			"Headers":len(reply.Meta()), "Details":len(reply.Details()),
+		}
+		{{- end}}
+	}
+	return result
+}
+{{end}}
+
+// WalkRoute lists registrations even when an earlier route always wins.
+// A filter can hide Kratos' mux. Replay its method/path registrations in
+// order using the same Gorilla version. Match never invokes an RPC handler.
+func probeRoutes(h *http.Server) []map[string]string {
+	replay := mux.NewRouter().StrictSlash(true)
+	router, ok := h.Server.Handler.(*mux.Router)
+	if !ok {
+		router = replay
+	}
+	var routes []map[string]string
+	if err := h.WalkRoute(func(ri http.RouteInfo) error {
+		pattern, err := replay.NewRoute().Path(ri.Path).Methods(ri.Method).GetPathRegexp()
+		if err != nil {
+			return err
+		}
+		var matched string
+		if !strings.Contains(ri.Path, "{") {
+			req := &stdhttp.Request{Method: ri.Method, URL: &url.URL{Path: ri.Path}}
+			var match mux.RouteMatch
+			if router.Match(req, &match) && match.Route != nil {
+				matched, err = match.Route.GetPathTemplate()
+				if err != nil {
+					return err
+				}
+			}
+		}
+		routes = append(routes, map[string]string{"Method": ri.Method, "Path": ri.Path, "Pattern": pattern, "Matched": matched})
+		return nil
+	}); err != nil {
+		panic(err)
+	}
+	return routes
+}
+
+{{if .Constructors}}
+// Measure the actual linked protobuf callback types. No service object is
+// instantiated and no business callback is invoked.
+func messageName(t reflect.Type) protoreflect.FullName {
+    return reflect.New(t.Elem()).Interface().(proto.Message).ProtoReflect().Descriptor().FullName()
+}
+
+// Associate generated getter symbols with the fields they actually read,
+// including opaque messages and getter names disambiguated by protogen.
+func getters(t reflect.Type) map[string]string {
+    found := map[string]string{}
+    for i:=0;i<t.NumMethod();i++ {
+        getter:=t.Method(i)
+        if !strings.HasPrefix(getter.Name,"Get") || getter.Type.NumIn()!=1 ||
+            getter.Type.NumOut()!=1 || getter.Type.Out(0).Kind()!=reflect.String {continue}
+        value:=reflect.New(t.Elem())
+        msg:=value.Interface().(proto.Message).ProtoReflect()
+        fields:=msg.Descriptor().Fields()
+        for j:=0;j<fields.Len();j++ {
+            field:=fields.Get(j)
+            if field.Kind()!=protoreflect.StringKind || field.IsList() || field.IsMap() { continue }
+            msg.Set(field,protoreflect.ValueOfString("sf-field"))
+            if getter.Func.Call([]reflect.Value{value})[0].String()=="sf-field" {
+                if _, ok :=found[getter.Name];ok {panic("ambiguous field getter")}
+                found[getter.Name]=string(field.Name())
+            }
+            msg.Clear(field)
+        }
+    }
+    return found
+}
+
+func callbacks(fn any, kind string) []map[string]any {
+    t:=reflect.TypeOf(fn)
+    result:=make([]map[string]any,t.NumIn())
+    for i:=range result {
+        h:=t.In(i)
+        switch kind {
+        case "LocalPipeline":
+            result[i]=map[string]any{"input":messageName(h.In(1)), "output":messageName(h.Out(0))}
+        case "Mailbox":
+            if h.In(1)!=h.Out(0) {panic("mailbox changes state type")}
+            result[i]=map[string]any{"input":messageName(h.In(2)), "state":messageName(h.In(1)), "getters":getters(h.In(2))}
+        case "CellStage":
+            result[i]=map[string]any{"input":messageName(h.In(1))}
+        default:
+            panic("unknown constructor")
+        }
+    }
+    return result
+}
+{{end}}
+func main() {
+	r := construct[*server.Registrar](server.NewRegistrar)
+	cfg := &conf.Server{Http: &conf.Server_HTTP{}, Grpc: &conf.Server_GRPC{}}
+	validator, err := server.NewProtoValidator()
+	if err != nil {
+		panic(err)
+	}
+	// Subtract the health, admin and reflection endpoints of this Kratos
+	// version. Application services cannot opt out by using a known prefix.
+	before := grpc.NewServer().GetServiceInfo()
+	{{- if .Access}}
+	var registrations recordingRegistrar
+	if r.WrapGRPCRegistrar != nil { panic("unexpected application gRPC decorator") }
+	r.WrapGRPCRegistrar = registrations.wrap
+	{{- end}}
+	primary := construct[*grpc.Server](server.NewGRPCServer, cfg, r, validator)
+	services := primary.GetServiceInfo()
+	for name := range before {
+		delete(services, name)
+	}
+	// grpc-go enumerates the service's method map in unspecified order.
+	// Preserve each row, including duplicates, in a reproducible report.
+	for _, svc := range services {
+		slices.SortFunc(svc.Methods, func(a,b grpcgo.MethodInfo) int {return strings.Compare(a.Name,b.Name)})
+	}
+	h := construct[*http.Server](server.NewHTTPServer, cfg, r, validator)
+	{{- if .Access}}
+	dispatch := registrations.snapshot(primary)
+	{{- end}}
+	var middleware []string
+	for _, m := range r.Middlewares() {
+		middleware = append(middleware, runtime.FuncForPC(reflect.ValueOf(m).Pointer()).Name())
+	}
+	result := map[string]any{
+		"GRPC": services, "HTTP": probeRoutes(h), "Middleware": middleware,
+        {{- if .Constructors}}
+        "Constructors": map[string]any{
+            {{- range .Constructors}}
+            {{printf "%q" .Name}}: callbacks(biz.{{.Name}}{{if eq .Kind "CellStage"}}[int]{{end}}, {{printf "%q" .Kind}}),
+            {{- end}}
+        },
+        {{- end}}
+		{{- if .Access}}
+		"Dispatch": dispatch,
+		{{- end}}
+		"Imports": importedFiles({{range .Imports}}{{printf "%q" .}},{{end}}),
+		"Access": []any{
+		{{- range .Access}}
+			probeAccess({{printf "%q" .Operation}}, {{printf "%q" .Input}}, {{.Authenticated}}, {{.Invalid}}, {{printf "%#v" .Permissions}}, {{printf "%#v" .Roles}}),
+		{{- end}}
+		},
+		"Errors": []any{
+			{{- range .Errors}}
+			probeError({{printf "%q" .Enum}}, {{printf "%q" .Value}}, {{.Alias}}.Error{{.Name}}, {{.Alias}}.Is{{.Name}}, {{if .HasDefault}}{{.Alias}}.DefaultError{{.Name}}{{else}}nil{{end}}),
+			{{- end}}
+		},
+		"Files": map[string][]byte{
+			{{- range $pkg := .API}}{{range .Files}}
+			{{printf "%q" (print $pkg.Import "." .)}}: file({{$pkg.Alias}}.{{.}}),
+			{{- end}}{{end}}
+		},
+		"Policies": map[string]any{
+			{{- range $pkg := .API}}{{range .Policies}}
+			{{printf "%q" (print $pkg.Import "." .)}}: {{$pkg.Alias}}.{{.}},
+			{{- end}}{{end}}
+		},
+	}
+	output, err := os.Create(os.Args[1])
+	if err != nil {
+		panic(err)
+	}
+	if err := json.NewEncoder(output).Encode(result); err != nil {
+		panic(err)
+	}
+	if err := output.Close(); err != nil {
+		panic(err)
+	}
+}

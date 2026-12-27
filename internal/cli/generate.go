@@ -5,17 +5,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 
+	"schema-first-demo/internal/archir"
 	"schema-first-demo/internal/codegen"
-	"schema-first-demo/templates"
-
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/descriptorpb"
+	"schema-first-demo/internal/plugin"
+	"schema-first-demo/internal/plugin/sfgo"
 )
 
-// Generate runs the full 6-stage kratos-layout v3 generation pipeline:
-//  1. Sync third_party/sf/v1/options.proto & run buf generate (pb, grpc, http, openapi, _plugin errors, _plugin policy, conf)
+// Generate runs the kratos-layout v3 generation pipeline (skipping 3 and 4 with db: none):
+//  1. Sync proto/third_party/sf/v1/options.proto & run buf generate (pb, grpc, http, openapi, _plugin errors, _plugin policy, conf)
 //  2. descriptor-driven template codegen (SQL, AIP SQL, biz, data, service, server, tests, incremental stubs, custom templates)
 //  3. Replay versioned migrations and export the schema snapshot
 //  4. sqlc generate
@@ -25,15 +23,19 @@ func Generate(projectDir string) error {
 	return GenerateTo(projectDir, "")
 }
 
-// GenerateTo runs the full 6-stage generation pipeline.
-// When projectDir is a schema-only directory (containing schema/), it materializes
+// GenerateTo runs the generation pipeline.
+// When projectDir is a schema-only directory, it materializes
 // into outDir (defaulting to ./out/<name>) without writing generated files into projectDir.
 func GenerateTo(projectDir, outDir string) error {
+	return generateTarget(projectDir, outDir, "", "")
+}
+
+func generateTarget(projectDir, outDir, target, db string) error {
 	absDir, err := filepath.Abs(projectDir)
 	if err != nil {
 		return err
 	}
-	cfg, err := LoadConfig(absDir)
+	cfg, err := loadBuildConfig(absDir, target, db)
 	if err != nil {
 		return err
 	}
@@ -51,7 +53,7 @@ func GenerateTo(projectDir, outDir string) error {
 		}
 		absDir = absOut
 	} else if outDir != "" {
-		return fmt.Errorf("--out is only supported when generating from a schema-only directory (containing schema/)")
+		return fmt.Errorf("--out is only supported when generating from a schema-only directory")
 	}
 	env := buildToolEnv()
 	sfExe, err := os.Executable()
@@ -64,43 +66,105 @@ func GenerateTo(projectDir, outDir string) error {
 		return err
 	}
 
-	if fileExists(filepath.Join(absDir, "buf.yaml")) {
-		if err := SyncCompileTimeProtos(absDir, cfg.GoModule); err != nil {
+	if err := prepareModelWorkspace(absDir, cfg, env); err != nil {
+		return err
+	}
+	fds, err := buildAPIDescriptors(absDir, env)
+	if err != nil {
+		return err
+	}
+	include := apiInputs(absDir)
+	goPlan, err := appGoBufPlan(absDir, cfg, fds)
+	if err != nil {
+		return err
+	}
+	opts := codegen.Options{
+		IncludeFile: include, GoMappings: goPlan.mappings,
+		GoModule: cfg.GoModule, DefaultLanguage: cfg.language(), DB: cfg.DB,
+		Connect: cfg.Target == targetFullStack, WebDir: cfg.Web.Dir,
+		TemplateDir: filepath.Join(absDir, filepath.FromSlash(cfg.Codegen.TemplateDir)),
+		Custom:      cfg.Codegen.Custom,
+	}
+	var arch *archir.Architecture
+	var goApp *sfgo.Plan
+	var starters []*codegen.ResourceSpec
+	if cfg.Target == targetTypeScript {
+		gen, err := opts.NewPlugin(fds)
+		if err != nil {
 			return err
 		}
-		if _, err := EnsureBufProtovalidateDep(absDir); err != nil {
+		arch, err = plugin.Architecture(gen, cfg.language())
+		if err != nil {
 			return err
 		}
+		if serverDB(cfg.DB) {
+			starters, err = codegen.StarterResources(arch, cfg.language())
+			if err != nil {
+				return err
+			}
+		}
+	} else {
+		goApp, err = sfgo.Prepare(opts, fds)
+		if err != nil {
+			return err
+		}
+		arch, starters = goApp.Arch, goApp.Storage
+	}
+	// Reject type changes before refreshing the Go types or browser SDK.
+	var ddl, metadata []byte
+	if len(starters) != 0 {
+		fmt.Printf("[%s] Checking %s resource migrations...\n", cfg.Name, cfg.DB)
+		ddl, metadata, err = inspectResourceHistory(absDir, cfg, starters, true)
+		if err != nil {
+			return err
+		}
+	}
+	if err := installStarter(absDir, cfg, arch); err != nil {
+		return err
+	}
+	if cfg.Target != targetTypeScript && fileExists(filepath.Join(absDir, "buf.yaml")) {
 		if err := BootstrapSkeleton(absDir, cfg); err != nil {
 			return err
 		}
 	}
+	if cfg.hasTypeScript() {
+		if err := generateTypeScript(absDir, cfg, fds, arch, env); err != nil {
+			return err
+		}
+	}
+	if cfg.Target == targetTypeScript {
+		if len(starters) > 0 {
+			if err := writeSnapshot(migrationDir(absDir), ddl, metadata); err != nil {
+				return err
+			}
+		}
+		if len(opts.Custom) > 0 {
+			model, err := codegen.ParseDescriptors(opts, fds)
+			if err != nil {
+				return err
+			}
+			if err := model.RenderCustom(absDir, opts.Custom); err != nil {
+				return err
+			}
+		}
+		return buildTypeScript(absDir, cfg, env)
+	}
 
-	// [1/6] buf generate (api + errors + policy + topology + internal/conf)
-	fmt.Printf("\n[%s] [1/6] buf generate (pb, grpc, http, openapi, errors, policy, topology, conf)...\n", cfg.Name)
-	if bufLockNeedsUpdate(absDir) {
-		if err := runCmd(absDir, env, "buf", "dep", "update"); err != nil {
-			return err
-		}
+	steps := 6
+	if cfg.DB == dbNone {
+		steps = 4
 	}
-	// Reuse the canonical buf.gen.yaml plugin list and only pin the sf binary to
-	// its absolute path, so `sf generate` and `make api` cannot drift apart.
-	apiGenRaw, err := templates.FS.ReadFile("kratos-layout/buf.gen.yaml")
+	fmt.Printf("\n[%s] [1/%d] buf generate (pb, grpc, http, openapi, errors, policy, topology, conf)...\n", cfg.Name, steps)
+	apiGenCfg, err := goPlan.render(absDir, sfExeSlash, cfg.GoModule, fds)
 	if err != nil {
-		return fmt.Errorf("read embedded buf.gen.yaml: %w", err)
+		return err
 	}
-	apiGenCfg := strings.ReplaceAll(string(apiGenRaw), `["sf", "_plugin"`, fmt.Sprintf("[%q, \"_plugin\"", sfExeSlash))
 	apiGenPath := filepath.Join(sfTmp, "buf.gen.api.yaml")
-	if err := os.WriteFile(apiGenPath, []byte(apiGenCfg), 0o644); err != nil {
+	if err := os.WriteFile(apiGenPath, apiGenCfg, 0o644); err != nil {
 		return err
 	}
-	if err := runCmd(absDir, env, "buf", "generate", "--template", apiGenPath); err != nil {
+	if err := generateGoBindings(absDir, env, apiGenPath); err != nil {
 		return err
-	}
-	if fileExists(filepath.Join(absDir, "buf.gen.config.yaml")) {
-		if err := runCmd(absDir, env, "buf", "generate", "--template", "buf.gen.config.yaml"); err != nil {
-			return err
-		}
 	}
 	if cfg.Web.SDKCmd != "" && dirExists(filepath.Join(absDir, filepath.FromSlash(cfg.Web.Dir))) {
 		fmt.Printf("\n[%s] Generating web SDK (%s)...\n", cfg.Name, cfg.Web.SDKCmd)
@@ -109,44 +173,28 @@ func GenerateTo(projectDir, outDir string) error {
 		}
 	}
 
-	// [2/6] Template-based Kratos layer code generation
-	fmt.Printf("\n[%s] [2/6] Generating kratos-layout layers (SQL, AIP SQL, biz, data, service, server, tests, custom)...\n", cfg.Name)
-	descPath := filepath.Join(sfTmp, "api.binpb")
-	if err := runCmd(absDir, env, "buf", "build", "api", "-o", descPath); err != nil {
+	fmt.Printf("\n[%s] [2/%d] Generating kratos-layout layers (db=%s)...\n", cfg.Name, steps, cfg.DB)
+	if err := goApp.Render(absDir); err != nil {
 		return err
-	}
-	rawDesc, err := os.ReadFile(descPath)
-	if err != nil {
-		return err
-	}
-	var fds descriptorpb.FileDescriptorSet
-	if err := proto.Unmarshal(rawDesc, &fds); err != nil {
-		return fmt.Errorf("unmarshal api.binpb: %w", err)
 	}
 
-	var custom []codegen.CustomTemplate
-	for _, ct := range cfg.Codegen.Custom {
-		custom = append(custom, codegen.CustomTemplate{
-			Name:        ct.Name,
-			TemplateDir: ct.TemplateDir,
-			Out:         ct.Out,
-		})
-	}
-	overrideDir := filepath.Join(absDir, filepath.FromSlash(cfg.Codegen.TemplateDir))
-	if err := codegen.Generate(absDir, codegen.Options{
-		GoModule:    cfg.GoModule,
-		DB:          cfg.DB,
-		TemplateDir: overrideDir,
-		Custom:      custom,
-	}, &fds); err != nil {
-		return err
+	if cfg.Target == targetFullStack {
+		if err := buildTypeScript(absDir, cfg, env); err != nil {
+			return err
+		}
 	}
 
 	// [3/6] Only migrations define the schema. Never repair checksums here.
 	sqlDir := filepath.Join(absDir, "internal", "data", "sql")
-	if dirExists(sqlDir) {
-		fmt.Printf("\n[%s] [3/6] Replay migrations and export snapshot...\n", cfg.Name)
-		if err := writeSnapshot(migrationDir(absDir), cfg); err != nil {
+	if cfg.DB != dbNone && dirExists(sqlDir) {
+		fmt.Printf("\n[%s] [3/6] Export schema from migration history...\n", cfg.Name)
+		if len(starters) == 0 {
+			ddl, metadata, err = inspectHistory(migrationDir(absDir), cfg)
+			if err != nil {
+				return err
+			}
+		}
+		if err := writeSnapshot(migrationDir(absDir), ddl, metadata); err != nil {
 			return err
 		}
 
@@ -157,16 +205,17 @@ func GenerateTo(projectDir, outDir string) error {
 		}
 	}
 
-	// [5/6] go mod tidy
-	fmt.Printf("\n[%s] [5/6] go mod tidy...\n", cfg.Name)
+	fmt.Printf("\n[%s] [%d/%d] go mod tidy...\n", cfg.Name, steps-1, steps)
 	if fileExists(filepath.Join(absDir, "go.mod")) {
+		if err := seedRuntimeModules(absDir, env); err != nil {
+			return err
+		}
 		if err := runCmd(absDir, env, "go", "mod", "tidy"); err != nil {
 			return err
 		}
 	}
 
-	// [6/6] Google Wire
-	fmt.Printf("\n[%s] [6/6] wire ./cmd/server...\n", cfg.Name)
+	fmt.Printf("\n[%s] [%d/%d] wire ./cmd/server...\n", cfg.Name, steps, steps)
 	if fileExists(filepath.Join(absDir, "cmd", "server", "wire.go")) {
 		if _, err := exec.LookPath("wire"); err == nil {
 			if err := runCmd(absDir, env, "wire", "./cmd/server"); err != nil {

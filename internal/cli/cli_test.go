@@ -8,6 +8,9 @@ import (
 	"testing"
 
 	"schema-first-demo/internal/cli"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/pluginpb"
 )
 
 func buildTestSF(t *testing.T) string {
@@ -18,6 +21,32 @@ func buildTestSF(t *testing.T) string {
 		t.Fatalf("build sf binary: %v\n%s", err, string(out))
 	}
 	return sfBin
+}
+
+// Exercise the executable's multicall dispatch, including the binary-only
+// stdout contract. An empty byte stream is a valid CodeGeneratorRequest.
+func TestExecutablePluginDispatch(t *testing.T) {
+	sf := buildTestSF(t)
+	for _, name := range []string{"crud", "errors", "go", "policy", "template", "topology", "typescript"} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := exec.Command(sf, "_plugin", name).Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var response pluginpb.CodeGeneratorResponse
+			if err := proto.Unmarshal(raw, &response); err != nil {
+				t.Fatalf("invalid plugin output: %v", err)
+			}
+			if response.GetSupportedFeatures()&uint64(pluginpb.CodeGeneratorResponse_FEATURE_PROTO3_OPTIONAL) == 0 {
+				t.Fatalf("missing proto3 optional support: %v", &response)
+			}
+		})
+	}
+	for _, args := range [][]string{{"_plugin"}, {"_plugin", "typo"}, {"_plugin", "policy", "--help"}} {
+		if out, err := exec.Command(sf, args...).Output(); err == nil || len(out) != 0 {
+			t.Fatalf("sf %v: expected a usage error with empty stdout, got %v, %q", args, err, out)
+		}
+	}
 }
 
 func TestNewGenerateVerifyAndAddResource(t *testing.T) {
@@ -83,7 +112,7 @@ func TestNewGenerateVerifyAndAddResource(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Add a new CRUD resource with sf.v1 options
+	// Add a new CRUD resource with sf.arch.v2 options
 	if out, err := runBin(projDir, sfBin, "add", "resource", "article", "--fields", "title:string,body:string,published:bool,views:int64"); err != nil {
 		t.Fatalf("sf add resource failed: %v\n%s", err, out)
 	}
@@ -159,7 +188,7 @@ func TestNewGenerateVerifyAndAddResource(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	protoPath := filepath.Join(projDir, "api/article/v1/article.proto")
+	protoPath := filepath.Join(projDir, "proto/api/article/v1/article.proto")
 	protoRaw, err := os.ReadFile(protoPath)
 	if err != nil {
 		t.Fatal(err)
@@ -252,7 +281,7 @@ func TestTopologyLintDetectsCycleAndUnknownDep(t *testing.T) {
 	if err := cli.New(projDir, "topo", "example.com/topo", "sqlite"); err != nil {
 		t.Fatalf("cli.New failed: %v", err)
 	}
-	todoProto := filepath.Join(projDir, "api/todo/v1/todo.proto")
+	todoProto := filepath.Join(projDir, "proto/api/todo/v1/todo.proto")
 	raw, err := os.ReadFile(todoProto)
 	if err != nil {
 		t.Fatal(err)
@@ -314,10 +343,10 @@ func TestSchemaOnlyExampleGenerateAndVerify(t *testing.T) {
 		"schema/sql/migrations/atlas.sum":                      true,
 		"README.md":                                            true,
 		"sf.yaml":                                              true,
-		"schema/api/todo/v1/todo.proto":                        true,
-		"schema/api/todo/v1/error_reason.proto":                true,
-		"schema/api/audit/v1/audit.proto":                      true,
-		"schema/conf/conf.proto":                               true,
+		"proto/api/todo/v1/todo.proto":                         true,
+		"proto/api/todo/v1/error_reason.proto":                 true,
+		"proto/api/audit/v1/audit.proto":                       true,
+		"proto/conf/conf.proto":                                true,
 	}
 	for _, f := range before {
 		if strings.HasPrefix(f, "schema/sql/migrations/") && strings.HasSuffix(f, ".sql") {
@@ -391,7 +420,7 @@ func TestSchemaOnlyExampleGenerateAndVerify(t *testing.T) {
 		"specs/error-catalog/index.html":                  {"TODO_NOT_FOUND", "err.todo.not_found"},
 		"specs/event-catalog/index.html":                  {"todo.v1.TodoCreatedEvent"},
 		"specs/config-reference/index.html":               {"Server.HTTP.addr", "Data.Database.source"},
-		"specs/pii-inventory/index.html":                  {"未声明 PII 字段"},
+		"specs/pii-inventory/index.html":                  {"todo.v1.TodoCreatedEvent.title", "自动脱敏"},
 		"ai-context/overview/index.html":                  {"todo.v1.TodoService"},
 		"ai-context/todo/index.html":                      {"CreateTodo", "todo:write"},
 	} {
@@ -589,10 +618,13 @@ func TestQualityCheckDetectsInjectedDefects(t *testing.T) {
 	if err := cli.New(projDir, "qcheck", "example.com/qcheck", "sqlite"); err != nil {
 		t.Fatalf("cli.New failed: %v", err)
 	}
+	// Start from a buildable project. Missing generated imports would
+	// otherwise trigger a type-check failure unrelated to the fixture.
+	mustRunSF(t, projDir, sfBin, "generate")
 
 	// 1. Inject >80-line function -> must fail via golangci-lint or the zero-dependency fallback
 	var sb strings.Builder
-	sb.WriteString("package biz\n\nfunc tooLong(x int) int {\n")
+	sb.WriteString("package biz\n\nfunc TooLong(x int) int {\n")
 	for i := 0; i < 85; i++ {
 		sb.WriteString("\tx++\n")
 	}
@@ -602,13 +634,15 @@ func TestQualityCheckDetectsInjectedDefects(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := runBin(projDir, sfBin, "quality", "check", "--full")
-	if err == nil || (!strings.Contains(out, "[FAIL] golangci-lint") && !strings.Contains(out, "[FAIL] go-complexity")) {
+	if err == nil || (!strings.Contains(out, "funlen") && !strings.Contains(out, "[FAIL] go-complexity")) {
 		t.Fatalf("expected complexity failure, err=%v\n%s", err, out)
 	}
 
 	// 2. Inject fake GitHub token -> must fail via gitleaks or the zero-dependency fallback
-	secret := "ghp_" + strings.Repeat("a", 36)
-	secretSrc := "package biz\n\nvar leakedToken = \"" + secret + "\"\n"
+	// Deliberately synthetic. Repeating a single character does not
+	// exercise scanners which use an entropy threshold.
+	secret := "ghp_" + strings.Repeat("aoB1CJ2diF3H", 3)
+	secretSrc := "package biz\n\nconst SyntheticToken = \"" + secret + "\"\n"
 	if err := os.WriteFile(badFile, []byte(secretSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}

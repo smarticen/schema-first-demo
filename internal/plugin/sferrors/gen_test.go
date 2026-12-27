@@ -4,8 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	kerrors "schema-first-demo/internal/sfopts/kratoserrors"
-	sfv1 "schema-first-demo/internal/sfopts/sfv1"
+	kerrors "schema-first-demo/gen/go/errors"
+	v2 "schema-first-demo/gen/go/sf/arch/v2"
+	sfv1 "schema-first-demo/gen/go/sf/v1"
 
 	"google.golang.org/protobuf/compiler/protogen"
 	"google.golang.org/protobuf/proto"
@@ -28,6 +29,12 @@ func TestGenerateErrorMetadataHelpers(t *testing.T) {
 		Retryable:  true,
 		I18NKey:    "err.todo.quota",
 	})
+	proto.SetExtension(legacyOpts, v2.E_ErrorContract, &v2.ErrorContractOptions{FaultClass: v2.FaultClass_FAULT_CLASS_TRANSIENT})
+	bare := new(descriptorpb.EnumValueOptions)
+	proto.SetExtension(bare, kerrors.E_Code, int32(403))
+	faultOnly := new(descriptorpb.EnumValueOptions)
+	proto.SetExtension(faultOnly, kerrors.E_Code, int32(503))
+	proto.SetExtension(faultOnly, v2.E_ErrorContract, &v2.ErrorContractOptions{FaultClass: v2.FaultClass_FAULT_CLASS_FATAL_RESTART_ACTOR})
 
 	file := &descriptorpb.FileDescriptorProto{
 		Name:    proto.String("api/todo/v1/error_reason.proto"),
@@ -43,6 +50,8 @@ func TestGenerateErrorMetadataHelpers(t *testing.T) {
 					{Name: proto.String("TODO_UNSPECIFIED"), Number: proto.Int32(0)},
 					{Name: proto.String("TODO_CONFLICT"), Number: proto.Int32(1), Options: officialOpts},
 					{Name: proto.String("TODO_QUOTA_EXCEEDED"), Number: proto.Int32(2), Options: legacyOpts},
+					{Name: proto.String("TODO_RESTART"), Number: proto.Int32(3), Options: faultOnly},
+					{Name: proto.String("TODO_DENIED"), Number: proto.Int32(4), Options: bare},
 				},
 			},
 		},
@@ -74,8 +83,12 @@ func TestGenerateErrorMetadataHelpers(t *testing.T) {
 		"func ErrorTodoQuotaExceeded(",
 		"errors.New(429, ErrorReason_TODO_QUOTA_EXCEEDED.String()",
 		"func IsTodoQuotaExceeded(err error) bool",
-		`"i18n_key": "err.todo.quota"`,
+		`"i18n_key": "err.todo.quota", "retryable": "true", "fault_class": "2"`,
 		"func DefaultErrorTodoQuotaExceeded()",
+		"func DefaultErrorTodoRestart()",
+		"func DefaultErrorTodoDenied()",
+		`return ErrorTodoDenied("%s", "")`,
+		`return ErrorTodoRestart("%s", "").WithMetadata(map[string]string{"fault_class": "3"})`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in generated code:\n%s", want, got)
@@ -84,6 +97,9 @@ func TestGenerateErrorMetadataHelpers(t *testing.T) {
 	for _, forbidden := range []string{
 		"func ErrorTodoConflict(",
 		"func IsTodoConflict(",
+		"func ErrorTodoRestart(",
+		"func ErrorTodoDenied(",
+		"func IsTodoDenied(",
 		"ErrorTodoUnspecified",
 	} {
 		if strings.Contains(got, forbidden) {

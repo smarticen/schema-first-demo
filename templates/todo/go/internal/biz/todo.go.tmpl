@@ -1,0 +1,131 @@
+package biz
+
+import (
+	"context"
+	"time"
+
+	v1 "{{.GoModule}}/api/todo/v1"
+
+	"github.com/google/uuid"
+)
+
+var (
+	// ErrTodoNotFound is returned when a todo does not exist.
+	ErrTodoNotFound = v1.DefaultErrorTodoNotFound()
+	// ErrTodoInvalidArgument is returned when a todo request is invalid.
+	ErrTodoInvalidArgument = v1.DefaultErrorTodoInvalidArgument()
+)
+
+// TodoStatus is the lifecycle state of a todo. Values match the api enum.
+type TodoStatus int32
+
+const (
+	TodoStatusUnspecified TodoStatus = 0
+	TodoStatusActive      TodoStatus = 1
+	TodoStatusDeleted     TodoStatus = 2
+)
+
+// Todo is a Todo domain object (DO).
+type Todo struct {
+	ID        uuid.UUID
+	Title     string
+	Content   string
+	Completed bool
+	Status    TodoStatus
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// TodoRepo is a todo repository interface.
+type TodoRepo interface {
+	FindByID(context.Context, uuid.UUID) (*Todo, error)
+	ListTodos(context.Context, ...ListOption) ([]*Todo, error)
+	CreateTodo(context.Context, *Todo) (*Todo, error)
+	UpdateTodo(context.Context, *Todo) (*Todo, error)
+	DeleteTodo(context.Context, uuid.UUID) error
+}
+
+// TodoUpdateMask selects writable fields independently of their values.
+type TodoUpdateMask struct {
+	Title, Content, Completed bool
+}
+
+// TodoPatchRepo is an optional extension for atomic partial writes.
+type TodoPatchRepo interface {
+	PatchTodo(context.Context, *Todo, TodoUpdateMask) (*Todo, error)
+}
+
+// TodoUsecase is a Todo usecase.
+type TodoUsecase struct {
+	repo TodoRepo
+}
+
+// NewTodoUsecase creates a Todo usecase.
+func NewTodoUsecase(repo TodoRepo) *TodoUsecase {
+	return &TodoUsecase{repo: repo}
+}
+
+// GetTodo returns a todo by ID.
+func (uc *TodoUsecase) GetTodo(ctx context.Context, id uuid.UUID) (*Todo, error) {
+	if id == uuid.Nil {
+		return nil, ErrTodoInvalidArgument
+	}
+	return uc.repo.FindByID(ctx, id)
+}
+
+// ListTodos lists todos.
+func (uc *TodoUsecase) ListTodos(ctx context.Context, opts ...ListOption) ([]*Todo, error) {
+	return uc.repo.ListTodos(ctx, opts...)
+}
+
+// CreateTodo creates a todo.
+func (uc *TodoUsecase) CreateTodo(ctx context.Context, todo *Todo) (*Todo, error) {
+	if todo == nil {
+		return nil, ErrTodoInvalidArgument
+	}
+	return uc.repo.CreateTodo(ctx, todo)
+}
+
+// UpdateTodo updates a todo.
+func (uc *TodoUsecase) UpdateTodo(ctx context.Context, todo *Todo) (*Todo, error) {
+	if todo == nil || todo.ID == uuid.Nil {
+		return nil, ErrTodoInvalidArgument
+	}
+	return uc.repo.UpdateTodo(ctx, todo)
+}
+
+// PatchTodo updates only the selected fields, including explicit zero values.
+func (uc *TodoUsecase) PatchTodo(ctx context.Context, todo *Todo, mask TodoUpdateMask) (*Todo, error) {
+	if todo == nil || todo.ID == uuid.Nil {
+		return nil, ErrTodoInvalidArgument
+	}
+	if repo, ok := uc.repo.(TodoPatchRepo); ok {
+		return repo.PatchTodo(ctx, todo, mask)
+	}
+
+	// Existing repositories can still merge and replace. Implement TodoPatchRepo
+	// to avoid the read/write race when serving concurrent partial updates.
+	current, err := uc.repo.FindByID(ctx, todo.ID)
+	if err != nil {
+		return nil, err
+	}
+	next := *current
+	if mask.Title {
+		next.Title = todo.Title
+	}
+	if mask.Content {
+		next.Content = todo.Content
+	}
+	if mask.Completed {
+		next.Completed = todo.Completed
+	}
+	return uc.repo.UpdateTodo(ctx, &next)
+}
+
+// DeleteTodo soft-deletes a todo.
+func (uc *TodoUsecase) DeleteTodo(ctx context.Context, id uuid.UUID) error {
+	if id == uuid.Nil {
+		return ErrTodoInvalidArgument
+	}
+	return uc.repo.DeleteTodo(ctx, id)
+}

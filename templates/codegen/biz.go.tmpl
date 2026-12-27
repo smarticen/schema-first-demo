@@ -2,6 +2,8 @@
 
 package biz
 
+{{- $missing := .Service.ResourceError "NotFound"}}
+{{- $invalid := .Service.ResourceError "InvalidArgument"}}
 import (
 	"context"
 {{- if .Service.HasRawJSONFields}}
@@ -9,21 +11,23 @@ import (
 {{- end}}
 	"time"
 
+{{- if or $missing $invalid}}
 	{{.Service.PkgAlias}} {{quote .Service.PkgImportPath}}
-{{- if or (not .Service.HasNotFoundReason) (not .Service.HasInvalidArgReason)}}
+{{- end}}
+{{- if or (not $missing) (not $invalid)}}
 	"github.com/go-kratos/kratos/v3/errors"
 {{- end}}
 	"github.com/google/uuid"
 )
 
 var (
-{{- if .Service.HasNotFoundReason}}
-	Err{{.Service.Resource}}NotFound = {{.Service.PkgAlias}}.Error{{.Service.Resource}}NotFound("{{.Service.Slug}} not found")
+{{- if $missing}}
+	Err{{.Service.Resource}}NotFound = {{.Service.PkgAlias}}.Default{{$missing.HelperFunc}}()
 {{- else}}
 	Err{{.Service.Resource}}NotFound = errors.NotFound("{{upperSnake .Service.Slug}}_NOT_FOUND", "{{.Service.Slug}} not found")
 {{- end}}
-{{- if .Service.HasInvalidArgReason}}
-	Err{{.Service.Resource}}InvalidArgument = {{.Service.PkgAlias}}.Error{{.Service.Resource}}InvalidArgument("invalid {{.Service.Slug}} argument")
+{{- if $invalid}}
+	Err{{.Service.Resource}}InvalidArgument = {{.Service.PkgAlias}}.Default{{$invalid.HelperFunc}}()
 {{- else}}
 	Err{{.Service.Resource}}InvalidArgument = errors.BadRequest("{{upperSnake .Service.Slug}}_INVALID_ARGUMENT", "invalid {{.Service.Slug}} argument")
 {{- end}}
@@ -109,6 +113,23 @@ func (uc *{{.Service.Resource}}Usecase) Create{{.Service.Resource}}(ctx context.
 	}
 	return uc.repo.Create{{.Service.Resource}}(ctx, item)
 }
+{{- if and (or (eq .Dialect "sqlite") (eq (index .Service.Meta "sf.starter") "crud")) .Service.HasUpdateMask}}
+
+// With{{.Service.Resource}}Update keeps a masked read, merge and write in the same
+// transaction when the repository supports it. Custom repositories retain
+// their existing interface and may supply their own transaction boundary.
+func (uc *{{.Service.Resource}}Usecase) With{{.Service.Resource}}Update(ctx context.Context, fn func(context.Context) error) error {
+{{- if .Service.NeedsTx}}
+	if uc.tx != nil {
+		return uc.tx.InTx(ctx, fn)
+	}
+{{- end}}
+	if tx, ok := uc.repo.(Transaction); ok {
+		return tx.InTx(ctx, fn)
+	}
+	return fn(ctx)
+}
+{{- end}}
 
 func (uc *{{.Service.Resource}}Usecase) Update{{.Service.Resource}}(ctx context.Context, item *{{.Service.Resource}}) (*{{.Service.Resource}}, error) {
 	if item == nil || item.ID == uuid.Nil {

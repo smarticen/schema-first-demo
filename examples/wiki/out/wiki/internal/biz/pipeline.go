@@ -65,6 +65,20 @@ func (work *Workspace) Retry(ctx context.Context, id string) (Run, int32, error)
 	return run, int32(len(ids)), err
 }
 func (work *Workspace) Refresh(ctx context.Context, space string, full bool, ids []string) (Run, error) {
+	if work.compilations == nil {
+		return Run{}, errRuntimeUnavailable
+	}
+	job := refreshJob{ctx: ctx, space: space, full: full, ids: slices.Clone(ids)}
+	result, err := work.compilations.Call(ctx, job)
+	if err != nil {
+		return Run{}, err
+	}
+	return result.run, result.err
+}
+
+// Hold the space lease until the worker has finished the transaction, even if
+// the caller stops waiting for its reply.
+func (work *Workspace) refresh(ctx context.Context, space string, full bool, ids []string) (Run, error) {
 	if err := work.check(ctx, space); err != nil {
 		return Run{}, err
 	}
@@ -90,7 +104,9 @@ func (work *Workspace) Refresh(ctx context.Context, space string, full bool, ids
 		run.Changed = 0
 	}
 	run.Finished = time.Now()
-	return run, work.store.Record(context.WithoutCancel(ctx), run, failed)
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return run, work.store.Record(finishCtx, run, failed)
 }
 func (work *Workspace) compile(ctx context.Context, run *Run, full bool, ids []string) ([]string, error) {
 	var failed []string
@@ -117,7 +133,7 @@ func (work *Workspace) compile(ctx context.Context, run *Run, full bool, ids []s
 		if first != nil {
 			return first
 		}
-		return work.audit.RecordAudit(ctx, work.store, run.Space, "system", "publish", run.ID)
+		return work.recordPublication(ctx, run.Space, run.ID)
 	})
 	return failed, err
 }

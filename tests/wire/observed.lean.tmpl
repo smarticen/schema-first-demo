@@ -1,0 +1,92 @@
+/- A finite, typed observation check. This does not postulate the general
+   ProtoCodec.roundtrip law for any external implementation. -/
+
+-- Independent expectations, including synthetic optional presence, real
+-- oneof membership, nested map entries and repeated sint64 samples.
+private def fields : List (String × Wire.Field) := [
+  ("wire.v1.Packet", ⟨1,"frames","frames",11,3,".wire.v1.Frame",none,false,none,none⟩),
+  ("wire.v1.Packet", ⟨2,"sender","sender",9,1,"",none,false,none,none⟩),
+  ("wire.v1.Frame", ⟨1,"revision","revision",13,1,"",some 1,true,none,none⟩),
+  ("wire.v1.Frame", ⟨2,"title","title",9,1,"",some 0,false,none,none⟩),
+  ("wire.v1.Frame", ⟨3,"blob","blob",12,1,"",some 0,false,none,none⟩),
+  ("wire.v1.Frame", ⟨4,"delta","delta",18,1,"",some 0,false,none,none⟩),
+  ("wire.v1.Frame", ⟨5,"low","low",3,1,"",none,false,none,none⟩),
+  ("wire.v1.Frame", ⟨6,"high","high",3,1,"",none,false,none,none⟩),
+  ("wire.v1.Frame", ⟨7,"unsigned","unsigned",4,1,"",none,false,none,none⟩),
+  ("wire.v1.Frame", ⟨8,"signed_low","signedLow",15,1,"",none,false,none,none⟩),
+  ("wire.v1.Frame", ⟨9,"unsigned_high","unsignedHigh",7,1,"",none,false,none,none⟩),
+  ("wire.v1.Frame", ⟨10,"colour","colour",14,1,".wire.v1.Colour",none,false,none,none⟩),
+  ("wire.v1.Frame", ⟨11,"entries","entries",11,3,".wire.v1.Frame.EntriesEntry",none,false,none,none⟩),
+  ("wire.v1.Frame.EntriesEntry", ⟨1,"key","key",9,1,"",none,false,none,none⟩),
+  ("wire.v1.Frame.EntriesEntry", ⟨2,"value","value",11,1,".wire.v1.Frame.Entry",none,false,none,none⟩),
+  ("wire.v1.Frame.Entry", ⟨1,"tags","tags",11,3,".wire.v1.Frame.Entry.TagsEntry",none,false,none,none⟩),
+  ("wire.v1.Frame.Entry.TagsEntry", ⟨1,"key","key",9,1,"",none,false,none,none⟩),
+  ("wire.v1.Frame.Entry.TagsEntry", ⟨2,"value","value",12,1,"",none,false,none,none⟩),
+  ("wire.v1.Frame", ⟨12,"raw","raw",12,1,"",none,false,none,none⟩),
+  ("wire.v1.Frame", ⟨13,"samples","samples",18,3,"",none,false,none,none⟩)
+]
+
+private abbrev AtTags (s : Wire.Schema) : Prop :=
+  ∀ p ∈ fields, Wire.fieldAt s p.1 p.2.number = some p.2
+
+theorem observedFields : AtTags backendSchema ∧ AtTags clientSchema := by
+  have back : AtTags backendSchema := by
+    unfold AtTags
+    decide +kernel
+  exact ⟨back, fun p h => (interoperable p.1 p.2.number).symm.trans (back p h)⟩
+
+private abbrev Shape (s : Wire.Schema) : Prop :=
+  (s.messages.find? (·.name == "wire.v1.Frame")).map Wire.Message.groups =
+    some ["content", "_revision"] ∧
+  (s.messages.filter Wire.Message.mapEntry).map Wire.Message.name =
+    ["wire.v1.Frame.EntriesEntry", "wire.v1.Frame.Entry.TagsEntry"] ∧
+  s.enums.map Wire.Enum.values = [[("COLOUR_UNSPECIFIED", 0), ("COLOUR_BLUE", 1)]]
+
+theorem observedShape : Shape backendSchema ∧ Shape clientSchema := by
+  rw [← backendMatches.exactRows, ← clientMatches.exactRows]
+  unfold Shape
+  decide +kernel
+
+theorem futureField :
+    Wire.fieldAt backendSchema "wire.v1.Packet" 500 = none ∧
+    Wire.fieldAt clientSchema "wire.v1.Packet" 500 = none := by
+  rw [← interoperable]
+  decide +kernel
+
+private def exchange : Translation.Endpoint :=
+  ⟨0, "Exchange", "wire.v1.Packet", "wire.v1.Packet", false, false, {
+    publicAccess := true, permissions := [], roles := [], scope := "", timeoutMs := 0,
+    idempotent := false, perMinute := 0, rateScope := "", audit := false,
+    ttlSeconds := 0, cacheKeys := [], invalidatesCache := false, workflow := ⟨"",0,0,0,""⟩
+  }⟩
+
+theorem observedExchange :
+    descriptor.services = ["wire.v1.WireService"] ∧ server = [exchange] ∧
+    sdk = [exchange] ∧ browser = [exchange] ∧
+    access = [⟨0, "Exchange", Access.guest, Access.invalid⟩] := by decide +kernel
+
+theorem exchangeTyped :
+    exchange.input ∈ Wire.available backendSchema ∧
+    exchange.output ∈ Wire.available clientSchema := by
+  have hosted : exchange ∈ server := by decide +kernel
+  exact ⟨(serverTyped hosted).1,
+    (clientMatches.typedRPC referenced browserMatches (callable hosted rfl)).2⟩
+
+private def expected (sender : List Int) : List Int := sender ++ [
+  -- (revision present, revision, oneof field number) for each frame
+  0, 0, 0,  1, 0, 3,  1, 7, 2,  0, 0, 4,
+  -- int64 bounds, uint64 max, sfixed32 min, fixed32 max, enum, future tag and value
+  -(2^63), 2^63 - 1, 2^64 - 1, -(2^31), 2^32 - 1, 123456, 500, 300,
+  -- UTF-8 of 汉字🚀, decomposed é and NUL, then nested bytes, raw bytes and samples
+  230,177,137,229,173,151,240,159,154,128,101,204,129,0,
+  0,128,255, 255,0,128, -(2^63), -1, 0, 2^63 - 1
+]
+
+theorem observedWireRoundtrips :
+    esRead = expected [103,111] ∧ goEcho = esRead ∧
+    goRead = expected [101,115] ∧ esEcho = goRead ∧ goRead ≠ esRead ∧
+    goExpanded = esRead ∧ esExpanded = esRead := by
+  decide +kernel
+
+end Observed
+#audit_sfcore

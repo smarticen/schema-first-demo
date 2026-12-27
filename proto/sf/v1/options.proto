@@ -5,7 +5,7 @@ package sf.v1;
 import "google/protobuf/descriptor.proto";
 
 // Compile-time metadata only: generated Go code never imports sf/v1.
-option go_package = "schema-first-demo/internal/sfopts/sfv1;sfv1";
+option go_package = "schema-first-demo/gen/go/sf/v1;sfv1";
 
 // Service-level metadata, topology dependencies, and CRUD generation hints.
 message ServiceOptions {

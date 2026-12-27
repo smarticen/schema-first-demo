@@ -1,0 +1,323 @@
+package resident_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"hash/crc32"
+	"os"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	pb "example.com/resident/api/pipeline/v1"
+	"example.com/resident/internal/biz"
+)
+
+const (
+	slots  = 64
+	width  = 256
+	pixels = width * width
+)
+
+type ref = pb.BatchRef
+
+// One owner. Each in-flight frame has exclusive use of its output span.
+// A slot advances independently, only after its previous receipt was checked.
+type arena struct {
+	rgba                      []uint32
+	gray, scratch             []uint8
+	passes                    int
+	epoch, written, published [slots]uint64
+	sums                      [slots]uint32
+}
+
+func color(i int) uint32 {
+	// The odd multiplier visits every green-blue pair in a scrambled order.
+	return uint32(i/pixels*4)<<24 | uint32((i*40503)&65535)<<8 | 255
+}
+
+func newArena(passes int) *arena {
+	a := &arena{passes: passes, rgba: make([]uint32, slots*pixels),
+		gray: make([]byte, slots*pixels), scratch: make([]byte, slots*pixels)}
+	for i := range a.rgba {
+		a.rgba[i] = color(i)
+	}
+	return a
+}
+
+var (
+	stale   = errors.New("expired frame")
+	bounds  = errors.New("invalid frame range")
+	partial = errors.New("incomplete scanline")
+)
+
+func (a *arena) inspect(r *ref) error {
+	if r == nil || r.Slot >= slots || r.Length == 0 || r.Offset >= pixels || r.Length > pixels-r.Offset {
+		return bounds
+	}
+	if r.Generation == 0 || a.epoch[r.Slot] != r.Generation {
+		return stale
+	}
+	return nil
+}
+
+func (a *arena) compute(r *ref) error {
+	if err := a.inspect(r); err != nil {
+		return err
+	}
+	if r.Offset%width != 0 || r.Length%width != 0 {
+		return partial
+	}
+	start := int(r.Slot*pixels + r.Offset)
+	end := start + int(r.Length)
+	src, dst := a.gray, a.scratch
+	if a.passes%2 != 0 {
+		src, dst = dst, src
+	}
+	for i := start; i < end; i++ {
+		p := a.rgba[i]
+		src[i] = byte((77*(p>>24) + 150*((p>>16)&255) + 29*((p>>8)&255)) >> 8)
+	}
+	// Five-tap blur with a fixed border. Ping-pong only local slice headers.
+	for range a.passes {
+		copy(dst[start:start+width], src[start:start+width])
+		copy(dst[end-width:end], src[end-width:end])
+		for row := start + width; row < end-width; row += width {
+			dst[row], dst[row+width-1] = src[row], src[row+width-1]
+			for i := row + 1; i < row+width-1; i++ {
+				v := 4*int(src[i]) + int(src[i-1]) + int(src[i+1]) + int(src[i-width]) + int(src[i+width])
+				dst[i] = byte((v + 4) >> 3)
+			}
+		}
+		src, dst = dst, src
+	}
+	var sum uint32
+	for _, v := range a.gray[start:end] {
+		sum += uint32(v)
+	}
+	a.sums[r.Slot] = sum
+	a.written[r.Slot] = r.Generation
+	return nil
+}
+
+func (a *arena) publish(r *ref) error {
+	if err := a.inspect(r); err != nil {
+		return err
+	}
+	if a.written[r.Slot] != r.Generation || a.published[r.Slot] == r.Generation {
+		return errors.New("stale or duplicate completion")
+	}
+	a.published[r.Slot] = r.Generation
+	return nil
+}
+
+type kernel = func(context.Context, *ref) (*ref, error)
+
+type meter struct{ active, peak, calls atomic.Int32 }
+
+func (m *meter) wrap(fn func(*ref) error) kernel {
+	return func(ctx context.Context, r *ref) (*ref, error) {
+		m.calls.Add(1)
+		n := m.active.Add(1)
+		defer m.active.Add(-1)
+		for high := m.peak.Load(); n > high && !m.peak.CompareAndSwap(high, n); high = m.peak.Load() {
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := fn(r); err != nil {
+			return nil, err
+		}
+		return r, nil
+	}
+}
+
+func TestResident(t *testing.T) {
+	passes, err := strconv.Atoi(os.Getenv("PIPELINE_PASSES"))
+	if err != nil || passes < 0 {
+		t.Fatal("invalid PIPELINE_PASSES")
+	}
+	rounds, err := strconv.Atoi(os.Getenv("PIPELINE_ROUNDS"))
+	if err != nil || rounds < 1 {
+		t.Fatal("invalid PIPELINE_ROUNDS")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	a := newArena(passes)
+	var inspect, compute, publish meter
+	steps := [...]kernel{inspect.wrap(a.inspect), compute.wrap(a.compute), publish.wrap(a.publish)}
+	p := biz.NewInspectLocalPipeline(steps[0], steps[1], steps[2])
+	defer func() {
+		stop, done := context.WithTimeout(context.Background(), 5*time.Second)
+		defer done()
+		if err := p.Shutdown(stop); err != nil {
+			t.Error(err)
+		}
+	}()
+
+	// Reject a stale lease, an overflowing range and a valid range the kernel
+	// cannot process. A failure in either stage must suppress publication.
+	a.epoch[0] = 2
+	for _, bad := range []struct {
+		r    *ref
+		want error
+	}{
+		{&ref{Generation: 1, Length: pixels}, stale},
+		{&ref{Slot: slots, Generation: 2, Length: pixels}, bounds},
+		{&ref{Generation: 2, Offset: 1, Length: ^uint32(0)}, bounds},
+		{&ref{Generation: 2, Offset: width, Length: 1}, partial},
+	} {
+		if _, err := p.Call(ctx, bad.r); !errors.Is(err, bad.want) {
+			t.Fatalf("got %v, want %v", err, bad.want)
+		}
+	}
+	if compute.calls.Load() != 1 || publish.calls.Load() != 0 {
+		t.Fatal("failed job reached downstream stage")
+	}
+	// The second scanline shares the frame with both neighboring rows.
+	for i := width - 1; i <= 2*width; i++ {
+		a.gray[i] = 255
+	}
+	row := &ref{Generation: 2, Offset: width, Length: width}
+	if out, err := p.Call(ctx, row); err != nil || out != row {
+		t.Fatalf("scanline: %v", err)
+	}
+	if a.gray[width-1] != 255 || a.gray[width] != 32 || a.gray[2*width-1] != 144 || a.gray[2*width] != 255 {
+		t.Fatal("incorrect output span")
+	}
+
+	// The two baselines call exactly the same instrumented kernels in order.
+	fused := func(ctx context.Context, r *ref) (*ref, error) {
+		var err error
+		for _, step := range steps {
+			r, err = step(ctx, r)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return r, nil
+	}
+	type mode struct {
+		name   string
+		lanes  int
+		call   kernel
+		limits [3]int32
+	}
+	modes := []mode{
+		{"direct", 1, fused, [3]int32{1, 1, 1}},
+		{"parallel", 4, fused, [3]int32{4, 4, 4}},
+		{"pipeline", slots, p.Call, [3]int32{2, 4, 1}},
+	}
+	var generation uint64 = 2
+	var reference [slots]uint32
+	meters := []*meter{&inspect, &compute, &publish}
+
+	run := func(m mode, count int, calibrate bool) uint64 {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		for _, stage := range meters {
+			stage.calls.Store(0)
+			stage.peak.Store(0)
+		}
+		base := generation
+		generation += uint64(count)
+		var totals [slots]uint64
+		// Each lane exclusively owns its slots across all rounds. Pipeline
+		// lanes maintain at most one unacknowledged reference per slot.
+		lane := func(first int) {
+			var total uint64
+			for turn := range count {
+				g := base + uint64(turn) + 1
+				for slot := first; slot < slots; slot += m.lanes {
+					a.epoch[slot] = g
+					r := &ref{Slot: uint32(slot), Generation: g, Length: pixels}
+					out, err := m.call(ctx, r)
+					if err != nil || out != r || r.Slot != uint32(slot) || r.Generation != g || r.Offset != 0 || r.Length != pixels {
+						t.Errorf("%s slot %d generation %d: incorrect reply or copied reference: %v", m.name, slot, g, err)
+						cancel()
+						return
+					}
+					sum := a.sums[slot]
+					if calibrate {
+						reference[slot] = sum
+					}
+					want := reference[slot]
+					if passes == 0 {
+						want = uint32(256*77*4*slot + 178*32640)
+					}
+					if sum != want || a.written[slot] != g || a.published[slot] != g {
+						t.Errorf("%s slot %d generation %d: stale output or crossed result (%d != %d)", m.name, slot, g, sum, want)
+						cancel()
+						return
+					}
+					total += uint64(sum)
+				}
+			}
+			totals[first] = total
+		}
+		if m.lanes == 1 {
+			lane(0)
+		} else {
+			var wg sync.WaitGroup
+			for i := range m.lanes {
+				wg.Go(func() { lane(i) })
+			}
+			wg.Wait()
+		}
+		if t.Failed() {
+			t.FailNow()
+		}
+		if err := ctx.Err(); err != nil {
+			t.Fatal(m.name, err)
+		}
+		for i, stage := range meters {
+			peak := stage.peak.Load()
+			if stage.active.Load() != 0 || peak < 1 || peak > m.limits[i] || int(stage.calls.Load()) != count*slots {
+				t.Fatalf("%s stage %d: calls=%d peak=%d limit=%d", m.name, i, stage.calls.Load(), peak, m.limits[i])
+			}
+		}
+		var checksum uint64
+		for _, total := range totals {
+			checksum += total
+		}
+		return checksum
+	}
+
+	// Warm all modes before timing any of them. Clear the output spans so
+	// the warm-up cannot supply a missing result in the measured run.
+	var digest uint32
+	for i, m := range modes {
+		clear(a.gray)
+		clear(a.scratch)
+		run(m, 1, i == 0)
+		got := crc32.ChecksumIEEE(a.gray)
+		if i == 0 {
+			digest = got
+		} else if got != digest {
+			t.Fatalf("%s warm-up output mismatch", m.name)
+		}
+	}
+	for _, m := range modes {
+		clear(a.gray)
+		clear(a.scratch)
+		started := time.Now()
+		checksum := run(m, rounds, false)
+		elapsed := time.Since(started).Seconds()
+		items := slots * pixels * rounds
+		got := crc32.ChecksumIEEE(a.gray)
+		if got != digest {
+			t.Fatalf("%s output bytes differ from direct kernel", m.name)
+		}
+		fmt.Printf("resident target=go mode=%s items=%d bytes=%d checksum=%d crc32=%d elapsed_ms=%.3f MiB_s=%.2f\n",
+			m.name, items, items*4, checksum, got, elapsed*1000, float64(items*4)/(1<<20)/elapsed)
+		for i, p := range a.rgba {
+			if p != color(i) {
+				t.Fatalf("pixel %d: input changed", i)
+			}
+		}
+	}
+	fmt.Printf("peak target=go inspect=%d/2 compute=%d/4 publish=%d/1\n", inspect.peak.Load(), compute.peak.Load(), publish.peak.Load())
+}

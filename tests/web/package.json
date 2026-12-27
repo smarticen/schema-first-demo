@@ -1,0 +1,18 @@
+{
+  "name": "sf-web-checks",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.13.0 || >=24.0.0"
+  },
+  "scripts": {
+    "test": "node check.mjs",
+    "studio": "node studio.mjs",
+    "bench": "node load.mjs"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "autocannon": "9.0.0",
+    "playwright": "1.66.1"
+  }
+}

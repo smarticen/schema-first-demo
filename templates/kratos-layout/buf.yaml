@@ -1,6 +1,6 @@
 version: v2
 modules:
-  - path: api
+  - path: proto/api
     lint:
       use:
         - STANDARD
@@ -9,13 +9,14 @@ modules:
         - RPC_RESPONSE_STANDARD_NAME
         - RPC_REQUEST_STANDARD_NAME
         - ENUM_VALUE_PREFIX
-  - path: internal
+  - path: proto
+    excludes: [proto/api, proto/third_party, proto/model]
     lint:
       use:
         - MINIMAL
       except:
         - PACKAGE_DIRECTORY_MATCH
-  - path: third_party
+  - path: proto/third_party
     lint:
       use:
         - MINIMAL

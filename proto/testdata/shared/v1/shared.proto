@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package shared.v1;
+
+import "sf/arch/v2/arch.proto";
+
+option go_package = "example.com/fixture/api/shared/v1;sharedv1";
+
+message Input {
+  string id = 1;
+  string email = 2 [(sf.arch.v2.field_contract) = {pii: true}];
+  repeated string secrets = 3 [(sf.arch.v2.field_contract) = {pii: true}];
+  message Nested {
+    string password = 1 [(sf.arch.v2.field_contract) = {pii: true}];
+  }
+  Nested nested = 4;
+  map<string, Nested> related = 5;
+}
+
+message Result {
+  string value = 1;
+}

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/dbsnapshot"
 
 	"github.com/spf13/cobra"
@@ -23,13 +24,17 @@ func migrationDir(root string) string {
 }
 
 func atlas(work string, args ...string) ([]byte, error) {
+	return runAtlas(work, nil, args...)
+}
+
+func runAtlas(work string, extraEnv []string, args ...string) ([]byte, error) {
 	bin := findAtlasBin()
 	if bin == "" {
 		return nil, fmt.Errorf("atlas is required for versioned migrations (run sf tools install)")
 	}
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = work
-	cmd.Env = os.Environ()
+	cmd.Env = append(os.Environ(), extraEnv...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -37,6 +42,18 @@ func atlas(work string, args ...string) ([]byte, error) {
 		return nil, fmt.Errorf("atlas %s %s: %w\n%s%s", args[0], args[1], err, out, stderr.String())
 	}
 	return out, nil
+}
+
+func atlasDevURL(db string) string {
+	switch db {
+	case "postgres":
+		return "docker://postgres/17/dev?search_path=public"
+	case "mysql":
+		return "docker://mysql/8.4/dev"
+	case "sqlite":
+		return "sqlite://file?mode=memory&_fk=1"
+	}
+	return ""
 }
 
 func migrationURL(dir string) string { return "file://" + filepath.ToSlash(dir) }
@@ -58,7 +75,7 @@ func checkHistory(dir string) error {
 
 // Replay the actual Atlas history in isolation so transaction directives and
 // data migrations follow the same execution path as a fresh installation.
-func replaySQLite(dir, name string) (*dbsnapshot.Schema, []byte, error) {
+func replaySQLite(dir, name string, starters ...*resourceSpec) (*dbsnapshot.Schema, []byte, error) {
 	if err := checkHistory(dir); err != nil {
 		return nil, nil, err
 	}
@@ -67,7 +84,11 @@ func replaySQLite(dir, name string) (*dbsnapshot.Schema, []byte, error) {
 		return nil, nil, err
 	}
 	defer os.RemoveAll(tmp)
-	if _, err = atlas(tmp, "migrate", "apply", "--dir", migrationURL(dir), "--url", "sqlite://replay.db?_fk=1"); err != nil {
+	// Atlas SQLite uses a process-wide temporary lock filename, even across
+	// unrelated database URLs. Isolate it only for this private replay. Real
+	// deployments still coordinate through Atlas's shared lock.
+	env := []string{"TMPDIR=" + tmp, "TMP=" + tmp, "TEMP=" + tmp}
+	if _, err = runAtlas(tmp, env, "migrate", "apply", "--dir", migrationURL(dir), "--url", "sqlite://replay.db?_fk=1"); err != nil {
 		return nil, nil, err
 	}
 	conn, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(tmp, "replay.db"))+"?mode=ro")
@@ -75,6 +96,14 @@ func replaySQLite(dir, name string) (*dbsnapshot.Schema, []byte, error) {
 		return nil, nil, err
 	}
 	defer func() { _ = conn.Close() }()
+	for _, starter := range starters {
+		if starter == nil {
+			continue
+		}
+		if err := checkStarterStorage(conn, starter); err != nil {
+			return nil, nil, err
+		}
+	}
 	sc, err := dbsnapshot.IntrospectConn(name, conn)
 	if err != nil {
 		return nil, nil, err
@@ -85,9 +114,9 @@ func replaySQLite(dir, name string) (*dbsnapshot.Schema, []byte, error) {
 
 // inspectHistory returns both views of one isolated replay. Never point the
 // replay at the deployment URL, even when ATLAS_DATABASE_URL is set.
-func inspectHistory(dir string, cfg *ProjectConfig) (ddl, metadata []byte, err error) {
+func inspectHistory(dir string, cfg *ProjectConfig, starters ...*resourceSpec) (ddl, metadata []byte, err error) {
 	if cfg.DB == "sqlite" {
-		sc, raw, err := replaySQLite(dir, cfg.Name)
+		sc, raw, err := replaySQLite(dir, cfg.Name, starters...)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -97,7 +126,7 @@ func inspectHistory(dir string, cfg *ProjectConfig) (ddl, metadata []byte, err e
 	if err := checkHistory(dir); err != nil {
 		return nil, nil, err
 	}
-	dev := map[string]string{"postgres": "docker://postgres/17/dev", "mysql": "docker://mysql/8/dev"}[cfg.DB]
+	dev := atlasDevURL(cfg.DB)
 	if dev == "" {
 		return nil, nil, fmt.Errorf("unsupported dialect %q", cfg.DB)
 	}
@@ -112,11 +141,7 @@ func inspectHistory(dir string, cfg *ProjectConfig) (ddl, metadata []byte, err e
 	return raw, data, nil
 }
 
-func writeSnapshot(dir string, cfg *ProjectConfig) error {
-	ddl, data, err := inspectHistory(dir, cfg)
-	if err != nil {
-		return err
-	}
+func writeSnapshot(dir string, ddl, data []byte) error {
 	dest := filepath.Join(filepath.Dir(dir), "snapshot")
 	if err := os.MkdirAll(dest, 0755); err != nil {
 		return err
@@ -142,7 +167,15 @@ func applyHistory(work, dir, target, baseline string) error {
 
 func newMigrateCmd() *cobra.Command {
 	var root, target, baseline string
-	parent := &cobra.Command{Use: "migrate", Short: "Manage handwritten Atlas migrations"}
+	parent := &cobra.Command{Use: "migrate", Short: "Plan, validate and apply versioned Atlas migrations"}
+	var source string
+	var preview bool
+	diff := &cobra.Command{Use: "diff", Short: "Generate a PostgreSQL or MySQL migration from the CRUD model", Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error { return diffCRUDModel(root, source, preview) },
+	}
+	diff.Flags().BoolVar(&preview, "dry-run", false, "print the proposed SQL without publishing files")
+	diff.Flags().StringVar(&source, "source", "", "use a separate Protobuf source directory with the application's target and database")
+	parent.AddCommand(diff)
 	parent.PersistentFlags().StringVarP(&root, "dir", "d", ".", "project or schema source directory")
 	for _, spec := range []struct{ use, help string }{
 		{"new <name>", "Create an empty versioned SQL migration"},
@@ -176,7 +209,7 @@ func newMigrateCmd() *cobra.Command {
 			params := []string{"migrate", op, "--dir", migrationURL(dir)}
 			switch op {
 			case "new":
-				if !validNameRe.MatchString(args[0]) {
+				if !codegen.ValidIdentifier(args[0]) {
 					return fmt.Errorf("use a lowercase migration name with underscores")
 				}
 				if err := os.MkdirAll(dir, 0755); err != nil {
@@ -205,6 +238,9 @@ func newMigrateCmd() *cobra.Command {
 				}
 				if strings.TrimSpace(target) == "" {
 					return fmt.Errorf("supply --url or ATLAS_DATABASE_URL")
+				}
+				if serverDB(cfg.DB) && !strings.HasPrefix(target, cfg.DB+"://") {
+					return fmt.Errorf("expected a %s database URL for this migration history", cfg.DB)
 				}
 				if op == "apply" {
 					return applyHistory("", dir, target, baseline)

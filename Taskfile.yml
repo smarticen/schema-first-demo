@@ -4,29 +4,145 @@ tasks:
   build:
     desc: Build the single multicall sf binary into bin/sf.exe
     cmds:
-      - go mod tidy
       - go build -o bin/sf.exe ./cmd/sf
 
   doctor:
     desc: Check all required ecosystem CLI tools
     deps: [build]
     cmds:
-      - ./bin/sf.exe doctor
+      - ./bin/sf.exe doctor --target fullstack
+      - ./bin/sf.exe doctor --target typescript
+
+  proto:generate:
+    desc: Regenerate the framework bindings with the protobuf version in go.mod
+    cmds:
+      - buf generate
+
+  proto:check:
+    desc: Lint the protocol sources and verify all Go bindings against a clean generation
+    cmds:
+      - buf build
+      - buf lint
+      - go test -count=1 ./proto
+
+  test:formal:
+    desc: Audit the Lean library and replay a certificate generated from pipeline.proto
+    deps: [build]
+    env:
+      SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
+    cmds:
+      - sh formal/replay.sh
+
+  test:models:
+    desc: Check access policies and prove the graphs of the sample applications
+    deps: [build]
+    cmds:
+      - for: [todo, wiki, articles, iot-twin]
+        cmd: ./bin/sf.exe lint --strict-auth --dir examples/{{.ITEM}}
+      - for: [todo, wiki, articles, iot-twin]
+        cmd: ./bin/sf.exe prove --dir examples/{{.ITEM}}
 
   test:framework:
     desc: Run framework unit and end-to-end tests
     cmds:
-      - go test -v ./...
+      - go test -timeout=30m -v ./...
 
   install:
     desc: Install sf into the Go binary directory
     cmds:
       - go install ./cmd/sf
 
-  verify:all:
-    desc: Build sf, run doctor, run all tests, and verify examples/todo
+  web:deps:
+    internal: true
     cmds:
-      - task: build
+      - npm --prefix tests/web ci --ignore-scripts --no-fund --no-audit
+
+  test:browser:
+    desc: Exercise Todo, inventory and related studio resources in desktop and mobile Chromium
+    deps: [build, web:deps]
+    env:
+      SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
+    cmds:
+      - if [ -z "$CHROME_PATH" ]; then npm --prefix tests/web exec -- playwright install chromium; fi
+      - npm --prefix tests/web test
+
+  test:studio:databases:
+    desc: Verify Studio CRUD, browser flows and incremental Atlas migrations on PostgreSQL 17 and MySQL 8.4
+    deps: [build, web:deps]
+    env:
+      SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
+      SF_TEST_SERVER_SCHEMA: '1'
+    cmds:
+      - if [ -z "$CHROME_PATH" ]; then npm --prefix tests/web exec -- playwright install chromium; fi
+      - go test -count=1 -run '^TestServerSchema' ./internal/codegen
+      - for: [postgres, mysql]
+        cmd: SF_STUDIO_DB={{.ITEM}} npm --prefix tests/web run studio -- fullstack
+      - for: [postgres, mysql]
+        cmd: SF_STUDIO_DB={{.ITEM}} npm --prefix tests/web run studio -- typescript
+
+  test:wire:
+    desc: Roundtrip Protobuf payloads between Go and Protobuf-ES and check decoded values
+    deps: [build]
+    env:
+      SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
+    cmds:
+      - sh tests/wire/run.sh
+
+  test:polyglot:
+    desc: Compare Go and Node in Lean and exercise both servers with Go and TypeScript clients
+    deps: [build]
+    env:
+      SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
+    cmds:
+      - sh tests/polyglot/run.sh
+
+  test:semantics:
+    desc: Compare generated Go and TypeScript wiring and per-request traces in Lean
+    deps: [build]
+    env:
+      SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
+    cmds:
+      - sh tests/pipeline/semantics/run.sh
+
+  test:capacity:
+    desc: Compare a Lean pipeline bound with saturation and drain tests in Go and Node
+    deps: [build]
+    env:
+      SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
+    cmds:
+      - sh tests/pipeline/capacity/run.sh
+
+  test:pipeline:
+    desc: Verify a resident batch pipeline in Go and Node
+    deps: [build]
+    env:
+      SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
+    cmds:
+      - sh tests/pipeline/run.sh {{.CLI_ARGS}}
+
+  bench:web:
+    desc: Measure validated loopback ListTodos requests for Go and Node
+    deps: [build, web:deps]
+    env:
+      SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
+    cmds:
+      - npm --prefix tests/web run bench
+
+  verify:all:
+    desc: Verify contracts, Lean proofs, plugins, Go and Node starters and resident pipelines
+    cmds:
+      - go mod tidy -diff
       - task: doctor
+      - task: proto:check
+      - task: test:formal
+      - task: test:models
       - task: test:framework
-      - ./bin/sf.exe verify --dir examples/todo
+      - ./bin/sf.exe verify --prove --dir examples/articles
+      - ./bin/sf.exe verify --prove --dir examples/todo
+      - ./bin/sf.exe verify --prove --dir examples/iot-twin
+      - ./bin/sf.exe verify --prove --dir examples/wiki
+      - task: test:wire
+      - task: test:polyglot
+      - task: test:semantics
+      - task: test:capacity
+      - task: test:pipeline

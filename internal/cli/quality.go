@@ -12,6 +12,7 @@ import (
 func qualitySpecFromConfig(cfg *ProjectConfig) quality.Spec {
 	return quality.NormalizeSpec(quality.Spec{
 		Name:             cfg.Name,
+		TypeScriptOnly:   cfg.Target == targetTypeScript,
 		GoModule:         cfg.GoModule,
 		DB:               cfg.DB,
 		Preset:           cfg.Quality.Preset,
@@ -90,7 +91,7 @@ func newQualityCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			n, err := quality.UpdateBaseline(absDir, buildToolEnv())
+			n, err := quality.UpdateBaseline(absDir, buildToolEnv(), qualitySpecFromConfig(cfg))
 			if err != nil {
 				return err
 			}

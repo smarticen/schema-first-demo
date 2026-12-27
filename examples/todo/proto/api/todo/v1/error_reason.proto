@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package todo.v1;
+
+import "errors/errors.proto";
+import "sf/arch/v2/arch.proto";
+
+option go_package = "example.com/todo/api/todo/v1;v1";
+
+enum ErrorReason {
+  TODO_UNSPECIFIED = 0;
+  TODO_NOT_FOUND = 1 [(errors.code) = 404, (sf.arch.v2.error_contract) = {
+    message: "todo not found"
+    i18n_key: "err.todo.not_found"
+  }];
+  TODO_INVALID_ARGUMENT = 2 [(errors.code) = 400, (sf.arch.v2.error_contract) = {
+    message: "invalid todo argument"
+    i18n_key: "err.todo.invalid_argument"
+  }];
+}

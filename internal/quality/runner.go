@@ -166,12 +166,14 @@ func Init(root string, spec Spec, force bool, env []string) ([]string, error) {
 		spec.HasWebPackage = true
 	}
 	files := map[string][]byte{
-		".golangci.yml":            RenderGolangCILintYAML(spec),
-		".jscpd.json":              RenderJSCPDJSON(spec),
-		".gitleaks.toml":           RenderGitleaksTOML(),
-		"sgconfig.yml":             RenderSGConfigYAML(),
-		".sf/rules/go-quality.yml": RenderASTRulesYAML(),
-		"lefthook.yml":             RenderLefthookYAML(spec),
+		".jscpd.json":    RenderJSCPDJSON(spec),
+		".gitleaks.toml": RenderGitleaksTOML(),
+		"lefthook.yml":   RenderLefthookYAML(spec),
+	}
+	if !spec.TypeScriptOnly {
+		files[".golangci.yml"] = RenderGolangCILintYAML(spec)
+		files["sgconfig.yml"] = RenderSGConfigYAML()
+		files[".sf/rules/go-quality.yml"] = RenderASTRulesYAML()
 	}
 	if spec.HasWebPackage {
 		files[filepath.ToSlash(filepath.Join(spec.WebDir, "biome.json"))] = RenderBiomeJSON()
@@ -234,13 +236,15 @@ func Check(opts CheckOptions) (*Report, error) {
 
 	// 1. golangci-lint (incremental in staged mode when HEAD exists). Its effective
 	// config injects the sf.yaml cyclomatic/function-length thresholds.
-	if ts := tools["golangci-lint"]; !ts.Available {
-		recordMissing(rep, ts, opts.StrictTools)
-		runBuiltin("go-complexity", rep, func() ([]Issue, error) {
-			return CheckGoComplexity(opts.Root, spec, files)
-		})
-	} else if dirExists(filepath.Join(opts.Root, "internal")) || fileExists(filepath.Join(opts.Root, "go.mod")) {
-		runGolangCI(rep, opts, spec, mode, hasHead, ts)
+	if !spec.TypeScriptOnly {
+		if ts := tools["golangci-lint"]; !ts.Available {
+			recordMissing(rep, ts, opts.StrictTools)
+			runBuiltin("go-complexity", rep, func() ([]Issue, error) {
+				return CheckGoComplexity(opts.Root, spec, files)
+			})
+		} else if dirExists(filepath.Join(opts.Root, "internal")) || fileExists(filepath.Join(opts.Root, "go.mod")) {
+			runGolangCI(rep, opts, spec, mode, hasHead, ts)
+		}
 	}
 
 	// 2. gitleaks, with the built-in pattern scan only when gitleaks is unavailable.
@@ -296,10 +300,12 @@ func Check(opts CheckOptions) (*Report, error) {
 
 	if mode == "full" {
 		// 6. deadcode (Go call-graph unreachable functions, filtering generated files)
-		if ts := tools["deadcode"]; !ts.Available {
-			recordMissing(rep, ts, opts.StrictTools)
-		} else if fileExists(filepath.Join(opts.Root, "go.mod")) {
-			runDeadcode(rep, opts.Root, spec, opts.Env, ts.Path)
+		if !spec.TypeScriptOnly {
+			if ts := tools["deadcode"]; !ts.Available {
+				recordMissing(rep, ts, opts.StrictTools)
+			} else if fileExists(filepath.Join(opts.Root, "go.mod")) {
+				runDeadcode(rep, opts.Root, spec, opts.Env, ts.Path)
+			}
 		}
 
 		// 7. jscpd incremental baseline check
@@ -307,7 +313,7 @@ func Check(opts CheckOptions) (*Report, error) {
 			recordMissing(rep, ts, opts.StrictTools)
 		} else {
 			runBuiltin("jscpd", rep, func() ([]Issue, error) {
-				return CheckJSCPD(opts.Root, opts.Env)
+				return CheckJSCPD(opts.Root, opts.Env, spec)
 			})
 		}
 
@@ -324,7 +330,7 @@ func Check(opts CheckOptions) (*Report, error) {
 	// 9. Optional web checks when web/package.json exists
 	webDir := filepath.Join(opts.Root, spec.WebDir)
 	if fileExists(filepath.Join(webDir, "package.json")) {
-		checkWebTools(rep, webDir, mode, opts.Env)
+		checkWebTools(rep, webDir, mode, opts.Env, opts.StrictTools)
 	}
 
 	return rep, nil
@@ -342,7 +348,7 @@ func runGolangCI(rep *Report, opts CheckOptions, spec Spec, mode string, hasHead
 		return
 	}
 	defer cleanup()
-	args := []string{"run", "--config", cfgPath}
+	args := []string{"run", "--allow-serial-runners", "--config", cfgPath}
 	if mode == "staged" && hasHead {
 		args = append(args, "--new-from-rev=HEAD")
 	}
@@ -550,12 +556,19 @@ func runExternal(rep *Report, name, dir string, env []string, bin string, args .
 }
 
 func runDeadcode(rep *Report, root string, spec Spec, env []string, bin string) {
-	start := time.Now()
+	runBuiltin("deadcode", rep, func() ([]Issue, error) {
+		return checkDeadcode(root, spec, env, bin)
+	})
+}
+
+func checkDeadcode(root string, spec Spec, env []string, bin string) ([]Issue, error) {
 	cmd := exec.Command(bin, "./...")
 	cmd.Dir = root
 	cmd.Env = env
-	out, _ := cmd.CombinedOutput()
-	dur := time.Since(start)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("deadcode: %w %s", err, strings.TrimSpace(string(out)))
+	}
 	var issues []Issue
 	for _, line := range strings.Split(string(out), "\n") {
 		line = strings.TrimSpace(line)
@@ -571,19 +584,27 @@ func runDeadcode(rep *Report, root string, spec Spec, env []string, bin string) 
 		}
 		issues = append(issues, Issue{Tool: "deadcode", Severity: "warning", File: filePart, Message: line})
 	}
-	rep.Steps = append(rep.Steps, StepResult{Tool: "deadcode", Status: "pass", Duration: dur, Issues: issues})
+	return issues, nil
 }
 
-func checkWebTools(rep *Report, webDir, mode string, env []string) {
-	if fileExists(filepath.Join(webDir, "node_modules", ".bin", "biome")) {
-		runExternal(rep, "biome", webDir, env, filepath.Join(webDir, "node_modules", ".bin", "biome"), "check", ".")
-	}
-	if mode == "full" {
-		if fileExists(filepath.Join(webDir, "tsconfig.json")) && fileExists(filepath.Join(webDir, "node_modules", ".bin", "tsc")) {
-			runExternal(rep, "tsc", webDir, env, filepath.Join(webDir, "node_modules", ".bin", "tsc"), "--noEmit")
+func checkWebTools(rep *Report, webDir, mode string, env []string, strict bool) {
+	for _, tool := range []struct {
+		name, config string
+		args         []string
+	}{
+		{"biome", "biome.json", []string{"check", "."}},
+		{"tsc", "tsconfig.json", []string{"--noEmit"}},
+		{"knip", "knip.json", nil},
+	} {
+		if mode != "full" && tool.name != "biome" {
+			continue
 		}
-		if fileExists(filepath.Join(webDir, "knip.json")) && fileExists(filepath.Join(webDir, "node_modules", ".bin", "knip")) {
-			runExternal(rep, "knip", webDir, env, filepath.Join(webDir, "node_modules", ".bin", "knip"))
+		configured := fileExists(filepath.Join(webDir, tool.config))
+		bin := filepath.Join(webDir, "node_modules", ".bin", tool.name)
+		if fileExists(bin) && (configured || tool.name == "biome") {
+			runExternal(rep, tool.name, webDir, env, bin, tool.args...)
+		} else if configured {
+			recordMissing(rep, ToolStatus{Name: tool.name, InstallHint: "install project dependencies in " + webDir}, strict)
 		}
 	}
 }

@@ -5,6 +5,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,18 +45,18 @@ type jscpdReport struct {
 		Tokens    int    `json:"tokens"`
 		Fragment  string `json:"fragment"`
 		FirstFile struct {
-			Name      string `json:"name"`
-			Start     int    `json:"start"`
-			End       int    `json:"end"`
-			StartLoc  struct{ Line int } `json:"startLoc"`
-			EndLoc    struct{ Line int } `json:"endLoc"`
+			Name     string             `json:"name"`
+			Start    int                `json:"start"`
+			End      int                `json:"end"`
+			StartLoc struct{ Line int } `json:"startLoc"`
+			EndLoc   struct{ Line int } `json:"endLoc"`
 		} `json:"firstFile"`
 		SecondFile struct {
-			Name      string `json:"name"`
-			Start     int    `json:"start"`
-			End       int    `json:"end"`
-			StartLoc  struct{ Line int } `json:"startLoc"`
-			EndLoc    struct{ Line int } `json:"endLoc"`
+			Name     string             `json:"name"`
+			Start    int                `json:"start"`
+			End      int                `json:"end"`
+			StartLoc struct{ Line int } `json:"startLoc"`
+			EndLoc   struct{ Line int } `json:"endLoc"`
 		} `json:"secondFile"`
 	} `json:"duplicates"`
 }
@@ -160,19 +163,76 @@ func SaveBaseline(path string, clones []CloneFingerprint) error {
 	return os.WriteFile(path, append(raw, '\n'), 0o644)
 }
 
-func runJSCPDReport(root string, env []string) ([]CloneFingerprint, error) {
+// Go generators may use ordinary filenames such as internal/data/article.go.
+// Exclude their exact paths before clone detection, so a generated match
+// cannot hide a second occurrence in hand-written code. Keep the project's
+// config untouched and recalculate on every run in case ownership changes.
+func cloneScanConfig(root string, spec Spec) ([]byte, error) {
+	raw, err := os.ReadFile(filepath.Join(root, ".jscpd.json"))
+	if os.IsNotExist(err) {
+		raw = RenderJSCPDJSON(spec)
+	} else if err != nil {
+		return nil, err
+	}
+	if !spec.ExcludeGenerated || spec.TypeScriptOnly {
+		return raw, nil
+	}
+	files, err := collectFiles(root, spec, nil, func(name string) bool {
+		return strings.HasSuffix(name, ".go") && !strings.ContainsAny(name, "*?[]{}()!")
+	})
+	if err != nil {
+		return nil, err
+	}
+	var config map[string]any
+	if err := json.Unmarshal(raw, &config); err != nil {
+		return nil, fmt.Errorf("read .jscpd.json: %w", err)
+	}
+	if config == nil {
+		return nil, fmt.Errorf(".jscpd.json must contain an object")
+	}
+	var ignore []any
+	switch current := config["ignore"].(type) {
+	case []any:
+		ignore = current
+	case string:
+		ignore = []any{current}
+	case nil:
+	default:
+		return nil, fmt.Errorf("invalid ignore setting in .jscpd.json")
+	}
+	fset := token.NewFileSet()
+	for _, path := range files {
+		file, err := parser.ParseFile(fset, filepath.Join(root, path), nil, parser.PackageClauseOnly|parser.ParseComments)
+		if err == nil && ast.IsGenerated(file) {
+			ignore = append(ignore, path)
+		}
+	}
+	if len(ignore) > 0 {
+		config["ignore"] = ignore
+	}
+	return json.Marshal(config)
+}
+
+func runJSCPDReport(root string, env []string, spec Spec) ([]CloneFingerprint, error) {
 	reportDir := filepath.Join(root, ".sf", "jscpd-report")
 	if err := os.MkdirAll(reportDir, 0o755); err != nil {
 		return nil, err
 	}
-	cfgPath := filepath.Join(root, ".jscpd.json")
-	args := []string{"--reporters", "json", "--output", reportDir, "--silent"}
-	if _, err := os.Stat(cfgPath); err == nil {
-		args = append([]string{"--config", cfgPath}, args...)
-	}
-	args = append(args, ".")
-	bin, err := exec.LookPath("jscpd")
+	config, err := cloneScanConfig(root, spec)
 	if err != nil {
+		return nil, err
+	}
+	cfgPath := filepath.Join(reportDir, "settings.json")
+	if err := os.WriteFile(cfgPath, config, 0644); err != nil {
+		return nil, err
+	}
+	args := []string{"--config", cfgPath, "--reporters", "json", "--output", reportDir, "--silent", "."}
+	bin := lookPathInEnv("jscpd", env)
+	if bin == "" {
+		return nil, fmt.Errorf("jscpd not found")
+	}
+	reportPath := filepath.Join(reportDir, "jscpd-report.json")
+	if err := os.Remove(reportPath); err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
 	cmd := exec.Command(bin, args...)
@@ -180,7 +240,6 @@ func runJSCPDReport(root string, env []string) ([]CloneFingerprint, error) {
 	cmd.Env = env
 	// jscpd may exit non-zero when threshold is exceeded; we still inspect the JSON report.
 	out, runErr := cmd.CombinedOutput()
-	reportPath := filepath.Join(reportDir, "jscpd-report.json")
 	raw, err := os.ReadFile(reportPath)
 	if err != nil {
 		if runErr != nil {
@@ -192,8 +251,8 @@ func runJSCPDReport(root string, env []string) ([]CloneFingerprint, error) {
 }
 
 // UpdateBaseline runs jscpd and writes the current clone set to .jscpd-baseline.json.
-func UpdateBaseline(root string, env []string) (int, error) {
-	clones, err := runJSCPDReport(root, env)
+func UpdateBaseline(root string, env []string, spec Spec) (int, error) {
+	clones, err := runJSCPDReport(root, env, spec)
 	if err != nil {
 		return 0, err
 	}
@@ -204,8 +263,8 @@ func UpdateBaseline(root string, env []string) (int, error) {
 }
 
 // CheckJSCPD executes jscpd and fails only on newly introduced clones not in .jscpd-baseline.json.
-func CheckJSCPD(root string, env []string) ([]Issue, error) {
-	clones, err := runJSCPDReport(root, env)
+func CheckJSCPD(root string, env []string, spec Spec) ([]Issue, error) {
+	clones, err := runJSCPDReport(root, env, spec)
 	if err != nil {
 		return nil, err
 	}

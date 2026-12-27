@@ -1,12 +1,31 @@
 # Space Wiki — 全栈示例
 
-按[根目录快速体验](../../README.md#快速体验)安装 Go、Task、Node.js 和生成工具后，在本目录运行 `task dev`，打开 [应用](http://localhost:8000/)。Task 自动安装依赖并使用 Vite 构建 React 前端，Go 同端口提供页面与 API。只生成代码时运行 `task generate`。开发前端时可另开终端在 `web/` 执行 `npm run dev`，使用热更新。
+需要 Go 1.26.11+、Node.js 22.13+（22 系列）或 24+、npm、Git 和 [Task](https://taskfile.dev/)（CI 使用 v3.55.0）。将 Go 二进制目录加入 `PATH`，在本目录执行 `sf tools install` 安装生成工具。仓库内也可以直接用 `go run ../../cmd/sf tools install`。
+
+在框架仓库内，Task 默认通过 `go run ../../cmd/sf` 使用当前源码。单独复制本示例时，请保留 Git 跟踪的业务文件和测试，包括 `out/wiki/` 下的文件。独立目录默认使用 `PATH` 中的 `sf`。两种布局都可用 `SF_BIN="/opt/my tools/sf" task lint` 指定可执行文件。
+
+在本目录运行 `task dev`，打开 [应用](http://localhost:8000/)。Task 自动安装依赖并使用 Vite 构建 React 前端，Go 同端口提供页面与 API。只生成代码时运行 `task generate`。开发前端时可另开终端在 `web/` 执行 `npm run dev`，使用热更新。
 
 注册后自动登录，并会得到可编辑的自然观察手册，包含天空、植物、鸟类、湿地和野外笔记五类共 15 篇文章。每篇配有本地插图、模拟观察表、引用和延伸阅读。点击引用中的「观察原稿」可打开文档库中的协同编辑文档。每个账号都有独立的副本。使用左上角的加号创建可写空间，或切换至已有空间。业务数据保存在本地 SQLite 数据库中。
 
-后端只在 `out/wiki/internal/biz/` 维护业务逻辑。`schema/bindings/app.yaml` 声明应用入口、权限、查询、任务和实时通道。`task dev` 通过 `go run ../../cmd/sf` 使用仓库内的生成器。`service`、`server`、`data` 和 Wire 入口由生成器管理。新增业务文件请在本目录 `.gitignore` 中放行。集成测试在 `out/wiki/integration/`，请保留这些目录。
+业务协议集中在 [proto/api/](proto/api/)。后端只在 `out/wiki/internal/biz/` 维护业务逻辑。`schema/bindings/app.yaml` 声明应用入口、权限、查询、任务和实时通道。`service`、`server`、`data` 和 Wire 入口由生成器管理。新增业务文件请在本目录 `.gitignore` 中放行。集成测试在 `out/wiki/integration/`，请保留这些目录。
 
 本示例是一个**Schema 驱动**的多域复杂业务验证样本，用来检验 `sf` 通用框架能力（零 Wiki 专属逻辑内置在脚手架核心中）。
+
+## 编译、审计与鉴权
+
+[架构注册](out/wiki/internal/biz/architecture.go)由 Wire 发现，Kratos 负责启停。手动刷新、失败重试与定时任务共用 `NewCompilerPipeline`，每个任务独立关联返回值。编译器最多运行 8 个任务，同一空间只允许一个活动刷新。SQLite 示例使用单连接，写入按事务串行执行。
+
+`NewAuditSupervisor` 管理单写者邮箱。编译器在提交前等待发布审计确认，审计写入沿用编译事务。若审计失败，快照、游标和页面一并回滚。停机时先排空编译任务，再关闭审计邮箱。
+
+`schema/bindings/app.yaml` 的 `Authenticate` 为每次请求解析登录会话或 Agent 凭证，`Principal` 将当前用户的角色、权限和已授权空间交给生成的策略中间件。更新已有资源时按数据库记录确定所属空间，跨空间请求会被拒绝。HTTP 路径使用 `space_id` 等 Protobuf 字段名，JSON 保留默认的 `spaceId`。Go 客户端使用生成项目 `go.mod` 中固定的 Kratos 版本展开路径变量。
+
+`task verify` 包含 `sf verify --prove`，需要先安装 [Elan](https://github.com/leanprover/elan) 并让 `lake` 可用。在本目录运行以下命令，覆盖多空间并发刷新、审计失败回滚、HTTP 作用域、双账号降权与文档重放。
+
+```sh
+task verify
+go -C out/wiki test -race ./integration/... ./internal/biz/...
+```
 
 ## 邮件配置
 
@@ -23,6 +42,8 @@
 ## 协同编辑
 
 在可写空间中进入文档库，可新建目录、导入文本或新建文档。复制协作链接，在另一浏览器打开即可同时编辑。`LiveDocument` 使用 Kratos 原生双向流，浏览器通过 `/live` 连接并在首帧发送空间与文档 ID。服务端校验会话和成员权限，实时广播在线状态和光标，Yjs 合并正文、区块和评论，服务端将增量存入 SQLite。等到显示「已保存」再关闭浏览器。在线状态按浏览器会话统计。协作链接不含鉴权信息，仅适用于本机可信环境。
+
+协同文档的副本在[浏览器](web/src/collaboration.js)中由 Yjs 合并。[Go 服务](out/wiki/internal/biz/stream.go)保留增量的二进制格式，按文档和操作 ID 去重，重连后按游标重放。已发布的 `WikiPage` 使用带版本号的 SQL 快照。Go 端无需用 `CRDTReplica` 再次合并 Yjs 数据。框架仓库的 `examples/iot-twin` 提供了自定义 Go 半格示例。
 
 在「空间设置 → 页面蓝图」维护属性和内容区块，编辑已有蓝图时先检查变更。Wiki 总览展示空间图谱，页面顶部可查看局部关系。冲突筛选包含同名页面和失效站内链接。
 
@@ -44,16 +65,18 @@
 
 ## 常用命令
 
+以下命令在本目录使用已安装的 `sf`。打包前端时先运行 `task web:build`。构建文档站还需要 pnpm 10。
+
 ```bash
-sf lint --dir examples/wiki
-sf verify --dir examples/wiki
-sf generate --dir examples/wiki --out ./out/wiki
-sf docs export --dir examples/wiki --out ./out/wiki-prd.md
-sf docs build --dir examples/wiki --out ./out/wiki-docs
-sf docs build --dir examples/wiki --public --out ./out/wiki-public
+sf lint
+sf verify
+sf generate
+sf docs export
+sf docs build
+sf docs build --public
 ```
 
-在 `examples/wiki` 下运行 `task docs:build`，然后用 `task docs:serve` 预览[开发文档](http://127.0.0.1:4321/)。公开版使用 `task docs:public` 和 `task docs:serve -- --public`。可用 `sf docs serve --out <构建目录> --port 4322` 指定目录和端口。
+在本目录运行 `task docs:build`，然后用 `task docs:serve` 预览[开发文档](http://127.0.0.1:4321/)。公开版使用 `task docs:public` 和 `task docs:serve -- --public`。可用 `sf docs serve --out <构建目录> --port 4322` 指定目录和端口。
 
 ### 原稿和页面蓝图
 

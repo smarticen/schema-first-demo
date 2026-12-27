@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package stock_item.v1;
+
+import "errors/errors.proto";
+import "sf/arch/v2/arch.proto";
+
+enum ErrorReason {
+  STOCK_ITEM_UNSPECIFIED = 0;
+  STOCK_ITEM_NOT_FOUND = 1 [
+    (errors.code) = 404,
+    (sf.arch.v2.error_contract) = {
+      message: "stock_item not found"
+      i18n_key: "err.stock_item.not_found"
+    }
+  ];
+  STOCK_ITEM_INVALID_ARGUMENT = 2 [
+    (errors.code) = 400,
+    (sf.arch.v2.error_contract) = {
+      message: "invalid stock_item argument"
+      i18n_key: "err.stock_item.invalid_argument"
+    }
+  ];
+}

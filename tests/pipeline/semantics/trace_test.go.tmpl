@@ -1,0 +1,405 @@
+package biz_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"buf.build/go/protovalidate"
+	pb "example.com/trace/api/invoice/v1"
+	"example.com/trace/internal/biz"
+)
+
+// Observe only the generated public pipeline and the three typed callbacks.
+// Do not infer a callback or a receipt from the expected test outcome.
+func TestInvoiceTrace(t *testing.T) {
+	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+
+	var mu sync.Mutex
+	var events [][]any
+	record := func(event ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		events = append(events, event)
+	}
+	await := func(ch <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			t.Fatal("pipeline did not reach its gate", ctx.Err())
+		}
+	}
+	held, release := make(chan struct{}), make(chan struct{})
+	reading, sawCancel, releaseReader := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	kernelFailure := errors.New("price unavailable")
+	p := biz.NewReadLocalPipeline(
+		func(job context.Context, input *pb.Request) (*pb.Count, error) {
+			id := input.RequestId
+			record("enter", id, 0, input.Units)
+			// Go must admit a second call while the first reader is suspended.
+			if id == 11 {
+				close(held)
+				select {
+				case <-release:
+				case <-job.Done():
+					return nil, job.Err()
+				}
+			}
+			count := input.Units + 1
+			if id == 16 {
+				count = 0
+			}
+			return &pb.Count{RequestId: id, Count: count}, nil
+		},
+		func(job context.Context, input *pb.Count) (*pb.Subtotal, error) {
+			id := input.RequestId
+			record("enter", id, 1, input.Count)
+			switch id {
+			case 13:
+				record("fail", id, 1)
+				return nil, kernelFailure
+			case 14:
+				close(reading)
+				<-job.Done()
+				close(sawCancel)
+				// Keep borrowing the input even after cancellation is signalled.
+				select {
+				case <-releaseReader:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			subtotal := input.Count * 2
+			if id == 17 {
+				subtotal = 0
+			}
+			return &pb.Subtotal{RequestId: id, Subtotal: subtotal}, nil
+		},
+		func(_ context.Context, input *pb.Subtotal) (*pb.Total, error) {
+			id := input.RequestId
+			record("enter", id, 2, input.Subtotal)
+			total := input.Subtotal + 3
+			if id == 18 {
+				total = 0
+			}
+			return &pb.Total{RequestId: id, Total: total}, nil
+		},
+	)
+	defer p.Close()
+
+	call := func(job context.Context, id, units uint32) {
+		reply, err := p.Call(job, &pb.Request{RequestId: id, Units: units})
+		var invalid *protovalidate.ValidationError
+		switch {
+		case err == nil:
+			if reply.GetRequestId() != id {
+				t.Errorf("call %d received %+v", id, reply)
+			}
+			record("reply", reply.GetRequestId(), "ok", reply.GetTotal())
+		case errors.As(err, &invalid):
+			record("reply", id, "invalid", 0)
+		case errors.Is(err, kernelFailure):
+			record("reply", id, "failed", 0)
+		case errors.Is(err, context.Canceled):
+			record("reply", id, "cancelled", 0)
+		case errors.Is(err, biz.ErrArchClosed):
+			record("reply", id, "rejected", 0)
+		default:
+			t.Errorf("unexpected error for %d: %v", id, err)
+		}
+	}
+	async := func(job context.Context, id, units uint32) <-chan struct{} {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			call(job, id, units)
+		}()
+		return done
+	}
+
+	first := async(ctx, 11, 5)
+	await(held)
+	call(ctx, 12, 12)
+	close(release)
+	await(first)
+	call(ctx, 13, 3)
+
+	job, cancel := context.WithCancel(ctx)
+	defer cancel()
+	active := async(job, 14, 4)
+	await(reading)
+	cancel()
+	await(sawCancel)
+	select {
+	case <-active:
+		t.Fatal("returned while the price kernel still held its input")
+	case <-time.After(15 * time.Millisecond):
+	}
+	close(releaseReader)
+	await(active)
+	call(ctx, 15, 0)
+	call(ctx, 16, 6)
+	call(ctx, 17, 7)
+	call(ctx, 18, 8)
+	call(job, 19, 9) // already cancelled
+	call(ctx, 20, 10)
+	if err := p.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	call(ctx, 21, 11) // closed
+
+	mu.Lock()
+	defer mu.Unlock()
+	data, err := json.Marshal(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("SF_TRACE_FILE"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// UTF-8 FNV-1a modulo 4 maps "雪🌊" and "c" to shard 2, "雪" to shard 1.
+// Observe ownership through replies; no private queue or state inspection.
+func TestInvoiceMailboxes(t *testing.T) {
+	for _, sharded := range []bool{false, true} {
+		name, newBox := "Vault", biz.NewVaultMailbox
+		if sharded {
+			name, newBox = "Zone", biz.NewZoneMailbox
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+			defer stop()
+			var attempts atomic.Int32
+			declined := errors.New("credit declined")
+			entered := make(chan struct{})
+			box := newBox(func(job context.Context, draft *pb.VaultState, cmd *pb.VaultCommand) (*pb.VaultState, error) {
+				attempts.Add(1)
+				draft.Credits += cmd.Units
+				if cmd.Fail {
+					draft.Journal[0] = 999 // mutate before append could reallocate
+					return nil, declined
+				}
+				draft.Journal = append(draft.Journal, cmd.Units)
+				if cmd.Hold {
+					close(entered)
+					<-job.Done()
+				}
+				return draft, nil
+			})
+			defer box.Shutdown(ctx)
+			type result struct {
+				state *pb.VaultState
+				err   error
+			}
+			call := func(job context.Context, cmd *pb.VaultCommand) result {
+				state, err := box.Call(job, cmd)
+				return result{state, err}
+			}
+			// Record at the client read, including reads from both channels.
+			// Copy each returned journal before the caller can mutate it.
+			var receipts [][3]any
+			observe := func(r result) result {
+				t.Helper()
+				var invalid *protovalidate.ValidationError
+				var code int
+				switch {
+				case r.err == nil:
+					if r.state == nil {
+						t.Fatal("missing mailbox reply")
+					}
+					receipts = append(receipts, [3]any{0, r.state.Credits, slices.Clone(r.state.Journal)})
+					return r
+				case errors.As(r.err, &invalid):
+					code = 1
+				case errors.Is(r.err, declined):
+					code = 2
+				case errors.Is(r.err, context.Canceled):
+					code = 3
+				case errors.Is(r.err, biz.ErrArchQueueFull):
+					code = 4
+				case errors.Is(r.err, biz.ErrArchClosed):
+					code = 5
+				default:
+					t.Fatalf("unexpected mailbox error %v", r.err)
+				}
+				if r.state != nil {
+					t.Fatalf("mailbox returned state on error %v", r.err)
+				}
+				receipts = append(receipts, [3]any{code, 0, []uint32{}})
+				return r
+			}
+			request := func(cmd *pb.VaultCommand) result { return observe(call(ctx, cmd)) }
+			check := func(state *pb.VaultState, err error, journal ...uint32) {
+				t.Helper()
+				var sum uint32
+				for _, n := range journal {
+					sum += n
+				}
+				if err != nil || !slices.Equal(state.GetJournal(), journal) || state.GetCredits() != sum {
+					t.Fatalf("expected journal %v and balance %d, got %v (%v)", journal, sum, state, err)
+				}
+			}
+			send := func(key string, units uint32, journal ...uint32) *pb.VaultState {
+				t.Helper()
+				r := request(&pb.VaultCommand{AccountKey: key, Units: units})
+				check(r.state, r.err, journal...)
+				return r.state
+			}
+
+			const key = "雪🌊"
+			reply := send(key, 2, 2)
+			reply.Credits, reply.Journal[0] = 99, 99
+			send(key, 3, 2, 3)
+			var invalid *protovalidate.ValidationError
+			if err := request(&pb.VaultCommand{AccountKey: key}).err; !errors.As(err, &invalid) || attempts.Load() != 2 {
+				t.Fatalf("invalid command reached actor or wrong error: %v", err)
+			}
+			if err := request(&pb.VaultCommand{AccountKey: key, Units: 4, Fail: true}).err; !errors.Is(err, declined) {
+				t.Fatalf("expected declined credit, got %v", err)
+			}
+			if err := request(&pb.VaultCommand{AccountKey: key, Units: 1000}).err; !errors.As(err, &invalid) {
+				t.Fatalf("invalid state was not rejected: %v", err)
+			}
+
+			job, cancel := context.WithCancel(ctx)
+			defer cancel()
+			active := make(chan result, 1)
+			go func() {
+				active <- call(job, &pb.VaultCommand{AccountKey: key, Units: 16, Hold: true})
+			}()
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			queued := make(chan result, 2)
+			enqueue := func() {
+				queued <- call(ctx, &pb.VaultCommand{AccountKey: "c", Units: 7})
+			}
+			go enqueue()
+			if sharded {
+				// One active reader, one waiting slot. Race two identical callers
+				// so the rejected one must return before releasing the actor.
+				go enqueue()
+				if r := observe(<-queued); !errors.Is(r.err, biz.ErrArchQueueFull) {
+					t.Fatalf("expected full mailbox, got %+v", r)
+				}
+				send("雪", 11, 11) // another shard can commit while this one is held
+			}
+			cancel()
+			if err := observe(<-active).err; !errors.Is(err, context.Canceled) {
+				t.Fatalf("held command returned %v", err)
+			}
+			r := observe(<-queued)
+			check(r.state, r.err, 2, 3, 7)
+			if sharded {
+				send(key, 1, 2, 3, 7, 1)
+			} else {
+				send("雪", 11, 2, 3, 7, 11)
+				send(key, 1, 2, 3, 7, 11, 1)
+			}
+			if err := box.Shutdown(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := request(&pb.VaultCommand{AccountKey: key, Units: 1}).err; !errors.Is(err, biz.ErrArchClosed) || attempts.Load() != 8 {
+				t.Fatalf("unexpected close result %v, calls %d", err, attempts.Load())
+			}
+			data, err := json.Marshal(receipts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(os.Getenv("SF_TRACE_FILE")+"."+name, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Hold both workers, then race for the one remaining queue slot. The losing
+// caller must get DROP_NEWEST before either worker is released.
+func TestInvoiceOperator(t *testing.T) {
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	running, release := make(chan struct{}, 4), make(chan struct{})
+	var active atomic.Int32
+	stage := biz.NewZscoreCellStage(func(job context.Context, cmd *pb.ZscoreCommand) (uint32, error) {
+		active.Add(1)
+		defer active.Add(-1)
+		running <- struct{}{}
+		select {
+		case <-release:
+			return cmd.Units * cmd.Weights[0], nil
+		case <-job.Done():
+			return 0, job.Err()
+		}
+	})
+	defer stage.Close()
+	for _, cmd := range []*pb.ZscoreCommand{{Weights: []uint32{1}}, {Units: 1}} {
+		var invalid *protovalidate.ValidationError
+		if _, err := stage.Call(ctx, cmd); !errors.As(err, &invalid) {
+			t.Fatalf("invalid command returned %v", err)
+		}
+	}
+	type result struct {
+		want, got uint32
+		err       error
+	}
+	replies := make(chan result, 4)
+	start := func(units, weight uint32) *pb.ZscoreCommand {
+		cmd := &pb.ZscoreCommand{Units: units, Weights: []uint32{weight}}
+		go func() {
+			got, err := stage.Call(ctx, cmd)
+			replies <- result{units * weight, got, err}
+		}()
+		return cmd
+	}
+	wait := func() {
+		t.Helper()
+		select {
+		case <-running:
+		case r := <-replies:
+			t.Fatalf("reply before two workers started: %+v", r)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	first := start(2, 3)
+	wait()
+	start(3, 4)
+	wait()
+	first.Units, first.Weights[0] = 99, 99 // mutate the original after admission
+	start(4, 5)
+	start(5, 6)
+	rejected := <-replies
+	if !errors.Is(rejected.err, biz.ErrArchQueueFull) || rejected.want < 20 || active.Load() != 2 {
+		t.Fatalf("expected two active workers and a full queue, got %+v, active=%d", rejected, active.Load())
+	}
+	stage.Close()
+	if _, err := stage.Call(ctx, first); !errors.Is(err, biz.ErrArchClosed) {
+		t.Fatalf("closed operator returned %v", err)
+	}
+	close(release)
+	if err := stage.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[uint32]bool{rejected.want: true}
+	for range 3 {
+		r := <-replies
+		if r.err != nil || r.want != r.got || seen[r.want] {
+			t.Fatalf("invalid or duplicate result: %+v", r)
+		}
+		seen[r.want] = true
+	}
+	if active.Load() != 0 || len(running) != 1 {
+		t.Fatal("expected exactly one queued command to drain")
+	}
+}

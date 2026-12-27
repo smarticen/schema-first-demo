@@ -1,0 +1,111 @@
+import { timingSafeEqual } from "node:crypto";
+import {
+  Code,
+  ConnectError,
+  createContextKey,
+  createContextValues,
+  type HandlerContext,
+} from "@connectrpc/connect";
+import type { ConnectNodeAdapterOptions } from "@connectrpc/connect-node";
+import type { Policy } from "../src/gen/sdk.js";
+
+export interface Principal {
+  id: string;
+  roles: readonly string[];
+  permissions: readonly string[];
+  scopes: readonly string[];
+}
+
+export interface AuthOptions {
+  local?: boolean;
+  token?: string;
+  // Limit both configured identities to the selected fully qualified RPC services.
+  credentialService?: string | ReadonlyMap<string, readonly string[]>;
+  permissions?: readonly string[];
+  roles?: readonly string[];
+  scopes?: readonly string[];
+  authenticate?: (ctx: HandlerContext) => Promise<Principal | undefined>;
+}
+
+export const peerKey = createContextKey("");
+export const principalKey = createContextKey<Principal | undefined>(undefined);
+const isLocal = createContextKey(false);
+
+export const contextValues: ConnectNodeAdapterOptions["contextValues"] = (req) => {
+  const peer = req.socket.remoteAddress ?? "";
+  // Even an empty Authorization header must not fall back to the local identity.
+  const disallowed = Object.keys(req.headers).some((key) => {
+    const k = key.toLowerCase();
+    return (
+      k === "authorization" ||
+      k === "forwarded" ||
+      k.startsWith("x-forwarded-") ||
+      k === "x-real-ip" ||
+      k === "via"
+    );
+  });
+  const host = req.headers.host ?? req.headers[":authority"];
+  const site = req.headers["sec-fetch-site"];
+  const origin = req.headers.origin;
+  const local =
+    ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peer) &&
+    typeof host === "string" &&
+    /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/.test(host) &&
+    (!origin || origin === `http://${host}`) &&
+    (!site || site === "same-origin") &&
+    !disallowed &&
+    req.headers["x-sf-local"] === "1";
+  return createContextValues().set(peerKey, peer).set(isLocal, local);
+};
+
+function configuredPrincipal(ctx: HandlerContext, options: AuthOptions): Principal | undefined {
+  const service = options.credentialService;
+  const { roles = [], scopes = [] } = options;
+  let permissions = options.permissions ?? [];
+  if (typeof service === "string") {
+    if (service !== ctx.service.typeName) return;
+  } else if (service !== undefined) {
+    const grants = service.get(ctx.service.typeName);
+    if (!grants) return;
+    permissions = grants.filter((grant) => permissions.includes(grant));
+  }
+  const authorization = ctx.requestHeader.get("Authorization");
+  if (authorization !== null) {
+    if (!options.token) return;
+    const token = Buffer.from(`Bearer ${options.token}`);
+    const value = Buffer.from(authorization);
+    if (value.length === token.length && timingSafeEqual(value, token)) {
+      return { id: "token", permissions, roles, scopes };
+    }
+  } else if (options.local && ctx.values.get(isLocal)) {
+    return { id: "local", permissions, roles, scopes };
+  }
+}
+
+export async function authorize(ctx: HandlerContext, policy: Policy, options: AuthOptions) {
+  if (policy.public) return;
+  let user: Principal | undefined;
+  try {
+    user = options.authenticate ? await options.authenticate(ctx) : configuredPrincipal(ctx, options);
+  } catch {
+    // An authentication backend failure must not disclose credentials or exception text.
+  }
+  ctx.signal.throwIfAborted();
+  if (!user?.id)
+    throw new ConnectError("authentication required", Code.Unauthenticated, {
+      "X-Error-Reason": "UNAUTHENTICATED",
+    });
+  // The identity is authenticated even when permission checks below deny it.
+  ctx.values.set(principalKey, user);
+  const missing = policy.permissions.find((p) => !user.permissions.includes(p));
+  if (missing !== undefined) {
+    throw new ConnectError(`missing permission: ${missing}`, Code.PermissionDenied, {
+      "X-Error-Reason": "PERMISSION_DENIED",
+    });
+  }
+  if (policy.roles.length && !policy.roles.some((r) => user.roles.includes(r))) {
+    throw new ConnectError("missing required role", Code.PermissionDenied, {
+      "X-Error-Reason": "ROLE_DENIED",
+    });
+  }
+}

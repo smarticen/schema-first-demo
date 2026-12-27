@@ -1,6 +1,7 @@
 version: v2
 inputs:
-  - directory: internal
+  - directory: .
+    paths: [proto/conf]
 plugins:
   - local: protoc-gen-go
     out: internal

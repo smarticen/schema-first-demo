@@ -10,7 +10,35 @@ import (
 	"runtime"
 )
 
-func runToolsInstall() error {
+func toolTarget(dir, target string) (string, string, error) {
+	if err := validateTarget(target); err != nil {
+		return "", "", err
+	}
+	if target == "" && fileExists(filepath.Join(dir, "sf.yaml")) {
+		cfg, err := LoadConfig(dir)
+		if err != nil {
+			return "", "", err
+		}
+		return cfg.Target, cfg.DB, nil
+	}
+	if target == "" {
+		target = targetGo
+	}
+	return target, "sqlite", nil
+}
+
+func requestedTools(dir, target, db string) (string, string, error) {
+	lang, current, err := toolTarget(dir, target)
+	if err != nil || db == "" {
+		return lang, current, err
+	}
+	if !serverDB(db) && db != "sqlite" && db != dbNone {
+		return "", "", fmt.Errorf("unsupported db %q", db)
+	}
+	return lang, db, nil
+}
+
+func runToolsInstall(target, db string) error {
 	pkgs := []struct {
 		bin string
 		mod string
@@ -27,6 +55,9 @@ func runToolsInstall() error {
 	env := buildToolEnv()
 	gb := goBinDir()
 	for _, p := range pkgs {
+		if target == targetTypeScript && p.bin != "buf" || db == dbNone && p.bin == "sqlc" {
+			continue
+		}
 		if path, err := exec.LookPath(p.bin); err == nil {
 			fmt.Printf("[OK] %s already installed: %s\n", p.bin, path)
 			continue
@@ -37,12 +68,22 @@ func runToolsInstall() error {
 				continue
 			}
 		}
+		if target == targetTypeScript {
+			fmt.Println("[INSTALL] Buf CLI from npm (@bufbuild/buf)")
+			if err := runCmd(".", env, "npm", "install", "--global", "@bufbuild/buf@1.76.0", "--no-fund", "--no-audit"); err != nil {
+				return err
+			}
+			continue
+		}
 		fmt.Printf("[INSTALL] %s (%s)...\n", p.bin, p.mod)
 		if err := runCmd(".", env, "go", "install", p.mod); err != nil {
 			return err
 		}
 	}
 
+	if (target == targetTypeScript && !serverDB(db)) || db == dbNone {
+		return nil
+	}
 	if findAtlasBin() != "" {
 		fmt.Printf("[OK] atlas already installed: %s\n", findAtlasBin())
 		return nil
@@ -80,7 +121,7 @@ func runToolsInstall() error {
 	return nil
 }
 
-func runQualityToolsInstall() error {
+func runQualityToolsInstall(target string) error {
 	pkgs := []struct {
 		bin string
 		mod string
@@ -92,6 +133,9 @@ func runQualityToolsInstall() error {
 	env := buildToolEnv()
 	gb := goBinDir()
 	for _, p := range pkgs {
+		if target == targetTypeScript {
+			continue
+		}
 		if path, err := exec.LookPath(p.bin); err == nil {
 			fmt.Printf("[OK] %s already installed: %s\n", p.bin, path)
 			continue
