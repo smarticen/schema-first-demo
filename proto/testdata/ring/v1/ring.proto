@@ -1,0 +1,71 @@
+syntax = "proto3";
+
+package ring.v1;
+
+import "sf/arch/v2/arch.proto";
+
+// Both ring buffer policies use a power-of-two bound and one writer.
+option (sf.arch.v2.file_arch) = {
+  manifest: {
+    arch_id: "ring"
+    topology: {
+      channels: [
+        {
+          id: "mpsc"
+          src: { cell: "ring.v1.SourceService" port: "out" }
+          dst: { cell: "ring.v1.WriterService" port: "in" }
+          message_type: "ring.v1.Record"
+          interaction: INTERACTION_KIND_ASYNC_MESSAGE
+          delivery: DELIVERY_GUARANTEE_TOTAL_ORDER
+          transport: WIRE_TRANSPORT_IN_PROCESS_RING_BUFFER
+          locality: LOCALITY_MODE_ZERO_COPY_SHARED_MEM
+          backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_RING_BUFFER_MPSC capacity: 65536 }
+        },
+        {
+          id: "spsc"
+          src: { cell: "ring.v1.WriterService" port: "out" }
+          dst: { cell: "ring.v1.SinkService" port: "in" }
+          message_type: "ring.v1.Record"
+          interaction: INTERACTION_KIND_ASYNC_MESSAGE
+          delivery: DELIVERY_GUARANTEE_EXACTLY_ONCE
+          transport: WIRE_TRANSPORT_IN_PROCESS_RING_BUFFER
+          locality: LOCALITY_MODE_ZERO_COPY_SHARED_MEM
+          backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_RING_BUFFER_SPSC capacity: 65536 }
+        }
+      ]
+    }
+  }
+};
+
+message Record {
+  uint64 sequence = 1;
+}
+
+service SourceService {
+  option (sf.arch.v2.cell) = {
+    deployment: { language: TARGET_LANGUAGE_RUST unit: "ring" }
+    concurrency: { model: CONCURRENCY_MODEL_STATELESS_PARALLEL }
+    ports: [{ port_name: "out" direction: PORT_DIRECTION_OUT message_type: "ring.v1.Record" }]
+  };
+}
+
+service WriterService {
+  option (sf.arch.v2.cell) = {
+    deployment: { language: TARGET_LANGUAGE_RUST unit: "ring" }
+    state: { access_mode: STATE_ACCESS_MODE_OWNED_EXCLUSIVE }
+    concurrency: { model: CONCURRENCY_MODEL_SINGLE_WRITER }
+    ports: [
+      { port_name: "in" direction: PORT_DIRECTION_IN message_type: "ring.v1.Record" },
+      { port_name: "out" direction: PORT_DIRECTION_OUT message_type: "ring.v1.Record" }
+    ]
+  };
+}
+
+service SinkService {
+  option (sf.arch.v2.cell) = {
+    deployment: { language: TARGET_LANGUAGE_RUST unit: "ring" }
+    state: { access_mode: STATE_ACCESS_MODE_APPEND_ONLY_LOG }
+    concurrency: { model: CONCURRENCY_MODEL_SINGLE_WRITER pin_cpu_core: true }
+    ports: [{ port_name: "in" direction: PORT_DIRECTION_IN message_type: "ring.v1.Record" }]
+  };
+}

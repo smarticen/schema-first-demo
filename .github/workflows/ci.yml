@@ -32,14 +32,9 @@ jobs:
           go install ./cmd/sf
           sf tools install
           sf doctor
-      - name: Verify both targets, application models and resident pipelines
+      - name: Verify framework, Todo and Wiki
         run: task verify:all
-      - name: Verify Wiki and browser client tests
-        working-directory: examples/wiki
-        run: task verify
-      - name: Check Go and Node starters in Chromium
-        run: task test:browser
-        env:
-          CHROME_PATH: /usr/bin/google-chrome
+      - name: Check model contracts
+        run: task test:models
       - name: Check tracked files
         run: git diff --exit-code

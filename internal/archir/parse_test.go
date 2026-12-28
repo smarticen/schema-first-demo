@@ -92,23 +92,17 @@ func TestBuildPureV1Projection(t *testing.T) {
 	}
 }
 
-func TestBuildFromExampleProtos(t *testing.T) {
+func TestBuildFromModelProtos(t *testing.T) {
 	protoc, err := exec.LookPath("protoc")
 	if err != nil {
 		t.Skip("protoc not installed")
 	}
-	protoDir, err := filepath.Abs(filepath.Join("..", "..", "proto"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := filepath.Join(t.TempDir(), "examples.binpb")
-	cmd := exec.Command(protoc, "-I", protoDir, "--include_imports", "--descriptor_set_out="+out,
-		filepath.Join(protoDir, "sf/arch/v2/examples/actor_iot.proto"),
-		filepath.Join(protoDir, "sf/arch/v2/examples/lockfree_matching.proto"),
-		filepath.Join(protoDir, "sf/arch/v2/examples/pipeline.proto"),
-		filepath.Join(protoDir, "sf/arch/v2/examples/workloads/arrow_window.proto"),
-		filepath.Join(protoDir, "sf/arch/v2/examples/polyglot_commerce.proto"),
-	)
+	out := filepath.Join(t.TempDir(), "models.binpb")
+	cmd := exec.CommandContext(t.Context(), protoc,
+		"-I", "../../proto",
+		"-I", "../../proto/testdata",
+		"--include_imports", "--descriptor_set_out="+out,
+		"feedback/v1/feedback.proto", "ring/v1/ring.proto", "pipeline/v1/pipeline.proto", "shard/v1/shard.proto", "remote/v1/remote.proto")
 	if buf, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("protoc failed: %v\n%s", err, string(buf))
 	}
@@ -125,7 +119,7 @@ func TestBuildFromExampleProtos(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(arch.Cells) < 8 {
-		t.Fatalf("expected >=8 cells across the examples, got %d", len(arch.Cells))
+		t.Fatalf("expected >=8 cells across the models, got %d", len(arch.Cells))
 	}
 	var hasRingBuf, hasNearData, hasFeedback bool
 	for _, ch := range arch.Channels {

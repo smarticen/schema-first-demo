@@ -8,6 +8,7 @@ import (
 
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
 	"schema-first-demo/internal/archir"
+	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/lint"
 	"schema-first-demo/internal/semantics"
 	"schema-first-demo/internal/sfopts"
@@ -16,6 +17,14 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
+
+// Application describes the selected contracts and the subset that requires
+// versioned SQL migrations. Target plugins own both decisions.
+type Application struct {
+	Arch      *archir.Architecture
+	Resources []*codegen.ResourceSpec
+	Storage   []*codegen.ResourceSpec
+}
 
 func descriptors(gen *protogen.Plugin) []protoreflect.FileDescriptor {
 	files := make([]protoreflect.FileDescriptor, 0, len(gen.Files))

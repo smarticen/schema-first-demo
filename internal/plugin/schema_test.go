@@ -126,7 +126,7 @@ func checkProducerSchema(t *testing.T, dir, want string) *modelproof.Proof {
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("expected %q, got %v", want, err)
 	}
-	for _, name := range []string{"crud", "errors", "go", "policy", "template", "topology", "typescript"} {
+	for _, name := range pluginNames {
 		param := ""
 		switch name {
 		case "template":
@@ -140,7 +140,7 @@ func checkProducerSchema(t *testing.T, dir, want string) *modelproof.Proof {
 		if err != nil {
 			t.Fatal(err)
 		}
-		plugin := exec.Command(os.Args[0])
+		plugin := exec.Command(executable(name))
 		plugin.Stdin = bytes.NewReader(data)
 		var res pluginpb.CodeGeneratorResponse
 		if err := proto.Unmarshal(invoke(t, name, plugin), &res); err != nil {

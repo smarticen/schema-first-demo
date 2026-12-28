@@ -1,14 +1,11 @@
 application: Application
-providers: [NewWorkspace, NewState]
-overrides: [CreateSpace, UpdateMetaSchema, DeleteMetaSchema, DeleteSource, CreateWikiPage, UpdateWikiPage]
+overrides: [CreateSpace, UpdateSpace, CreateMetaSchema, UpdateMetaSchema, DeleteMetaSchema, DeleteSource, CreateWikiPage, UpdateWikiPage]
 scopes: {Space: VisibleSpaces}
 middleware: Authenticate
 principal: Principal
 cookie: wiki_session
 schedule: "* * * * *"
 downloads: /downloads
-local: /v1/dev/mailbox
-header: X-Wiki-Dev
 routes: [RegisterWikiMCPHTTPEndpoint]
 queries:
   VisibleSpaces: "id IN (SELECT space_id FROM members WHERE email=?)"

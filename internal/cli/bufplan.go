@@ -205,3 +205,40 @@ func appGoBufPlan(root string, cfg *ProjectConfig, fds *descriptorpb.FileDescrip
 	}
 	return plan, nil
 }
+
+// Run the application's own Buf plan once, including for fullstack projects.
+// Local plugins and explicit inputs are relative to the model. Only their
+// outputs belong to the generated project, which can be a temporary workspace.
+func generateAppPlugins(source, output string, env []string, fds *descriptorpb.FileDescriptorSet) error {
+	const plan = "buf.gen.custom.yaml"
+	raw, err := os.ReadFile(filepath.Join(source, plan))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var cfg struct {
+		Inputs []yaml.Node `yaml:"inputs"`
+		Clean  bool        `yaml:"clean"`
+	}
+	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+		return fmt.Errorf("%s: %w", plan, err)
+	}
+	if cfg.Clean {
+		return fmt.Errorf("%s: clean would delete directories shared with application sources, remove clean or run buf generate separately", plan)
+	}
+	args := []string{"generate", "--template", plan, "--output", output}
+	if len(cfg.Inputs) == 0 {
+		// FileDescriptorSet loses Buf's import marker. Select the same roots as
+		// the built-in plugins, leaving dependencies available for resolution.
+		args = append(args, filepath.Join(output, apiDescriptorFile))
+		include := apiInputs(output)
+		for _, file := range fds.GetFile() {
+			if include(file.GetName()) {
+				args = append(args, "--path", file.GetName())
+			}
+		}
+	}
+	return runCmd(source, env, "buf", args...)
+}

@@ -34,7 +34,7 @@ func Verify(projectDir string, checkDrift bool) error {
 
 // VerifyTo runs the full verification pipeline. For schema-only directories,
 // if outDir is empty an ephemeral temp directory is used and cleaned up afterward;
-// if outDir is provided the materialized runnable app is kept there.
+// if outDir is provided the generated project or module is kept there.
 func VerifyTo(projectDir, outDir string, checkDrift bool) error {
 	return VerifyWithOptions(VerifyOptions{
 		ProjectDir: projectDir,
@@ -58,62 +58,31 @@ func verifyWithContext(ctx context.Context, opts VerifyOptions) error {
 		return err
 	}
 	sourceDir := absDir
-	checkDrift := opts.CheckDrift
-	if isSchemaOnlyDir(absDir) {
-		if opts.OutDir == "" {
-			tmpDir, err := os.MkdirTemp("", "sf-verify-"+cfg.Name+"-*")
-			if err != nil {
-				return err
-			}
-			defer func() { _ = os.RemoveAll(tmpDir) }()
-			fmt.Printf("[%s] Verifying schema-only directory in temporary workspace...\n", cfg.Name)
-			if err := materializeSchemaDir(absDir, tmpDir, cfg); err != nil {
-				return err
-			}
-			absDir = tmpDir
-			checkDrift = false
-		} else {
-			absOut, err := filepath.Abs(opts.OutDir)
-			if err != nil {
-				return err
-			}
-			fmt.Printf("[%s] Materializing schema-only directory -> %s...\n", cfg.Name, absOut)
-			if err := materializeSchemaDir(absDir, absOut, cfg); err != nil {
-				return err
-			}
-			absDir = absOut
-		}
-	} else if opts.OutDir != "" {
-		return fmt.Errorf("--out is only supported when verifying a schema-only directory")
+	work, err := prepareBuild(sourceDir, opts.OutDir, cfg)
+	if err != nil {
+		return err
 	}
+	defer work.cleanup()
+	absDir = work.dir
 	env := buildToolEnv()
 
-	if cfg.Target == targetTypeScript || !fileExists(filepath.Join(absDir, "cmd", "server", "wire_gen.go")) {
-		if err := Generate(absDir); err != nil {
-			return err
-		}
-		if err := Lint(absDir, false); err != nil {
-			return err
-		}
-	} else {
-		if err := Lint(absDir, false); err != nil {
-			return err
-		}
-		if err := Generate(absDir); err != nil {
-			return err
-		}
+	if cfg.Target != targetTypeScript && fileExists(filepath.Join(absDir, "cmd", "server", "wire_gen.go")) {
 		if err := Lint(absDir, false); err != nil {
 			return err
 		}
 	}
-	if checkDrift {
-		fmt.Printf("\n[%s] Checking generated file drift...\n", cfg.Name)
-		if err := checkGenerated(absDir, cfg.Web.Dir); err != nil {
-			return err
-		}
+	if err := generateWorkspace(sourceDir, absDir, cfg); err != nil {
+		return err
+	}
+	if err := Lint(absDir, false); err != nil {
+		return err
 	}
 
-	if cfg.hasTypeScript() {
+	if cfg.separateWeb() {
+		if err := buildApplicationWeb(sourceDir, absDir, env, true); err != nil {
+			return err
+		}
+	} else if cfg.hasTypeScript() {
 		web := filepath.Join(absDir, cfg.Web.Dir)
 		if dirExists(filepath.Join(web, "test")) {
 			if err := runCmd(web, env, "npm", "test"); err != nil {
@@ -122,14 +91,12 @@ func verifyWithContext(ctx context.Context, opts VerifyOptions) error {
 		}
 	}
 
-	if !opts.NoQuality && cfg.Quality.IsEnabled() {
-		if err := runQualityCheckAbs(absDir, cfg, "full", opts.StrictTools); err != nil {
+	if cfg.Target != targetTypeScript {
+		if err = verifyGoBuild(sourceDir, absDir, env, cfg, opts); err != nil {
 			return err
 		}
-	}
-
-	if cfg.Target != targetTypeScript {
-		if err = verifyGoBuild(absDir, env, cfg); err != nil {
+	} else if !opts.NoQuality && cfg.Quality.IsEnabled() {
+		if err := runQualityCheckAbs(absDir, cfg, "full", opts.StrictTools, env); err != nil {
 			return err
 		}
 	}
@@ -139,33 +106,79 @@ func verifyWithContext(ctx context.Context, opts VerifyOptions) error {
 			return err
 		}
 	}
+	if err := work.publish(cfg.Target); err != nil {
+		return err
+	}
+	if opts.CheckDrift && work.output != "" {
+		fmt.Printf("\n[%s] Checking generated file drift...\n", cfg.Name)
+		if err := checkGenerated(work.output, cfg.Web.Dir); err != nil {
+			return err
+		}
+	}
 	fmt.Printf("\n[%s] ALL CHECKS PASSED!\n", cfg.Name)
 	return nil
 }
 
-func verifyGoBuild(absDir string, env []string, cfg *ProjectConfig) error {
-	fmt.Printf("\n[%s] Running go vet...\n", cfg.Name)
-	if err := runCmd(absDir, env, "go", "vet", "./..."); err != nil {
-		return err
+// A private Go workspace selects the actual output even for --out and
+// ephemeral verification. Neither module depends on a generated go.work file.
+func applicationBuild(source, generated, tmp string, cfg *ProjectConfig, env []string) (string, []string, error) {
+	if source == generated || cfg.Codegen.BusinessDir == "" {
+		return generated, env, nil
 	}
-
-	fmt.Printf("\n[%s] Running go test...\n", cfg.Name)
-	if err := runCmd(absDir, env, "go", "test", "-v", "./..."); err != nil {
-		return err
+	// Go compares module directories with the physical working directory.
+	app, err := filepath.EvalSymlinks(filepath.Join(source, cfg.Codegen.BusinessDir))
+	if err != nil {
+		return "", nil, err
 	}
+	generated, err = filepath.EvalSymlinks(generated)
+	if err != nil {
+		return "", nil, err
+	}
+	if !fileExists(filepath.Join(app, "go.mod")) {
+		return "", nil, fmt.Errorf("codegen.business_dir requires an application module at %s", app)
+	}
+	env = append(env, "GOWORK="+filepath.Join(tmp, "go.work"))
+	if err := runCmd(tmp, env, "go", "work", "init", app); err != nil {
+		return "", nil, err
+	}
+	if err := runCmd(tmp, env, "go", "work", "edit", "-replace", cfg.GoModule+"="+generated); err != nil {
+		return "", nil, err
+	}
+	return app, env, nil
+}
 
-	fmt.Printf("\n[%s] Building ./cmd/server...\n", cfg.Name)
+func verifyGoBuild(source, generated string, env []string, cfg *ProjectConfig, opts VerifyOptions) error {
 	buildDir, err := os.MkdirTemp("", "sf-build-*")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(buildDir)
-	tmpBin := filepath.Join(buildDir, exeName("server"))
-	if err := runCmd(absDir, env, "go", "build", "-o", tmpBin, "./cmd/server"); err != nil {
+	check := func(dir string, env []string) error {
+		if !opts.NoQuality && cfg.Quality.IsEnabled() {
+			if err := runQualityCheckAbs(dir, cfg, "full", opts.StrictTools, env); err != nil {
+				return err
+			}
+		}
+		fmt.Printf("\n[%s] Running go vet and tests in %s...\n", cfg.Name, dir)
+		if err := runCmd(dir, env, "go", "vet", "./..."); err != nil {
+			return err
+		}
+		return runCmd(dir, env, "go", "test", "-v", "./...")
+	}
+	if err := check(generated, env); err != nil {
 		return err
 	}
-
-	return nil
+	app, buildEnv, err := applicationBuild(source, generated, buildDir, cfg, env)
+	if err != nil {
+		return err
+	}
+	if app != generated {
+		if err := check(app, buildEnv); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("\n[%s] Building ./cmd/server...\n", cfg.Name)
+	return runCmd(app, buildEnv, "go", "build", "-o", filepath.Join(buildDir, exeName("server")), "./cmd/server")
 }
 
 func checkGenerated(dir, webDir string) error {

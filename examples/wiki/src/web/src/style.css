@@ -1,0 +1,122 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "./styles/workspace.css" layer(components);
+@import "./styles/components.css" layer(components);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+
+@source "./**/*.tsx";
+@source "../../../out/wiki/web/pages";
+@source "../../../.sf-build-wiki-*/web/pages/**/*.tsx";
+
+@layer components {
+  body[data-theme="dark"] {
+    color-scheme: dark;
+  }
+  form:has([data-field]) {
+    --color-white: var(--bg);
+    --color-neutral-300: var(--border-strong);
+    --color-neutral-900: var(--fg);
+    --color-red-700: var(--danger);
+    accent-color: var(--accent);
+  }
+  [data-field] {
+    @apply min-w-0;
+  }
+  [data-field]:has(input[type="checkbox"]) {
+    @apply cursor-pointer flex-row;
+  }
+  [data-field] input[type="checkbox"],
+  .panel dl,
+  .panel dd {
+    @apply m-0;
+  }
+  .panel dt {
+    --color-neutral-500: var(--fg-muted);
+  }
+  .bar,
+  .row,
+  .line {
+    @apply flex flex-wrap items-center gap-3;
+  }
+  .bar {
+    @apply justify-between;
+  }
+  .bar h1 {
+    @apply min-w-0;
+  }
+  .bar .input {
+    @apply flex-1;
+  }
+  .more {
+    @apply px-3 py-1 text-xs text-(--accent);
+  }
+  button:not([class]),
+  .more,
+  .line {
+    @apply cursor-pointer border-0 bg-transparent;
+  }
+  button:not([class]):hover,
+  .more:hover {
+    @apply text-(--accent);
+  }
+  .line {
+    @apply w-full border-b border-solid border-(--border) px-1.5 py-3.5 text-left;
+  }
+  .line:hover {
+    @apply bg-(--bg-hover);
+  }
+  .stack {
+    @apply flex min-w-0 flex-col gap-4.5;
+  }
+  .stack > .btn {
+    @apply self-start;
+  }
+  .stack label,
+  .stack textarea {
+    @apply w-full;
+  }
+  .stack .field textarea {
+    @apply min-h-24;
+  }
+  .stack h1 {
+    @apply text-[21px];
+  }
+  .stack h2 {
+    @apply text-base;
+  }
+  .stack,
+  .markdown,
+  .doc-section,
+  code {
+    @apply wrap-anywhere;
+  }
+  .stack img,
+  .markdown img {
+    @apply max-w-full;
+  }
+  .ask-box {
+    @apply mt-6 mb-2.5;
+  }
+  .markdown > * {
+    @apply my-3.5;
+  }
+  .markdown ul,
+  .markdown ol {
+    @apply pl-5.5;
+  }
+  .markdown pre {
+    @apply overflow-auto bg-(--code-bg) p-4;
+  }
+  .sidebar-tree button {
+    @apply text-left;
+  }
+  .nav-btn svg {
+    @apply shrink-0;
+  }
+  .dir-row.active .dir-btn {
+    @apply text-(--fg);
+  }
+  .message {
+    @apply fixed bottom-8 left-1/2 z-80 max-w-[90vw] -translate-x-1/2 rounded-xl bg-(--fg) px-5 py-3 text-(--bg) wrap-anywhere;
+  }
+}

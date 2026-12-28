@@ -1,17 +1,14 @@
 package cli
 
 import (
-	"bytes"
-	"crypto/sha256"
 	"fmt"
-	"go/format"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"text/template"
 
+	"schema-first-demo/internal/plugin/sfgo"
 	"schema-first-demo/templates"
 )
 
@@ -30,16 +27,20 @@ type NewOptions struct {
 }
 
 type projectTemplateData struct {
+	Bound     bool
+	Target    string
+	Name      string
+	GoModule  string
+	DB        string
+	Resources []*resourceSpec
+
+	// Older -r templates may still read these keys. Custom layouts have
+	// always been mutually exclusive with --resource, so both stay empty.
 	Resource     string
 	ResourceType string
-	Todo         bool
-	Target       string
-	Name         string
-	GoModule     string
-	DB           string
 }
 
-// New scaffolds a standalone project from the built-in kratos-layout v3 template.
+// New initializes a blank Protobuf project.
 func New(targetDir, name, goModule, dbDriver string) error {
 	return NewWithOptions(NewOptions{
 		TargetDir: targetDir,
@@ -49,8 +50,8 @@ func New(targetDir, name, goModule, dbDriver string) error {
 	})
 }
 
-// NewWithOptions scaffolds a standalone project from either the built-in kratos-layout v3
-// or a Kratos-style custom layout repository/directory (-r / -b).
+// NewWithOptions creates a model by default. A starter resource or custom
+// layout must be requested explicitly.
 func NewWithOptions(opts NewOptions) error {
 	if err := validateTarget(opts.Target); err != nil {
 		return err
@@ -65,17 +66,15 @@ func NewWithOptions(opts NewOptions) error {
 	if opts.GoModule == "" {
 		opts.GoModule = "example.com/" + opts.Name
 	}
-	if opts.DB == "" {
+	if opts.Resource == "" && opts.Repo == "" {
+		opts.SchemaOnly = true
+	} else if opts.DB == "" {
 		opts.DB = "sqlite"
 	}
 	switch opts.DB {
-	case "sqlite", "postgres", "mysql":
-	case dbNone:
-		if opts.Repo == "" && !opts.SchemaOnly {
-			return fmt.Errorf("the Todo starter needs SQL, use db: none in a schema-only project or provide a custom layout with -r")
-		}
+	case "", "sqlite", "postgres", "mysql", dbNone:
 	default:
-		return fmt.Errorf("unsupported db %q (choose sqlite, postgres, or mysql)", opts.DB)
+		return fmt.Errorf("unsupported db %q (choose sqlite, postgres, mysql, or none)", opts.DB)
 	}
 
 	// Render first, including custom layouts and checksums. Publishing must
@@ -106,9 +105,9 @@ func NewWithOptions(opts NewOptions) error {
 	if opts.SchemaOnly {
 		fmt.Printf("[%s] Created model at %s\n  cd %s\n", opts.Name, target, opts.TargetDir)
 		if opts.Resource == "" {
-			fmt.Println("  sf add pipeline frames")
+			fmt.Println("  Add resource messages in proto/model/ or API contracts in proto/api/.")
 		}
-		fmt.Println("  sf verify")
+		fmt.Println("  sf generate")
 		return nil
 	}
 	fmt.Printf("[%s] Created project at %s\n  cd %s\n  sf dev\n", opts.Name, target, opts.TargetDir)
@@ -118,39 +117,21 @@ func NewWithOptions(opts NewOptions) error {
 func renderLayout(absTarget string, opts NewOptions) error {
 	data := projectTemplateData{
 		Name:     opts.Name,
-		Todo:     opts.Repo == "",
 		Target:   opts.Target,
 		GoModule: opts.GoModule,
 		DB:       opts.DB,
 	}
 
-	if opts.SchemaOnly {
-		if opts.Repo != "" {
-			return fmt.Errorf("--schema-only cannot be combined with a custom layout")
-		}
-		if err := initializeSchema(absTarget, data, opts.Resource != ""); err != nil {
-			return err
-		}
-	}
-	if opts.Resource != "" {
-		if opts.Repo != "" || opts.DB == dbNone {
-			return fmt.Errorf("--resource requires a built-in SQL layout")
-		}
-		return newResourceApp(absTarget, data, opts.Resource, opts.Fields)
-	}
-	if opts.Fields != "" {
+	if opts.Fields != "" && opts.Resource == "" {
 		return fmt.Errorf("--fields requires --resource")
 	}
-	if opts.SchemaOnly {
-		return nil
-	}
-	if opts.Target == targetTypeScript && opts.Repo == "" {
-		if opts.DB != "sqlite" {
-			return fmt.Errorf("the TypeScript starter uses sqlite, select a custom layout with -r for %s", opts.DB)
-		}
-		return newTypeScriptApp(absTarget, data)
-	}
 	if opts.Repo != "" {
+		if opts.SchemaOnly {
+			return fmt.Errorf("--schema-only cannot be combined with a custom layout")
+		}
+		if opts.Resource != "" {
+			return fmt.Errorf("--resource requires a built-in SQL layout")
+		}
 		if err := scaffoldFromCustomLayout(opts.Repo, opts.Branch, absTarget, data); err != nil {
 			return err
 		}
@@ -162,32 +143,21 @@ func renderLayout(absTarget string, opts NewOptions) error {
 				return err
 			}
 		}
-		if err := configureLayoutTarget(absTarget, data); err != nil {
+		return configureLayoutTarget(absTarget, data)
+	}
+
+	if opts.SchemaOnly {
+		if err := initializeSchema(absTarget, data); err != nil {
 			return err
 		}
-		return nil
-	}
-
-	err := templates.Walk([]string{"kratos-layout", "todo/go"}, func(rel string, raw []byte) error {
-		isTmpl := strings.HasSuffix(rel, ".tmpl")
-		outRel := strings.TrimSuffix(rel, ".tmpl")
-		outPath := filepath.Join(absTarget, filepath.FromSlash(outRel))
-
-		return writeTemplateFile(outPath, raw, isTmpl, data, "", outRel)
-	})
-	if err != nil {
-		return err
-	}
-	if err := SyncCompileTimeProtos(absTarget, opts.GoModule); err != nil {
-		return err
-	}
-
-	if opts.Target == targetFullStack {
-		if err := installWebLayout(absTarget, "web", false); err != nil {
-			return err
+		if opts.Resource == "" {
+			return nil
 		}
 	}
-	return initHistory(absTarget)
+	if opts.DB == dbNone {
+		return fmt.Errorf("--resource requires SQL, omit --resource for a blank project")
+	}
+	return newResourceApp(absTarget, data, opts.Resource, opts.Fields)
 }
 
 // Only initialize checksums for a freshly scaffolded starter migration.
@@ -217,7 +187,8 @@ func bootstrapSkeleton(absTarget string, cfg *ProjectConfig, includeHooks bool) 
 		DB:       cfg.DB,
 	}
 	bound := fileExists(filepath.Join(absTarget, "schema", "bindings", "app.yaml"))
-	return templates.Walk([]string{"kratos-layout"}, func(rel string, raw []byte) error {
+	data.Bound = bound
+	return templates.Walk("kratos-layout", func(rel string, raw []byte) error {
 		// These files belong to the model, or are supplied by the project owner.
 		if rel == "sf.yaml.tmpl" || strings.HasPrefix(rel, "proto/") || strings.HasPrefix(rel, ".claude/") {
 			return nil
@@ -228,35 +199,19 @@ func bootstrapSkeleton(absTarget string, cfg *ProjectConfig, includeHooks bool) 
 		if cfg.DB == dbNone && strings.HasPrefix(rel, "internal/data/") {
 			return nil
 		}
-		if bound {
-			switch rel {
-			case "cmd/server/wire.go.tmpl", "internal/server/hooks.go.tmpl", "internal/server/grpc.go.tmpl", "internal/server/http.go.tmpl":
-				return nil
-			}
-		}
 		outRel := strings.TrimSuffix(rel, ".tmpl")
+		if bound && sfgo.BoundLayout(outRel) {
+			return nil
+		}
 		outPath := filepath.Join(absTarget, filepath.FromSlash(outRel))
-		fileData := data
 		if fileExists(outPath) {
-			if rel != "internal/server/hooks.go.tmpl" || !defaultTodoHooks(outPath) ||
-				!fileExists(filepath.Join(apiRoot(absTarget), "todo", "v1", "todo.proto")) {
-				return nil
-			}
-			fileData.Todo = true
+			return nil
 		}
 		if strings.HasPrefix(rel, "buf.") && strings.HasSuffix(rel, ".yaml") {
 			raw = stockBufPlan(absTarget, raw)
 		}
-		return writeTemplateFile(outPath, raw, rel != outRel, fileData, "", outRel)
+		return writeTemplateFile(outPath, raw, rel != outRel, data, "", outRel)
 	})
-}
-
-// Only upgrade the previous untouched starter hook. A single user edit,
-// including a comment, makes it application-owned.
-func defaultTodoHooks(path string) bool {
-	const original = "9e848ff88b39f4343236105bc97b16b12da77d654aa7a3fe829857cac000d289"
-	current, err := os.ReadFile(path)
-	return err == nil && fmt.Sprintf("%x", sha256.Sum256(bytes.ReplaceAll(current, []byte("\r\n"), []byte("\n")))) == original
 }
 
 func isGitRepoURL(s string) bool {
@@ -296,7 +251,6 @@ func scaffoldFromCustomLayout(repo, branch, absTarget string, data projectTempla
 		srcDir = absSrc
 	}
 
-	data.Todo = fileExists(filepath.Join(apiRoot(srcDir), "todo/v1/todo.proto.tmpl"))
 	if data.Target == "" && fileExists(filepath.Join(srcDir, tsPlan)) {
 		data.Target = targetTypeScript
 		if fileExists(filepath.Join(srcDir, "go.mod.tmpl")) || fileExists(filepath.Join(srcDir, "go.mod")) {
@@ -336,24 +290,13 @@ func writeTemplateFile(outPath string, raw []byte, isTmpl bool, data projectTemp
 	}
 	body := raw
 	if isTmpl {
-		t, err := template.New(outRel).Parse(string(raw))
+		var err error
+		body, err = sfgo.RenderLayoutFile(outRel, raw, data)
 		if err != nil {
-			return fmt.Errorf("parse template %s: %w", outRel, err)
+			return err
 		}
-		var buf bytes.Buffer
-		if err := t.Execute(&buf, data); err != nil {
-			return fmt.Errorf("render template %s: %w", outRel, err)
-		}
-		body = bytes.ReplaceAll(buf.Bytes(), []byte("\r\n"), []byte("\n"))
 	} else if oldModule != "" && oldModule != data.GoModule && isRewriteableTextFile(outRel) {
 		body = []byte(strings.ReplaceAll(string(body), oldModule, data.GoModule))
-	}
-	if isTmpl && strings.HasSuffix(outRel, ".go") {
-		formatted, err := format.Source(body)
-		if err != nil {
-			return fmt.Errorf("format %s: %w", outRel, err)
-		}
-		body = formatted
 	}
 	return os.WriteFile(outPath, body, 0o644)
 }

@@ -12,7 +12,7 @@
 
 框架的协议源和测试契约都在 [proto](proto/)，框架生成的 Go 绑定位于 [gen/go](gen/go/)。示例是独立应用，使用各自的 `proto/`。修改框架协议后运行 `task proto:generate`，再用 `task proto:check` 检查 Buf 和生成结果。禁止手改 `*.pb.go`。
 
-改动图结构、输入选择、并发或投影时，加入一个会被拒绝的反例和一个可执行的正例。`task test:formal` 重放证明，`task test:models` 检查四个应用的访问策略并验证其模型。明确写出 Lean 的前提与独立工程测试覆盖的部分。
+改动图结构、输入选择、并发或投影时，加入一个会被拒绝的反例和一个可执行的正例。`task test:formal` 重放证明，`task test:models` 检查 Todo 和 Wiki 的访问策略并验证其模型。明确写出 Lean 的前提与独立工程测试覆盖的部分。
 
 ## 本地检查
 
@@ -21,23 +21,21 @@
 ```sh
 go test -v ./internal/codegen -run TestStreamContracts -count=1
 task verify:all
-(cd examples/wiki && task verify)
-task test:browser
 git diff --check
 git diff --cached --check
 ```
 
-协同编辑改动可在生成 Wiki 后运行 `go -C examples/wiki/out/wiki test -race ./integration -run TestLiveDocument`。竞态检测需要受支持的平台和 C 编译器。
+检查协同编辑时先运行 `task --dir examples/wiki generate`，再运行 `go -C examples/wiki/src test -race ./integration -run TestLiveDocument`。竞态检测需要受支持的平台和 C 编译器。
 
 改动流水线时，先用 `task test:capacity` 对照 Lean 证明检验两端的准入上界和排空，再用 `task test:pipeline` 对同一份契约运行 Go 和 Node 的背压、取消与图像计算测试。再用 `PIPELINE_PASSES=0 task test:pipeline` 观察轻量任务的调度成本。比较时应保持计算并行度和工作量一致。见[负载说明](tests/pipeline/README.md)。
 
-网页改动请覆盖 Go 与 Node 两套服务。已有 Chrome 时将 `CHROME_PATH` 设置为可执行文件的绝对路径，否则 `task test:browser` 会安装 Playwright Chromium。压测使用 `task bench:web`，记录运行环境和错误率。详见[浏览器验收说明](tests/web/README.md)。
+改动网页后，按[快速体验](README.md#快速体验)启动应用。Todo 检查任务的增删改和刷新，Wiki 检查注册、创建空间和空间切换。
 
 ## 提交前
 
 - 新功能应有最小示例、回归测试和文档。生成器改动需验证空目录生成、重复生成以及修改过的业务实现。
 - 不复用已发布的 Protobuf 字段号。删除字段应保留名称和编号。数据库变更追加迁移，提交对应的 Atlas 校验文件。
-- 手写 Go 代码使用 `gofmt`。避免提交本地数据库、密钥、依赖目录和可重建的输出。示例新增业务文件应在该示例的 `.gitignore` 内逐项放行。
+- [Todo](examples/todo/src/) 和 [Wiki](examples/wiki/src/) 的 Go 业务与测试在 `src/`，页面在 `src/web/`。提交前运行 `gofmt`。不要手改 `out/<应用名>/` 或提交生成目录、本地数据库、密钥和依赖目录。
 - 使用 AI 时，请亲自检查生成的代码和依赖，尤其是授权、并发与数据删除路径。不要把私密数据写入提示、测试样本或日志。
 
 ## Pull Request

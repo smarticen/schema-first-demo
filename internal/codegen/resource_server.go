@@ -218,3 +218,21 @@ func (s serverSchema) column(f ResourceField) (string, error) {
 		return "", fmt.Errorf("unsupported CRUD field kind %q", f.Kind)
 	}
 }
+
+// ServerColumnDefinition keeps columns staged for data backfill identical to
+// the final Atlas target. Constraints and indexes are installed afterwards.
+func ServerColumnDefinition(driver string, f ResourceField) (string, error) {
+	return (serverSchema{Dialect: driver}).column(f)
+}
+
+// MySQLResourceObject returns the exact quoted name used by the generated
+// schema, including its deterministic shortening for long identifiers.
+func MySQLResourceObject(prefix string, parts ...string) string {
+	return (serverSchema{Dialect: "mysql"}).object(prefix, parts...)
+}
+
+// ServerResourceObject applies the template's identifier length, hashing and
+// quoting rules to a generated index or constraint during migration.
+func ServerResourceObject(driver, prefix string, parts ...string) string {
+	return (serverSchema{Dialect: driver}).object(prefix, parts...)
+}

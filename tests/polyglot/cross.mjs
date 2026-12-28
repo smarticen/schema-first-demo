@@ -4,7 +4,7 @@ import { copyFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
-import { freePort, stop, waitForApp } from "../web/app.mjs";
+import { freePort, stop, waitForApp } from "./app.mjs";
 
 // Everything, including the client modules, stays inside the isolated test
 // root. Each SDK resolves its own dependencies and exact .build artifacts.

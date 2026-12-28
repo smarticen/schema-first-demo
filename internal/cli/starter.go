@@ -1,24 +1,22 @@
 package cli
 
 import (
-	"bytes"
 	"fmt"
-	"html/template"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"schema-first-demo/internal/archir"
-	"schema-first-demo/internal/codegen"
+	"schema-first-demo/internal/plugin/sfcrud"
+	"schema-first-demo/internal/plugin/sftypescript"
 	"schema-first-demo/templates"
 
 	"go.yaml.in/yaml/v3"
 )
 
-// Empty models infer db: none until their first SQL migration. This allows
-// internal workers to compile without a database or any application artifacts.
-func initializeSchema(root string, data projectTemplateData, resource bool) error {
+// Leave storage unspecified on a blank project until the application declares
+// its resources or supplies a migration.
+func initializeSchema(root string, data projectTemplateData) error {
 	if err := os.MkdirAll(filepath.Join(root, standardProto.api), 0755); err != nil {
 		return err
 	}
@@ -28,10 +26,8 @@ func initializeSchema(root string, data projectTemplateData, resource bool) erro
 	}
 	if data.Target != targetTypeScript {
 		model["go_module"] = data.GoModule
-		if resource || data.DB != "sqlite" {
-			model["db"] = data.DB
-		}
-	} else if serverDB(data.DB) {
+	}
+	if data.DB != "" {
 		model["db"] = data.DB
 	}
 	raw, err := yaml.Marshal(model)
@@ -45,7 +41,7 @@ func initializeSchema(root string, data projectTemplateData, resource bool) erro
 // generations read only Protobuf descriptors, never the original CLI flags.
 func newResourceApp(root string, data projectTemplateData, name, fields string) error {
 	if fields == "" {
-		fields = "title:string,content:string"
+		fields = sfcrud.DefaultFields
 	}
 	cfg := &ProjectConfig{Name: data.Name, Target: data.Target, GoModule: data.GoModule, DB: data.DB}
 	applyConfigDefaults(cfg)
@@ -56,11 +52,8 @@ func newResourceApp(root string, data projectTemplateData, name, fields string) 
 	if len(spec.Fields) == 0 {
 		return fmt.Errorf("--resource requires at least one field")
 	}
-	if strings.HasPrefix(spec.Table, "sqlite_") {
-		return fmt.Errorf("SQLite reserves table names beginning with sqlite_")
-	}
 	spec.Starter = true
-	data.Resource, data.ResourceType, data.Todo = spec.Name, spec.Type, false
+	data.Resources = []*resourceSpec{&spec}
 	files, err := resourceContracts(root, cfg, spec)
 	if err != nil {
 		return err
@@ -88,24 +81,20 @@ func newResourceApp(root string, data projectTemplateData, name, fields string) 
 			return err
 		}
 	}
-	if !cfg.hasTypeScript() {
+	if !cfg.hasTypeScript() || cfg.separateModule() {
 		return nil
 	}
-	return installResourceWeb(root, cfg, spec.Type)
+	return installResourceWeb(root, cfg)
 }
 
 // A schema-only model gets the same initial application as sf new. Keep
 // existing UI sources and application-owned authentication hooks intact.
-func installStarter(root string, cfg *ProjectConfig, arch *archir.Architecture) error {
-	selected, err := codegen.StarterResources(arch, cfg.language())
-	if err != nil {
-		return err
-	}
-	if len(selected) == 0 {
+func installStarter(root string, cfg *ProjectConfig, resources []*resourceSpec) error {
+	if len(resources) == 0 {
 		return nil
 	}
-	data := projectTemplateData{Name: cfg.Name, Target: cfg.Target, GoModule: cfg.GoModule, DB: cfg.DB, Resource: selected[0].Name, ResourceType: selected[0].Type}
 	if cfg.Target != targetTypeScript && !fileExists(filepath.Join(root, "schema", "bindings", "app.yaml")) {
+		data := projectTemplateData{Name: cfg.Name, Target: cfg.Target, GoModule: cfg.GoModule, DB: cfg.DB, Resources: resources}
 		for _, rel := range []string{"internal/server/hooks.go", "README.md"} {
 			dest := filepath.Join(root, rel)
 			if fileExists(dest) {
@@ -120,7 +109,7 @@ func installStarter(root string, cfg *ProjectConfig, arch *archir.Architecture) 
 			}
 		}
 	}
-	if !cfg.hasTypeScript() {
+	if !cfg.hasTypeScript() || cfg.separateModule() {
 		return nil
 	}
 	web := filepath.Join(root, cfg.Web.Dir)
@@ -139,42 +128,20 @@ func installStarter(root string, cfg *ProjectConfig, arch *archir.Architecture) 
 		}
 		return nil
 	}
-	title := selected[0].Title
-	if len(selected) > 1 {
-		title = cfg.Name
-	}
-	return installResourceWeb(root, cfg, title)
+	return installResourceWeb(root, cfg)
 }
 
-func installResourceWeb(root string, cfg *ProjectConfig, title string) error {
-	web := filepath.Join(root, cfg.Web.Dir)
-	if err := installWebAssets(root, cfg.Web.Dir, cfg.Target == targetTypeScript); err != nil {
+func installResourceWeb(root string, cfg *ProjectConfig) error {
+	layout := sftypescript.WebLayout{
+		Name: cfg.Name, View: sftypescript.CRUD, Node: cfg.Target == targetTypeScript, DB: cfg.DB,
+	}
+	if err := installWebLayout(root, cfg.Web.Dir, layout); err != nil {
 		return err
 	}
-	if err := copyLayoutOnce("resource/web", web); err != nil {
-		return err
+	if layout.Node {
+		return copyEmbeddedOnce("resource/README.md", filepath.Join(root, "README.md"))
 	}
-	if cfg.Target == targetTypeScript {
-		if err := copyLayoutOnce("resource/node", web); err != nil {
-			return err
-		}
-		if err := copyEmbeddedOnce("resource/README.md", filepath.Join(root, "README.md")); err != nil {
-			return err
-		}
-	}
-	// Use a valid title before first paint. The running UI uses the schema label.
-	if fileExists(filepath.Join(web, "index.html")) {
-		return nil
-	}
-	page, err := template.ParseFS(templates.FS, "resource/index.html.tmpl")
-	if err != nil {
-		return err
-	}
-	var html bytes.Buffer
-	if err := page.Execute(&html, title); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(web, "index.html"), html.Bytes(), 0644)
+	return nil
 }
 
 func copyLayoutOnce(src, dst string) error {

@@ -59,8 +59,8 @@ func TestArticleHTTPPersistence(t *testing.T) {
 		return server.AuthPrincipal{ID: "editor", Permissions: []string{"article:read", "article:write"}}, nil
 	}
 	articles := service.NewArticleService(biz.NewArticleUsecase(data.NewArticleRepo(store)))
-	todos := service.NewTodoService(biz.NewTodoUsecase(data.NewTodoRepo(store)))
-	reg := server.NewRegistrar(opts, articles, todos)
+	items := service.NewItemService(biz.NewItemUsecase(data.NewItemRepo(store)))
+	reg := server.NewRegistrar(opts, articles, items)
 	validator, err := server.NewProtoValidator()
 	if err != nil {
 		t.Fatal(err)

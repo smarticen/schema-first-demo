@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -84,5 +85,65 @@ plugins:
 	putFixture(t, root, "buf.gen.yaml", strings.Replace(config, "local: protoc-gen-go", "local: another-plugin", 1))
 	if err := Lint(root, false); err == nil || !strings.Contains(err.Error(), "common/v1/row.proto") {
 		t.Fatalf("expected a missing mapping when only custom plugins declare one, got %v", err)
+	}
+}
+
+// A local plugin should see only the API roots as FileToGenerate, with
+// imports available for resolving types. An app can also supply its own inputs.
+func TestApplicationPluginInputs(t *testing.T) {
+	for _, tool := range []string{"buf", "protoc-gen-go"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("requires %s", tool)
+		}
+	}
+	source, output := t.TempDir(), t.TempDir()
+	putFixture(t, output, "proto/third_party/shared/v1/ref.proto", `syntax = "proto3";
+package shared.v1;
+option go_package = "example.org/shared/v1";
+message Ref {}
+`)
+	putFixture(t, output, "proto/api/store/v1/store.proto", `syntax = "proto3";
+package store.v1;
+import "shared/v1/ref.proto";
+option go_package = "example.org/store/v1";
+message Record {shared.v1.Ref ref=1;}
+`)
+	if err := prepareAPIWorkspace(output, "example.org/demo"); err != nil {
+		t.Fatal(err)
+	}
+	env := buildToolEnv()
+	fds, err := buildAPIDescriptors(output, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const plan = `version: v2
+plugins:
+  - local: protoc-gen-go
+    out: gen/custom
+    opt: paths=source_relative
+`
+	run := func(body string) error {
+		putFixture(t, source, "buf.gen.custom.yaml", body)
+		return generateAppPlugins(source, output, env, fds)
+	}
+	if err := run(plan); err != nil {
+		t.Fatal(err)
+	}
+	if !fileExists(filepath.Join(output, "gen/custom/store/v1/store.pb.go")) || fileExists(filepath.Join(output, "gen/custom/shared/v1/ref.pb.go")) || dirExists(filepath.Join(source, "gen")) {
+		t.Fatal("wrong input selection or output root")
+	}
+	putFixture(t, source, "proto/events/log/v1/log.proto", `syntax = "proto3";
+package log.v1;
+option go_package = "example.org/log/v1";
+message Entry {}
+`)
+	if err := run(plan + "inputs:\n  - directory: proto/events\n"); err != nil {
+		t.Fatal(err)
+	}
+	if !fileExists(filepath.Join(output, "gen/custom/log/v1/log.pb.go")) {
+		t.Fatal("ignored application inputs")
+	}
+	if err := run(plan + "clean: true\n"); err == nil {
+		t.Fatal("permitted destructive cleanup in a shared workspace")
 	}
 }

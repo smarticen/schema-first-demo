@@ -21,6 +21,7 @@ import (
 	"schema-first-demo/internal/plugin"
 
 	"google.golang.org/protobuf/compiler/protogen"
+	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/pluginpb"
 )
 
@@ -63,15 +64,12 @@ func Generate(gen *protogen.Plugin) error {
 	default:
 		return fmt.Errorf("unknown default_language %q", params["default_language"])
 	}
-	model, err := codegen.ParsePlugin(codegen.Options{
+	model, err := prepare(codegen.Options{
 		DefaultLanguage: language,
 		GoModule:        goModule,
 		DB:              dbDialect,
 	}, gen)
 	if err != nil {
-		return err
-	}
-	if err := plugin.ValidateProjection(gen, model.Arch, language); err != nil {
 		return err
 	}
 
@@ -94,4 +92,28 @@ func parseParams(raw string) map[string]string {
 		}
 	}
 	return out
+}
+
+func prepare(opts codegen.Options, gen *protogen.Plugin) (*codegen.ProjectModel, error) {
+	model, err := codegen.ParsePlugin(opts, gen)
+	if err != nil {
+		return nil, err
+	}
+	return model, plugin.ValidateProjection(gen, model.Arch, opts.DefaultLanguage)
+}
+
+// RenderCustom applies the template plugin to workspace-owned destinations.
+func RenderCustom(root string, opts codegen.Options, fds *descriptorpb.FileDescriptorSet) error {
+	if len(opts.Custom) == 0 {
+		return nil
+	}
+	gen, err := opts.NewPlugin(fds)
+	if err != nil {
+		return err
+	}
+	model, err := prepare(opts, gen)
+	if err != nil {
+		return err
+	}
+	return model.RenderCustom(root, opts.Custom)
 }

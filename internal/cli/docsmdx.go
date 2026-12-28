@@ -736,7 +736,7 @@ func (ref *reference) serviceMDX(s *richService, slug string) string {
 		{"**负责人**", mdxCell(s.Owner)},
 		{"**部署单元**", "`" + s.DeploymentUnit + "`"},
 	}
-	for _, row := range s.architectureRows() {
+	for _, row := range architectureRows(s) {
 		rows = append(rows, []string{row[0], mdxCell(row[1])})
 	}
 	if len(s.DependsOn) > 0 {
@@ -1122,7 +1122,7 @@ func (ref *reference) aiContextMDX(s *richService, slug string) string {
 		jsonString("AI Context Pack · "+s.Name),
 		jsonString("/raw/ai-context/"+s.Slug+".md"),
 	)
-	body := stripLeadingH1(s.aiContextMarkdown())
+	body := stripLeadingH1(aiContextMarkdown(s))
 	if strings.HasPrefix(body, "> ") {
 		if nl := strings.IndexByte(body, '\n'); nl >= 0 {
 			body = strings.TrimLeft(body[nl+1:], "\n")

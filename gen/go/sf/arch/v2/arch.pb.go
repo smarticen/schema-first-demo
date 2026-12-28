@@ -1054,8 +1054,11 @@ type CrudOptions struct {
 	// One active link per tuple of required resource references. These are
 	// Protobuf field names, in index order, independent of SQL column aliases.
 	UniqueTogether []string `protobuf:"bytes,3,rep,name=unique_together,json=uniqueTogether,proto3" json:"unique_together,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Immutable resource identity across renames. Defaults to google.api.resource.type.
+	// When renaming a resource, keep its original resource type here.
+	Identity      string `protobuf:"bytes,4,opt,name=identity,proto3" json:"identity,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CrudOptions) Reset() {
@@ -1109,22 +1112,31 @@ func (x *CrudOptions) GetUniqueTogether() []string {
 	return nil
 }
 
+func (x *CrudOptions) GetIdentity() string {
+	if x != nil {
+		return x.Identity
+	}
+	return ""
+}
+
 // Field-level contract, governance, partitioning, and layout hints.
 type FieldContractOptions struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Pii           bool                   `protobuf:"varint,1,opt,name=pii,proto3" json:"pii,omitempty"`
-	Immutable     bool                   `protobuf:"varint,2,opt,name=immutable,proto3" json:"immutable,omitempty"`
-	PartitionKey  bool                   `protobuf:"varint,3,opt,name=partition_key,json=partitionKey,proto3" json:"partition_key,omitempty"`
-	CausalClock   bool                   `protobuf:"varint,4,opt,name=causal_clock,json=causalClock,proto3" json:"causal_clock,omitempty"`
-	Filterable    bool                   `protobuf:"varint,5,opt,name=filterable,proto3" json:"filterable,omitempty"`
-	Sortable      bool                   `protobuf:"varint,6,opt,name=sortable,proto3" json:"sortable,omitempty"`
-	Unique        bool                   `protobuf:"varint,7,opt,name=unique,proto3" json:"unique,omitempty"`
-	Index         bool                   `protobuf:"varint,8,opt,name=index,proto3" json:"index,omitempty"`
-	CrdtJoin      CrdtJoinSemantics      `protobuf:"varint,9,opt,name=crdt_join,json=crdtJoin,proto3,enum=sf.arch.v2.CrdtJoinSemantics" json:"crdt_join,omitempty"`
-	Column        string                 `protobuf:"bytes,10,opt,name=column,proto3" json:"column,omitempty"`
-	SqlType       string                 `protobuf:"bytes,11,opt,name=sql_type,json=sqlType,proto3" json:"sql_type,omitempty"`
-	Meta          map[string]string      `protobuf:"bytes,12,rep,name=meta,proto3" json:"meta,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Json          bool                   `protobuf:"varint,13,opt,name=json,proto3" json:"json,omitempty"` // Store a scalar as JSON. Containers and nested records are inferred.
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Pii          bool                   `protobuf:"varint,1,opt,name=pii,proto3" json:"pii,omitempty"`
+	Immutable    bool                   `protobuf:"varint,2,opt,name=immutable,proto3" json:"immutable,omitempty"`
+	PartitionKey bool                   `protobuf:"varint,3,opt,name=partition_key,json=partitionKey,proto3" json:"partition_key,omitempty"`
+	CausalClock  bool                   `protobuf:"varint,4,opt,name=causal_clock,json=causalClock,proto3" json:"causal_clock,omitempty"`
+	Filterable   bool                   `protobuf:"varint,5,opt,name=filterable,proto3" json:"filterable,omitempty"`
+	Sortable     bool                   `protobuf:"varint,6,opt,name=sortable,proto3" json:"sortable,omitempty"`
+	Unique       bool                   `protobuf:"varint,7,opt,name=unique,proto3" json:"unique,omitempty"`
+	Index        bool                   `protobuf:"varint,8,opt,name=index,proto3" json:"index,omitempty"`
+	CrdtJoin     CrdtJoinSemantics      `protobuf:"varint,9,opt,name=crdt_join,json=crdtJoin,proto3,enum=sf.arch.v2.CrdtJoinSemantics" json:"crdt_join,omitempty"`
+	Column       string                 `protobuf:"bytes,10,opt,name=column,proto3" json:"column,omitempty"`
+	SqlType      string                 `protobuf:"bytes,11,opt,name=sql_type,json=sqlType,proto3" json:"sql_type,omitempty"`
+	Meta         map[string]string      `protobuf:"bytes,12,rep,name=meta,proto3" json:"meta,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Json         bool                   `protobuf:"varint,13,opt,name=json,proto3" json:"json,omitempty"` // Store a scalar as JSON. Containers and nested records are inferred.
+	// Populate existing records when a migration adds this application field.
+	Backfill      *FieldBackfill `protobuf:"bytes,14,opt,name=backfill,proto3" json:"backfill,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1248,6 +1260,13 @@ func (x *FieldContractOptions) GetJson() bool {
 		return x.Json
 	}
 	return false
+}
+
+func (x *FieldContractOptions) GetBackfill() *FieldBackfill {
+	if x != nil {
+		return x.Backfill
+	}
+	return nil
 }
 
 type DurabilitySpec struct {
@@ -3048,6 +3067,92 @@ func (x *ErrorContractOptions) GetFaultClass() FaultClass {
 	return FaultClass_FAULT_CLASS_UNSPECIFIED
 }
 
+// A one-time value for existing rows. This does not set a default on writes.
+type FieldBackfill struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Value:
+	//
+	//	*FieldBackfill_Literal
+	//	*FieldBackfill_FromField
+	Value         isFieldBackfill_Value `protobuf_oneof:"value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FieldBackfill) Reset() {
+	*x = FieldBackfill{}
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FieldBackfill) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FieldBackfill) ProtoMessage() {}
+
+func (x *FieldBackfill) ProtoReflect() protoreflect.Message {
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FieldBackfill.ProtoReflect.Descriptor instead.
+func (*FieldBackfill) Descriptor() ([]byte, []int) {
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *FieldBackfill) GetValue() isFieldBackfill_Value {
+	if x != nil {
+		return x.Value
+	}
+	return nil
+}
+
+func (x *FieldBackfill) GetLiteral() string {
+	if x != nil {
+		if x, ok := x.Value.(*FieldBackfill_Literal); ok {
+			return x.Literal
+		}
+	}
+	return ""
+}
+
+func (x *FieldBackfill) GetFromField() uint32 {
+	if x != nil {
+		if x, ok := x.Value.(*FieldBackfill_FromField); ok {
+			return x.FromField
+		}
+	}
+	return 0
+}
+
+type isFieldBackfill_Value interface {
+	isFieldBackfill_Value()
+}
+
+type FieldBackfill_Literal struct {
+	// Text in the target field's logical type, never a SQL expression.
+	Literal string `protobuf:"bytes,1,opt,name=literal,proto3,oneof"`
+}
+
+type FieldBackfill_FromField struct {
+	// An existing application field number in this message. Zero and system
+	// fields such as id are not valid sources.
+	FromField uint32 `protobuf:"varint,2,opt,name=from_field,json=fromField,proto3,oneof"`
+}
+
+func (*FieldBackfill_Literal) isFieldBackfill_Value() {}
+
+func (*FieldBackfill_FromField) isFieldBackfill_Value() {}
+
 var file_sf_arch_v2_arch_proto_extTypes = []protoimpl.ExtensionInfo{
 	{
 		ExtendedType:  (*descriptorpb.ServiceOptions)(nil),
@@ -3152,11 +3257,12 @@ const file_sf_arch_v2_arch_proto_rawDesc = "" +
 	"\x04crud\x18\x06 \x01(\v2\x17.sf.arch.v2.CrudOptionsR\x04crud\x1a7\n" +
 	"\tMetaEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"q\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x8d\x01\n" +
 	"\vCrudOptions\x12\x14\n" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12#\n" +
 	"\rdisplay_field\x18\x02 \x01(\tR\fdisplayField\x12'\n" +
-	"\x0funique_together\x18\x03 \x03(\tR\x0euniqueTogether\"\xf4\x03\n" +
+	"\x0funique_together\x18\x03 \x03(\tR\x0euniqueTogether\x12\x1a\n" +
+	"\bidentity\x18\x04 \x01(\tR\bidentity\"\xab\x04\n" +
 	"\x14FieldContractOptions\x12\x10\n" +
 	"\x03pii\x18\x01 \x01(\bR\x03pii\x12\x1c\n" +
 	"\timmutable\x18\x02 \x01(\bR\timmutable\x12#\n" +
@@ -3173,7 +3279,8 @@ const file_sf_arch_v2_arch_proto_rawDesc = "" +
 	" \x01(\tR\x06column\x12\x19\n" +
 	"\bsql_type\x18\v \x01(\tR\asqlType\x12>\n" +
 	"\x04meta\x18\f \x03(\v2*.sf.arch.v2.FieldContractOptions.MetaEntryR\x04meta\x12\x12\n" +
-	"\x04json\x18\r \x01(\bR\x04json\x1a7\n" +
+	"\x04json\x18\r \x01(\bR\x04json\x125\n" +
+	"\bbackfill\x18\x0e \x01(\v2\x19.sf.arch.v2.FieldBackfillR\bbackfill\x1a7\n" +
 	"\tMetaEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x89\x01\n" +
@@ -3351,7 +3458,12 @@ const file_sf_arch_v2_arch_proto_rawDesc = "" +
 	"\tretryable\x18\x03 \x01(\bR\tretryable\x12\x19\n" +
 	"\bi18n_key\x18\x04 \x01(\tR\ai18nKey\x127\n" +
 	"\vfault_class\x18\x05 \x01(\x0e2\x16.sf.arch.v2.FaultClassR\n" +
-	"faultClass*\xf8\x01\n" +
+	"faultClass\"U\n" +
+	"\rFieldBackfill\x12\x1a\n" +
+	"\aliteral\x18\x01 \x01(\tH\x00R\aliteral\x12\x1f\n" +
+	"\n" +
+	"from_field\x18\x02 \x01(\rH\x00R\tfromFieldB\a\n" +
+	"\x05value*\xf8\x01\n" +
 	"\x0fTypeAlgebraKind\x12!\n" +
 	"\x1dTYPE_ALGEBRA_KIND_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19TYPE_ALGEBRA_KIND_PRODUCT\x10\x01\x12\x1f\n" +
@@ -3488,7 +3600,7 @@ func file_sf_arch_v2_arch_proto_rawDescGZIP() []byte {
 }
 
 var file_sf_arch_v2_arch_proto_enumTypes = make([]protoimpl.EnumInfo, 16)
-var file_sf_arch_v2_arch_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
+var file_sf_arch_v2_arch_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
 var file_sf_arch_v2_arch_proto_goTypes = []any{
 	(TypeAlgebraKind)(0),                  // 0: sf.arch.v2.TypeAlgebraKind
 	(CrdtJoinSemantics)(0),                // 1: sf.arch.v2.CrdtJoinSemantics
@@ -3533,90 +3645,92 @@ var file_sf_arch_v2_arch_proto_goTypes = []any{
 	(*ArchitectureManifest)(nil),          // 40: sf.arch.v2.ArchitectureManifest
 	(*FileArchOptions)(nil),               // 41: sf.arch.v2.FileArchOptions
 	(*ErrorContractOptions)(nil),          // 42: sf.arch.v2.ErrorContractOptions
-	nil,                                   // 43: sf.arch.v2.TypeContractOptions.MetaEntry
-	nil,                                   // 44: sf.arch.v2.FieldContractOptions.MetaEntry
-	nil,                                   // 45: sf.arch.v2.CellOptions.MetaEntry
-	nil,                                   // 46: sf.arch.v2.PortOptions.MetaEntry
-	nil,                                   // 47: sf.arch.v2.ArchitectureManifest.MetaEntry
-	(*descriptorpb.ServiceOptions)(nil),   // 48: google.protobuf.ServiceOptions
-	(*descriptorpb.MethodOptions)(nil),    // 49: google.protobuf.MethodOptions
-	(*descriptorpb.FileOptions)(nil),      // 50: google.protobuf.FileOptions
-	(*descriptorpb.MessageOptions)(nil),   // 51: google.protobuf.MessageOptions
-	(*descriptorpb.FieldOptions)(nil),     // 52: google.protobuf.FieldOptions
-	(*descriptorpb.EnumValueOptions)(nil), // 53: google.protobuf.EnumValueOptions
+	(*FieldBackfill)(nil),                 // 43: sf.arch.v2.FieldBackfill
+	nil,                                   // 44: sf.arch.v2.TypeContractOptions.MetaEntry
+	nil,                                   // 45: sf.arch.v2.FieldContractOptions.MetaEntry
+	nil,                                   // 46: sf.arch.v2.CellOptions.MetaEntry
+	nil,                                   // 47: sf.arch.v2.PortOptions.MetaEntry
+	nil,                                   // 48: sf.arch.v2.ArchitectureManifest.MetaEntry
+	(*descriptorpb.ServiceOptions)(nil),   // 49: google.protobuf.ServiceOptions
+	(*descriptorpb.MethodOptions)(nil),    // 50: google.protobuf.MethodOptions
+	(*descriptorpb.FileOptions)(nil),      // 51: google.protobuf.FileOptions
+	(*descriptorpb.MessageOptions)(nil),   // 52: google.protobuf.MessageOptions
+	(*descriptorpb.FieldOptions)(nil),     // 53: google.protobuf.FieldOptions
+	(*descriptorpb.EnumValueOptions)(nil), // 54: google.protobuf.EnumValueOptions
 }
 var file_sf_arch_v2_arch_proto_depIdxs = []int32{
 	0,  // 0: sf.arch.v2.TypeContractOptions.algebra_kind:type_name -> sf.arch.v2.TypeAlgebraKind
 	1,  // 1: sf.arch.v2.TypeContractOptions.crdt_join:type_name -> sf.arch.v2.CrdtJoinSemantics
 	2,  // 2: sf.arch.v2.TypeContractOptions.layout:type_name -> sf.arch.v2.MemoryLayoutHint
-	43, // 3: sf.arch.v2.TypeContractOptions.meta:type_name -> sf.arch.v2.TypeContractOptions.MetaEntry
+	44, // 3: sf.arch.v2.TypeContractOptions.meta:type_name -> sf.arch.v2.TypeContractOptions.MetaEntry
 	17, // 4: sf.arch.v2.TypeContractOptions.crud:type_name -> sf.arch.v2.CrudOptions
 	1,  // 5: sf.arch.v2.FieldContractOptions.crdt_join:type_name -> sf.arch.v2.CrdtJoinSemantics
-	44, // 6: sf.arch.v2.FieldContractOptions.meta:type_name -> sf.arch.v2.FieldContractOptions.MetaEntry
-	3,  // 7: sf.arch.v2.StateSpec.access_mode:type_name -> sf.arch.v2.StateAccessMode
-	19, // 8: sf.arch.v2.StateSpec.durability:type_name -> sf.arch.v2.DurabilitySpec
-	4,  // 9: sf.arch.v2.ConcurrencySpec.model:type_name -> sf.arch.v2.ConcurrencyModel
-	5,  // 10: sf.arch.v2.SupervisionSpec.strategy:type_name -> sf.arch.v2.SupervisionStrategy
-	22, // 11: sf.arch.v2.SupervisionSpec.circuit_breaker:type_name -> sf.arch.v2.CircuitBreakerSpec
-	6,  // 12: sf.arch.v2.CodegenBoundarySpec.boundary:type_name -> sf.arch.v2.CodegenBoundary
-	7,  // 13: sf.arch.v2.DeploymentSpec.language:type_name -> sf.arch.v2.TargetLanguage
-	25, // 14: sf.arch.v2.DeploymentSpec.scaling:type_name -> sf.arch.v2.ScalingBounds
-	11, // 15: sf.arch.v2.BackpressureSpec.kind:type_name -> sf.arch.v2.BackpressureKind
-	8,  // 16: sf.arch.v2.PortDeclaration.direction:type_name -> sf.arch.v2.PortDirection
-	9,  // 17: sf.arch.v2.PortDeclaration.interaction:type_name -> sf.arch.v2.InteractionKind
-	10, // 18: sf.arch.v2.PortDeclaration.delivery:type_name -> sf.arch.v2.DeliveryGuarantee
-	27, // 19: sf.arch.v2.PortDeclaration.backpressure:type_name -> sf.arch.v2.BackpressureSpec
-	12, // 20: sf.arch.v2.PortDeclaration.locality:type_name -> sf.arch.v2.LocalityMode
-	20, // 21: sf.arch.v2.CellOptions.state:type_name -> sf.arch.v2.StateSpec
-	21, // 22: sf.arch.v2.CellOptions.concurrency:type_name -> sf.arch.v2.ConcurrencySpec
-	23, // 23: sf.arch.v2.CellOptions.supervision:type_name -> sf.arch.v2.SupervisionSpec
-	24, // 24: sf.arch.v2.CellOptions.codegen_boundary:type_name -> sf.arch.v2.CodegenBoundarySpec
-	26, // 25: sf.arch.v2.CellOptions.deployment:type_name -> sf.arch.v2.DeploymentSpec
-	28, // 26: sf.arch.v2.CellOptions.ports:type_name -> sf.arch.v2.PortDeclaration
-	45, // 27: sf.arch.v2.CellOptions.meta:type_name -> sf.arch.v2.CellOptions.MetaEntry
-	30, // 28: sf.arch.v2.PolicySpec.auth:type_name -> sf.arch.v2.AuthPolicySpec
-	31, // 29: sf.arch.v2.PolicySpec.rate_limit:type_name -> sf.arch.v2.RateLimitPolicySpec
-	32, // 30: sf.arch.v2.PolicySpec.cache:type_name -> sf.arch.v2.CachePolicySpec
-	33, // 31: sf.arch.v2.PolicySpec.retry:type_name -> sf.arch.v2.RetryBackoffSpec
-	9,  // 32: sf.arch.v2.PortOptions.interaction:type_name -> sf.arch.v2.InteractionKind
-	10, // 33: sf.arch.v2.PortOptions.delivery:type_name -> sf.arch.v2.DeliveryGuarantee
-	27, // 34: sf.arch.v2.PortOptions.backpressure:type_name -> sf.arch.v2.BackpressureSpec
-	12, // 35: sf.arch.v2.PortOptions.locality:type_name -> sf.arch.v2.LocalityMode
-	34, // 36: sf.arch.v2.PortOptions.policy:type_name -> sf.arch.v2.PolicySpec
-	46, // 37: sf.arch.v2.PortOptions.meta:type_name -> sf.arch.v2.PortOptions.MetaEntry
-	36, // 38: sf.arch.v2.ChannelSpec.src:type_name -> sf.arch.v2.EndpointRef
-	36, // 39: sf.arch.v2.ChannelSpec.dst:type_name -> sf.arch.v2.EndpointRef
-	9,  // 40: sf.arch.v2.ChannelSpec.interaction:type_name -> sf.arch.v2.InteractionKind
-	10, // 41: sf.arch.v2.ChannelSpec.delivery:type_name -> sf.arch.v2.DeliveryGuarantee
-	27, // 42: sf.arch.v2.ChannelSpec.backpressure:type_name -> sf.arch.v2.BackpressureSpec
-	12, // 43: sf.arch.v2.ChannelSpec.locality:type_name -> sf.arch.v2.LocalityMode
-	13, // 44: sf.arch.v2.ChannelSpec.transport:type_name -> sf.arch.v2.WireTransport
-	14, // 45: sf.arch.v2.ChannelSpec.combinator:type_name -> sf.arch.v2.CompositionCombinator
-	7,  // 46: sf.arch.v2.DeploymentUnitSpec.language:type_name -> sf.arch.v2.TargetLanguage
-	14, // 47: sf.arch.v2.TopologySpec.combinators:type_name -> sf.arch.v2.CompositionCombinator
-	37, // 48: sf.arch.v2.TopologySpec.channels:type_name -> sf.arch.v2.ChannelSpec
-	38, // 49: sf.arch.v2.TopologySpec.units:type_name -> sf.arch.v2.DeploymentUnitSpec
-	39, // 50: sf.arch.v2.ArchitectureManifest.topology:type_name -> sf.arch.v2.TopologySpec
-	47, // 51: sf.arch.v2.ArchitectureManifest.meta:type_name -> sf.arch.v2.ArchitectureManifest.MetaEntry
-	40, // 52: sf.arch.v2.FileArchOptions.manifest:type_name -> sf.arch.v2.ArchitectureManifest
-	15, // 53: sf.arch.v2.ErrorContractOptions.fault_class:type_name -> sf.arch.v2.FaultClass
-	48, // 54: sf.arch.v2.cell:extendee -> google.protobuf.ServiceOptions
-	49, // 55: sf.arch.v2.port:extendee -> google.protobuf.MethodOptions
-	50, // 56: sf.arch.v2.file_arch:extendee -> google.protobuf.FileOptions
-	51, // 57: sf.arch.v2.type_contract:extendee -> google.protobuf.MessageOptions
-	52, // 58: sf.arch.v2.field_contract:extendee -> google.protobuf.FieldOptions
-	53, // 59: sf.arch.v2.error_contract:extendee -> google.protobuf.EnumValueOptions
-	29, // 60: sf.arch.v2.cell:type_name -> sf.arch.v2.CellOptions
-	35, // 61: sf.arch.v2.port:type_name -> sf.arch.v2.PortOptions
-	41, // 62: sf.arch.v2.file_arch:type_name -> sf.arch.v2.FileArchOptions
-	16, // 63: sf.arch.v2.type_contract:type_name -> sf.arch.v2.TypeContractOptions
-	18, // 64: sf.arch.v2.field_contract:type_name -> sf.arch.v2.FieldContractOptions
-	42, // 65: sf.arch.v2.error_contract:type_name -> sf.arch.v2.ErrorContractOptions
-	66, // [66:66] is the sub-list for method output_type
-	66, // [66:66] is the sub-list for method input_type
-	60, // [60:66] is the sub-list for extension type_name
-	54, // [54:60] is the sub-list for extension extendee
-	0,  // [0:54] is the sub-list for field type_name
+	45, // 6: sf.arch.v2.FieldContractOptions.meta:type_name -> sf.arch.v2.FieldContractOptions.MetaEntry
+	43, // 7: sf.arch.v2.FieldContractOptions.backfill:type_name -> sf.arch.v2.FieldBackfill
+	3,  // 8: sf.arch.v2.StateSpec.access_mode:type_name -> sf.arch.v2.StateAccessMode
+	19, // 9: sf.arch.v2.StateSpec.durability:type_name -> sf.arch.v2.DurabilitySpec
+	4,  // 10: sf.arch.v2.ConcurrencySpec.model:type_name -> sf.arch.v2.ConcurrencyModel
+	5,  // 11: sf.arch.v2.SupervisionSpec.strategy:type_name -> sf.arch.v2.SupervisionStrategy
+	22, // 12: sf.arch.v2.SupervisionSpec.circuit_breaker:type_name -> sf.arch.v2.CircuitBreakerSpec
+	6,  // 13: sf.arch.v2.CodegenBoundarySpec.boundary:type_name -> sf.arch.v2.CodegenBoundary
+	7,  // 14: sf.arch.v2.DeploymentSpec.language:type_name -> sf.arch.v2.TargetLanguage
+	25, // 15: sf.arch.v2.DeploymentSpec.scaling:type_name -> sf.arch.v2.ScalingBounds
+	11, // 16: sf.arch.v2.BackpressureSpec.kind:type_name -> sf.arch.v2.BackpressureKind
+	8,  // 17: sf.arch.v2.PortDeclaration.direction:type_name -> sf.arch.v2.PortDirection
+	9,  // 18: sf.arch.v2.PortDeclaration.interaction:type_name -> sf.arch.v2.InteractionKind
+	10, // 19: sf.arch.v2.PortDeclaration.delivery:type_name -> sf.arch.v2.DeliveryGuarantee
+	27, // 20: sf.arch.v2.PortDeclaration.backpressure:type_name -> sf.arch.v2.BackpressureSpec
+	12, // 21: sf.arch.v2.PortDeclaration.locality:type_name -> sf.arch.v2.LocalityMode
+	20, // 22: sf.arch.v2.CellOptions.state:type_name -> sf.arch.v2.StateSpec
+	21, // 23: sf.arch.v2.CellOptions.concurrency:type_name -> sf.arch.v2.ConcurrencySpec
+	23, // 24: sf.arch.v2.CellOptions.supervision:type_name -> sf.arch.v2.SupervisionSpec
+	24, // 25: sf.arch.v2.CellOptions.codegen_boundary:type_name -> sf.arch.v2.CodegenBoundarySpec
+	26, // 26: sf.arch.v2.CellOptions.deployment:type_name -> sf.arch.v2.DeploymentSpec
+	28, // 27: sf.arch.v2.CellOptions.ports:type_name -> sf.arch.v2.PortDeclaration
+	46, // 28: sf.arch.v2.CellOptions.meta:type_name -> sf.arch.v2.CellOptions.MetaEntry
+	30, // 29: sf.arch.v2.PolicySpec.auth:type_name -> sf.arch.v2.AuthPolicySpec
+	31, // 30: sf.arch.v2.PolicySpec.rate_limit:type_name -> sf.arch.v2.RateLimitPolicySpec
+	32, // 31: sf.arch.v2.PolicySpec.cache:type_name -> sf.arch.v2.CachePolicySpec
+	33, // 32: sf.arch.v2.PolicySpec.retry:type_name -> sf.arch.v2.RetryBackoffSpec
+	9,  // 33: sf.arch.v2.PortOptions.interaction:type_name -> sf.arch.v2.InteractionKind
+	10, // 34: sf.arch.v2.PortOptions.delivery:type_name -> sf.arch.v2.DeliveryGuarantee
+	27, // 35: sf.arch.v2.PortOptions.backpressure:type_name -> sf.arch.v2.BackpressureSpec
+	12, // 36: sf.arch.v2.PortOptions.locality:type_name -> sf.arch.v2.LocalityMode
+	34, // 37: sf.arch.v2.PortOptions.policy:type_name -> sf.arch.v2.PolicySpec
+	47, // 38: sf.arch.v2.PortOptions.meta:type_name -> sf.arch.v2.PortOptions.MetaEntry
+	36, // 39: sf.arch.v2.ChannelSpec.src:type_name -> sf.arch.v2.EndpointRef
+	36, // 40: sf.arch.v2.ChannelSpec.dst:type_name -> sf.arch.v2.EndpointRef
+	9,  // 41: sf.arch.v2.ChannelSpec.interaction:type_name -> sf.arch.v2.InteractionKind
+	10, // 42: sf.arch.v2.ChannelSpec.delivery:type_name -> sf.arch.v2.DeliveryGuarantee
+	27, // 43: sf.arch.v2.ChannelSpec.backpressure:type_name -> sf.arch.v2.BackpressureSpec
+	12, // 44: sf.arch.v2.ChannelSpec.locality:type_name -> sf.arch.v2.LocalityMode
+	13, // 45: sf.arch.v2.ChannelSpec.transport:type_name -> sf.arch.v2.WireTransport
+	14, // 46: sf.arch.v2.ChannelSpec.combinator:type_name -> sf.arch.v2.CompositionCombinator
+	7,  // 47: sf.arch.v2.DeploymentUnitSpec.language:type_name -> sf.arch.v2.TargetLanguage
+	14, // 48: sf.arch.v2.TopologySpec.combinators:type_name -> sf.arch.v2.CompositionCombinator
+	37, // 49: sf.arch.v2.TopologySpec.channels:type_name -> sf.arch.v2.ChannelSpec
+	38, // 50: sf.arch.v2.TopologySpec.units:type_name -> sf.arch.v2.DeploymentUnitSpec
+	39, // 51: sf.arch.v2.ArchitectureManifest.topology:type_name -> sf.arch.v2.TopologySpec
+	48, // 52: sf.arch.v2.ArchitectureManifest.meta:type_name -> sf.arch.v2.ArchitectureManifest.MetaEntry
+	40, // 53: sf.arch.v2.FileArchOptions.manifest:type_name -> sf.arch.v2.ArchitectureManifest
+	15, // 54: sf.arch.v2.ErrorContractOptions.fault_class:type_name -> sf.arch.v2.FaultClass
+	49, // 55: sf.arch.v2.cell:extendee -> google.protobuf.ServiceOptions
+	50, // 56: sf.arch.v2.port:extendee -> google.protobuf.MethodOptions
+	51, // 57: sf.arch.v2.file_arch:extendee -> google.protobuf.FileOptions
+	52, // 58: sf.arch.v2.type_contract:extendee -> google.protobuf.MessageOptions
+	53, // 59: sf.arch.v2.field_contract:extendee -> google.protobuf.FieldOptions
+	54, // 60: sf.arch.v2.error_contract:extendee -> google.protobuf.EnumValueOptions
+	29, // 61: sf.arch.v2.cell:type_name -> sf.arch.v2.CellOptions
+	35, // 62: sf.arch.v2.port:type_name -> sf.arch.v2.PortOptions
+	41, // 63: sf.arch.v2.file_arch:type_name -> sf.arch.v2.FileArchOptions
+	16, // 64: sf.arch.v2.type_contract:type_name -> sf.arch.v2.TypeContractOptions
+	18, // 65: sf.arch.v2.field_contract:type_name -> sf.arch.v2.FieldContractOptions
+	42, // 66: sf.arch.v2.error_contract:type_name -> sf.arch.v2.ErrorContractOptions
+	67, // [67:67] is the sub-list for method output_type
+	67, // [67:67] is the sub-list for method input_type
+	61, // [61:67] is the sub-list for extension type_name
+	55, // [55:61] is the sub-list for extension extendee
+	0,  // [0:55] is the sub-list for field type_name
 }
 
 func init() { file_sf_arch_v2_arch_proto_init() }
@@ -3624,13 +3738,17 @@ func file_sf_arch_v2_arch_proto_init() {
 	if File_sf_arch_v2_arch_proto != nil {
 		return
 	}
+	file_sf_arch_v2_arch_proto_msgTypes[27].OneofWrappers = []any{
+		(*FieldBackfill_Literal)(nil),
+		(*FieldBackfill_FromField)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_sf_arch_v2_arch_proto_rawDesc), len(file_sf_arch_v2_arch_proto_rawDesc)),
 			NumEnums:      16,
-			NumMessages:   32,
+			NumMessages:   33,
 			NumExtensions: 6,
 			NumServices:   0,
 		},

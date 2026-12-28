@@ -1,6 +1,6 @@
 @import "tailwindcss" source(none);
 @source "./**/*.tsx";
-@source not "./gen";
+@source not "./gen/**/*.ts";
 
 /* Tailwind theme shared by the app and components added with shadcn/ui. */
 @theme {

@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -21,7 +22,7 @@ const bindingManifest = ".sf/go-bindings.json"
 // Buf does not remove a .pb.go file when its plugin stops emitting it.
 // Stage application bindings until all plans succeed. Buf's --clean would
 // also erase hand-written Go files and, in legacy layouts, the input protos.
-func generateGoBindings(root string, env []string, apiPlan string) error {
+func generateGoBindings(root string, env []string, apiPlan string, imports map[string]bool) error {
 	work, err := os.MkdirTemp(filepath.Join(root, ".sf"), "bindings-*")
 	if err != nil {
 		return err
@@ -49,6 +50,27 @@ func generateGoBindings(root string, env []string, apiPlan string) error {
 		var config map[string]any
 		if err := yaml.Unmarshal(raw, &config); err != nil {
 			return fmt.Errorf("parse %s: %w", plan, err)
+		}
+		if imports != nil && filepath.Base(plan) == "buf.gen.options.yaml" {
+			inputs, _ := config["inputs"].([]any)
+			inputs = slices.DeleteFunc(inputs, func(input any) bool {
+				src, _ := input.(map[string]any)
+				dir, _ := src["directory"].(string)
+				paths, _ := src["paths"].([]any)
+				if dir == "" || len(paths) == 0 {
+					return false
+				}
+				paths = slices.DeleteFunc(paths, func(v any) bool {
+					name, ok := v.(string)
+					return ok && !imports[strings.TrimPrefix(name, dir+"/")]
+				})
+				src["paths"] = paths
+				return len(paths) == 0
+			})
+			if len(inputs) == 0 {
+				continue
+			}
+			config["inputs"] = inputs
 		}
 		plugins, _ := config["plugins"].([]any)
 		for _, item := range plugins {

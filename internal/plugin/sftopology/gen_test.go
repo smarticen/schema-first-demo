@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	v2 "schema-first-demo/gen/go/sf/arch/v2"
 	"schema-first-demo/internal/sfopts"
 
 	"google.golang.org/protobuf/compiler/protogen"
@@ -113,6 +114,32 @@ func TestGenerateTopology(t *testing.T) {
 	files := map[string]string{}
 	for _, f := range resp.File {
 		files[f.GetName()] = f.GetContent()
+	}
+
+	if _, ok := files["reference.json"]; ok {
+		t.Fatal("the reference must be opt-in")
+	}
+	withRef, err := (protogen.Options{}).New(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := generate(withRef, v2.TargetLanguage_TARGET_LANGUAGE_GO, true); err != nil {
+		t.Fatal(err)
+	}
+	var reference Reference
+	for _, f := range withRef.Response().File {
+		if f.GetName() == "reference.json" {
+			if err := json.Unmarshal([]byte(f.GetContent()), &reference); err != nil {
+				t.Fatal(err)
+			}
+		} else if files[f.GetName()] != f.GetContent() {
+			t.Fatalf("reference option changed %s", f.GetName())
+		}
+	}
+	if len(reference.Services) != 2 || !reference.Services[0].Internal ||
+		len(reference.RBAC) != 1 || reference.RBAC[0].RPC != "Create" ||
+		len(reference.Events) != 1 || len(reference.Events[0].Consumers) != 1 || len(reference.Events[0].Producers) != 1 {
+		t.Fatalf("reference disagrees with the service graph: %+v", reference)
 	}
 
 	var g Graph

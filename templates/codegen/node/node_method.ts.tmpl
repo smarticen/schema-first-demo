@@ -1,0 +1,11 @@
+import { Code, ConnectError } from "@connectrpc/connect";
+import type { ServiceHandlers } from "../../../src/gen/sdk.js";
+import type { RegistryOptions } from "../../gen/registry.js";
+
+type Handler = NonNullable<ServiceHandlers[{{quote .FullName}}][{{quote .Name}}]>;
+
+export function handler(_options: RegistryOptions): Handler {
+  return {{if not .Stream}}async {{end}}(_request, _context) => {
+    throw new ConnectError({{quote .Operation}}, Code.Unimplemented);
+  };
+}

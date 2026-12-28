@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"fmt"
 	"io/fs"
 	"os"
@@ -19,6 +18,13 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 	if err := checkModelDestination(schemaDir, outDir); err != nil {
 		return err
 	}
+	var business string
+	if rel := cfg.Codegen.BusinessDir; rel != "" {
+		business = filepath.Join(schemaDir, rel)
+		if err := checkBusinessDestination(business, outDir); err != nil {
+			return err
+		}
+	}
 	if err := checkProtoLayout(outDir); err != nil {
 		return err
 	}
@@ -32,7 +38,7 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 		if err != nil {
 			return err
 		}
-		if !cfg.dbOverride && (cfg.inferredNoDB || cfg.protoOnly) && serverDB(existing.DB) && !dirExists(filepath.Join(schemaDir, "schema", "sql")) {
+		if !cfg.dbOverride && (cfg.inferredNoDB && cfg.DB == dbNone || cfg.protoOnly) && serverDB(existing.DB) && !dirExists(filepath.Join(schemaDir, "schema", "sql")) {
 			cfg.DB, cfg.inferredNoDB, cfg.dbOverride = existing.DB, false, true
 		}
 		if existing.DB != cfg.DB && (serverDB(existing.DB) || serverDB(cfg.DB)) {
@@ -41,15 +47,19 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 		if existing.Target != cfg.Target {
 			return fmt.Errorf("output %s already targets %s, select a different --out for %s", outDir, existing.Target, cfg.Target)
 		}
+		if business != "" && cfg.Target != targetTypeScript && existing.GoModule != cfg.GoModule {
+			return fmt.Errorf("output %s belongs to module %s, select a different --out for %s", outDir, existing.GoModule, cfg.GoModule)
+		}
+	}
+	if ok, err := hasModelInput(schemaDir); err != nil {
+		return err
+	} else if !ok {
+		return fmt.Errorf("empty model in %s: add a .proto file under proto/model/ or proto/api/ before generating", schemaDir)
 	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return fmt.Errorf("create output directory %s: %w", outDir, err)
 	}
 
-	schemaAPI := filepath.Join(schemaDir, sourceProtoPaths(schemaDir).api)
-	if !dirExists(schemaAPI) && !hasCRUDModels(schemaDir) {
-		return fmt.Errorf("schema-only directory %s is missing %s/", schemaDir, protoPaths(schemaDir).api)
-	}
 	schemaSQL := filepath.Join(schemaDir, "schema", "sql")
 	if cfg.Target != targetTypeScript && cfg.DB != dbNone && !serverDB(cfg.DB) && !cfg.inferredNoDB && !dirExists(schemaSQL) {
 		return fmt.Errorf("db: %s requires migrations in %s, use db: none for services without SQL", cfg.DB, migrationDir(schemaDir))
@@ -69,12 +79,15 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 			return err
 		}
 	}
-	if cfg.Target != targetTypeScript && (cfg.protoOnly || cfg.inferredNoDB) {
+	// Resolving defaults needs the expanded contracts before the skeleton
+	// can be selected. Other targets prepare them once after bootstrapping.
+	resolveDefaults := cfg.Target != targetTypeScript && (cfg.protoOnly || cfg.inferredNoDB)
+	if resolveDefaults {
 		if err := resolveModelDefaults(outDir, cfg); err != nil {
 			return err
 		}
 	}
-	if cfg.hasTypeScript() {
+	if cfg.hasTypeScript() && !cfg.separateModule() {
 		if err := copyWebSources(schemaDir, outDir, cfg); err != nil {
 			return err
 		}
@@ -85,7 +98,7 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 		}
 
 		index := filepath.Join(schemaDir, "web", "index.html")
-		if !cfg.hasTypeScript() && fileExists(index) {
+		if business == "" && !cfg.hasTypeScript() && fileExists(index) {
 			raw, err := os.ReadFile(index)
 			if err != nil {
 				return err
@@ -100,22 +113,13 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 		}
 
 		webDist := filepath.Join(schemaDir, filepath.FromSlash(cfg.Web.DistDir))
-		if !cfg.hasTypeScript() && dirExists(webDist) {
+		if business == "" && !cfg.hasTypeScript() && dirExists(webDist) {
 			if err := copyDirRecursive(webDist, filepath.Join(outDir, "internal", "server", "webdist")); err != nil {
 				return fmt.Errorf("copy %s: %w", cfg.Web.DistDir, err)
 			}
 		}
 
 		bindings := filepath.Join(schemaDir, "schema", "bindings")
-		business := cfg.Codegen.BusinessDir
-		if business == "" && dirExists(bindings) {
-			business = filepath.Join("out", cfg.Name)
-		}
-		if business != "" {
-			if err := copyBusinessSources(filepath.Join(schemaDir, business), outDir); err != nil {
-				return err
-			}
-		}
 		if dirExists(bindings) {
 			if err := copyDirRecursive(bindings, filepath.Join(outDir, "schema", "bindings")); err != nil {
 				return err
@@ -190,15 +194,14 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 		if err := installTypeScriptScaffold(outDir, projectTemplateData{Name: cfg.Name, Target: cfg.Target}, false); err != nil {
 			return err
 		}
-		return prepareAPIWorkspace(outDir, "generated.local")
-	}
-	if err := bootstrapSkeleton(outDir, cfg, false); err != nil {
+	} else if err := bootstrapSkeleton(outDir, cfg, false); err != nil {
 		return err
 	}
-	if err := SyncCompileTimeProtos(outDir, cfg.GoModule); err != nil {
-		return err
+	if resolveDefaults {
+		// The Go module may have been inferred from a go_package option.
+		return SyncCompileTimeProtos(outDir, cfg.GoModule)
 	}
-	return nil
+	return prepareModelWorkspace(outDir, cfg, buildToolEnv())
 }
 
 func withProjectSetting(raw []byte, key, value string) ([]byte, error) {
@@ -247,39 +250,40 @@ func copyDirRecursive(src, dst string) error {
 	})
 }
 
-func copyBusinessSources(source, destination string) error {
-	for _, dir := range []string{"internal/biz", "integration"} {
-		from := filepath.Join(source, dir)
-		to := filepath.Join(destination, dir)
-		if from == to || !dirExists(from) {
+// Generation can run before the application is written. Resolve existing
+// ancestors of both trees so a symlink cannot alias the output to the source.
+func resolveDestination(path string) (string, error) {
+	for parent := path; ; parent = filepath.Dir(parent) {
+		resolved, err := filepath.EvalSymlinks(parent)
+		if os.IsNotExist(err) && parent != filepath.Dir(parent) {
 			continue
 		}
-		entries, err := os.ReadDir(from)
 		if err != nil {
-			return err
+			return "", err
 		}
-		for _, entry := range entries {
-			if !entry.Type().IsRegular() || strings.HasSuffix(entry.Name(), "_gen.go") || strings.HasSuffix(entry.Name(), "_gen_test.go") {
-				continue
-			}
-			target := filepath.Join(to, entry.Name())
-			if fileExists(target) {
-				continue
-			}
-			raw, err := os.ReadFile(filepath.Join(from, entry.Name()))
-			if err != nil {
-				return err
-			}
-			if bytes.HasPrefix(raw, []byte("// Code generated")) {
-				continue
-			}
-			if err = os.MkdirAll(to, 0755); err != nil {
-				return err
-			}
-			if err = os.WriteFile(target, raw, 0644); err != nil {
-				return err
-			}
+		tail, err := filepath.Rel(parent, path)
+		if err != nil {
+			return "", err
 		}
+		return filepath.Join(resolved, tail), nil
+	}
+}
+
+func checkBusinessDestination(source, out string) error {
+	src, err := resolveDestination(source)
+	if err != nil {
+		return fmt.Errorf("codegen.business_dir: %w", err)
+	}
+	dst, err := resolveDestination(out)
+	if err != nil {
+		return err
+	}
+	inside := func(root, path string) bool {
+		rel, err := filepath.Rel(root, path)
+		return err == nil && filepath.IsLocal(rel)
+	}
+	if inside(src, dst) || inside(dst, src) {
+		return fmt.Errorf("codegen.business_dir %s overlaps output %s", source, out)
 	}
 	return nil
 }

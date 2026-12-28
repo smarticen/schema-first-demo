@@ -66,6 +66,14 @@ message Extra {}
 service UnusedService { rpc Get(Extra) returns (Extra); }
 `)
 	writeEchoFile(t, project, "schema/bindings/app.yaml", "application: Application\n")
+	writeEchoFile(t, project, "application/go.mod", "module example.com/echo/app\n\ngo 1.26.11\n\nrequire example.com/echo v0.0.0\n")
+	writeEchoFile(t, project, "application/cmd/server/main.go", `package main
+import (
+ "example.com/echo/app/internal/biz"
+ "example.com/echo/cmd/server"
+)
+func main(){bootstrap.Run(biz.Build,nil)}
+`)
 	writeEchoFile(t, project, "application/internal/biz/application.go", echoApplication)
 	writeEchoFile(t, project, "application/integration/echo_test.go", echoHTTPTest)
 
@@ -77,7 +85,7 @@ service UnusedService { rpc Get(Extra) returns (Extra); }
 	if err != nil || !strings.Contains(string(api), "/v1/echo") || strings.Contains(string(api), "UnusedService") {
 		t.Fatalf("incomplete or out-of-scope OpenAPI: %v\n%s", err, api)
 	}
-	for _, path := range []string{"api/sf/v1/options.pb.go", "api/sf/arch/v2/arch.pb.go", "internal/conf/conf.pb.go"} {
+	for _, path := range []string{"api/sf/arch/v2/arch.pb.go", "internal/conf/conf.pb.go"} {
 		if _, err := os.Stat(filepath.Join(output, path)); err != nil {
 			t.Error(err)
 		}
@@ -88,7 +96,7 @@ service UnusedService { rpc Get(Extra) returns (Extra); }
 	if _, err := os.Stat(filepath.Join(output, "internal/data")); !os.IsNotExist(err) {
 		t.Fatalf("unexpected storage layer: %v", err)
 	}
-	for _, path := range []string{"go.mod", "cmd/server/wire_gen.go", "configs/config.yaml", "Makefile"} {
+	for _, path := range []string{"go.mod", "cmd/server/wire_gen.go", "configs/config.yaml"} {
 		body, err := os.ReadFile(filepath.Join(output, path))
 		if err != nil {
 			t.Fatal(err)
@@ -99,9 +107,10 @@ service UnusedService { rpc Get(Extra) returns (Extra); }
 			}
 		}
 	}
-	resolved, err := cli.LoadConfig(output)
-	if err != nil || resolved.DB != "none" || resolved.Codegen.BusinessDir != "application" {
-		t.Fatalf("standalone config: %+v, %v", resolved, err)
+	for _, rel := range []string{"sf.yaml", "proto", "schema", "integration", "api/sf/v1/options.pb.go", "application", "internal/biz/application.go"} {
+		if _, err := os.Lstat(filepath.Join(output, rel)); !os.IsNotExist(err) {
+			t.Errorf("unexpected application input in output: %s", rel)
+		}
 	}
 	raw, err := os.ReadFile(filepath.Join(project, "sf.yaml"))
 	if err != nil || string(raw) != cfg {
@@ -183,6 +192,7 @@ const echoApplication = `package biz
 import (
 	"context"
 
+	gen "example.com/echo/internal/biz"
 	contract "example.com/echo/internal/biz/contracts/echo"
 )
 
@@ -191,12 +201,12 @@ type message struct {
 	reply chan string
 }
 type Application struct {
-	inbox *ActorRuntime[struct{}, message]
+	inbox *gen.ActorRuntime[struct{}, message]
 }
 
-func NewApplication() *Application { return &Application{} }
-func (app *Application) RegisterArchitecture(rt *ArchRuntime) {
-	supervisor, actor := NewInboxSupervisor(app, 8)
+func Build(gen.Dependencies) gen.Application { return &Application{} }
+func (app *Application) RegisterArchitecture(rt *gen.ArchRuntime) {
+	supervisor, actor := gen.NewInboxSupervisor(app, 8)
 	rt.Supervise(supervisor, actor)
 	app.inbox = actor
 }
@@ -229,6 +239,7 @@ import (
 	"time"
 
 	"example.com/echo/internal/biz"
+	logic "example.com/echo/app/internal/biz"
 	"example.com/echo/internal/conf"
 	"example.com/echo/internal/server"
 	"example.com/echo/internal/service"
@@ -237,7 +248,7 @@ import (
 func TestEchoThroughActor(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	app := biz.NewApplication()
+	app := logic.Build(biz.Dependencies{})
 	opts := server.NewServerOptions(slog.Default(), app)
 	uc := biz.NewEchoUsecase(biz.NewInboxUsecase())
 	svc := service.NewEchoService(uc, app)

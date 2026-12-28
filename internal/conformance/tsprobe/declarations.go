@@ -2,18 +2,16 @@ package tsprobe
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"slices"
 	"strings"
+
+	scripts "schema-first-demo/tools/tsprobe"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/pluginpb"
 )
-
-//go:embed declarations.mjs
-var declarations string
 
 // Re-run the installed Protobuf-ES generator on the descriptors observed in
 // the JS modules. They have already been compared to the source, including
@@ -73,6 +71,6 @@ func checkDeclarations(ctx context.Context, web string, fds *descriptorpb.FileDe
 	for path := range expected {
 		return fmt.Errorf("missing protoc-gen-es output %q", path)
 	}
-	_, err = runNode(ctx, web, out, "--input-type=module", "-e", declarations)
+	_, err = runNode(ctx, web, out, "--input-type=module", "-e", scripts.Declarations)
 	return err
 }

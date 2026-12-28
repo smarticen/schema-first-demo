@@ -3,6 +3,7 @@ package codegen
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
@@ -15,13 +16,22 @@ import (
 // generators. No CLI flags are consulted after the initial project is created.
 type ResourceSpec struct {
 	Name, Type, Collection, Table    string
+	OptionImports                    []string
 	ModelDeclaration                 string // Message through its last user field, only for model expansion.
 	FullName, Title, ResourceType    string
-	DisplayField                     string
+	Identity, DisplayField           string
 	UniqueTogether                   []string // Resolved physical column names in index order.
 	Target, GoPackage                string
 	Fields                           []ResourceField
 	SoftDelete, Starter, IfNotExists bool
+}
+
+// ProtoImports merges the template's imports with extension definitions used
+// by this declaration. An option shared with a built-in must be imported once.
+func (r ResourceSpec) ProtoImports(required ...string) []string {
+	imports := append(required, r.OptionImports...)
+	slices.Sort(imports)
+	return slices.Compact(imports)
 }
 
 // ResourceReference resolves one singular local resource ID. Name and Table
@@ -31,6 +41,8 @@ type ResourceReference struct {
 }
 
 type ResourceField struct {
+	Number                                                int32
+	Backfill                                              *v2.FieldBackfill
 	Reference                                             *ResourceReference
 	Name, ProtoType, Kind, Label                          string
 	Column                                                *FieldModel

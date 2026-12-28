@@ -14,27 +14,36 @@ tasks:
     cmds:
       - task --list
 
-  web:build:
-    dir: web
-    sources: [package.json, package-lock.json, index.html, vite.config.js, 'src/**/*', 'public/**/*']
-    generates: [dist/index.html]
-    cmds:
-      - npm ci --no-audit --no-fund
-      - npm run build
-
   generate:
     vars: &sf
       SF_CMD: '{{if .SF_BIN}}{{.SF_BIN | shellQuote}}{{else}}{{.SF_DEFAULT}}{{end}}'
-    deps: [web:build]
-    desc: 生成独立 Kratos v3 应用到 out/wiki
+    desc: 生成 Go 模块和 TypeScript 客户端，检查并构建页面
     cmds:
-      - '{{.SF_CMD}} generate'
+      - |
+        if [ -f ../../cmd/protoc-gen-sf-app/main.go ] && [ -z {{.SF_BIN | default "" | shellQuote}} ]; then
+          if [ -e out/wiki/data/wiki.db ]; then
+            echo "请先备份 out/wiki/data/wiki.db 并恢复到 data/wiki.db，再重新生成。" >&2
+            exit 1
+          fi
+          npm ci --include=dev --ignore-scripts --no-fund --no-audit
+          cd ../..
+          buf generate --config examples/wiki/buf.app.yaml --template examples/wiki/buf.gen.yaml
+        else
+          {{.SF_CMD}} generate
+        fi
+      - npm run check
+      - npm run build
+
+  build:
+    desc: 编译 Wiki 服务到 bin/
+    deps: [generate]
+    cmds:
+      - go -C src build -o ../bin/ ./cmd/server
 
   dev:
     vars: *sf
     env:
       WIKI_DEV_MAIL: "1"
-    deps: [web:build]
     desc: 生成代码、迁移数据库并启动前后端 http://localhost:8000
     cmds:
       - '{{.SF_CMD}} dev'
@@ -47,18 +56,16 @@ tasks:
 
   verify:
     vars: *sf
-    deps: [web:build]
     desc: 在应用目录完成生成、检查、测试、编译与质量门禁
     cmds:
-      - npm --prefix web test
-      - '{{.SF_CMD}} verify --prove --out out/wiki'
+      - '{{.SF_CMD}} verify --out out/wiki'
 
   quality:
     vars: *sf
-    desc: 在生成目录执行质量左移检查
+    desc: 检查 Wiki 应用源码质量
     deps: [generate]
     cmds:
-      - '{{.SF_CMD}} quality check --dir out/wiki --full'
+      - '{{.SF_CMD}} quality check --dir src --full'
 
   docs:build:
     vars: *sf

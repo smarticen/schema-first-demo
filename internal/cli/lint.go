@@ -7,10 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"schema-first-demo/internal/archir"
-	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/lint"
-	"schema-first-demo/internal/semantics"
+	"schema-first-demo/internal/plugin"
 
 	"google.golang.org/protobuf/types/descriptorpb"
 )
@@ -49,8 +47,10 @@ func lintTarget(projectDir, target, db string, checkBreaking, strictAuth bool) e
 	env := buildToolEnv()
 
 	fmt.Printf("[%s] Running buf lint...\n", cfg.Name)
-	if err := prepareModelWorkspace(absDir, cfg, env); err != nil {
-		return err
+	if origDir == absDir {
+		if err := prepareModelWorkspace(absDir, cfg, env); err != nil {
+			return err
+		}
 	}
 	if err := runCmd(absDir, env, "buf", "lint"); err != nil {
 		return err
@@ -74,44 +74,15 @@ func lintTarget(projectDir, target, db string, checkBreaking, strictAuth bool) e
 			return err
 		}
 	}
-	include := apiInputs(absDir)
-	goPlan, err := appGoBufPlan(absDir, cfg, fds)
-	if err != nil {
-		return err
-	}
-	var arch *archir.Architecture
-	var starters []*codegen.ResourceSpec
+	var app plugin.Application
 	if fds != nil {
-		if cfg.Target == targetTypeScript {
-			arch, err = archir.BuildForInputs(fds, cfg.language(), include)
-			if err != nil {
-				return err
-			}
-			starters, err = codegen.StarterResources(arch, cfg.language())
-			if err != nil {
-				return err
-			}
-			if !serverDB(cfg.DB) {
-				starters = nil
-			}
-		} else {
-			model, err := codegen.ParseDescriptors(codegen.Options{
-				IncludeFile: include, GoMappings: goPlan.mappings, GoOnly: true, GoModule: cfg.GoModule, DB: cfg.DB,
-			}, fds)
-			if err != nil {
-				return err
-			}
-			if cfg.DB == dbNone {
-				if err := model.LoadBindings(absDir); err != nil {
-					return err
-				}
-			}
-			if starters, err = model.StarterStorage(); err != nil {
-				return err
-			}
-			arch = model.Arch
+		plan, err := prepareApplication(absDir, cfg, fds)
+		if err != nil {
+			return err
 		}
+		app = plan.Application
 	}
+	starters := app.Storage
 	var dbTables map[string]bool
 	dir := migrationDir(absDir)
 	if len(starters) != 0 || dirExists(filepath.Dir(dir)) {
@@ -140,9 +111,9 @@ func lintTarget(projectDir, target, db string, checkBreaking, strictAuth bool) e
 
 	if fds != nil {
 		fmt.Printf("[%s] Checking Protobuf topology, dependencies & events...\n", cfg.Name)
-		topoViolations := lint.CheckArchitecture(arch, dbTables)
+		topoViolations := lint.CheckArchitecture(app.Arch, dbTables)
 		if strictAuth {
-			auth, err := lint.CheckExplicitAuthInFiles(fds, cfg.language(), include)
+			auth, err := lint.CheckExplicitAuthInFiles(fds, cfg.language(), apiInputs(absDir))
 			if err != nil {
 				return err
 			}
@@ -184,9 +155,6 @@ func lintTarget(projectDir, target, db string, checkBreaking, strictAuth bool) e
 				fmt.Fprintf(&b, "  - %s\n", v.String())
 			}
 			return fmt.Errorf("%s", b.String())
-		}
-		if _, err = semantics.Check(fds, cfg.language(), include, arch); err != nil {
-			return err
 		}
 	}
 

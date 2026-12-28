@@ -1,0 +1,20 @@
+version: v2
+modules:
+  - path: proto
+    includes: [proto/sf, proto/errors]
+  - path: examples/todo/proto/api
+deps:
+  - buf.build/bufbuild/protovalidate
+  - buf.build/googleapis/googleapis
+lint:
+  use: [STANDARD]
+  # AIP methods return the resource itself. Kratos uses shared error names.
+  ignore_only:
+    ENUM_VALUE_PREFIX:
+      - examples/todo/proto/api/todo/v1/error_reason.proto
+    PACKAGE_VERSION_SUFFIX:
+      - proto/errors/errors.proto
+    RPC_REQUEST_RESPONSE_UNIQUE:
+      - examples/todo/proto/api/todo/v1/todo.proto
+    RPC_RESPONSE_STANDARD_NAME:
+      - examples/todo/proto/api/todo/v1/todo.proto

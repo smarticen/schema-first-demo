@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"schema-first-demo/templates"
 )
@@ -11,10 +12,10 @@ import (
 // ExportTemplates extracts either the built-in codegen templates (`templates/codegen/`)
 // or the full built-in project layout (`templates/kratos-layout/`) into outDir.
 func ExportTemplates(outDir string, exportLayout bool) error {
-	roots := []string{"codegen"}
+	root := "codegen"
 	label := "codegen templates"
 	if exportLayout {
-		roots = []string{"kratos-layout", "todo/go"}
+		root = "kratos-layout"
 		label = "kratos-layout project template"
 	}
 	absOut, err := filepath.Abs(outDir)
@@ -22,7 +23,11 @@ func ExportTemplates(outDir string, exportLayout bool) error {
 		return err
 	}
 	count := 0
-	err = templates.Walk(roots, func(rel string, raw []byte) error {
+	err = templates.Walk(root, func(rel string, raw []byte) error {
+		if !exportLayout {
+			// The first directory groups built-ins by target, outside the override key.
+			_, rel, _ = strings.Cut(rel, "/")
+		}
 		dst := filepath.Join(absOut, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return err

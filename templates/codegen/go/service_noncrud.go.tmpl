@@ -1,0 +1,49 @@
+package service
+{{- $unary := false}}
+{{- range .Service.Methods}}
+{{- if not (or .ClientStream .ServerStream)}}{{ $unary = true }}{{end}}
+{{- end}}
+
+import (
+{{- if and $unary (not .Project.Bindings)}}
+	"context"
+{{- end}}
+
+	{{.Service.PkgAlias}} {{quote .Service.PkgImportPath}}
+{{- if not .Project.Bindings}}
+{{- range .Service.MethodPackages}}
+	{{.PkgAlias}} {{quote .PkgImportPath}}
+{{- end}}
+{{- end}}
+	{{quote (printf "%s/internal/biz" .Project.GoModule)}}
+)
+
+type {{.Service.GoName}} struct {
+	{{.Service.PkgAlias}}.Unimplemented{{.Service.GoName}}Server
+	uc *biz.{{.Service.Resource}}Usecase
+{{if .Project.Bindings}}app biz.{{.Project.Bindings.Application}}{{end}}
+}
+
+func New{{.Service.GoName}}(uc *biz.{{.Service.Resource}}Usecase{{if .Project.Bindings}},app biz.{{.Project.Bindings.Application}}{{end}}) *{{.Service.GoName}} {
+	return &{{.Service.GoName}}{uc: uc{{if .Project.Bindings}},app:app{{end}}}
+}
+{{range .Service.Methods}}
+{{- if $.Project.Bindings}}
+{{- else if and .ClientStream .ServerStream}}
+func (s *{{$.Service.GoName}}) {{.GoName}}(stream {{$.Service.PkgAlias}}.{{$.Service.GoName}}_{{.GoName}}Server) error {
+	return s.Unimplemented{{$.Service.GoName}}Server.{{.GoName}}({{if not .ClientStream}}req, {{end}}stream)
+}
+{{- else if .ServerStream}}
+func (s *{{$.Service.GoName}}) {{.GoName}}(req *{{or .InputAlias $.Service.PkgAlias}}.{{.InputGoName}}, stream {{$.Service.PkgAlias}}.{{$.Service.GoName}}_{{.GoName}}Server) error {
+	return s.Unimplemented{{$.Service.GoName}}Server.{{.GoName}}({{if not .ClientStream}}req, {{end}}stream)
+}
+{{- else if .ClientStream}}
+func (s *{{$.Service.GoName}}) {{.GoName}}(stream {{$.Service.PkgAlias}}.{{$.Service.GoName}}_{{.GoName}}Server) error {
+	return s.Unimplemented{{$.Service.GoName}}Server.{{.GoName}}({{if not .ClientStream}}req, {{end}}stream)
+}
+{{- else}}
+func (s *{{$.Service.GoName}}) {{.GoName}}(ctx context.Context, req *{{or .InputAlias $.Service.PkgAlias}}.{{.InputGoName}}) (*{{or .OutputAlias $.Service.PkgAlias}}.{{.OutputGoName}}, error) {
+	return s.Unimplemented{{$.Service.GoName}}Server.{{.GoName}}(ctx, req)
+}
+{{- end}}
+{{- end}}

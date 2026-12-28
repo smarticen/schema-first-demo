@@ -63,7 +63,7 @@ function check(req: Request, message: Message, policy: Policy) {
   if (!policy.scopeField) return "";
   const scope = scopeValue(reflect(req.method.input, message), policy.scopeField);
   const user = req.contextValues.get(principalKey);
-  if (!scope || !user?.scopes.includes(scope)) {
+  if (!scope || !Array.isArray(user?.scopes) || !user.scopes.includes(scope)) {
     throw new ConnectError("scope not authorized", Code.PermissionDenied, {
       "X-Error-Reason": "SCOPE_DENIED",
     });

@@ -34,7 +34,7 @@ sf prove --generated ../compute-go --require-pipeline --out ../Application.lean
 sf prove --generated ../compute-go --require-pipeline --check ../Application.lean
 ```
 
-输入队列容量都是 32，三个阶段的并行度分别为 2、4、1。对这条链，Lean 验证 `32 + 2 + 32 + 4 + 32 + 1 = 103` 个在途任务的上界。[仓库示例](../proto/sf/arch/v2/examples/pipeline.proto)使用 64、32、16 的队列容量，对应上界为 119。这些数值只计入已接收、排队或正在执行的任务，未计入等待提交的调用者、底层库缓冲或每批次的实际字节数。
+输入队列容量都是 32，三个阶段的并行度分别为 2、4、1。对这条链，Lean 验证 `32 + 2 + 32 + 4 + 32 + 1 = 103` 个在途任务的上界。[测试输入](../proto/testdata/pipeline/v1/pipeline.proto)使用 64、32、16 的队列容量，对应上界为 119。这些数值只计入已接收、排队或正在执行的任务，未计入等待提交的调用者、底层库缓冲或每批次的实际字节数。
 
 停止接收新任务、业务内核能返回且没有新失败时，模型无法无限执行正常步骤。任意执行到无法继续的正常调度都已排空，终止数等于已接收数。分叉、反馈和外部传输不会自动获得这份线性链证明。在仓库根目录运行 `task test:capacity`，用[真实生成的两套代码](../tests/pipeline/README.md#对照-lean-容量证明)检查第 104 次提交会等待，以及关闭后已接收的 103 个任务能各自交回结果。Go 和 Node 的真实内存生命周期、取消和停机仍需单独测试。见[形式化模型](../formal/lean/README.md)。
 
@@ -42,7 +42,7 @@ sf prove --generated ../compute-go --require-pipeline --check ../Application.lea
 
 ### 读懂流水线
 
-[通用示例](../proto/sf/arch/v2/examples/pipeline.proto)采用三段不同的容量。`topology.json` 的 `pipelines[].stages` 按数据流顺序列出消息类型、工作并行度和容量。`topological_order` 记录服务依赖顺序。
+[流水线契约测试](../proto/testdata/pipeline/v1/pipeline.proto)采用三段不同的容量。`topology.json` 的 `pipelines[].stages` 按数据流顺序列出消息类型、工作并行度和容量。`topological_order` 记录服务依赖顺序。
 
 ```mermaid
 flowchart LR
@@ -84,4 +84,4 @@ const result = await frames.send(
 
 在仓库根目录执行 `task test:pipeline`。用 `PIPELINE_PASSES=0 task test:pipeline` 降低每帧工作量。脚本对比单线程直接计算、四路直接并行和四路计算的三段 Pipeline，检查输入未改动、每槽输出、完成代次、错误短路、并行上限和跨语言校验值。详见[实测方法](../tests/pipeline/README.md)和[本机对照数据](HANDOFF.md#本机验收与实测)。
 
-自动接线支持同进程的线性链、每段一个输入和一个输出、无状态或共享只读视图、异步消息、至多一次投递和有界阻塞。并行完成的次序可能变化。分支汇合、外部消息传输、断点恢复、窗口、水位线、跨进程共享内存以及严格一次处理需要明确的应用实现。[Arrow 窗口聚合](../proto/sf/arch/v2/examples/workloads/arrow_window.proto)保留了另一种部署与分析需求的建模示例。
+自动接线支持同进程的线性链、每段一个输入和一个输出、无状态或共享只读视图、异步消息、至多一次投递和有界阻塞。并行完成的次序可能变化。分支汇合、外部消息传输、断点恢复、窗口、水位线、跨进程共享内存以及严格一次处理需要明确的应用实现。

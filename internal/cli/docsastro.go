@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,8 +17,6 @@ import (
 // Astro emits hashed asset names, so a rebuild replaces the whole directory
 // instead of trying to match stale files one by one.
 const docsOutputMarker = ".sf-docs-output"
-
-const starlightAssetRoot = "docsassets/starlight"
 
 type astroSidebarBadge struct {
 	Text    string `json:"text"`
@@ -65,6 +62,7 @@ type siteMeta struct {
 	HasOpenAPI     bool                `json:"hasOpenAPI"`
 	HasC4          bool                `json:"hasC4"`
 	HasLLMs        bool                `json:"hasLLMs"`
+	Sidebar        []astroSidebarGroup `json:"sidebar"`
 	NavLinks       []siteNavLink       `json:"navLinks"`
 	Metrics        []siteMetric        `json:"metrics"`
 	FeaturedRoutes []siteFeaturedRoute `json:"featuredRoutes"`
@@ -80,27 +78,7 @@ func jsonString(s string) string {
 }
 
 func writeStarlightProject(siteDir string, site docSite, pages []docPage, openapi []byte) error {
-	if err := fs.WalkDir(starlightAssets, starlightAssetRoot, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(starlightAssetRoot, p)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(siteDir, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		raw, err := fs.ReadFile(starlightAssets, p)
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(target, raw, 0o644)
-	}); err != nil {
+	if err := copyLayoutOnce("docs/starlight", siteDir); err != nil {
 		return fmt.Errorf("write Astro Starlight scaffold: %w", err)
 	}
 
@@ -175,14 +153,6 @@ func writeStarlightProject(siteDir string, site docSite, pages []docPage, openap
 		return err
 	}
 
-	sidebar, err := buildAstroSidebar(pages, hasReference)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(siteDir, "astro.config.mjs"), renderAstroConfig(site, sidebar, hasReference, isPublic), 0o644); err != nil {
-		return err
-	}
-
 	docsDir := filepath.Join(siteDir, "src", "content", "docs")
 	if err := os.MkdirAll(docsDir, 0o755); err != nil {
 		return err
@@ -239,6 +209,7 @@ func buildSiteMeta(site docSite, pages []docPage, rawPages map[string]string, is
 		HasC4:      hasC4,
 		HasLLMs:    true,
 		RawPages:   rawPages,
+		Sidebar:    buildAstroSidebar(pages),
 	}
 
 	hasSlug := func(slug string) bool {
@@ -477,7 +448,7 @@ func buildLLMsFull(site docSite, pages []docPage, isPublic bool) string {
 	return b.String()
 }
 
-func buildAstroSidebar(pages []docPage, hasReference bool) (string, error) {
+func buildAstroSidebar(pages []docPage) []astroSidebarGroup {
 	overview := astroSidebarGroup{
 		Label: "概览",
 		Items: []astroSidebarItem{{Label: "首页", Slug: "index"}},
@@ -519,120 +490,7 @@ func buildAstroSidebar(pages []docPage, hasReference bool) (string, error) {
 			groups[i].Collapsed = true
 		}
 	}
-	overviewJSON, err := json.Marshal(overview)
-	if err != nil {
-		return "", err
-	}
-	var productParts []string
-	var otherParts []string
-	for _, g := range groups {
-		raw, err := json.Marshal(g)
-		if err != nil {
-			return "", err
-		}
-		if g.Label == "产品规格" {
-			productParts = append(productParts, string(raw))
-		} else {
-			otherParts = append(otherParts, string(raw))
-		}
-	}
-	parts := []string{string(overviewJSON)}
-	parts = append(parts, productParts...)
-	if hasReference {
-		parts = append(parts, "...openAPISidebarGroups")
-	}
-	parts = append(parts, otherParts...)
-	return strings.Join(parts, ",\n        "), nil
-}
-
-func renderAstroConfig(site docSite, sidebar string, hasReference, isPublic bool) []byte {
-	var b strings.Builder
-	b.WriteString(`import { defineConfig } from "astro/config";
-import starlight from "@astrojs/starlight";
-import mermaid from "astro-mermaid";
-`)
-	if hasReference {
-		b.WriteString(`import starlightOpenAPI, { openAPISidebarGroups } from "starlight-openapi";
-`)
-	}
-	title := site.Name + " 开发文档"
-	if isPublic {
-		title = site.Name + " API 文档"
-	}
-	// starlight-openapi@0.22.1 replaces userConfig.expressiveCode with
-	// { removeUnusedThemes: false } during config:setup instead of merging it,
-	// so re-apply our Expressive Code themes/overrides in a plugin registered
-	// right after starlightOpenAPI.
-	b.WriteString(`
-const sfExpressiveCode = {
-  themes: ["github-dark", "github-light"],
-  removeUnusedThemes: false,
-  styleOverrides: {
-    borderRadius: "8px",
-    borderColor: "var(--sf-border)",
-    codeFontFamily: "var(--sl-font-mono)",
-    codeFontSize: "0.8125rem",
-    frames: {
-      frameBoxShadowCssValue: "none",
-      tooltipSuccessBackground: "#0284c7",
-    },
-  },
-};
-
-function sfExpressiveCodePlugin() {
-  return {
-    name: "sf-expressive-code",
-    hooks: {
-      "config:setup": ({ updateConfig }) => {
-        updateConfig({ expressiveCode: sfExpressiveCode });
-      },
-    },
-  };
-}
-
-export default defineConfig({
-  integrations: [
-    mermaid({ autoTheme: true }),
-    starlight({
-`)
-	fmt.Fprintf(&b, "      title: %s,\n", jsonString(title))
-	b.WriteString(`      favicon: "/favicon.svg",
-      defaultLocale: "root",
-      locales: {
-        root: { label: "简体中文", lang: "zh-CN" },
-      },
-      customCss: ["./src/styles/custom.css"],
-      expressiveCode: sfExpressiveCode,
-      components: {
-        Head: "./src/components/overrides/Head.astro",
-        Header: "./src/components/overrides/Header.astro",
-        SiteTitle: "./src/components/overrides/SiteTitle.astro",
-        ThemeSelect: "./src/components/overrides/ThemeSelect.astro",
-        PageTitle: "./src/components/overrides/PageTitle.astro",
-        Hero: "./src/components/overrides/Hero.astro",
-        Footer: "./src/components/overrides/Footer.astro",
-      },
-      plugins: [
-`)
-	if hasReference {
-		b.WriteString(`        starlightOpenAPI([
-          {
-            base: "api",
-            schema: "./public/openapi.yaml",
-            sidebar: { label: "API 接口", collapsed: true },
-          },
-        ]),
-`)
-	}
-	b.WriteString(`        sfExpressiveCodePlugin(),
-      ],
-`)
-	fmt.Fprintf(&b, "      sidebar: [\n        %s\n      ],\n", sidebar)
-	b.WriteString(`    }),
-  ],
-});
-`)
-	return []byte(b.String())
+	return append([]astroSidebarGroup{overview}, groups...)
 }
 
 func renderStarlightIndex(site docSite, pages []docPage, hasReference, hasC4, isPublic bool) []byte {
@@ -698,10 +556,12 @@ func renderStarlightIndex(site docSite, pages []docPage, hasReference, hasC4, is
 		Icon        string `json:"icon"`
 	}
 	var items []homeCardItem
-	if isPublic {
-		if hasReference {
-			items = append(items, homeCardItem{Title: "API 接口参考", Description: "由 OpenAPI 契约生成的 HTTP 端点与请求/响应模型。", Href: "/api/", Icon: "api"})
+	if !hasReference {
+		for _, page := range pages {
+			items = append(items, homeCardItem{Title: page.Title, Description: page.Summary, Href: "/" + page.Slug + "/", Icon: "book"})
 		}
+	} else if isPublic {
+		items = append(items, homeCardItem{Title: "API 接口参考", Description: "由 OpenAPI 契约生成的 HTTP 端点与请求/响应模型。", Href: "/api/", Icon: "api"})
 		if hasSlug("reference/models") {
 			items = append(items, homeCardItem{Title: "数据模型", Description: "公开接口使用的消息模式、枚举与字段说明。", Href: "/reference/models/", Icon: "box"})
 		}
@@ -713,9 +573,7 @@ func renderStarlightIndex(site docSite, pages []docPage, hasReference, hasC4, is
 		if hasSlug("product/overview") {
 			items = append(items, homeCardItem{Title: "产品概览与角色", Description: "产品定位、核心原则、目标角色权限与领域模块全景。", Href: "/product/overview/", Icon: "book"})
 		}
-		if hasReference {
-			items = append(items, homeCardItem{Title: "API 接口参考", Description: "OpenAPI 交互式端点目录，附 cURL 与 grpcurl 示例。", Href: "/api/", Icon: "api"})
-		}
+		items = append(items, homeCardItem{Title: "API 接口参考", Description: "OpenAPI 交互式端点目录，附 cURL 与 grpcurl 示例。", Href: "/api/", Icon: "api"})
 		if hasSlug("architecture/topology") {
 			items = append(items, homeCardItem{Title: "交互式架构拓扑", Description: "由 Protobuf sf.v1 自动生成的 LikeC4 分层视图与依赖图。", Href: "/architecture/topology/", Icon: "layers"})
 		}
@@ -729,9 +587,11 @@ func renderStarlightIndex(site docSite, pages []docPage, hasReference, hasC4, is
 			items = append(items, homeCardItem{Title: "AI 上下文包", Description: "面向编码助手的服务级上下文包与全站 llms.txt。", Href: "/ai-context/overview/", Icon: "sparkles"})
 		}
 	}
-	rawItems, _ := json.Marshal(items)
-	b.WriteString("\n## 文档导航\n\n")
-	fmt.Fprintf(&b, "<HomeGrid items={%s} />\n", string(rawItems))
+	if len(items) != 0 {
+		rawItems, _ := json.Marshal(items)
+		b.WriteString("\n## 文档导航\n\n")
+		fmt.Fprintf(&b, "<HomeGrid items={%s} />\n", rawItems)
+	}
 
 	if !isPublic && len(site.Modules) > 0 {
 		type jsMod struct {

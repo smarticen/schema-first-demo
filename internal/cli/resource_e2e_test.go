@@ -21,9 +21,9 @@ func TestAddResourceSQLiteMigration(t *testing.T) {
 	}
 	t.Run("starter", func(t *testing.T) {
 		dir := filepath.Join(root, "demo")
-		mustRunSF(t, root, sf, "new", dir, "--module", "example.com/demo")
+		mustRunSF(t, root, sf, "new", dir, "--module", "example.com/demo", "--resource", "item")
 		migrations := filepath.Join(dir, "internal/data/sql/migrations")
-		history := filepath.Join(migrations, "001_create_todos.sql")
+		history := filepath.Join(migrations, "001_create_items.sql")
 		sum := filepath.Join(migrations, "atlas.sum")
 		original, checksum := read(t, history), read(t, sum)
 		fields := "title:string,published:bool,priority:int32,views:int64,publish_at:timestamp,author_id:string,ratio:float,score:double,quota:uint32,amount:uint64"

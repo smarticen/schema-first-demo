@@ -24,7 +24,7 @@ func Run() error {
 	var flags flag.FlagSet
 	dir := flags.String("dir", "", "template override directory")
 	server := flags.Bool("server", false, "also emit Node service handlers and registry")
-	db := flags.String("db", "sqlite", "Node CRUD database: sqlite, postgres or mysql")
+	db := flags.String("db", "sqlite", "Node storage: none, sqlite, postgres or mysql")
 	return plugin.RunPortable(protogen.Options{ParamFunc: flags.Set}, func(gen *protogen.Plugin) error {
 		return generateWithDatabase(gen, *dir, *server, *db)
 	})
@@ -43,7 +43,7 @@ type method struct {
 type model struct {
 	FieldBehavior                      bool
 	BehaviorModule, BehaviorEnumModule string
-	MaskedUpdates                      map[string]string
+	MaskedUpdates, StreamPaths         map[string]string
 	Services                           []service
 	Resources                          []*resourceModel
 	Policies                           string
@@ -54,32 +54,12 @@ type model struct {
 	Sharded                            bool
 }
 
-type policy struct {
-	Public                bool     `json:"public"`
-	Permissions           []string `json:"permissions"`
-	Roles                 []string `json:"roles"`
-	ScopeField            string   `json:"scopeField"`
-	TimeoutMS             uint32   `json:"timeoutMs"`
-	Idempotent            bool     `json:"idempotent"`
-	RateLimit             uint32   `json:"requestsPerMinute"`
-	RateScope             string   `json:"rateScope"`
-	AuditLog              bool     `json:"auditLog"`
-	CacheTtlSeconds       uint32   `json:"cacheTtlSeconds"`
-	CacheKeyFields        []string `json:"cacheKeyFields"`
-	InvalidatesCache      bool     `json:"invalidatesCache"`
-	Transaction           string   `json:"transaction,omitempty"`
-	RetryMaxAttempts      uint32   `json:"retryMaxAttempts,omitempty"`
-	RetryInitialBackoffMS uint32   `json:"retryInitialBackoffMs,omitempty"`
-	RetryMaxBackoffMS     uint32   `json:"retryMaxBackoffMs,omitempty"`
-	CompensationMethod    string   `json:"compensationMethod,omitempty"`
-}
-
-func methodPolicy(m protoreflect.MethodDescriptor, hasCache bool) policy {
+func methodPolicy(m protoreflect.MethodDescriptor, hasCache bool) semantics.Policy {
 	opts, _ := sfopts.EffectiveMethodOptions(m)
 	port, _ := sfopts.GetPortOptions(m)
 	retry := port.GetPolicy().GetRetry()
 	auth, rate := opts.GetAuth(), opts.GetRateLimit()
-	return policy{
+	return semantics.Policy{
 		Public: auth == nil || auth.Public, Permissions: append([]string{}, auth.GetPermissions()...),
 		Roles: append([]string{}, auth.GetRoles()...), ScopeField: auth.GetScopeField(),
 		InvalidatesCache: sfopts.InvalidatesCache(hasCache, m, opts),
@@ -103,27 +83,33 @@ func generate(gen *protogen.Plugin, overrideDir string, node bool) error {
 }
 
 func generateWithDatabase(gen *protogen.Plugin, overrideDir string, node bool, db string) error {
-	if db != "sqlite" && db != "postgres" && db != "mysql" {
-		return fmt.Errorf("unsupported TypeScript CRUD database %q (expected sqlite, postgres or mysql)", db)
-	}
-	gen.SupportedFeatures = uint64(pluginpb.CodeGeneratorResponse_FEATURE_PROTO3_OPTIONAL)
 	fallback := sfarchv2.TargetLanguage_TARGET_LANGUAGE_GO
 	if node {
 		fallback = sfarchv2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT
 	}
-	arch, err := plugin.Architecture(gen, fallback)
+	plan, err := Prepare(gen, fallback, db)
 	if err != nil {
 		return err
 	}
-	specs, err := codegen.StarterResources(arch, fallback)
-	if err != nil {
-		return err
-	}
-	data := model{MaskedUpdates: make(map[string]string)}
+	return plan.Render(overrideDir)
+}
+
+// Render uses the same service and resource selection as the application layout.
+func (plan *Plan) Render(overrideDir string) error {
+	return plan.RenderWithStubs(overrideDir, nil)
+}
+
+// RenderWithStubs emits typed method files and a generated service registry
+// when the application requests the original inline handlers for adoption.
+func (plan *Plan) RenderWithStubs(overrideDir string, inline func(string, []byte)) error {
+	gen, node, db := plan.gen, plan.node, plan.db
+	gen.SupportedFeatures = uint64(pluginpb.CodeGeneratorResponse_FEATURE_PROTO3_OPTIONAL)
+	arch, specs, services := plan.Arch, plan.Resources, plan.Services
+	data := model{MaskedUpdates: make(map[string]string), StreamPaths: make(map[string]string)}
 	symbols := make(exports)
 	starters := make(map[string]*resourceModel, len(specs))
 
-	policies := make(map[string]policy)
+	policies := make(map[string]semantics.Policy)
 	faults := []semantics.Fault{}
 	for _, f := range gen.Files {
 		if option := sfopts.FieldBehavior(f.Desc); option != nil {
@@ -152,15 +138,15 @@ func generateWithDatabase(gen *protogen.Plugin, overrideDir string, node bool, d
 		}
 		for _, svc := range f.Services {
 			full := string(svc.Desc.FullName())
-			cell := arch.CellByFullName[full]
-			if cell == nil || cell.Internal {
+			hosted, ok := services.hosted[full]
+			if !ok {
 				continue
 			}
 			path := sdkModule(f.Desc)
 			if full == "__proto__" {
 				return fmt.Errorf("%s: service name conflicts with a JavaScript object key", full)
 			}
-			model := service{Name: symbols.name(svc.Desc), FullName: full, Module: path, Hosted: cell.Deployment.Language == fallback}
+			model := service{Name: symbols.name(svc.Desc), FullName: full, Module: path, Hosted: hosted}
 			hasCache := sfopts.CachesResponses(svc.Desc)
 			methods := make(map[string]string)
 			for _, m := range svc.Methods {
@@ -177,6 +163,9 @@ func generateWithDatabase(gen *protogen.Plugin, overrideDir string, node bool, d
 				}
 				methods[local] = name
 				op := "/" + full + "/" + name
+				if rule, ok := sfopts.GetHTTPRule(m.Desc); ok && m.Desc.IsStreamingClient() && m.Desc.IsStreamingServer() {
+					data.StreamPaths[op] = rule.Path
+				}
 				policies[op] = methodPolicy(m.Desc, hasCache)
 				model.Methods = append(model.Methods, method{Name: local, Operation: op, Stream: m.Desc.IsStreamingServer()})
 			}
@@ -210,6 +199,19 @@ func generateWithDatabase(gen *protogen.Plugin, overrideDir string, node bool, d
 	}
 	if err := render("sdk.ts.tmpl", "sdk.ts", data); err != nil {
 		return err
+	}
+	if pages := plan.pages; len(pages) > 0 {
+		if err := render("pages/app.tsx.tmpl", "pages/App.tsx", pages); err != nil {
+			return err
+		}
+		if err := render("pages/controls.tsx.tmpl", "pages/controls.tsx", pages); err != nil {
+			return err
+		}
+		for _, page := range pages {
+			if err := render("pages/resource.tsx.tmpl", "pages/"+page.Name+".tsx", page); err != nil {
+				return err
+			}
+		}
 	}
 	if len(specs) > 0 {
 		for _, spec := range specs {
@@ -295,13 +297,36 @@ func generateWithDatabase(gen *protogen.Plugin, overrideDir string, node bool, d
 	}
 	for _, svc := range data.Services {
 		path := "__sf_node/handlers/" + svc.FullName + ".ts"
-		if starter := starters[svc.FullName]; starter != nil {
-			if err := render("node_resource_handler.ts.tmpl", path, starter); err != nil {
+		template, value := "node_handler.ts.tmpl", any(svc)
+		starter := starters[svc.FullName]
+		if starter != nil {
+			starter.Methods = starter.customMethods(svc.Methods)
+			svc.Methods = starter.Methods
+			template, value = "node_resource_handler.ts.tmpl", starter
+		}
+		if inline != nil && len(svc.Methods) != 0 {
+			old, err := codegen.RenderTemplate(overrideDir, template, value)
+			if err != nil {
 				return err
 			}
-			continue
+			inline(svc.FullName+".ts", old)
+			if starter != nil {
+				starter.Split = true
+			} else {
+				template = "node_router.ts.tmpl"
+			}
+			for _, m := range svc.Methods {
+				data := struct {
+					FullName string
+					method
+				}{svc.FullName, m}
+				name := "__sf_node/handlers/" + svc.FullName + "/rpc_" + m.Name + ".ts"
+				if err := render("node_method.ts.tmpl", name, data); err != nil {
+					return err
+				}
+			}
 		}
-		if err := render("node_handler.ts.tmpl", path, svc); err != nil {
+		if err := render(template, path, value); err != nil {
 			return err
 		}
 	}

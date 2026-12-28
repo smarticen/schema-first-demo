@@ -1,0 +1,396 @@
+package service
+{{- $hasSingularMsg := false -}}
+{{- $hasRepeatedMsg := false -}}
+{{- $hasOtherRaw := false -}}
+{{- range .Service.DomainFields}}
+{{- if and .IsJSON (eq .JSONKind "raw")}}
+{{- if or .IsOneof .IsMap}}{{- $hasSingularMsg = true -}}
+{{- else if and .IsList (ne .MsgGoName "")}}{{- $hasRepeatedMsg = true -}}
+{{- else if ne .MsgGoName ""}}{{- $hasSingularMsg = true -}}
+{{- else}}{{- $hasOtherRaw = true -}}
+{{- end}}
+{{- end}}
+{{- end}}
+{{- $hasProtoMsg := or $hasSingularMsg $hasRepeatedMsg}}
+
+import (
+"context"
+
+{{- if .Service.HasRawJSONFields}}
+	"encoding/json"
+{{- end}}
+
+
+	{{.Service.PkgAlias}} {{quote .Service.PkgImportPath}}
+{{- if not .Project.Bindings}}
+{{- range .Service.MethodPackages}}
+	{{.PkgAlias}} {{quote .PkgImportPath}}
+{{- end}}
+{{- end}}
+	{{quote (printf "%s/internal/biz" .Project.GoModule)}}
+
+	"github.com/google/uuid"
+{{- if or .Service.ResourceMsg.HasOutputOnly (and .Service.HasUpdateMask .Service.ResourceMsg.HasAIPImmutable)}}
+	"go.einride.tech/aip/fieldbehavior"
+{{- end}}
+{{- if .Service.ResourceMsg.HasOutputOnly}}
+	"google.golang.org/genproto/googleapis/api/annotations"
+{{- end}}
+{{- if .Service.HasUpdateMask}}
+	"go.einride.tech/aip/fieldmask"
+{{- end}}
+{{- if $hasProtoMsg}}
+	"google.golang.org/protobuf/encoding/protojson"
+{{- end}}
+{{- if or $hasProtoMsg .Service.ResourceMsg.HasOutputOnly}}
+	"google.golang.org/protobuf/proto"
+{{- end}}
+	"google.golang.org/protobuf/types/known/emptypb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+const default{{.Service.Resource}}PageSize = 20
+
+// {{.Service.GoName}} implements {{.Service.PkgAlias}}.{{.Service.GoName}}Server.
+type {{.Service.GoName}} struct {
+	{{.Service.PkgAlias}}.Unimplemented{{.Service.GoName}}Server
+
+	uc {{if .Project.Bindings}}biz.{{.Service.Resource}}Actions{{else}}*biz.{{.Service.Resource}}Usecase{{end}}
+{{if .Project.Bindings}}app biz.{{.Project.Bindings.Application}}{{end}}
+}
+
+// New{{.Service.GoName}} creates a {{.Service.GoName}}.
+func New{{.Service.GoName}}(uc {{if .Project.Bindings}}biz.{{.Service.Resource}}Actions{{else}}*biz.{{.Service.Resource}}Usecase{{end}}{{if .Project.Bindings}},app biz.{{.Project.Bindings.Application}}{{end}}) *{{.Service.GoName}} {
+	return &{{.Service.GoName}}{uc: uc{{if .Project.Bindings}},app:app{{end}}}
+}
+
+func (s *{{.Service.GoName}}) {{.Service.CreateMethod.GoName}}(ctx context.Context, req *{{.Service.PkgAlias}}.{{.Service.CreateMethod.InputGoName}}) (*{{.Service.PkgAlias}}.{{.Service.CreateMethod.OutputGoName}}, error) {
+{{- if .Service.ResourceMsg.HasOutputOnly}}
+	// Ignore server-owned input without mutating the request used for auditing.
+	req = proto.CloneOf(req)
+	fieldbehavior.ClearFields(req, annotations.FieldBehavior_OUTPUT_ONLY)
+{{- end}}
+	item, err := {{if .Project.Bindings.OverridesMethod (printf "Create%s" .Service.Resource)}}selectAction(s.uc.Create{{.Service.Resource}},s.app,biz.{{.Project.Bindings.Application}}.Create{{.Service.Resource}}){{else}}s.uc.Create{{.Service.Resource}}{{end}}(ctx, convert{{.Service.Resource}}({{if .Service.CreateInField}}req.Get{{.Service.CreateInField}}(){{else}}req{{end}}))
+	if err != nil {
+		return nil, err
+	}
+	return convert{{.Service.Resource}}Reply(item), nil
+}
+
+func (s *{{.Service.GoName}}) {{.Service.GetMethod.GoName}}(ctx context.Context, req *{{.Service.PkgAlias}}.{{.Service.GetMethod.InputGoName}}) (*{{.Service.PkgAlias}}.{{.Service.GetMethod.OutputGoName}}, error) {
+	id, err := parse{{.Service.Resource}}ID(req.Get{{.Service.IDFieldName}}())
+	if err != nil {
+		return nil, err
+	}
+	item, err := {{if .Project.Bindings.OverridesMethod (printf "Get%s" .Service.Resource)}}selectAction(s.uc.Get{{.Service.Resource}},s.app,biz.{{.Project.Bindings.Application}}.Get{{.Service.Resource}}){{else}}s.uc.Get{{.Service.Resource}}{{end}}(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return convert{{.Service.Resource}}Reply(item), nil
+}
+
+func (s *{{.Service.GoName}}) {{.Service.ListMethod.GoName}}(ctx context.Context, req *{{.Service.PkgAlias}}.{{.Service.ListMethod.InputGoName}}) (*{{.Service.PkgAlias}}.{{.Service.ListMethod.OutputGoName}}, error) {
+	if req.PageSize <= 0 {
+		req.PageSize = default{{.Service.Resource}}PageSize
+	}
+	opts, token, err := {{.Service.Slug}}Query.options(req, biz.Err{{.Service.Resource}}InvalidArgument)
+	if err != nil {
+		return nil, err
+	}
+{{- if .Service.ListHasScopeField}}
+	if scope := req.Get{{.Service.ScopeFieldGoName}}(); scope != "" {
+		opts = append(opts, biz.ListScope({{quote .Service.ScopeColumn}}, scope))
+	}
+{{- end}}
+{{- if .Project.Bindings.OverridesMethod (printf "List%s" .Service.ResourcePlural)}}
+	list := s.uc.List{{.Service.ResourcePlural}}
+	if s.app != nil {
+		list = s.app.List{{.Service.ResourcePlural}}
+	}
+	items, err := list(ctx, opts...)
+{{- else}}
+	items, err := s.uc.List{{.Service.ResourcePlural}}(ctx, opts...)
+{{- end}}
+	if err != nil {
+		return nil, err
+	}
+	resp := &{{.Service.PkgAlias}}.{{.Service.ListRespMsg}}{}
+	resp.{{.Service.ListItemsField}}, resp.NextPageToken = resourcePage(req, token, items, convert{{.Service.Resource}}Reply)
+	return resp, nil
+}
+
+func (s *{{.Service.GoName}}) {{.Service.UpdateMethod.GoName}}(ctx context.Context, req *{{.Service.PkgAlias}}.{{.Service.UpdateMethod.InputGoName}}) (*{{.Service.PkgAlias}}.{{.Service.UpdateMethod.OutputGoName}}, error) {
+{{- if .Service.HasUpdateMask}}
+	in := {{if .Service.UpdateInField}}req.Get{{.Service.UpdateInField}}(){{else}}req{{end}}
+	mask, err := {{.Service.Slug}}Fields.updateMask(in, req.GetUpdateMask(), biz.Err{{.Service.Resource}}InvalidArgument)
+	if err != nil {
+		return nil, err
+	}
+	id, err := parse{{.Service.Resource}}ID(in.GetId())
+	if err != nil { return nil, err }
+	var item *biz.{{.Service.Resource}}
+	apply := func(ctx context.Context) error {
+		stored, err := s.uc.Get{{.Service.Resource}}(ctx, id)
+		if err != nil { return err }
+		current := convert{{.Service.Resource}}Reply(stored)
+{{- if .Service.ResourceMsg.HasAIPImmutable}}
+		if !fieldmask.IsFullReplacement(req.GetUpdateMask()) {
+			if err := fieldbehavior.ValidateImmutableFieldsNotChanged(current, in, req.GetUpdateMask()); err != nil {
+				return biz.Err{{.Service.Resource}}InvalidArgument
+			}
+		}
+{{- end}}
+		// fieldmask.Update(empty) would otherwise apply every populated field.
+		if len(mask.Paths) == 0 {
+			item = stored
+			return nil
+		}
+		fieldmask.Update(mask, current, in)
+{{- if .Service.HasVersionLock}}
+		if v := in.Get{{.Service.VersionFieldModel.GoName}}(); v > 0 {
+			current.{{.Service.VersionFieldModel.GoName}} = v
+		}
+{{- end}}
+		item, err = {{if .Project.Bindings.OverridesMethod (printf "Update%s" .Service.Resource)}}selectAction(s.uc.Update{{.Service.Resource}},s.app,biz.{{.Project.Bindings.Application}}.Update{{.Service.Resource}}){{else}}s.uc.Update{{.Service.Resource}}{{end}}(ctx, convert{{.Service.Resource}}(current))
+		return err
+	}
+{{- if or (eq .Dialect "sqlite") (eq (index .Service.Meta "sf.starter") "crud")}}
+	// The generated repository reuses the transaction for the read and override.
+	if tx, ok := any(s.uc).(interface {
+		With{{.Service.Resource}}Update(context.Context, func(context.Context) error) error
+	}); ok {
+		err = tx.With{{.Service.Resource}}Update(ctx, apply)
+	} else {
+		err = apply(ctx)
+	}
+{{- else}}
+	err = apply(ctx)
+{{- end}}
+{{- else}}
+	item, err := {{if .Project.Bindings.OverridesMethod (printf "Update%s" .Service.Resource)}}selectAction(s.uc.Update{{.Service.Resource}},s.app,biz.{{.Project.Bindings.Application}}.Update{{.Service.Resource}}){{else}}s.uc.Update{{.Service.Resource}}{{end}}(ctx, convert{{.Service.Resource}}({{if .Service.UpdateInField}}req.Get{{.Service.UpdateInField}}(){{else}}req{{end}}))
+{{- end}}
+	if err != nil {
+		return nil, err
+	}
+	return convert{{.Service.Resource}}Reply(item), nil
+}
+
+func (s *{{.Service.GoName}}) {{.Service.DeleteMethod.GoName}}(ctx context.Context, req *{{.Service.PkgAlias}}.{{.Service.DeleteMethod.InputGoName}}) (*emptypb.Empty, error) {
+	id, err := parse{{.Service.Resource}}ID(req.Get{{.Service.IDFieldName}}())
+	if err != nil {
+		return nil, err
+	}
+	if err := {{if .Project.Bindings.OverridesMethod (printf "Delete%s" .Service.Resource)}}selectDelete(s.uc.Delete{{.Service.Resource}},s.app,biz.{{.Project.Bindings.Application}}.Delete{{.Service.Resource}}){{else}}s.uc.Delete{{.Service.Resource}}{{end}}(ctx, id); err != nil {
+		return nil, err
+	}
+	return &emptypb.Empty{}, nil
+}
+{{range .Service.Methods}}
+{{- if eq .CRUDRole ""}}
+{{- if $.Project.Bindings}}
+{{- else if and .ClientStream .ServerStream}}
+func (s *{{$.Service.GoName}}) {{.GoName}}(stream {{$.Service.PkgAlias}}.{{$.Service.GoName}}_{{.GoName}}Server) error {
+	return s.Unimplemented{{$.Service.GoName}}Server.{{.GoName}}({{if not .ClientStream}}req, {{end}}stream)
+}
+{{- else if .ServerStream}}
+func (s *{{$.Service.GoName}}) {{.GoName}}(req *{{or .InputAlias $.Service.PkgAlias}}.{{.InputGoName}}, stream {{$.Service.PkgAlias}}.{{$.Service.GoName}}_{{.GoName}}Server) error {
+	return s.Unimplemented{{$.Service.GoName}}Server.{{.GoName}}({{if not .ClientStream}}req, {{end}}stream)
+}
+{{- else if .ClientStream}}
+func (s *{{$.Service.GoName}}) {{.GoName}}(stream {{$.Service.PkgAlias}}.{{$.Service.GoName}}_{{.GoName}}Server) error {
+	return s.Unimplemented{{$.Service.GoName}}Server.{{.GoName}}({{if not .ClientStream}}req, {{end}}stream)
+}
+{{- else}}
+func (s *{{$.Service.GoName}}) {{.GoName}}(ctx context.Context, req *{{or .InputAlias $.Service.PkgAlias}}.{{.InputGoName}}) (*{{or .OutputAlias $.Service.PkgAlias}}.{{.OutputGoName}}, error) {
+	return s.Unimplemented{{$.Service.GoName}}Server.{{.GoName}}(ctx, req)
+}
+{{- end}}
+{{- end}}
+{{- end}}
+
+func parse{{.Service.Resource}}ID(id string) (uuid.UUID, error) {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return uuid.Nil, biz.Err{{.Service.Resource}}InvalidArgument
+	}
+	return parsed, nil
+}
+{{- if .Service.HasOptionalFields}}
+
+func ptr{{.Service.Resource}}[T any](v T) *T {
+	return &v
+}
+{{- end}}
+{{- if $hasProtoMsg}}
+
+func marshal{{.Service.Resource}}ProtoMsg(m proto.Message) json.RawMessage {
+	if m == nil || !m.ProtoReflect().IsValid() {
+		return json.RawMessage("{}")
+	}
+	b, err := {{if .Project.Bindings}}(protojson.MarshalOptions{UseProtoNames:true}).Marshal(m){{else}}protojson.Marshal(m){{end}}
+	if err != nil {
+		return json.RawMessage("{}")
+	}
+	return b
+}
+{{- if $hasSingularMsg}}
+
+func unmarshal{{.Service.Resource}}ProtoMsg(raw json.RawMessage, dst proto.Message) {
+	if len(raw) == 0 {
+		return
+	}
+	_ = protojson.Unmarshal(raw, dst)
+}
+{{- end}}
+{{- end}}
+{{- if $hasRepeatedMsg}}
+
+func marshal{{.Service.Resource}}ProtoSlice[T proto.Message](items []T) json.RawMessage {
+	if len(items) == 0 {
+		return json.RawMessage("[]")
+	}
+	out := make([]json.RawMessage, 0, len(items))
+	for _, item := range items {
+		out = append(out, marshal{{$.Service.Resource}}ProtoMsg(item))
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return json.RawMessage("[]")
+	}
+	return b
+}
+
+func unmarshal{{.Service.Resource}}ProtoSlice[T any, PT interface {
+	*T
+	proto.Message
+}](raw json.RawMessage) []PT {
+	if len(raw) == 0 {
+		return nil
+	}
+	var parts []json.RawMessage
+	if err := json.Unmarshal(raw, &parts); err != nil {
+		return nil
+	}
+	out := make([]PT, 0, len(parts))
+	for _, p := range parts {
+		var v T
+		if err := protojson.Unmarshal(p, PT(&v)); err == nil {
+			out = append(out, PT(&v))
+		}
+	}
+	return out
+}
+{{- end}}
+{{- if $hasOtherRaw}}
+
+func marshal{{.Service.Resource}}RawJSON(v any, empty string) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil || len(b) == 0 || string(b) == "null" {
+		return json.RawMessage(empty)
+	}
+	return b
+}
+{{- end}}
+
+func convert{{.Service.Resource}}(in *{{.Service.PkgAlias}}.{{.Service.Resource}}) *biz.{{.Service.Resource}} {
+	if in == nil {
+		return nil
+	}
+	id, _ := uuid.Parse(in.GetId())
+	out := &biz.{{.Service.Resource}}{
+		ID: id,
+{{- range .Service.DomainFields}}
+{{- if .IsTimestamp}}{{continue}}{{end}}
+{{- if or .IsOneof (and .IsMap (eq .JSONKind "raw"))}}
+        {{.GoName}}: marshal{{$.Service.Resource}}ProtoMsg(&{{$.Service.PkgAlias}}.{{$.Service.Resource}}{ {{.GoName}}: in.{{.GoName}} }),
+{{- else if .IsEnum}}
+		{{.GoName}}: int32(in.Get{{.GoName}}()),
+{{- else if and .IsJSON (eq .JSONKind "raw")}}
+{{- if and .IsList (ne .MsgGoName "")}}
+		{{.GoName}}: marshal{{$.Service.Resource}}ProtoSlice(in.Get{{.GoName}}()),
+{{- else if ne .MsgGoName ""}}
+		{{.GoName}}: marshal{{$.Service.Resource}}ProtoMsg(in.Get{{.GoName}}()),
+{{- else if .IsList}}
+		{{.GoName}}: marshal{{$.Service.Resource}}RawJSON(in.Get{{.GoName}}(), "[]"),
+{{- else}}
+		{{.GoName}}: marshal{{$.Service.Resource}}RawJSON(in.Get{{.GoName}}(), "{}"),
+{{- end}}
+{{- else}}
+		{{.GoName}}: in.Get{{.GoName}}(),
+{{- end}}
+{{- end}}
+	}
+{{- range .Service.DomainFields}}
+{{- if .IsTimestamp}}
+	if stamp := in.Get{{.GoName}}(); stamp != nil {
+		value := stamp.AsTime()
+		out.{{.GoName}} = &value
+	}
+{{- end}}
+{{- end}}
+	return out
+}
+
+func convert{{.Service.Resource}}Reply(in *biz.{{.Service.Resource}}) *{{.Service.PkgAlias}}.{{.Service.Resource}} {
+	if in == nil {
+		return nil
+	}
+{{- range .Service.DomainFields}}
+{{- if and .IsJSON (eq .JSONKind "raw")}}
+{{- if or .IsOneof .IsMap}}
+ var {{lowerFirst .GoName}}Wrapper {{$.Service.PkgAlias}}.{{$.Service.Resource}}
+ unmarshal{{$.Service.Resource}}ProtoMsg(in.{{.GoName}}, &{{lowerFirst .GoName}}Wrapper)
+{{- else if and (not .IsList) (ne .MsgGoName "")}}
+	var {{lowerFirst .GoName}}Val *{{$.Service.PkgAlias}}.{{.MsgGoName}}
+	if len(in.{{.GoName}}) > 0 && string(in.{{.GoName}}) != "{}" && string(in.{{.GoName}}) != "null" {
+		var msg {{$.Service.PkgAlias}}.{{.MsgGoName}}
+		unmarshal{{$.Service.Resource}}ProtoMsg(in.{{.GoName}}, &msg)
+		{{lowerFirst .GoName}}Val = &msg
+	}
+{{- else if not (and .IsList (ne .MsgGoName ""))}}
+	var {{lowerFirst .GoName}}Val {{.RawGoType $.Service.PkgAlias}}
+	if len(in.{{.GoName}}) > 0 {
+		_ = json.Unmarshal(in.{{.GoName}}, &{{lowerFirst .GoName}}Val)
+	}
+{{- end}}
+{{- end}}
+{{- end}}
+	out := &{{.Service.PkgAlias}}.{{.Service.Resource}}{
+		Id: in.ID.String(),
+{{- range .Service.DomainFields}}
+{{- if .IsTimestamp}}{{continue}}{{end}}
+{{- if and .IsJSON (eq .JSONKind "raw")}}
+{{- if or .IsOneof .IsMap}}
+ {{.GoName}}: {{lowerFirst .GoName}}Wrapper.{{.GoName}},
+{{- else if and .IsList (ne .MsgGoName "")}}
+		{{.GoName}}: unmarshal{{$.Service.Resource}}ProtoSlice[{{$.Service.PkgAlias}}.{{.MsgGoName}}](in.{{.GoName}}),
+{{- else}}
+		{{.GoName}}: {{lowerFirst .GoName}}Val,
+{{- end}}
+{{- else if and .IsOptional (not .IsJSON)}}
+{{- if .IsEnum}}
+		{{.GoName}}: ptr{{$.Service.Resource}}({{$.Service.PkgAlias}}.{{.EnumGoName}}(in.{{.GoName}})),
+{{- else}}
+		{{.GoName}}: ptr{{$.Service.Resource}}(in.{{.GoName}}),
+{{- end}}
+{{- else if .IsEnum}}
+		{{.GoName}}: {{$.Service.PkgAlias}}.{{.EnumGoName}}(in.{{.GoName}}),
+{{- else}}
+		{{.GoName}}: in.{{.GoName}},
+{{- end}}
+{{- end}}
+{{- if .Service.HasSoftDelete}}
+		Status: {{.Service.PkgAlias}}.{{.Service.StatusEnum.GoName}}(in.Status),
+{{- end}}
+		CreatedAt: timestamppb.New(in.CreatedAt),
+		UpdatedAt: timestamppb.New(in.UpdatedAt),
+	}
+{{- range .Service.DomainFields}}
+{{- if .IsTimestamp}}
+	if in.{{.GoName}} != nil {
+		out.{{.GoName}} = timestamppb.New(*in.{{.GoName}})
+	}
+{{- end}}
+{{- end}}
+	return out
+}

@@ -10,6 +10,7 @@ import (
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
 	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/modelproof"
+	"schema-first-demo/internal/plugin/sftopology"
 	"schema-first-demo/internal/semantics"
 
 	"google.golang.org/protobuf/proto"
@@ -68,10 +69,6 @@ service ExportService {
 	if err := lintProject(root, false, true); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := LoadConfig(root)
-	if err != nil {
-		t.Fatal(err)
-	}
 	fds, lang, err := proofDescriptors(root, "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +113,11 @@ service ExportService {
 	if _, _, err := (proveOptions{dir: root, target: targetGo}).projection(); err == nil || !strings.Contains(err.Error(), "go_module is required") {
 		t.Fatalf("allowed Go override without a Go module: %v", err)
 	}
-	docs, err := buildRichDocs(data, cfg, include)
+	gen, err := (codegen.Options{IncludeFile: include, DefaultLanguage: lang}).NewPlugin(fds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs, err := sftopology.ProjectReference(gen, model.Arch)
 	if err != nil {
 		t.Fatal(err)
 	}

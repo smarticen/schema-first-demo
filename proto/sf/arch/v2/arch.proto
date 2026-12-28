@@ -65,6 +65,9 @@ message CrudOptions {
   // One active link per tuple of required resource references. These are
   // Protobuf field names, in index order, independent of SQL column aliases.
   repeated string unique_together = 3;
+  // Immutable resource identity across renames. Defaults to google.api.resource.type.
+  // When renaming a resource, keep its original resource type here.
+  string identity = 4;
 }
 
 // Field-level contract, governance, partitioning, and layout hints.
@@ -82,6 +85,8 @@ message FieldContractOptions {
   string sql_type = 11;
   map<string, string> meta = 12;
   bool json = 13; // Store a scalar as JSON. Containers and nested records are inferred.
+  // Populate existing records when a migration adds this application field.
+  FieldBackfill backfill = 14;
 }
 
 // ============================================================================
@@ -411,6 +416,17 @@ message ErrorContractOptions {
   bool retryable = 3;
   string i18n_key = 4;
   FaultClass fault_class = 5;
+}
+
+// A one-time value for existing rows. This does not set a default on writes.
+message FieldBackfill {
+  oneof value {
+    // Text in the target field's logical type, never a SQL expression.
+    string literal = 1;
+    // An existing application field number in this message. Zero and system
+    // fields such as id are not valid sources.
+    uint32 from_field = 2;
+  }
 }
 
 // ============================================================================

@@ -9,7 +9,6 @@ import (
 	"fmt"
 
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
-	"schema-first-demo/internal/archir"
 	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/plugin"
 
@@ -31,20 +30,19 @@ func Run() error {
 		if err != nil {
 			return err
 		}
-		return plan.model.RenderGo(plan.opts, codegen.GoOutput{Emit: func(name string, body []byte) error {
+		return plan.Emit(func(name string, body []byte) error {
 			_, err := gen.NewGeneratedFile(name, "").Write(body)
 			return err
-		}})
+		})
 	})
 }
 
 // Plan lets the application check storage and choose the frontend from the
 // same projection before writing any bindings. Render uses that exact model.
 type Plan struct {
-	Arch    *archir.Architecture
-	Storage []*codegen.ResourceSpec
-	model   *codegen.ProjectModel
-	opts    codegen.Options
+	plugin.Application
+	model *codegen.ProjectModel
+	opts  codegen.Options
 }
 
 func Prepare(opts codegen.Options, fds *descriptorpb.FileDescriptorSet) (*Plan, error) {
@@ -54,6 +52,34 @@ func Prepare(opts codegen.Options, fds *descriptorpb.FileDescriptorSet) (*Plan, 
 		return nil, err
 	}
 	return prepare(gen, opts)
+}
+
+// InferStorage inspects application inputs before a database is selected.
+// A descriptor set containing only imports cannot opt a project into SQL.
+func InferStorage(opts codegen.Options, fds *descriptorpb.FileDescriptorSet) ([]*codegen.ResourceSpec, error) {
+	if roots, _ := opts.DescriptorInputs(fds); len(roots) == 0 {
+		return nil, nil
+	}
+	opts.DB = ""
+	plan, err := Prepare(opts, fds)
+	if err != nil {
+		return nil, err
+	}
+	return plan.Storage, nil
+}
+
+// Database is the dialect resolved from the plugin options and CRUD contracts.
+func (p *Plan) Database() string { return p.model.DB }
+
+// Emit renders a fresh application without incremental ownership metadata.
+func (p *Plan) Emit(emit func(string, []byte) error) error {
+	return p.EmitWithStubs(nil, emit)
+}
+
+// EmitWithStubs emits each ordinary RPC in its own editable file when the
+// caller also requests the original inline service for ownership checks.
+func (p *Plan) EmitWithStubs(inline func(string, []byte), emit func(string, []byte) error) error {
+	return p.model.RenderGo(p.opts, codegen.GoOutput{Emit: emit, InlineRPC: inline})
 }
 
 // Render retains the ownership and incremental method rules of the destination.
@@ -96,8 +122,18 @@ func prepare(gen *protogen.Plugin, opts codegen.Options) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(model.Services) == 0 {
-		return nil, fmt.Errorf("no Go services in the application model, select a matching target or declare a Go cell")
+	return &Plan{model: model, opts: opts, Application: plugin.Application{Arch: model.Arch, Resources: storage, Storage: storage}}, nil
+}
+
+// ValidateGeneration checks output constraints that do not apply to descriptor
+// inspection, e.g. a file defining only application options is valid for lint.
+func (p *Plan) ValidateGeneration() error {
+	return p.model.ValidateGo()
+}
+
+func (p *Plan) CheckBindings(root string) error {
+	if p.model.DB == "none" {
+		return p.model.LoadBindings(root)
 	}
-	return &Plan{model: model, opts: opts, Arch: model.Arch, Storage: storage}, nil
+	return nil
 }

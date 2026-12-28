@@ -139,7 +139,7 @@ func newNewCmd() *cobra.Command {
 	var schemaOnly bool
 	cmd := &cobra.Command{
 		Use:   "new <dir>",
-		Short: "Create a Go, TypeScript or full-stack application or use a custom layout (-r/-b)",
+		Short: "Create a blank Protobuf project, optionally with a resource or custom layout",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if repo != "" && !cmd.Flags().Changed("target") {
@@ -160,12 +160,12 @@ func newNewCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&target, "target", targetGo, "application target: go, fullstack (Go + TypeScript), or typescript (Node + browser)")
-	cmd.Flags().BoolVar(&schemaOnly, "schema-only", false, "create only sf.yaml, proto/ and optional migrations for generation into a separate directory")
-	cmd.Flags().StringVar(&resource, "resource", "", "start with a CRUD resource using the selected SQL engine")
+	cmd.Flags().BoolVar(&schemaOnly, "schema-only", false, "create only model sources, also when using --resource (default for blank projects)")
+	cmd.Flags().StringVar(&resource, "resource", "", "explicitly scaffold an initial CRUD resource")
 	cmd.Flags().StringVar(&fields, "fields", "", "fields for --resource, e.g. title:string,published:bool,views:int64")
 	cmd.Flags().StringVar(&name, "name", "", "project name (defaults to directory name)")
 	cmd.Flags().StringVar(&module, "module", "", "Go module path (e.g. example.com/myapp)")
-	cmd.Flags().StringVar(&db, "db", "sqlite", "database engine: sqlite | postgres | mysql")
+	cmd.Flags().StringVar(&db, "db", "", "database engine: sqlite | postgres | mysql | none (inferred from the model by default)")
 	cmd.Flags().StringVarP(&repo, "repo", "r", "", "custom layout Git URL or local directory (Kratos-style)")
 	cmd.Flags().StringVarP(&branch, "branch", "b", "", "branch or tag for custom Git layout repo")
 	return cmd
@@ -232,7 +232,7 @@ func newAddCmd() *cobra.Command {
 		},
 	}
 	res.Flags().StringVarP(&dir, "dir", "d", ".", "project directory")
-	res.Flags().StringVar(&fields, "fields", "title:string,content:string", "comma-separated field definitions (name:type)")
+	res.Flags().StringVar(&fields, "fields", sfcrud.DefaultFields, "comma-separated field definitions (name:type)")
 	res.Flags().BoolVar(&noSoftDelete, "no-soft-delete", false, "omit Status enum / soft-delete support")
 	res.Flags().BoolVar(&withMigration, "with-migration", false, "draft a SQLite migration, or enable Atlas-managed CRUD on PostgreSQL and MySQL")
 	add.AddCommand(res, newAddCellCmd(), newAddPipelineCmd())
@@ -264,7 +264,13 @@ func newGenerateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "generate",
 		Short: "Generate a Go, TypeScript or full-stack application from Protobuf",
-		RunE:  func(*cobra.Command, []string) error { return generateTarget(dir, out, target, db) },
+		Long: `Generate a Go, TypeScript or full-stack application from Protobuf.
+
+An optional buf.gen.custom.yaml in the source directory runs the application's
+own protoc plugins. By default they receive the application API descriptors.
+Set inputs in the Buf plan to compile additional schemas. Local commands run
+from the source directory and write to the generated project.`,
+		RunE: func(*cobra.Command, []string) error { return generateTarget(dir, out, target, db) },
 	}
 	cmd.Flags().StringVarP(&dir, "dir", "d", ".", "application or Protobuf source directory")
 	schemaTargetFlag(cmd, &target, &db)

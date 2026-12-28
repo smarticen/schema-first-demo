@@ -7,74 +7,22 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strings"
 
-	"schema-first-demo/internal/archir"
 	"schema-first-demo/internal/codegen"
+	"schema-first-demo/internal/migration"
 )
 
-// Physical SQL types alone cannot distinguish int64 from uint64, or detect
-// two fields whose column aliases have been exchanged. Persist the mapping
-// next to the history, not in deployment data or a disposable build cache.
-type crudSchema struct {
-	Driver string                           `json:"driver"`
-	Tables map[string]map[string]crudColumn `json:"tables"`
-}
-type crudColumn struct {
-	Column    string `json:"column"`
-	Kind      string `json:"kind"`
-	Reference string `json:"reference,omitempty"`
-	Required  bool   `json:"required,omitempty"`
-	Unique    bool   `json:"unique,omitempty"`
-}
+type crudSchema migration.Model
 
 func modelSchema(driver string, resources []*resourceSpec) crudSchema {
-	s := crudSchema{driver, map[string]map[string]crudColumn{}}
-	for _, r := range resources {
-		fields := map[string]crudColumn{}
-		for _, f := range r.Fields {
-			c := crudColumn{Column: f.Column.ColumnName, Kind: f.Kind, Required: f.Required, Unique: f.Column.Unique}
-			if ref := f.Reference; ref != nil {
-				c.Reference = ref.Table
-			}
-			fields[f.Name] = c
-		}
-		s.Tables[r.Table] = fields
-	}
-	return s
+	return crudSchema(migration.Project(driver, resources))
 }
 
 func (s crudSchema) compatibleWith(old crudSchema) error {
-	if old.Driver != s.Driver {
-		return fmt.Errorf("migration history uses %s, requested %s", old.Driver, s.Driver)
-	}
-	for table, fields := range old.Tables {
-		next, ok := s.Tables[table]
-		if !ok {
-			return fmt.Errorf("cannot drop table %s automatically", table)
-		}
-		for name, c := range fields {
-			n, ok := next[name]
-			if !ok || n.Kind != c.Kind || n.Column != c.Column || n.Reference != c.Reference {
-				return fmt.Errorf("removal, remapping or type change of %s.%s needs a reviewed data migration", table, name)
-			}
-		}
-		for name, n := range next {
-			prior, exists := fields[name]
-			needsValue := !exists && (n.Required || (n.Unique && n.Reference == ""))
-			tightensReference := n.Reference != "" && n.Required && !prior.Required
-			if needsValue || tightensReference {
-				return fmt.Errorf("required or unique field %s.%s needs a backfill, add it as optional first", table, name)
-			}
-		}
-	}
-	return nil
+	return migration.Model(s).Check(migration.Model(old), false)
 }
 
-// Only model-owned histories may be changed unattended. Also reject removal
-// of extra columns/tables that are outside the descriptor projection.
-var unsafeAtlasDDL = regexp.MustCompile(`(?i)\b(?:DROP\s+(?:SCHEMA|DATABASE|TABLE|COLUMN)|TRUNCATE|MODIFY\s+COLUMN|ALTER\s+COLUMN\s+\S+\s+TYPE|RENAME\s+(?:TABLE|COLUMN))\b`)
+var unsafeAtlasDDL = migration.UnsafeDDL
 
 func planServerHistory(root string, cfg *ProjectConfig, resources []*resourceSpec, publish, preview bool) ([]byte, []byte, error) {
 	desired, err := codegen.ServerSchema(cfg.DB, filepath.Join(root, cfg.Codegen.TemplateDir), resources)
@@ -89,15 +37,35 @@ func planServerHistory(root string, cfg *ProjectConfig, resources []*resourceSpe
 		return nil, nil, err
 	}
 	var previous crudSchema
+	var evolution *migration.Evolution
 	if raw != nil {
 		if err = json.Unmarshal(raw, &previous); err != nil || previous.Tables == nil {
 			return nil, nil, fmt.Errorf("invalid %s, restore the reviewed model", manifest)
 		}
-		if err = model.compatibleWith(previous); err != nil {
-			if !preview {
-				return nil, nil, fmt.Errorf("%w. Inspect with sf migrate diff --dry-run, review the SQL and crud-model.json together", err)
+		// Old CLI manifests did not record field numbers. Only bind those
+		// inputs by name after checking the original physical projection.
+		if len(previous.Resources) == 0 {
+			if err := model.compatibleWith(previous); err != nil {
+				if !preview {
+					return nil, nil, fmt.Errorf("restore the original model to record field numbers: %w", err)
+				}
+				fmt.Fprintln(os.Stderr, "Review required:", err)
+			} else {
+				for table, fields := range previous.Tables {
+					for name, c := range fields {
+						c.Number = model.Tables[table][name].Number
+						c.Composite = model.Tables[table][name].Composite
+						fields[name] = c
+					}
+				}
 			}
-			fmt.Fprintln(os.Stderr, "Review required:", err)
+		}
+		evolution, err = migration.Evolve(migration.Model(previous), (*migration.Model)(&model), resources)
+		if err != nil {
+			return nil, nil, err
+		}
+		if evolution.Review != "" && !preview {
+			return nil, nil, fmt.Errorf("%s. Inspect with sf migrate diff --dry-run", evolution.Review)
 		}
 	}
 	stage, err := os.MkdirTemp(root, ".sf-atlas-*")
@@ -132,10 +100,15 @@ func planServerHistory(root string, cfg *ProjectConfig, resources []*resourceSpe
 		name = "create_resources"
 	}
 	args := []string{"migrate", "diff", name, "--dir", migrationURL(work), "--dev-url", atlasDevURL(cfg.DB), "--to", "file://desired.sql"}
-	if _, err = atlas(stage, args...); err != nil {
+	if evolution != nil && evolution.HasSteps() {
+		err = evolution.StageServerChange(stage, cfg.DB, "desired.sql")
+	} else {
+		_, err = atlas(stage, args...)
+	}
+	if err != nil {
 		return nil, nil, err
 	}
-	file, body, err := pendingMigration(dir, work)
+	file, body, err := migration.PendingMigration(dir, work)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -151,7 +124,7 @@ func planServerHistory(root string, cfg *ProjectConfig, resources []*resourceSpe
 		if sum != nil && raw == nil {
 			return nil, nil, fmt.Errorf("refusing to change application-owned SQL without %s, review sf migrate diff --dry-run", manifest)
 		}
-		if unsafeAtlasDDL.Match(body) {
+		if evolution.NeedsReview(cfg.DB, body) {
 			return nil, nil, fmt.Errorf("destructive Atlas change detected, review sf migrate diff --dry-run and write a data migration")
 		}
 	}
@@ -182,32 +155,6 @@ func planServerHistory(root string, cfg *ProjectConfig, resources []*resourceSpe
 		}
 	}
 	return ddl, metadata, nil
-}
-
-func pendingMigration(dir, stage string) (string, []byte, error) {
-	files, err := os.ReadDir(stage)
-	if err != nil {
-		return "", nil, err
-	}
-	var name string
-	var body []byte
-	for _, f := range files {
-		if !strings.HasSuffix(f.Name(), ".sql") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(stage, f.Name()))
-		if err != nil {
-			return "", nil, err
-		}
-		old, err := os.ReadFile(filepath.Join(dir, f.Name()))
-		switch {
-		case os.IsNotExist(err) && name == "":
-			name, body = f.Name(), data
-		case err != nil || !bytes.Equal(old, data):
-			return "", nil, fmt.Errorf("expected Atlas to append a single migration without rewriting %s", f.Name())
-		}
-	}
-	return name, body, nil
 }
 
 // Recheck both inputs immediately before publishing. New files are linked
@@ -290,6 +237,7 @@ func diffCRUDModel(root, source string, preview bool) error {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(temp) }()
+	env := buildToolEnv()
 	if source != "" {
 		source, err = filepath.Abs(source)
 		if err != nil {
@@ -313,7 +261,7 @@ func diffCRUDModel(root, source string, preview bool) error {
 				}
 			}
 		}
-		for _, name := range []string{"buf.yaml", "buf.lock", modelConfig, crudContracts, schemaAPIInputs} {
+		for _, name := range []string{"buf.yaml", "buf.lock", "buf.gen.yaml", modelConfig, crudContracts, schemaAPIInputs} {
 			if data, err := os.ReadFile(filepath.Join(root, name)); err == nil {
 				to := filepath.Join(temp, name)
 				if err = os.MkdirAll(filepath.Dir(to), 0755); err != nil {
@@ -326,23 +274,18 @@ func diffCRUDModel(root, source string, preview bool) error {
 				return err
 			}
 		}
-	}
-	env := buildToolEnv()
-	if err = prepareModelWorkspace(temp, cfg, env); err != nil {
-		return err
+		if err = prepareModelWorkspace(temp, cfg, env); err != nil {
+			return err
+		}
 	}
 	fds, err := buildAPIDescriptors(temp, env)
 	if err != nil {
 		return err
 	}
-	arch, err := archir.BuildForInputs(fds, cfg.language(), apiInputs(temp))
+	app, err := prepareApplication(temp, cfg, fds)
 	if err != nil {
 		return err
 	}
-	resources, err := codegen.StarterResources(arch, cfg.language())
-	if err != nil {
-		return err
-	}
-	_, _, err = planServerHistory(root, cfg, resources, !preview, preview)
+	_, _, err = planServerHistory(root, cfg, app.Storage, !preview, preview)
 	return err
 }

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,6 +167,9 @@ func TestWriteStarlightProjectArtifactsAndPublicIsolation(t *testing.T) {
 	}
 	for _, rel := range []string{
 		"astro.config.mjs",
+		"pnpm-lock.yaml",
+		"src/content.config.ts",
+		"src/components/overrides/Header.astro",
 		"src/data/site-meta.json",
 		"public/llms.txt",
 		"public/llms-full.txt",
@@ -184,6 +188,23 @@ func TestWriteStarlightProjectArtifactsAndPublicIsolation(t *testing.T) {
 	pubPages := pubSite.Reference.pagesForSite(pubSite)
 	if err := writeStarlightProject(pubDir, pubSite, pubPages, []byte("openapi: 3.0.3\n")); err != nil {
 		t.Fatalf("writeStarlightProject public failed: %v", err)
+	}
+	// Astro's shared config consumes JSON data. Titles and page names must
+	// never become executable parts of the JavaScript configuration.
+	for _, dir := range []string{fullDir, pubDir} {
+		config := fixtureContent(t, filepath.Join(dir, "astro.config.mjs"))
+		if strings.Contains(config, baseSite.Name) || !strings.Contains(config, "site-meta.json") {
+			t.Fatal("expected a static Astro configuration backed by site metadata")
+		}
+		var meta siteMeta
+		raw := fixtureContent(t, filepath.Join(dir, "src/data/site-meta.json"))
+		if err := json.Unmarshal([]byte(raw), &meta); err != nil {
+			t.Fatal(err)
+		}
+		if meta.Name != baseSite.Name || !meta.HasOpenAPI || meta.IsPublic != (dir == pubDir) ||
+			len(meta.Sidebar) == 0 || len(meta.Sidebar[0].Items) == 0 || meta.Sidebar[0].Items[0].Slug != "index" {
+			t.Errorf("incorrect site metadata or sidebar in %s", dir)
+		}
 	}
 	for _, rel := range []string{"src/data/site-meta.json", "public/llms.txt", "public/llms-full.txt", "src/content/docs/index.mdx"} {
 		raw, err := os.ReadFile(filepath.Join(pubDir, filepath.FromSlash(rel)))
@@ -208,5 +229,17 @@ func TestDocsServe(t *testing.T) {
 	cmd.SetArgs([]string{"serve", "--out", t.TempDir()})
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "sf docs build") {
 		t.Fatalf("expected build instructions for missing site, got %v", err)
+	}
+}
+
+func TestStarlightIndexWithoutAPI(t *testing.T) {
+	pages := []docPage{{Title: "Guide", Slug: "guide"}}
+	index := string(renderStarlightIndex(docSite{Name: "Manual"}, pages, false, false, false))
+	if !strings.Contains(index, `"href":"/guide/"`) || strings.Contains(index, "/api/") {
+		t.Errorf("expected a link to the standalone guide: %s", index)
+	}
+	empty := string(renderStarlightIndex(docSite{Name: "Manual"}, nil, false, false, false))
+	if strings.Contains(empty, "<HomeGrid") {
+		t.Error("an empty site must not pass null items to HomeGrid")
 	}
 }

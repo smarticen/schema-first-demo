@@ -1,0 +1,9 @@
+version: v2
+clean: true
+inputs:
+  - directory: examples/todo/proto/api
+plugins:
+  - local: [go, run, ./cmd/protoc-gen-sf-app]
+    strategy: all
+    out: examples/todo/out/todo
+    opt: [target=fullstack, source=examples/todo]

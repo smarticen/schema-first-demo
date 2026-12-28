@@ -22,8 +22,8 @@ import (
 // Dev generates and runs the selected project target.
 func Dev(projectDir string) error { return DevTo(projectDir, "") }
 
-// DevTo keeps schema sources clean and runs the compiled binary directly so
-// shutdown reaches Kratos and its registered background servers.
+// DevTo runs the compiled binary directly so shutdown reaches Kratos and its
+// registered background servers.
 func DevTo(projectDir, outDir string) error {
 	return devTarget(projectDir, outDir, "", "")
 }
@@ -37,10 +37,22 @@ func devTarget(projectDir, outDir, target, db string) error {
 	if err != nil {
 		return err
 	}
-	if isSchemaOnlyDir(root) && outDir == "" {
-		outDir = filepath.Join("out", cfg.Name)
+	source := root
+	var database string
+	if isSchemaOnlyDir(root) {
+		if outDir == "" {
+			outDir = filepath.Join("out", cfg.Name)
+		}
+		database, err = schemaDevSQLite(root, outDir, cfg)
+		if err != nil {
+			return err
+		}
 	}
-	if err := generateTarget(root, outDir, target, db); err != nil {
+	if cfg.separateWeb() && isSchemaOnlyDir(root) {
+		if err := buildModule(root, outDir, cfg, true); err != nil {
+			return err
+		}
+	} else if err := generateTarget(root, outDir, target, db); err != nil {
 		return err
 	}
 	if outDir != "" {
@@ -49,9 +61,14 @@ func devTarget(projectDir, outDir, target, db string) error {
 			return err
 		}
 	}
-	cfg, err = LoadConfig(root)
-	if err != nil {
-		return err
+	history := root
+	if source != root && cfg.separateModule() {
+		history = source
+	} else {
+		cfg, err = LoadConfig(root)
+		if err != nil {
+			return err
+		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -63,7 +80,7 @@ func devTarget(projectDir, outDir, target, db string) error {
 	var cmd *exec.Cmd
 	if cfg.Target == targetTypeScript {
 		if serverDB(cfg.DB) && dirExists(migrationDir(root)) {
-			if err := applyServerHistory(root, cfg.DB, os.Getenv("SF_DATABASE_URL"), true); err != nil {
+			if err := applyServerHistory(root, migrationDir(root), cfg.DB, os.Getenv("SF_DATABASE_URL"), true); err != nil {
 				return err
 			}
 		}
@@ -74,7 +91,10 @@ func devTarget(projectDir, outDir, target, db string) error {
 		}
 		cmd = exec.CommandContext(ctx, "node", entry)
 	} else {
-		if err := migrateDev(root); err != nil {
+		if database != "" && cfg.DB == "sqlite" {
+			env = append(env, "KRATOS_DATABASE_SOURCE="+database)
+		}
+		if err := migrateDev(root, migrationDir(history), env...); err != nil {
 			return fmt.Errorf("development migration: %w", err)
 		}
 		buildDir, err := os.MkdirTemp("", "sf-dev-*")
@@ -83,7 +103,11 @@ func devTarget(projectDir, outDir, target, db string) error {
 		}
 		defer os.RemoveAll(buildDir)
 		bin := filepath.Join(buildDir, exeName("server"))
-		if err := runCmd(root, env, "go", "build", "-o", bin, "./cmd/server"); err != nil {
+		app, buildEnv, err := applicationBuild(source, root, buildDir, cfg, env)
+		if err != nil {
+			return err
+		}
+		if err := runCmd(app, buildEnv, "go", "build", "-o", bin, "./cmd/server"); err != nil {
 			return err
 		}
 		for k, v := range map[string]string{"KRATOS_HTTP_ADDR": "127.0.0.1:8000", "KRATOS_GRPC_ADDR": "127.0.0.1:9000"} {
@@ -103,6 +127,38 @@ func devTarget(projectDir, outDir, target, db string) error {
 		return nil
 	}
 	return err
+}
+
+// A schema with its own business sources can rebuild the entire output tree.
+// Keep its default development database beside those sources, even with --out.
+func schemaDevSQLite(source, out string, cfg *ProjectConfig) (string, error) {
+	if cfg.Target == targetTypeScript || cfg.DB != "sqlite" || cfg.Codegen.BusinessDir == "" {
+		return "", nil
+	}
+	if _, explicit := os.LookupEnv("KRATOS_DATABASE_SOURCE"); explicit {
+		return "", nil
+	}
+	if !filepath.IsLocal(cfg.Name) || filepath.Base(cfg.Name) != cfg.Name || cfg.Name == "." {
+		return "", fmt.Errorf("expected a project name without path components, got %q", cfg.Name)
+	}
+	filename := cfg.Name + ".db"
+	path := filepath.Join(source, "data", filename)
+	if _, err := os.Stat(path); err == nil {
+		return path, nil
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	// Before creating a new database, check the original output location as
+	// well as the selected output. Leave any existing database untouched.
+	for _, dir := range []string{filepath.Join(source, "out", cfg.Name), out} {
+		old := filepath.Join(dir, "data", filename)
+		if _, err := os.Stat(old); err == nil {
+			return "", fmt.Errorf("found an existing SQLite database at %s: back it up and restore it to %s or set KRATOS_DATABASE_SOURCE to an absolute database path", old, path)
+		} else if !os.IsNotExist(err) {
+			return "", err
+		}
+	}
+	return path, nil
 }
 
 // The migration connection may use a different user. Refuse a different
@@ -140,7 +196,7 @@ func sameDevDatabase(driver, target, source string, node bool) bool {
 	return err == nil && cfg.Database == database && cfg.Host == u.Hostname() && strconv.Itoa(int(cfg.Port)) == port && cfg.RuntimeParams["search_path"] == u.Query().Get("search_path")
 }
 
-func applyServerHistory(root, driver, source string, node bool) error {
+func applyServerHistory(root, dir, driver, source string, node bool) error {
 	if driver == "pgx" {
 		driver = "postgres"
 	}
@@ -159,13 +215,12 @@ func applyServerHistory(root, driver, source string, node bool) error {
 	if !sameDevDatabase(driver, target, source, node) {
 		return fmt.Errorf("ATLAS_DATABASE_URL and the %s application connection must point to the same development database and schema", driver)
 	}
-	return applyHistory(root, migrationDir(root), target, "")
+	return applyHistory(root, dir, target, "")
 }
 
-// migrateDev uses the same project working directory and KRATOS_ placeholder
-// convention as the generated server. Never infer a baseline for an old DB.
-func migrateDev(root string) error {
-	dir := migrationDir(root)
+// Resolve placeholders against the server's environment, including any
+// per-run default. Never infer a baseline for an old DB.
+func migrateDev(root, dir string, env ...string) error {
 	if !dirExists(dir) {
 		return nil
 	}
@@ -186,15 +241,25 @@ func migrateDev(root string) error {
 	if strings.HasPrefix(source, "${") && strings.HasSuffix(source, "}") {
 		key, fallback, _ := strings.Cut(source[2:len(source)-1], ":")
 		source = fallback
-		if v, ok := os.LookupEnv("KRATOS_" + key); ok {
-			source = v
+		if env == nil {
+			env = os.Environ()
+		}
+		for _, entry := range env {
+			if v, ok := strings.CutPrefix(entry, "KRATOS_"+key+"="); ok {
+				source = v
+			}
 		}
 	}
 	if db.Driver != "sqlite" {
-		return applyServerHistory(root, db.Driver, source, false)
+		return applyServerHistory(root, dir, db.Driver, source, false)
 	}
-	source = strings.TrimPrefix(source, "file:")
 	path, params, _ := strings.Cut(source, "?")
+	if raw, uri := strings.CutPrefix(path, "file:"); uri {
+		path, err = url.PathUnescape(raw)
+		if err != nil {
+			return fmt.Errorf("invalid SQLite file URI: %w", err)
+		}
+	}
 	if path == "" || path == ":memory:" || strings.Contains(params, "mode=memory") || strings.Contains(source, "${") {
 		return fmt.Errorf("sf dev requires a file-backed SQLite source")
 	}
@@ -204,7 +269,13 @@ func migrateDev(root string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	target := "sqlite://" + filepath.ToSlash(path) + "?_fk=1"
+	// Atlas escapes its URL before passing the DSN to SQLite. Use SQLite's
+	// file: URI form so escaped spaces and non-ASCII paths resolve correctly.
+	file := filepath.ToSlash(path)
+	if !strings.HasPrefix(file, "/") {
+		file = "/" + file // Windows drive letter.
+	}
+	target := "sqlite://file:" + (&url.URL{Path: file}).EscapedPath() + "?_fk=1"
 	if params != "" {
 		target += "&" + params
 	}

@@ -9,8 +9,10 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
+const apiDescriptorFile = ".sf/api.binpb"
+
 func buildAPIDescriptors(root string, env []string) (*descriptorpb.FileDescriptorSet, error) {
-	path := filepath.Join(root, ".sf", "api.binpb")
+	path := filepath.Join(root, apiDescriptorFile)
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return nil, err
 	}

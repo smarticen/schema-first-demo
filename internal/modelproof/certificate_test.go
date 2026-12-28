@@ -41,16 +41,13 @@ func TestRanks(t *testing.T) {
 
 func sample(t *testing.T, name string) *Proof {
 	t.Helper()
-	return sampleFile(t, "proto/sf/arch/v2/examples/"+name+".proto")
-}
-
-func sampleFile(t *testing.T, source string) *Proof {
-	t.Helper()
+	entry := name + "/v1/" + name + ".proto"
 	if _, err := exec.LookPath("buf"); err != nil {
 		t.Skip("requires buf")
 	}
 	path := filepath.Join(t.TempDir(), "api.binpb")
-	cmd := exec.Command("buf", "build", "--path", source, "--as-file-descriptor-set", "-o", path)
+	cmd := exec.CommandContext(t.Context(), "buf", "build",
+		"--path", filepath.Join("proto/testdata", entry), "--as-file-descriptor-set", "-o", path)
 	cmd.Dir = "../.."
 	if log, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("buf: %v\n%s", err, log)
@@ -63,7 +60,6 @@ func sampleFile(t *testing.T, source string) *Proof {
 	if err = proto.Unmarshal(data, fds); err != nil {
 		t.Fatal(err)
 	}
-	entry := strings.TrimPrefix(strings.TrimPrefix(source, "proto/"), "testdata/")
 	include := func(file string) bool { return file == entry }
 	first, err := GenerateForInputs(fds, goLang, include)
 	if err != nil {
@@ -78,11 +74,11 @@ func sampleFile(t *testing.T, source string) *Proof {
 
 func TestDescriptorProjection(t *testing.T) {
 	cases := map[string][6]int{
-		"actor_iot":              {2, 2, 1, 0, 2, 0},
-		"lockfree_matching":      {3, 2, 0, 0, 2, 0},
-		"polyglot_commerce":      {4, 3, 0, 3, 0, 0},
-		"workloads/arrow_window": {2, 1, 0, 0, 1, 0},
-		"pipeline":               {3, 2, 0, 0, 2, 1},
+		"feedback": {2, 2, 1, 0, 2, 0},
+		"ring":     {3, 2, 0, 0, 2, 0},
+		"remote":   {4, 3, 0, 3, 0, 0},
+		"shard":    {2, 1, 0, 0, 1, 0},
+		"pipeline": {3, 2, 0, 0, 2, 1},
 	}
 	for name, want := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -177,7 +173,7 @@ func TestLeanCertificates(t *testing.T) {
 	}
 	t.Run("Protobuf vocabulary", func(t *testing.T) { check(t, vocabularyCases(t), "") })
 	models := map[string]string{}
-	for _, name := range []string{"pipeline", "polyglot_commerce", "actor_iot", "lockfree_matching", "workloads/arrow_window"} {
+	for _, name := range []string{"pipeline", "remote", "feedback", "ring", "shard"} {
 		p := sample(t, name)
 		models[name] = string(p.Source)
 		checkImport(t, p, models[name], "")
@@ -516,7 +512,7 @@ func TestLeanCertificates(t *testing.T) {
 		}
 	})
 	t.Run("wire correspondence", func(t *testing.T) {
-		sample := sampleFile(t, "proto/testdata/wire/v1/wire.proto")
+		sample := sample(t, "wire")
 		proof := func(t *testing.T, mutate func(*descriptorpb.FileDescriptorProto), backend bool) string {
 			t.Helper()
 			p, err := GenerateForInputs(sample.Contract.Descriptors, goLang, func(path string) bool { return sample.Contract.Files[path] })
@@ -770,7 +766,7 @@ func TestLeanCertificates(t *testing.T) {
 		{"missing source theorem", "pipeline", "theorem completeInput", "theorem ignoredCompleteInput", "completeInput"},
 		{"missing drainage proof", "pipeline", "chain0DrainAll", "chain0Other", "chain0DrainAll"},
 		{"unrelated valid graph", "pipeline", "ranks := [0, 0, 0]", "ranks := [0, 1, 0]", "rfl"},
-		{"weaker claim", "polyglot_commerce", "theorem valid : model.Safe := Certificate.sound model (by decide +kernel)", "theorem valid : True := trivial", "model.Safe"},
+		{"weaker claim", "remote", "theorem valid : model.Safe := Certificate.sound model (by decide +kernel)", "theorem valid : True := trivial", "model.Safe"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if strings.Count(models[tc.model], tc.old) != 1 {
@@ -795,7 +791,7 @@ func TestLeanCertificates(t *testing.T) {
 		t.Run(m.name, func(t *testing.T) {
 			code := models["pipeline"]
 			if !strings.Contains(code, m.old) {
-				code = models["polyglot_commerce"]
+				code = models["remote"]
 			}
 			if strings.Count(code, m.old) != 1 {
 				t.Fatalf("mutation no longer targets one term: %q", m.old)

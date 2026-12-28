@@ -2,6 +2,7 @@
 // that emits architecture topology artifacts from the resolved Protobuf architecture model:
 //   - topology.mmd  (Mermaid flowchart LR)
 //   - topology.json (machine-readable graph + topological order)
+//   - reference.json (optional, reference=true)
 //   - topology.c4   (LikeC4 architecture model + view)
 package sftopology
 
@@ -102,13 +103,14 @@ type svcInfo struct {
 // Run executes the plugin over stdin/stdout via protogen.
 func Run() error {
 	var flags flag.FlagSet
+	reference := flags.Bool("reference", false, "include the API, configuration and policy reference")
 	language := flags.String("default_language", "go", "go or typescript")
 	return plugin.RunPortable(protogen.Options{ParamFunc: flags.Set}, func(gen *protogen.Plugin) error {
 		switch *language {
 		case "go":
-			return Generate(gen)
+			return generate(gen, sfarchv2.TargetLanguage_TARGET_LANGUAGE_GO, *reference)
 		case "typescript":
-			return generate(gen, sfarchv2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT)
+			return generate(gen, sfarchv2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT, *reference)
 		default:
 			return fmt.Errorf("unknown default_language %q", *language)
 		}
@@ -117,10 +119,15 @@ func Run() error {
 
 // Generate writes topology.mmd, topology.json, and topology.c4 via protogen.
 func Generate(gen *protogen.Plugin) error {
-	return generate(gen, sfarchv2.TargetLanguage_TARGET_LANGUAGE_GO)
+	return GenerateForLanguage(gen, sfarchv2.TargetLanguage_TARGET_LANGUAGE_GO)
 }
 
-func generate(gen *protogen.Plugin, fallback sfarchv2.TargetLanguage) error {
+// GenerateForLanguage is the in-process entry point for standalone app generation.
+func GenerateForLanguage(gen *protogen.Plugin, fallback sfarchv2.TargetLanguage) error {
+	return generate(gen, fallback, false)
+}
+
+func generate(gen *protogen.Plugin, fallback sfarchv2.TargetLanguage, reference bool) error {
 	gen.SupportedFeatures = uint64(pluginpb.CodeGeneratorResponse_FEATURE_PROTO3_OPTIONAL)
 	svcMap := map[string]*svcInfo{}
 	storeNodes := map[string]Node{}
@@ -128,6 +135,19 @@ func generate(gen *protogen.Plugin, fallback sfarchv2.TargetLanguage) error {
 	arch, err := plugin.Architecture(gen, fallback)
 	if err != nil {
 		return err
+	}
+	if reference {
+		docs, err := ProjectReference(gen, arch)
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(docs)
+		if err != nil {
+			return err
+		}
+		if _, err := gen.NewGeneratedFile("reference.json", "").Write(raw); err != nil {
+			return err
+		}
 	}
 	for _, cell := range arch.Cells {
 		si := &svcInfo{

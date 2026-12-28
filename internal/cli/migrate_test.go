@@ -33,7 +33,7 @@ func TestVersionedDataMigrations(t *testing.T) {
 	first := filepath.Join(dir, "001_create.sql")
 	write(first, "CREATE TABLE tasks (id INTEGER PRIMARY KEY, score INTEGER NOT NULL); INSERT INTO tasks VALUES (1, 7);")
 	hash()
-	if err := migrateDev(root); err != nil {
+	if err := migrateDev(root, migrationDir(root)); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("sqlite", filepath.Join(root, "data", "test.db"))
@@ -71,7 +71,7 @@ func TestVersionedDataMigrations(t *testing.T) {
 		}
 	}
 	for i := 0; i < 2; i++ {
-		if err := migrateDev(root); err != nil {
+		if err := migrateDev(root, migrationDir(root)); err != nil {
 			t.Fatal(err)
 		}
 		var score, total int

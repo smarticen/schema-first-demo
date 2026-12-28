@@ -1,40 +1,68 @@
 version: "3"
 
+vars:
+  SF_DEFAULT:
+    sh: |
+      if [ -f ../../cmd/sf/main.go ] && [ -f ../../proto/sf/arch/v2/arch.proto ]; then
+        echo 'go run ../../cmd/sf'
+      else
+        echo sf
+      fi
+
 tasks:
   default:
     cmds:
       - task --list
 
   generate:
-    desc: 生成独立应用到 out/todo
+    vars: &sf
+      SF_CMD: '{{if .SF_BIN}}{{.SF_BIN | shellQuote}}{{else}}{{.SF_DEFAULT}}{{end}}'
+    desc: 生成 Go 模块和 TypeScript 客户端，检查并构建页面
     cmds:
-      - sf generate
+      - |
+        if [ -f ../../cmd/protoc-gen-sf-app/main.go ] && [ -z {{.SF_BIN | default "" | shellQuote}} ]; then
+          if [ -e out/todo/data/todo.db ]; then
+            echo "请先备份 out/todo/data/todo.db 并恢复到 data/todo.db，再重新生成。" >&2
+            exit 1
+          fi
+          npm ci --include=dev --ignore-scripts --no-fund --no-audit
+          cd ../..
+          buf generate --config examples/todo/buf.app.yaml --template examples/todo/buf.gen.yaml
+        else
+          {{.SF_CMD}} generate
+        fi
+      - npm run check
+      - npm run build
 
   dev:
+    vars: *sf
     desc: 生成代码、迁移数据库并启动前后端 http://localhost:8000
     cmds:
-      - sf dev
+      - '{{.SF_CMD}} dev'
 
   lint:
+    vars: *sf
     desc: 检查契约、迁移与分层
     cmds:
-      - sf lint
+      - '{{.SF_CMD}} lint'
 
   verify:
+    vars: *sf
     desc: 在应用目录完成生成、检查、测试和编译
     cmds:
-      - sf verify --out out/todo
+      - '{{.SF_CMD}} verify --out out/todo'
 
   build:
-    desc: 编译业务服务到 out/todo/bin
+    desc: 编译 Todo 服务到 bin/
     deps: [generate]
     cmds:
-      - go -C out/todo build -o bin/ ./cmd/server
+      - go -C src build -o ../bin/ ./cmd/server
 
   docs:build:
+    vars: *sf
     desc: 独立构建文档站到 out/todo-docs
     cmds:
-      - sf docs build
+      - '{{.SF_CMD}} docs build'
 
   docs:dev:
     desc: 构建文档并启动 http://127.0.0.1:8081

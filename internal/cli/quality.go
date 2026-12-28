@@ -118,16 +118,16 @@ func runQualityCheck(dir, mode string, strictTools bool) error {
 		fmt.Printf("[%s] quality checks disabled in sf.yaml\n", cfg.Name)
 		return nil
 	}
-	return runQualityCheckAbs(absDir, cfg, mode, strictTools)
+	return runQualityCheckAbs(absDir, cfg, mode, strictTools, buildToolEnv())
 }
 
-func runQualityCheckAbs(absDir string, cfg *ProjectConfig, mode string, strictTools bool) error {
+func runQualityCheckAbs(absDir string, cfg *ProjectConfig, mode string, strictTools bool, env []string) error {
 	rep, err := quality.Check(quality.CheckOptions{
 		Root:        absDir,
 		Spec:        qualitySpecFromConfig(cfg),
 		Mode:        mode,
 		StrictTools: strictTools,
-		Env:         buildToolEnv(),
+		Env:         env,
 	})
 	if err != nil {
 		return err

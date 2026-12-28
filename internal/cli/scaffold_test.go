@@ -63,7 +63,7 @@ func TestProjectSettings(t *testing.T) {
 	}
 }
 
-func TestUpgradeOnlyUntouchedTodoHooks(t *testing.T) {
+func TestBootstrapPreservesApplicationHooks(t *testing.T) {
 	old := fixtureContent(t, "testdata/hooks_v1.go.txt")
 	for _, edit := range []string{"", "\n// application-specific identity\n"} {
 		d := t.TempDir()
@@ -74,11 +74,8 @@ func TestUpgradeOnlyUntouchedTodoHooks(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := fixtureContent(t, hook)
-		if edit != "" && got != old+edit {
-			t.Fatal("handwritten hooks overwritten")
-		}
-		if edit == "" && !strings.Contains(got, "todoAuth(") {
-			t.Fatal("previous default hooks left Todo unusable")
+		if got != old+edit {
+			t.Fatal("bootstrap overwrote application hooks")
 		}
 	}
 }

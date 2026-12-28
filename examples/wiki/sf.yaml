@@ -1,3 +1,4 @@
+target: fullstack
 name: wiki
 go_module: example.com/wiki
 db: sqlite
@@ -5,6 +6,7 @@ quality:
   enabled: true
   preset: standard
 codegen:
+  business_dir: src
   custom:
     - name: mcp-adapter
       template_dir: schema/custom_templates/mcp

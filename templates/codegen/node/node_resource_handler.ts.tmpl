@@ -1,0 +1,44 @@
+import { type ServiceHandlers, services } from "../../src/gen/sdk.js";
+import type { RegistryOptions } from "../gen/registry.js";
+import { openResource } from "../resource.js";
+{{- if .Split}}
+{{- range $i, $m := .Methods}}
+import { handler as handler{{$i}} } from "./{{$.FullName}}/rpc_{{$m.Name}}.js";
+{{- end}}
+{{- else if .Methods}}
+import { Code, ConnectError } from "@connectrpc/connect";
+{{- end}}
+
+export async function open(options: RegistryOptions) {
+  const schema = services[{{quote .FullName}}].method.create{{.Type}}.output;
+  const records = await openResource(options, schema);
+  const service: ServiceHandlers[{{quote .FullName}}] = {
+    create{{.Type}}(req, ctx) {
+      return records.create(ctx, req.{{.Property}});
+    },
+    get{{.Type}}(req, ctx) {
+      return records.get(ctx, req.id);
+    },
+    update{{.Type}}(req, ctx) {
+      return records.update(ctx, req.{{.Property}}, req.updateMask?.paths);
+    },
+    async delete{{.Type}}(req, ctx) {
+      await records.remove(ctx, req.id);
+      return {};
+    },
+    async list{{.Collection}}(req, ctx) {
+      const { rows, nextPageToken } = await records.list(ctx, req);
+      return { {{.Items}}: rows, nextPageToken };
+    },
+{{- range $i, $m := .Methods}}
+{{- if $.Split}}
+    {{.Name}}: handler{{$i}}(options),
+{{- else}}
+    {{if not .Stream}}async {{end}}{{.Name}}(_request, _context) {
+      throw new ConnectError({{quote .Operation}}, Code.Unimplemented);
+    },
+{{- end}}
+{{- end}}
+  };
+  return { service, async close() {} };
+}

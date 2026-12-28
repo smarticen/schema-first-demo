@@ -7,6 +7,7 @@ import (
 	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/sfopts"
 
+	"go.einride.tech/aip/reflect/aipreflect"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
@@ -16,6 +17,29 @@ type resourceModel struct {
 	Module, MessageModule   string
 	Property, Items, Schema string
 	Dialect                 string
+	Methods                 []method // Additional RPCs on an explicit CRUD service.
+	Split                   bool
+}
+
+// The SQLite filename outlives the API spelling. Preserve the original
+// single-resource file even when that resource is renamed or joined by others.
+func (r *resourceModel) DatabaseName() string {
+	if r.Identity == "" || r.Identity == r.ResourceType {
+		return r.Name
+	}
+	return codegen.ResourceDomain(aipreflect.ResourceType(r.Identity).Type())
+}
+
+func (r *resourceModel) customMethods(methods []method) []method {
+	var extra []method
+	for _, m := range methods {
+		switch m.Name {
+		case "create" + r.Type, "get" + r.Type, "update" + r.Type, "delete" + r.Type, "list" + r.Collection:
+			continue
+		}
+		extra = append(extra, m)
+	}
+	return extra
 }
 
 // Preserve the single-resource fields used by existing template overrides.

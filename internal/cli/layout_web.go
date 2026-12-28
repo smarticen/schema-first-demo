@@ -21,7 +21,7 @@ func exportWebLayout(out, target string) error {
 			return err
 		}
 	} else {
-		if err := installTypeScriptScaffold(root, projectTemplateData{Todo: true}, true); err != nil {
+		if err := installTypeScriptScaffold(root, projectTemplateData{}, true); err != nil {
 			return err
 		}
 		if err := copyEmbeddedOnce("typescript/buf.yaml", filepath.Join(root, "buf.yaml")); err != nil {
@@ -31,7 +31,7 @@ func exportWebLayout(out, target string) error {
 			return err
 		}
 	}
-	if err := installWebLayout(root, "web", target == targetTypeScript); err != nil {
+	if err := installWebAssets(root, "web", target == targetTypeScript); err != nil {
 		return err
 	}
 	fmt.Printf("Exported %s layout to %s\n", target, root)

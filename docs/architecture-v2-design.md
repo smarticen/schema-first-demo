@@ -55,7 +55,7 @@ flowchart TB
 | 流水线 | `DATAFLOW_PIPELINE`、`COMPOSITION_COMBINATOR_PIPELINE` | [本地线性流水线](pipeline.md)按端口类型生成有界调度、背压、错误短路与取消。Go 使用 go-streams，Node 使用 p-queue，CPU 核心计算可交给 Piscina。 |
 | 数据局部性 | `MOVE_COMPUTE_TO_DATA`、`deployment.unit`、`locality_zone` | 可与流水线、分片或其他执行模型组合。部署保证实际共置，应用负责分配和租用内存。跨进程 Arrow 或共享内存传输需专门实现。 |
 | 事件溯源与 CQRS | `APPEND_ONLY_LOG`、`PUBSUB` | 记录事件关系，验证消息类型。可靠投递、重放和去重需选配存储及消息代理。 |
-| 协同编辑与 CRDT | `CRDT_REPLICATED`、`CRDT_CONCURRENT` | Go 提供带应用合并函数的副本。IoT 演示合并律与乱序。Wiki 由浏览器中的 Yjs 合并。Node 的 CRDT 单元目前只进入拓扑。 |
+| 协同编辑与 CRDT | `CRDT_REPLICATED`、`CRDT_CONCURRENT` | Go 提供带应用合并函数的副本。Wiki 由浏览器中的 Yjs 合并。Node 的 CRDT 单元目前只进入拓扑。 |
 | 工作流与 Saga | `DURABLE_WORKFLOW`、`compensation_method` | 可表达步骤、失败和补偿意图。持久定时器、工作流重放和补偿实现需要专门的执行引擎。 |
 | 多语言部署 | `deployment`、显式传输 | 按语言选择本地实现。跨语言或跨部署依赖必须使用远程传输。服务发现、请求转发和集群编排需要应用配置。 |
 
@@ -78,14 +78,14 @@ flowchart TB
 
 ### 4.2 后端与扩展
 
-- Go 的接口实现由 Kratos 官方插件和 Wire 接线。`RegisterArchitecture` 是业务把本地单元注册给 Kratos 的入口。运行示例见 [IoT Twin](../examples/iot-twin/README.md)。
+- Go 的接口实现由 Kratos 官方插件和 Wire 接线。`RegisterArchitecture` 是业务把本地单元注册给 Kratos 的入口。参见 [Wiki 的业务注册](../examples/wiki/src/internal/biz/architecture.go)。
 - 浏览器使用 Protobuf-ES、Connect-Web 和 Connect Query。`fullstack` 的 `/rpc` 经 Connect-Go 进入同一套 Kratos 策略。Node 使用 Connect Node，通过 `openServices` 创建处理器和本地单元。
 - `sf _plugin typescript` 生成服务索引、策略、注册表和初始方法，消息编解码由 Protobuf-ES 负责。Java、Rust 可作为远程依赖建模，当前 CLI 没有这两种应用生成目标。
 - 插件使用标准 `CodeGeneratorRequest` / `CodeGeneratorResponse`。可通过 `buf.gen.yaml`、`buf.gen.typescript.yaml` 和 `sf template export` 定制。详见[生态对照](ecosystem.md)。
 
-### 4.3 可编译的协议样例
+### 4.3 协议测试
 
-[设备 Actor](../proto/sf/arch/v2/examples/actor_iot.proto)、[撮合](../proto/sf/arch/v2/examples/lockfree_matching.proto)、[通用流水线](../proto/sf/arch/v2/examples/pipeline.proto)、[Arrow 窗口聚合](../proto/sf/arch/v2/examples/workloads/arrow_window.proto) 和[多语言电商](../proto/sf/arch/v2/examples/polyglot_commerce.proto)用于验证协议表达与 `protoc` 编译。实际应用验收见[交接记录](HANDOFF.md)。
+[测试输入](../proto/testdata/)覆盖反馈、环形缓冲、分片、远端调用与流水线。应用级验证见[维护说明](HANDOFF.md)。
 
 ## 5. Lean 4 证明与工程验收
 
@@ -116,7 +116,7 @@ flowchart TB
 
 ### 5.3 防止证明退化
 
-`task test:formal` 执行[传递公理审计](../formal/lean/SfCore/Audit.lean)，只允许 `propext`、`Classical.choice` 和 `Quot.sound`。它用同一份 [pipeline.proto](../proto/sf/arch/v2/examples/pipeline.proto) 生成应用，回读导出文件核对声明、类型和证明体，再用六个检查器独立重放。`task test:models` 为四个真实示例执行严格鉴权检查和应用证明。`task verify:all` 还对四个实际产物执行 `--prove`，并运行[消息互通、逐请求轨迹与负载对照](semantic-consistency.md#复现和定位故障)。负向测试会注入环、错误容量、缺失定理、错误预算、私有公理与占位证明。证明库与真实二进制的验证边界详见[复现步骤](../formal/lean/README.md)。
+`task test:formal` 执行[传递公理审计](../formal/lean/SfCore/Audit.lean)，只允许 `propext`、`Classical.choice` 和 `Quot.sound`。它用同一份 [pipeline.proto](../proto/testdata/pipeline/v1/pipeline.proto) 生成应用，回读导出文件核对声明、类型和证明体，再用六个检查器独立重放。`task test:models` 为四个真实示例执行严格鉴权检查和应用证明。`task verify:all` 还对四个实际产物执行 `--prove`，并运行[消息互通、逐请求轨迹与负载对照](semantic-consistency.md#复现和定位故障)。负向测试会注入环、错误容量、缺失定理、错误预算、私有公理与占位证明。证明库与真实二进制的验证边界详见[复现步骤](../formal/lean/README.md)。
 
 ## 6. 进一步扩展的准入条件
 

@@ -6,8 +6,10 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +43,7 @@ func TestSharedPolicyTransports(t *testing.T) {
 		},
 	}
 	handler := service.NewGatewayService()
-	reg := NewRegistrar(opts, handler, &service.TodoService{})
+	reg := NewRegistrar(opts, handler)
 	validator, err := NewProtoValidator()
 	if err != nil {
 		t.Fatal(err)
@@ -213,7 +215,7 @@ func TestSharedPolicyPanicAndDeadline(t *testing.T) {
 		}
 		return &shared.Result{}, nil
 	})
-	ctx := transport.NewServerContext(t.Context(), &fakeTransporter{op: procedure + "Save", reqH: fakeHeader{"Idempotency-Key": "retry"}, reply: fakeHeader{}})
+	ctx := policyRequest(t.Context(), "Save", http.Header{})
 	input := &shared.Input{Id: "sample"}
 	func() {
 		defer func() {
@@ -237,8 +239,26 @@ func gatewayPolicy() middleware.Middleware {
 	})
 }
 
-func policyRequest(ctx context.Context, op string, reply fakeHeader) context.Context {
-	return transport.NewServerContext(ctx, &fakeTransporter{op: procedure + op, reqH: fakeHeader{"Idempotency-Key": "shared"}, reply: reply})
+// Exercise cancellation and replay directly at the middleware boundary.
+type policyHeader struct{ http.Header }
+
+func (h policyHeader) Keys() []string { return slices.Collect(maps.Keys(h.Header)) }
+
+type policyTransport struct {
+	op, key string
+	reply   http.Header
+}
+
+func (p policyTransport) Kind() transport.Kind { return transport.KindHTTP }
+func (p policyTransport) Endpoint() string     { return "" }
+func (p policyTransport) Operation() string    { return procedure + p.op }
+func (p policyTransport) RequestHeader() transport.Header {
+	return policyHeader{http.Header{"Idempotency-Key": {p.key}}}
+}
+func (p policyTransport) ReplyHeader() transport.Header { return policyHeader{p.reply} }
+
+func policyRequest(ctx context.Context, op string, reply http.Header) context.Context {
+	return transport.NewServerContext(ctx, policyTransport{op, "shared", reply})
 }
 
 func TestPendingIdempotencyConflict(t *testing.T) {
@@ -252,17 +272,17 @@ func TestPendingIdempotencyConflict(t *testing.T) {
 		}
 		return &shared.Result{Value: "retry"}, nil
 	})
-	call := func(key string, header fakeHeader) error {
-		ctx := transport.NewServerContext(t.Context(), &fakeTransporter{op: procedure + "Save", reqH: fakeHeader{"Idempotency-Key": key}, reply: header})
+	call := func(key string, header http.Header) error {
+		ctx := transport.NewServerContext(t.Context(), policyTransport{"Save", key, header})
 		_, err := handle(ctx, &shared.Input{Id: "saved"})
 		return err
 	}
-	if err := call("saved", fakeHeader{}); err != nil {
+	if err := call("saved", http.Header{}); err != nil {
 		t.Fatal(err)
 	}
 	leader := make(chan error, 1)
 	go func() {
-		_, err := handle(policyRequest(t.Context(), "Save", fakeHeader{}), &shared.Input{Id: "first"})
+		_, err := handle(policyRequest(t.Context(), "Save", http.Header{}), &shared.Input{Id: "first"})
 		leader <- err
 	}()
 	select {
@@ -274,9 +294,9 @@ func TestPendingIdempotencyConflict(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	req := &shared.Input{Id: "second"}
-	_, err := handle(policyRequest(ctx, "Save", fakeHeader{}), req)
-	busy := call("new", fakeHeader{})
-	replay := fakeHeader{}
+	_, err := handle(policyRequest(ctx, "Save", http.Header{}), req)
+	busy := call("new", http.Header{})
+	replay := http.Header{}
 	replayErr := call("saved", replay)
 	close(finish)
 	if leaderErr := <-leader; !errors.Is(leaderErr, failed) {
@@ -291,7 +311,7 @@ func TestPendingIdempotencyConflict(t *testing.T) {
 	if replayErr != nil || replay.Get("X-Idempotency-Replay") != "true" {
 		t.Fatalf("busy service must still serve completed keys: %v, %v", replayErr, replay)
 	}
-	reply := fakeHeader{}
+	reply := http.Header{}
 	out, err := handle(policyRequest(t.Context(), "Save", reply), req)
 	if err != nil || out.(*shared.Result).Value != "retry" || reply.Get("X-Idempotency-Replay") != "" {
 		t.Fatalf("failed owner did not release key: %v, %v, %v", out, err, reply)
@@ -313,7 +333,7 @@ func TestLateWriteIsReplayableAndInvalidatesCache(t *testing.T) {
 	req := &shared.Input{Id: "sample"}
 	checkRead := func(want, cache string) {
 		t.Helper()
-		header := fakeHeader{}
+		header := http.Header{}
 		got, err := read(policyRequest(t.Context(), "Read", header), req)
 		if err != nil || got.(*shared.Result).Value != want || header.Get("X-Cache") != cache {
 			t.Fatalf("read: %v, %v, %v", got, err, header)
@@ -322,12 +342,12 @@ func TestLateWriteIsReplayableAndInvalidatesCache(t *testing.T) {
 	checkRead("before", "MISS")
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
 	defer cancel()
-	res, err := save(policyRequest(ctx, "Save", fakeHeader{}), req)
+	res, err := save(policyRequest(ctx, "Save", http.Header{}), req)
 	if res != nil || !errors.Is(err, context.DeadlineExceeded) || kerrors.Code(err) != 504 || status.Code(err) != codes.DeadlineExceeded {
 		t.Fatalf("expired caller got %v, %v", res, err)
 	}
 	checkRead("after", "MISS")
-	replay := fakeHeader{}
+	replay := http.Header{}
 	got, err := save(policyRequest(t.Context(), "Save", replay), req)
 	if err != nil || got.(*shared.Result).Value != "after" || replay.Get("X-Idempotency-Replay") != "true" || writes != 1 {
 		t.Fatalf("late write replay: %v, %v, %v, writes=%d", got, err, replay, writes)
@@ -345,7 +365,7 @@ func TestCanceledDuringValidation(t *testing.T) {
 		t.Error("canceled request reached handler")
 		return nil, nil
 	})
-	_, err := handle(policyRequest(ctx, "Preview", fakeHeader{}), &shared.Input{})
+	_, err := handle(policyRequest(ctx, "Preview", http.Header{}), &shared.Input{})
 	if !errors.Is(err, context.Canceled) || kerrors.Code(err) != 499 || status.Code(err) != codes.Canceled {
 		t.Fatalf("validation cancellation: %v", err)
 	}
@@ -356,7 +376,7 @@ func TestSharedPolicyCancellation(t *testing.T) {
 		t.Run(op, func(t *testing.T) {
 			mw := gatewayPolicy()
 			request := func(ctx context.Context) context.Context {
-				return policyRequest(ctx, op, fakeHeader{})
+				return policyRequest(ctx, op, http.Header{})
 			}
 			entered, release := make(chan struct{}), make(chan struct{})
 			original := &shared.Result{Value: "original"}

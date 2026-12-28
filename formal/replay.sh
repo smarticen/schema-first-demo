@@ -8,8 +8,9 @@ trap 'rm -rf "$work"' EXIT
 sf=${SF_BIN:-./bin/sf.exe}
 # Resolve the generated module from this run and the library built by Lake.
 unset LEAN_PATH LEAN_SRC_PATH LEAN_SYSROOT LEAN_OPTS ELAN_TOOLCHAIN
-buf build --as-file-descriptor-set --path proto/sf/arch/v2/examples/pipeline.proto -o "$work/pipeline.binpb"
-"$sf" prove --descriptor-set "$work/pipeline.binpb" --file-to-generate sf/arch/v2/examples/pipeline.proto --require-pipeline --out "$work/Application.lean"
+buf build --config tests/buf.architecture.yaml --as-file-descriptor-set \
+  --path proto/testdata/pipeline/v1/pipeline.proto -o "$work/pipeline.binpb"
+"$sf" prove --descriptor-set "$work/pipeline.binpb" --file-to-generate pipeline/v1/pipeline.proto --require-pipeline --out "$work/Application.lean"
 cd formal/lean
 lake build
 lake env lean tests/ProtoCodec.lean

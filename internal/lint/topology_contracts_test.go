@@ -163,27 +163,20 @@ func TestCrossDeploymentDependencies(t *testing.T) {
 	}
 }
 
-func TestBundledArchitectureExamples(t *testing.T) {
-	protoc, err := exec.LookPath("protoc")
-	if err != nil {
-		t.Skip("protoc unavailable")
+func TestBundledArchitectureModels(t *testing.T) {
+	if _, err := exec.LookPath("buf"); err != nil {
+		t.Skip("buf unavailable")
 	}
-	src, err := filepath.Abs("../../proto")
-	if err != nil {
-		t.Fatal(err)
+	path := filepath.Join(t.TempDir(), "models.binpb")
+	const config = "tests/buf.architecture.yaml"
+	cmd := exec.CommandContext(t.Context(), "buf", "lint", "--config", config)
+	cmd.Dir = "../.."
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("buf lint: %v\n%s", err, out)
 	}
-	files, err := filepath.Glob(filepath.Join(src, "sf/arch/v2/examples/*.proto"))
-	if err != nil || len(files) == 0 {
-		t.Fatalf("architecture examples missing: %v", err)
-	}
-	workloads, err := filepath.Glob(filepath.Join(src, "sf/arch/v2/examples/workloads/*.proto"))
-	if err != nil || len(workloads) == 0 {
-		t.Fatalf("workload examples missing: %v", err)
-	}
-	files = append(files, workloads...)
-	path := filepath.Join(t.TempDir(), "examples.binpb")
-	args := append([]string{"-I", src, "--include_imports", "--descriptor_set_out=" + path}, files...)
-	if out, err := exec.Command(protoc, args...).CombinedOutput(); err != nil {
+	cmd = exec.CommandContext(t.Context(), "buf", "build", "--config", config, "--as-file-descriptor-set", "-o", path)
+	cmd.Dir = "../.."
+	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	raw, err := os.ReadFile(path)
@@ -194,7 +187,16 @@ func TestBundledArchitectureExamples(t *testing.T) {
 	if err := proto.Unmarshal(raw, &fds); err != nil {
 		t.Fatal(err)
 	}
+	manifests := 0
+	for _, file := range fds.File {
+		if proto.HasExtension(file.GetOptions(), v2.E_FileArch) {
+			manifests++
+		}
+	}
+	if manifests < 5 {
+		t.Fatalf("expected all five architecture models, found %d", manifests)
+	}
 	if vs, err := CheckTopology(&fds, nil); err != nil || len(vs) != 0 {
-		t.Fatalf("architecture fixtures: %v %v", err, vs)
+		t.Fatalf("architecture models: %v %v", err, vs)
 	}
 }

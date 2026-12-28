@@ -13,7 +13,6 @@ import (
 
 type Bindings struct {
 	Application string
-	Providers   []string
 	Overrides   []string
 	Scopes      map[string]string
 	Middleware  string
@@ -25,6 +24,7 @@ type Bindings struct {
 	Local       string
 	Header      string
 	Queries     map[string]string
+	port        []byte
 }
 
 func (config *Bindings) OverridesMethod(name string) bool {
@@ -53,11 +53,15 @@ func (model *ProjectModel) readBindings(root string) error {
 	if err = dec.Decode(binding); err != nil {
 		return err
 	}
-	if !token.IsIdentifier(binding.Application) {
+	if !token.IsIdentifier(binding.Application) || !token.IsExported(binding.Application) {
 		return fmt.Errorf("invalid application type %q", binding.Application)
 	}
-	if binding.Principal != "" && (!token.IsIdentifier(binding.Principal) || binding.Middleware == "") {
-		return fmt.Errorf("bindings.principal requires a valid method name and bindings.middleware")
+	if binding.Cookie != "" && binding.Middleware == "" {
+		return fmt.Errorf("bindings.cookie requires bindings.middleware")
+	}
+	binding.port, err = model.applicationPort(binding)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
 	}
 	model.Bindings = binding
 	return nil
@@ -68,12 +72,17 @@ func (model *ProjectModel) bind(root, dir string) error {
 	if binding == nil {
 		return nil
 	}
+	if err := writeOwnedGo(filepath.Join(root, "internal/biz/application_gen.go"), binding.port); err != nil {
+		return err
+	}
 	files := map[string]string{"cmd/server/wire.go": "app_wire", "internal/server/hooks.go": "app_hooks", "internal/server/http.go": "app_http", "internal/server/grpc.go": "app_grpc", "internal/service/adapter_gen.go": "adapter"}
 	if err := removeOwnedAdapter(filepath.Join(root, "internal/server/socket_gen.go")); err != nil {
 		return err
 	}
 	if binding.Schedule != "" {
 		files["internal/server/worker_gen.go"] = "worker"
+	} else if err := removeOwnedAdapter(filepath.Join(root, "internal/server/worker_gen.go")); err != nil {
+		return err
 	}
 	if len(binding.Queries) > 0 {
 		files["internal/data/statements_gen.go"] = "statements"

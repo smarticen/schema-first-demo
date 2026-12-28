@@ -12,6 +12,7 @@ import (
 
 	"google.golang.org/protobuf/compiler/protogen"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/pluginpb"
 )
@@ -26,7 +27,20 @@ func RunPortable(options protogen.Options, generate func(*protogen.Plugin) error
 	}
 	req := new(pluginpb.CodeGeneratorRequest)
 	if err := proto.Unmarshal(in, req); err != nil {
-		return fmt.Errorf("decode CodeGeneratorRequest: %w", err)
+		// A foreign extension can reuse a registered number with a different
+		// wire format. Recover only the envelope to report the declaration
+		// conflict through protoc. Never generate from undecoded options.
+		decodeErr := fmt.Errorf("decode CodeGeneratorRequest: %w", err)
+		bare := proto.UnmarshalOptions{Resolver: new(protoregistry.Types)}
+		if bare.Unmarshal(in, req) != nil || len(req.FileToGenerate) == 0 {
+			return decodeErr
+		}
+		generate = func(gen *protogen.Plugin) error {
+			if err := ValidateSchemas(gen); err != nil {
+				return err
+			}
+			return decodeErr
+		}
 	}
 	out, err := proto.Marshal(portableResponse(req, options, generate))
 	if err != nil {

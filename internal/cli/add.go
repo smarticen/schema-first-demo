@@ -2,27 +2,20 @@ package cli
 
 import (
 	"fmt"
-	"go/token"
 	"path/filepath"
 	"strings"
 
 	"schema-first-demo/internal/codegen"
+	"schema-first-demo/internal/plugin/sfcrud"
 )
 
 func validModelName(name string) bool { return codegen.ValidModelName(name) }
 
-// Do not write application services under the compiler's dependency namespaces.
-func validDomain(name string) bool {
-	switch name {
-	case "sf", "google", "buf":
-		return false
-	}
-	return validModelName(name) && !token.Lookup(name).IsKeyword()
-}
+func validDomain(name string) bool { return sfcrud.ValidDomain(name) }
 
 func modelTemplateDir(root string, cfg *ProjectConfig) string {
-	if isSchemaOnlyDir(root) {
-		return filepath.Join(root, "schema", "templates")
+	if dir := filepath.Join(root, "schema", "templates"); dirExists(dir) && isSchemaOnlyDir(root) {
+		return dir
 	}
 	return filepath.Join(root, cfg.Codegen.TemplateDir)
 }
@@ -97,46 +90,34 @@ func addResource(projectDir, rawName, fieldsCSV string, softDelete, withMigratio
 
 func makeResourceSpec(cfg *ProjectConfig, rawName, fieldsCSV string, softDelete bool) (resourceSpec, error) {
 	name := strings.ToLower(strings.TrimSpace(rawName))
-	if !validDomain(name) || name == "error_reason" || name == "update_mask" {
-		return resourceSpec{}, fmt.Errorf("invalid resource name %q (expected lowercase identifier matching [a-z][a-z0-9_]*)", rawName)
+	spec, err := sfcrud.NewResource(name)
+	if err != nil {
+		return resourceSpec{}, err
 	}
-	fields, err := parseResourceFields(fieldsCSV)
+	spec.Fields, err = parseResourceFields(fieldsCSV)
 	if err != nil {
 		return resourceSpec{}, err
 	}
 
-	typ := codegen.PascalName(name)
-	spec := resourceSpec{
-		Name: name, Type: typ, Collection: codegen.PluralName(typ), Table: codegen.PluralName(name),
-		Target: cfg.Target, Fields: fields, SoftDelete: softDelete,
-	}
+	spec.Target, spec.SoftDelete = cfg.Target, softDelete
 	if cfg.Target != targetTypeScript {
 		spec.GoPackage = cfg.GoModule + "/api/" + name + "/v1;v1"
 	}
 
-	return spec, nil
+	return *spec, nil
 }
 
 func resourceContracts(absDir string, cfg *ProjectConfig, spec resourceSpec) ([]resourceFile, error) {
-	name := spec.Name
-	protoDir := filepath.Join(apiRoot(absDir), name, "v1")
-	resourcePath := filepath.Join(protoDir, name+".proto")
-	errPath := filepath.Join(protoDir, "error_reason.proto")
-	if fileExists(resourcePath) {
-		return nil, fmt.Errorf("resource proto already exists: %s", resourcePath)
-	}
-	override := modelTemplateDir(absDir, cfg)
-	resource, err := codegen.RenderTemplate(override, "resource.proto.tmpl", spec)
+	root := apiRoot(absDir)
+	contracts, err := sfcrud.RenderContracts(&spec, modelTemplateDir(absDir, cfg), func(name string) bool {
+		return fileExists(filepath.Join(root, filepath.FromSlash(name)))
+	})
 	if err != nil {
 		return nil, err
 	}
-	files := []resourceFile{{resourcePath, resource}}
-	if !fileExists(errPath) {
-		reasons, err := codegen.RenderTemplate(override, "resource_error.proto.tmpl", spec)
-		if err != nil {
-			return nil, err
-		}
-		files = append(files, resourceFile{errPath, reasons})
+	files := make([]resourceFile, 0, len(contracts))
+	for _, file := range contracts {
+		files = append(files, resourceFile{filepath.Join(root, filepath.FromSlash(file.Path)), file.Body})
 	}
 	return files, nil
 }
@@ -146,9 +127,7 @@ func parseResourceFields(csv string) ([]resourceField, error) {
 	if csv == "" {
 		return nil, nil
 	}
-	seen := map[string]bool{
-		"id": true, "created_at": true, "updated_at": true, "status": true,
-	}
+	seen := map[string]bool{}
 	var fields []resourceField
 	for _, part := range strings.Split(csv, ",") {
 		part = strings.TrimSpace(part)
@@ -164,7 +143,7 @@ func parseResourceFields(csv string) ([]resourceField, error) {
 		if !validModelName(name) {
 			return nil, fmt.Errorf("invalid field name %q", name)
 		}
-		if seen[name] {
+		if seen[name] || sfcrud.IsSystemField(name) {
 			return nil, fmt.Errorf("duplicate or reserved field name %q", name)
 		}
 		seen[name] = true

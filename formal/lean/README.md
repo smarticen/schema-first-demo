@@ -11,23 +11,23 @@ lake build
 
 默认目标 `SfCore.lean` 引入所有证明和反例，最后执行 `#audit_sfcore`。它检查已加载的 `SfCore` 模块及当前模块中每条声明的传递公理依赖，包括私有声明。只接受 `propext`、`Classical.choice` 和 `Quot.sound`。占位证明、项目自定义公理以及超出名单的计算公理都会使构建失败。日志中的计数包含 Lean 自动生成的辅助声明。
 
-从仓库根目录运行 `task test:formal` 可完成独立重放。[脚本](../replay.sh) 先用 `sf prove` 验证流水线，再由 [LeanExport](../Export.lean) 导出所有项目定理和传递依赖。回读时比对声明的归属、类型和证明体，要求模型、端口、路由、字段、方法和每条指定的应用定理均在导出中。`task test:semantics` 还要求导出真实的 Go、Node 观测值以及 `Observed` 中对应的行为定理。`task test:polyglot` 在 `--paired` 模式下重放库存应用的两份完整证书与全部联合定理。最后使用固定工具链内的 `leanchecker`、`leanchecker-paranoid`、`lean4lean`、`nanoda_bin`、`con-leche` 与 `con-ron` 检查同一份导出。脚本在本机直接运行这些程序，不需要在生成的应用中安装 Lean。
+从仓库根目录运行 `task test:formal` 可完成独立重放。[脚本](../replay.sh) 先用 `sf prove` 验证[流水线测试契约](../../proto/testdata/pipeline/v1/pipeline.proto)，再由 [LeanExport](../Export.lean) 导出所有项目定理和传递依赖。回读时比对声明的归属、类型和证明体，要求模型、端口、路由、字段、方法和每条指定的应用定理均在导出中。`task test:semantics` 还要求导出真实的 Go、Node 观测值以及 `Observed` 中对应的行为定理。`task test:polyglot` 在 `--paired` 模式下重放临时测试项目的两份完整证书与全部联合定理。最后使用固定工具链内的 `leanchecker`、`leanchecker-paranoid`、`lean4lean`、`nanoda_bin`、`con-leche` 与 `con-ron` 检查同一份导出。脚本在本机直接运行这些程序，不需要在生成的应用中安装 Lean。
 
 ## 验证应用
 
-从仓库根目录用当前版本的 `sf` 导出应用证书。以下命令以文章示例为输入，第二步用本目录中的源码独立复验。
+从仓库根目录用当前版本的 `sf` 导出应用证书。以下命令以 Todo 为输入，第二步用本目录中的源码独立复验。
 
 ```sh
 proof_dir=$(mktemp -d)
-sf prove --dir examples/articles --out "$proof_dir/Application.lean"
+sf prove --dir examples/todo --out "$proof_dir/Application.lean"
 (cd formal/lean && lake build && lake env lean "$proof_dir/Application.lean")
 ```
 
 要检查可信的生成项目，可以执行以下命令。`verify` 负责生成和构建，后一个命令直接检查已有应用。仅比较保存证书时也会重新计算证书并交给内核检查，用户给出的证明文件不会被执行。
 
 ```sh
-sf verify --dir examples/articles --out "$proof_dir/app" --proof-out "$proof_dir/ObservedApp.lean"
-sf prove --dir examples/articles --generated "$proof_dir/app" --check "$proof_dir/ObservedApp.lean"
+sf verify --dir examples/todo --out "$proof_dir/app" --proof-out "$proof_dir/ObservedApp.lean"
+sf prove --dir examples/todo --generated "$proof_dir/app" --check "$proof_dir/ObservedApp.lean"
 ```
 
 也可以传入带传递依赖的 `--descriptor-set`，并按需指定 `--file-to-generate` 和 `--target`。需要可执行的本地线性链时，加 `--require-pipeline`。

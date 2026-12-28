@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	sfproto "schema-first-demo/proto"
 )
 
 // Each independent application owns its own proto/ root. In particular,
@@ -25,11 +27,20 @@ func TestCanonicalSourceRoots(t *testing.T) {
 			}
 			return nil
 		}
+		if strings.HasPrefix(name, "internal/") {
+			switch filepath.Ext(name) {
+			case ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".astro":
+				t.Errorf("move %s to the owning application, template, tool or test", name)
+			}
+		}
 		if strings.HasSuffix(name, ".proto") {
 			parts := strings.Split(name, "/")
 			inExample := len(parts) >= 4 && parts[0] == "examples" && parts[2] == "proto"
-			if parts[0] != "proto" && !inExample {
-				t.Errorf("move %s to its project's proto/ tree", name)
+			if !inExample && !strings.HasPrefix(name, "proto/testdata/") {
+				rel, framework := strings.CutPrefix(name, "proto/")
+				if _, err := fs.Stat(sfproto.FS, rel); !framework || err != nil {
+					t.Errorf("move %s to the owning application's proto/ tree", name)
+				}
 			}
 		}
 		if strings.HasSuffix(name, ".pb.go") && !strings.HasPrefix(name, "gen/go/") {

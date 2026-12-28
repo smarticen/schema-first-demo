@@ -2,14 +2,28 @@ package cli
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
-	"schema-first-demo/internal/archir"
-
 	"go.yaml.in/yaml/v3"
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/descriptorpb"
 )
+
+func TestNodeCellDependencies(t *testing.T) {
+	src, web := t.TempDir(), t.TempDir()
+	putFixture(t, src, "gen/cell_runtime.ts", `import PQueue from "p-queue";`)
+	putFixture(t, src, "gen/cells.ts", `import PQueue from 'p-queue';
+import fnv1a from '@sindresorhus/fnv1a';`)
+	err := checkNodeCellDeps(src, web)
+	if err == nil || strings.Count(err.Error(), "p-queue@") != 1 ||
+		!strings.Contains(err.Error(), "@sindresorhus/fnv1a@") || strings.Contains(err.Error(), "piscina@") {
+		t.Fatalf("expected just the two imported server dependencies, got %v", err)
+	}
+	putFixture(t, web, "node_modules/p-queue/package.json", "{}")
+	putFixture(t, web, "server/node_modules/@sindresorhus/fnv1a/package.json", "{}")
+	if err := checkNodeCellDeps(src, web); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestTSServiceFilterOnlyAppliesToSDKPlugins(t *testing.T) {
 	root := t.TempDir()
@@ -24,20 +38,8 @@ plugins:
     out: docs
     exclude_types: [app.v1.Hidden]
 `)
-	file := func(pkg string, names ...string) *descriptorpb.FileDescriptorProto {
-		f := &descriptorpb.FileDescriptorProto{Package: proto.String(pkg)}
-		for _, name := range names {
-			f.Service = append(f.Service, &descriptorpb.ServiceDescriptorProto{Name: proto.String(name)})
-		}
-		return f
-	}
-	fds := &descriptorpb.FileDescriptorSet{File: []*descriptorpb.FileDescriptorProto{
-		file("common.v1", "Unused", "Remote"), file("app.v1", "Reader", "Worker"),
-	}}
-	arch := &archir.Architecture{CellByFullName: map[string]*archir.Cell{
-		"app.v1.Reader": {}, "app.v1.Worker": {Internal: true}, "common.v1.Remote": {},
-	}}
-	plan, err := tsGenerationPlan(root, "", "sf", "", tsExcludedServices(fds, arch), true, "sqlite")
+	excluded := []string{"app.v1.Worker", "common.v1.Unused"}
+	plan, err := tsGenerationPlan(root, "", "sf", "", excluded, true, "sqlite")
 	if err != nil {
 		t.Fatal(err)
 	}

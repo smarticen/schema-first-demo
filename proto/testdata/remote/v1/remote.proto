@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package remote.v1;
+
+import "sf/arch/v2/arch.proto";
+
+// The sorted services have synchronous dependency ranks [0, 2, 1, 0].
+option (sf.arch.v2.file_arch) = {
+  manifest: {
+    arch_id: "remote"
+    topology: {
+      channels: [
+        {
+          id: "request"
+          src: { cell: "remote.v1.ClientService" port: "out" }
+          dst: { cell: "remote.v1.HubService" port: "in" }
+          message_type: "remote.v1.Input"
+          interaction: INTERACTION_KIND_SYNC_RPC
+          transport: WIRE_TRANSPORT_HTTP_REST
+        },
+        {
+          id: "read"
+          src: { cell: "remote.v1.HubService" port: "read" }
+          dst: { cell: "remote.v1.ReadService" port: "in" }
+          message_type: "remote.v1.Input"
+          interaction: INTERACTION_KIND_SYNC_RPC
+          transport: WIRE_TRANSPORT_GRPC
+        },
+        {
+          id: "apply"
+          src: { cell: "remote.v1.HubService" port: "apply" }
+          dst: { cell: "remote.v1.ApplyService" port: "in" }
+          message_type: "remote.v1.Input"
+          interaction: INTERACTION_KIND_SYNC_RPC
+          transport: WIRE_TRANSPORT_GRPC
+        }
+      ]
+    }
+  }
+};
+
+message Input {
+  string key = 1;
+}
+
+service ApplyService {
+  option (sf.arch.v2.cell) = {
+    deployment: { unit: "apply" language: TARGET_LANGUAGE_JAVA }
+    state: { access_mode: STATE_ACCESS_MODE_APPEND_ONLY_LOG }
+    concurrency: { model: CONCURRENCY_MODEL_DURABLE_WORKFLOW partition_key_expr: "msg.key" }
+    ports: [{ port_name: "in" direction: PORT_DIRECTION_IN message_type: "remote.v1.Input" interaction: INTERACTION_KIND_SYNC_RPC }]
+  };
+}
+
+service ClientService {
+  option (sf.arch.v2.cell) = {
+    deployment: { unit: "client" language: TARGET_LANGUAGE_TYPESCRIPT }
+    state: { access_mode: STATE_ACCESS_MODE_CRDT_REPLICATED }
+    concurrency: { model: CONCURRENCY_MODEL_CRDT_CONCURRENT }
+    ports: [{ port_name: "out" direction: PORT_DIRECTION_OUT message_type: "remote.v1.Input" interaction: INTERACTION_KIND_SYNC_RPC }]
+  };
+}
+
+service HubService {
+  option (sf.arch.v2.cell) = {
+    deployment: { unit: "hub" language: TARGET_LANGUAGE_GO }
+    concurrency: { model: CONCURRENCY_MODEL_STATELESS_PARALLEL }
+    ports: [
+      { port_name: "in" direction: PORT_DIRECTION_IN message_type: "remote.v1.Input" interaction: INTERACTION_KIND_SYNC_RPC },
+      { port_name: "read" direction: PORT_DIRECTION_OUT message_type: "remote.v1.Input" interaction: INTERACTION_KIND_SYNC_RPC },
+      { port_name: "apply" direction: PORT_DIRECTION_OUT message_type: "remote.v1.Input" interaction: INTERACTION_KIND_SYNC_RPC }
+    ]
+  };
+}
+
+service ReadService {
+  option (sf.arch.v2.cell) = {
+    deployment: { unit: "read" language: TARGET_LANGUAGE_RUST }
+    state: { access_mode: STATE_ACCESS_MODE_OWNED_EXCLUSIVE }
+    concurrency: { model: CONCURRENCY_MODEL_SINGLE_WRITER }
+    ports: [{ port_name: "in" direction: PORT_DIRECTION_IN message_type: "remote.v1.Input" interaction: INTERACTION_KIND_SYNC_RPC }]
+  };
+}

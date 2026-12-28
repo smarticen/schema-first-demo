@@ -16,13 +16,27 @@ import (
 	"time"
 )
 
+func TestSession(t *testing.T) {
+	ctx := t.Context()
+	state := &biz.SessionState{Token: "before"}
+	request := biz.WithSession(ctx, state)
+	session := biz.Session(request)
+	if biz.Session(ctx) != nil || session != state {
+		t.Fatal("session must be scoped to the current request")
+	}
+	session.Token, session.Changed = "after", true
+	if !state.Changed || state.Token != "after" {
+		t.Fatal("session changes did not reach the response writer")
+	}
+}
+
 func TestRoundTrip(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	listener := bufconn.Listen(1 << 20)
 	srv := grpc.NewServer()
 	defer srv.Stop()
-	pb.RegisterFeedServiceServer(srv, NewFeedService(nil, &biz.Application{}))
+	pb.RegisterFeedServiceServer(srv, NewFeedService(nil, &biz.FeedHandler{}))
 	go srv.Serve(listener)
 	conn, err := grpc.NewClient("passthrough:///feed", grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
@@ -84,7 +98,7 @@ func TestKratosHTTP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	server := khttp.NewServer()
-	pb.RegisterFeedServiceHTTPServer(server, NewFeedService(nil, &biz.Application{}))
+	pb.RegisterFeedServiceHTTPServer(server, NewFeedService(nil, &biz.FeedHandler{}))
 	httpServer := httptest.NewServer(server)
 	defer httpServer.Close()
 	transport, err := khttp.NewClient(ctx, khttp.WithEndpoint(httpServer.URL))

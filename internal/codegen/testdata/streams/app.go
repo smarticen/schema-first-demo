@@ -2,27 +2,50 @@ package biz
 
 import (
 	"context"
-	"example.com/demo/internal/biz/contracts/feed"
 	"io"
+	"log/slog"
+	"net/url"
+	"time"
+
+	"example.com/demo/internal/biz/contracts/feed"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-type Application struct{}
+type EventBus struct{}
 
-func NewEventBus() {}
-func (*Application) Echo(ctx context.Context, f *feed.Frame) (*feed.Frame, error) {
+func NewEventBus() *EventBus { return new(EventBus) }
+
+type FeedHandler struct{}
+
+var _ Application = (*FeedHandler)(nil)
+
+func (*FeedHandler) Principal(context.Context) (string, []string, []string, []string, error) {
+	return "", nil, nil, nil, nil
+}
+func (*FeedHandler) Authenticate(ctx context.Context, _ protoreflect.Message, _, _ string) (context.Context, error) {
+	return ctx, nil
+}
+func (*FeedHandler) LocalEnabled() bool { return false }
+func (*FeedHandler) LocalData() any     { return nil }
+func (*FeedHandler) Download(context.Context, url.Values) ([]byte, string, string, error) {
+	return nil, "", "", nil
+}
+func (*FeedHandler) Tick(context.Context, time.Time, *slog.Logger) {}
+
+func (*FeedHandler) Echo(ctx context.Context, f *feed.Frame) (*feed.Frame, error) {
 	if f.Text != nil && *f.Text == "invalid" {
 		var level int32
 		f.Level = &level
 	}
 	return f, ctx.Err()
 }
-func (*Application) Watch(ctx context.Context, f *feed.Frame, send func(*feed.Frame) error) error {
+func (*FeedHandler) Watch(ctx context.Context, f *feed.Frame, send func(*feed.Frame) error) error {
 	if err := send(f); err != nil {
 		return err
 	}
 	return send(f)
 }
-func (*Application) Upload(ctx context.Context, recv func() (*feed.Frame, error)) (*feed.Frame, error) {
+func (*FeedHandler) Upload(ctx context.Context, recv func() (*feed.Frame, error)) (*feed.Frame, error) {
 	var last *feed.Frame
 	for {
 		f, err := recv()
@@ -35,7 +58,7 @@ func (*Application) Upload(ctx context.Context, recv func() (*feed.Frame, error)
 		last = f
 	}
 }
-func (*Application) Chat(ctx context.Context, recv func() (*feed.Frame, error), send func(*feed.Frame) error) error {
+func (*FeedHandler) Chat(ctx context.Context, recv func() (*feed.Frame, error), send func(*feed.Frame) error) error {
 	for {
 		f, err := recv()
 		if err == io.EOF {

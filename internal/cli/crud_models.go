@@ -37,7 +37,7 @@ func expandCRUDModels(root string, cfg *ProjectConfig, env []string) error {
 	}
 	if len(files) > 0 {
 		dir := filepath.Join(root, cfg.Codegen.TemplateDir)
-		if err := copyEmbeddedOnce("codegen/buf.model.yaml.tmpl", filepath.Join(root, modelConfig)); err != nil {
+		if err := copyEmbeddedOnce("codegen/proto/buf.model.yaml.tmpl", filepath.Join(root, modelConfig)); err != nil {
 			return err
 		}
 		exe, err := os.Executable()

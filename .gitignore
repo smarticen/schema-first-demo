@@ -43,10 +43,5 @@ configs/*secret*.yaml
 .DS_Store
 Thumbs.db
 
-# Generated outputs inside example directories
-examples/*/out/
-examples/*/dist/
-examples/*/.sf/
-
 # Lean 4 build caches
 .lake/

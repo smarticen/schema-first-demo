@@ -1,6 +1,6 @@
 # 常驻内存的图像流水线
 
-[同一份 Protobuf 契约](../../proto/sf/arch/v2/examples/pipeline.proto) 生成 Go 和 TypeScript 两个独立应用。每个应用在进程内处理 64 张 256 × 256 的 RGBA 图像，先转成灰度，再执行五点卷积。输入占 16 MiB，两个各 4 MiB 的灰度工作区交替复用。
+[流水线测试契约](../../proto/testdata/pipeline/v1/pipeline.proto) 生成 Go 和 TypeScript 两个独立应用。每个应用在进程内处理 64 张 256 × 256 的 RGBA 图像，先转成灰度，再执行五点卷积。输入占 16 MiB，两个各 4 MiB 的灰度工作区交替复用。
 
 ## 运行
 
@@ -16,7 +16,7 @@ sh tests/pipeline/run.sh typescript
 GOFLAGS=-race PIPELINE_PASSES=3 PIPELINE_ROUNDS=1 sh tests/pipeline/run.sh go
 ```
 
-脚本把原始契约复制到临时目录的 `proto/api/pipeline/v1/pipeline.proto`，分别执行 `sf generate`，先运行生成的契约测试，再运行图像负载，退出时清理临时工程。首次运行需要下载依赖。两个目标均使用 `db: none`。
+脚本将同一份协议复制到两个临时目录，给 TypeScript 加入图像计算内核，分别执行 `sf generate`。随后先运行生成的契约测试，再运行图像负载，退出时清理临时工程。首次运行需要下载依赖。两个目标均使用 `db: none`。
 
 ## 验证每个请求的实际结果
 

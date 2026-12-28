@@ -59,27 +59,41 @@ func isProtoSource(root string) bool {
 			return false
 		}
 	}
-	if hasCRUDModels(root) {
-		return true
-	}
+	ok, _ := hasModelInput(root)
+	return ok
+}
+
+// Check both authoring roots before creating a workspace or syncing deletions.
+// A fresh project has an empty API directory, possibly absent after checkout.
+func hasModelInput(root string) (bool, error) {
 	in := sourceProtoPaths(root)
-	src := filepath.Join(root, in.api)
-	found := false
-	_ = fs.WalkDir(os.DirFS(src), ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+	for _, rel := range []string{in.api, crudModels} {
+		src := filepath.Join(root, rel)
+		if _, err := os.Stat(src); os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			return false, err
 		}
-		if entry.IsDir() {
-			if (in == rawModule || in == protoModule) && skipSourceDir(src, name, "") {
-				return fs.SkipDir
+		found := false
+		err := fs.WalkDir(os.DirFS(src), ".", func(name string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
 			}
-		} else if strings.HasSuffix(name, ".proto") {
-			found = true
-			return fs.SkipAll
+			if entry.IsDir() {
+				if (in == rawModule || in == protoModule) && skipSourceDir(src, name, "") {
+					return fs.SkipDir
+				}
+			} else if strings.HasSuffix(name, ".proto") {
+				found = true
+				return fs.SkipAll
+			}
+			return nil
+		})
+		if err != nil || found {
+			return found, err
 		}
-		return nil
-	})
-	return found
+	}
+	return false, nil
 }
 
 func protoSourceConfig(root, target string) *ProjectConfig {

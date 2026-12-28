@@ -145,18 +145,17 @@ sf prove --dir ../inventory-model --generated ../inventory-app --peer ../invento
 
 ## 复现和定位故障
 
-在仓库根目录运行 `task verify:all` 做总验收。下列目标可以单独运行。
+专项语义检查与应用启动分开执行。下列目标可以单独运行。
 
 | 命令 | 主要检查 |
 | --- | --- |
 | `task proto:check` | Buf 构建、lint、全新生成后逐项比对框架 Go 绑定及目录 |
 | `task test:formal` | 证明库、公理审计、真实三段流水线证书及六个检查器重放 |
-| `task test:models` | Todo、Wiki、文章和 IoT Twin 的严格鉴权及模型证明 |
+| `task test:models` | Todo、Wiki 的严格鉴权及模型证明 |
 | `task test:framework` | CLI、七个插件、真实生成工程、篡改反例、长链与负向证明 |
 | `task test:polyglot` | 同一库存模型生成 Go 与 Node，核对两份真实应用证书，交叉调用两个服务并检查独立合法却不一致的反例 |
 | `task test:wire` | Go 与 Protobuf-ES 双向交换含极值、未知字段、嵌套映射与不同合法编码的消息，回读结果由 Lean 检查 |
 | `task test:semantics` | 同一份契约生成 Go 与 Node，比对证明条款，用实测轨迹和状态快照实例化定理并独立重放 |
 | `task test:capacity` | 两端各十轮阻塞末段，核对 103 个唯一回执和第 104 个提交的等待 |
-| `task test:browser` | 两套后端的桌面和手机 CRUD、刷新、无障碍回归、404、只有元数据的 400 和改写为 429 的实际错误响应 |
 
 出现 `descriptor/IR mismatch` 时先对照入口清单和扩展定义。出现 `materialized model` 时对照源和目标的 `proto/`。编译绑定或接线不符时先保留现场，检查对应插件、版本和生成文件。证书不匹配时用另一个 `--out` 文件复验并比较差异。只在确认新契约与实测结论都符合预期后替换保存的证书。

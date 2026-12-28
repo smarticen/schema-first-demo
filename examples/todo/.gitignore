@@ -1,3 +1,6 @@
 /out/
-/web/dist/
-/web/src/generated/
+/bin/
+/data/
+/.task/
+/src/web/dist/
+/node_modules/

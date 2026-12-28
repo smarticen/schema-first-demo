@@ -30,20 +30,17 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 for target in $targets; do
-  src="$tmp/source-$target"
+  src="$tmp/$target/pipeline"
+  mkdir -p "$src/proto/api"
+  cp -R "$here/../../proto/testdata/pipeline" "$src/proto/api/"
   out="$tmp/app-$target"
   log="$tmp/$target.log"
-  mkdir -p "$src/proto/api/pipeline/v1"
-  cp "$here/../../proto/sf/arch/v2/examples/pipeline.proto" "$src/proto/api/pipeline/v1/"
-  printf 'name: resident\ntarget: %s\ndb: none\n' "$target" >"$src/sf.yaml"
-  if [ "$target" = go ]; then
-    echo "go_module: example.com/resident" >>"$src/sf.yaml"
-  else
+  if [ "$target" = typescript ]; then
     mkdir -p "$src/web"
     cp -R "$here/node/server" "$src/web/"
   fi
 
-  "$sf" generate --dir "$src" --out "$out"
+  "$sf" generate --dir "$src" --target "$target" --out "$out"
   if [ "$target" = go ]; then
     mkdir -p "$out/internal/resident"
     cp "$here/go/resident_test.go.tmpl" "$out/internal/resident/resident_test.go"

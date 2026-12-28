@@ -3,9 +3,12 @@ module schema-first-demo
 go 1.26.11
 
 require (
-	github.com/go-kratos/kratos/v3 v3.0.1-0.20261123032133-56cfd65deee9
+	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20261204210525-474a40234d2e.2
+	github.com/bufbuild/protocompile v0.14.1
+	github.com/go-kratos/kratos/v3 v3.0.0
 	github.com/go-sql-driver/mysql v1.11.0
-	github.com/jackc/pgx/v5 v5.14.0
+	github.com/gofrs/flock v0.13.2
+	github.com/jackc/pgx/v5 v5.14.1
 	github.com/jhump/protoreflect/v2 v2.0.1
 	github.com/spf13/cobra v1.10.2
 	go.einride.tech/aip v0.87.0
@@ -28,13 +31,14 @@ require (
 	github.com/ncruces/go-strftime v1.2.2 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/spf13/pflag v1.1.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/tools v0.54.0 // indirect
-	google.golang.org/grpc v1.85.0 // indirect
+	google.golang.org/grpc v1.86.0 // indirect
 	modernc.org/gc/v2 v2.6.6 // indirect
 	modernc.org/gc/v3 v3.2.1 // indirect
-	modernc.org/libc v1.83.5 // indirect
+	modernc.org/libc v1.83.6 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.13.2 // indirect
 )

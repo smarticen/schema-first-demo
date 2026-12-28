@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { childrenOf, first, models, referenced } from "../.build/src/fields.js";
 import { ResourceSchema, ResourceService, resource, resources } from "../.build/src/gen/resource.js";
-import { services } from "../.build/src/gen/sdk.js";
-import { filterFor, href, routeFor } from "../.build/src/routes.js";
+import { can, services } from "../.build/src/gen/sdk.js";
+import { accessFor, filterFor, href, routeFor } from "../.build/src/routes.js";
 
 const id = "8ab1126c-9544-411b-9c0b-a11a8de728ff";
 
@@ -36,6 +36,25 @@ for (const model of models) {
     );
     const record = create(model.schema, { id });
     assert.deepEqual(fromBinary(model.schema, toBinary(model.schema, record)), record);
+  });
+
+  test(`${model.name} navigation and actions follow the resource's RPC permissions`, () => {
+    const methods = model.methods;
+    for (const method of Object.values(methods)) {
+      assert.equal(method.parent, model.service);
+    }
+    for (const principal of [null, { id: "reader", permissions: [`${model.name}:read`] }]) {
+      const grants = accessFor(model, principal);
+      assert.equal(grants.list, can(methods.list, principal));
+      assert.equal(grants.detail, can(methods.get, principal));
+      assert.equal(grants.create, can(methods.create, principal));
+      assert.equal(grants.edit, model.editable && grants.detail && can(methods.update, principal));
+      assert.equal(grants.remove, can(methods.remove, principal));
+    }
+    // A reference filter is never an access grant.
+    assert.equal(routeFor("/?invalid=1"), undefined);
+    assert.equal(routeFor("", model).model, model);
+    assert.equal(routeFor(`#/${model.name}/${id}`).panel.id, id);
   });
 
   test(`${model.name} links round trip and unrelated filters fail closed`, () => {

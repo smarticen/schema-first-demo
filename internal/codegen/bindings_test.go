@@ -1,12 +1,13 @@
 package codegen
 
 import (
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/descriptorpb"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/descriptorpb"
 )
 
 func TestApplicationBindings(test *testing.T) {
@@ -16,8 +17,8 @@ func TestApplicationBindings(test *testing.T) {
 		test.Fatal(err)
 	}
 	configuration := `application: Catalog
-providers: [NewIndex]
-overrides: [CreateArticle]
+principal: Principal
+overrides: [CreateArticle, GetArticle, ListArticles, UpdateArticle, DeleteArticle]
 queries:
   Count: SELECT count(*) FROM articles
 `
@@ -31,11 +32,41 @@ queries:
 	if err := Generate(root, options, files); err != nil {
 		test.Fatal(err)
 	}
-	for path, expected := range map[string]string{"internal/service/article_rpc_gen.go": "s.app.Preview", "internal/data/statements_gen.go": "SELECT count(*) FROM articles", "internal/biz/contracts/article/types_gen.go": "type GetArticleRequest struct", "cmd/server/wire.go": "biz.NewCatalog"} {
+	check := func(path string, expected ...string) string {
+		test.Helper()
 		raw, err := os.ReadFile(filepath.Join(root, path))
-		if err != nil || !strings.Contains(string(raw), expected) || !strings.Contains(string(raw), "DO NOT EDIT") {
-			test.Fatalf("%s missing %s, %v", path, expected, err)
+		if err != nil {
+			test.Fatal(err)
 		}
+		for _, want := range append(expected, "DO NOT EDIT") {
+			if !strings.Contains(string(raw), want) {
+				test.Errorf("%s missing %q", path, want)
+			}
+		}
+		return string(raw)
+	}
+	check("internal/service/article_rpc_gen.go", "s.app.Preview")
+	check("internal/data/statements_gen.go", "SELECT count(*) FROM articles")
+	check("internal/biz/contracts/article/types_gen.go", "type GetArticleRequest struct")
+	check("cmd/server/wire.go", "biz.ProvideApplication")
+	check("internal/biz/application_gen.go", "type ArticleActions interface")
+	check("internal/biz/provider_gen.go", "wire.Bind(new(ArticleActions), new(*ArticleUsecase))")
+	const port = "internal/biz/application_gen.go"
+	check(port, "type Catalog interface",
+		"CreateArticle(context.Context, *Article) (*Article, error)",
+		"GetArticle(context.Context, uuid.UUID) (*Article, error)",
+		"ListArticles(context.Context, ...ListOption) ([]*Article, error)",
+		"UpdateArticle(context.Context, *Article) (*Article, error)",
+		"DeleteArticle(context.Context, uuid.UUID) error",
+		"Preview(context.Context, *article.GetArticleRequest) (*article.Article, error)",
+		"Principal(context.Context) (string, []string, []string, []string, error)")
+	handlers := check("internal/service/article.go", "app biz.Catalog", "biz.Catalog.CreateArticle", "biz.Catalog.GetArticle", "s.app.ListArticles", "biz.Catalog.UpdateArticle", "biz.Catalog.DeleteArticle", "tx.WithArticleUpdate(ctx, apply)")
+	if strings.Contains(handlers, "*biz.Catalog") || strings.Contains(handlers, "s.app == nil") {
+		test.Fatal("service must depend on the application interface and protect updates with overrides")
+	}
+	hooks := check("internal/server/hooks.go", "work biz.Catalog", "work.Principal(ctx)", "errors.Forbidden")
+	if strings.Contains(hooks, "func access(") || strings.Contains(hooks, "biz.Denied") || strings.Contains(hooks, "protobuf/proto") {
+		test.Fatal("principal-only bindings included middleware dependencies")
 	}
 
 	// Changing the RPC shape must update the adapter, never the usecase.
@@ -53,12 +84,16 @@ queries:
 	if raw, err := os.ReadFile(adapter); err != nil || !strings.Contains(string(raw), "stream.Send(") {
 		test.Fatalf("stream conversion missing: %v", err)
 	}
+	check(port, "Preview(context.Context, *article.GetArticleRequest, func(*article.Article) error) error")
 	service.Method = service.Method[:len(service.Method)-1]
 	if err := Generate(root, options, files); err != nil {
 		test.Fatal(err)
 	}
 	if _, err := os.Stat(adapter); !os.IsNotExist(err) {
 		test.Fatal("obsolete stream adapter retained")
+	}
+	if _, err := os.Stat(filepath.Join(root, "internal/biz/contracts/article/types_gen.go")); !os.IsNotExist(err) || strings.Contains(check(port), "Preview") {
+		test.Fatal("obsolete application contract retained")
 	}
 	if raw, err := os.ReadFile(bizPath); err != nil || string(raw) != string(custom) {
 		test.Fatal("business implementation changed")
@@ -74,6 +109,34 @@ queries:
 		test.Fatal("hand-written service replaced")
 	}
 }
+
+func TestInvalidApplicationBindings(t *testing.T) {
+	for config, want := range map[string]string{
+		"application: Catalog\nproviders: [NewIndex]":                          "field providers not found",
+		"application: private":                                                 "invalid application type",
+		"application: Catalog\ncookie: sid":                                    "requires bindings.middleware",
+		"application: Catalog\nprincipal: principal":                           "invalid application method",
+		"application: Catalog\nprincipal: Authorize\nmiddleware: Authorize":    "duplicate application method",
+		"application: Catalog\noverrides: [Unknown]":                           "unknown CRUD override",
+		"application: Catalog\noverrides: [GetArticle, GetArticle]":            "duplicate CRUD override",
+		"application: Catalog\noverrides: [GetArticle]\nprincipal: GetArticle": "duplicate application method",
+	} {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "schema/bindings"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "schema/bindings/app.yaml"), []byte(config), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := Generate(root, Options{GoModule: "example.com/demo"}, syntheticArticleFDS()); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("bindings %q: want %q, got %v", config, want, err)
+		}
+		if _, err := os.Stat(filepath.Join(root, "internal")); !os.IsNotExist(err) {
+			t.Errorf("invalid bindings %q emitted files", config)
+		}
+	}
+}
+
 func TestResourceChoiceAndMap(t *testing.T) {
 	files := syntheticArticleFDS()
 	file := files.File[len(files.File)-1]

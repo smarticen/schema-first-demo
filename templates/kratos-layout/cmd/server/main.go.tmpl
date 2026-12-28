@@ -1,11 +1,15 @@
-package main
+package {{if .Bound}}bootstrap{{else}}main{{end}}
 
 import (
 	"flag"
+{{- if .Bound}}
+	"io/fs"
+{{- end}}
 	"log/slog"
 	"os"
 
-	"{{.GoModule}}/internal/conf"
+	{{if .Bound}}"{{.GoModule}}/internal/biz"
+	{{end}}"{{.GoModule}}/internal/conf"
 	"{{.GoModule}}/internal/server"
 
 	"github.com/go-kratos/kratos/contrib/otel/v3/tracing"
@@ -21,7 +25,7 @@ import (
 	_ "go.uber.org/automaxprocs"
 )
 
-// go build -ldflags "-X main.Version=x.y.z"
+// go build -ldflags "-X {{if .Bound}}{{.GoModule}}/cmd/server{{else}}main{{end}}.Version=x.y.z"
 var (
 	// Name is the name of the compiled software.
 	Name = "{{.Name}}"
@@ -61,7 +65,12 @@ func newApp(logger *slog.Logger, gs *grpc.Server, hs *http.Server, opts *server.
 	)
 }
 
+{{if .Bound}}
+// Run starts the generated transports with application-owned logic and assets.
+func Run(build biz.Factory, assets fs.FS) {
+{{else}}
 func main() {
+{{end}}
 	flag.Parse()
 	logger := log.NewLogger(
 		slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
@@ -92,7 +101,7 @@ func main() {
 		panic(err)
 	}
 
-	app, cleanup, err := wireApp(bc.Server, {{if ne .DB "none"}}bc.Data, {{end}}logger)
+	app, cleanup, err := wireApp(bc.Server, {{if ne .DB "none"}}bc.Data, {{end}}logger{{if .Bound}}, build, assets{{end}})
 	if err != nil {
 		panic(err)
 	}

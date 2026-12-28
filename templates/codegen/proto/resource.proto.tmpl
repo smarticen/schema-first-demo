@@ -1,0 +1,168 @@
+syntax = "proto3";
+
+package {{.Name}}.v1;
+
+{{- range .ProtoImports
+    "buf/validate/validate.proto"
+    "google/api/annotations.proto"
+    "google/api/field_behavior.proto"
+    "google/protobuf/empty.proto"
+    "google/protobuf/field_mask.proto"
+    "google/protobuf/timestamp.proto"
+    "sf/arch/v2/arch.proto" }}
+import {{quote .}};
+{{- end}}
+{{if .GoPackage}}
+option go_package = {{quote .GoPackage}};
+{{end}}
+// {{.Type}}Service provides AIP-style CRUD endpoints for {{.Name}} resources.
+service {{.Type}}Service {
+  option (sf.arch.v2.cell) = {
+    domain: "{{.Name}}"
+    owner: "core"
+{{- if .Starter}}
+    meta: { key: "sf.starter" value: "crud" }
+{{- if .Title}}
+    meta: { key: "title" value: {{quote .Title}} }
+{{- end}}
+{{- end}}
+{{- if and (eq .Target "typescript") (not .Starter)}}
+    deployment: { language: TARGET_LANGUAGE_TYPESCRIPT }
+{{- end}}
+    summary: "{{.Type}} management service"
+    state: {
+      state_message: "{{.Name}}.v1.{{.Type}}"
+      access_mode: STATE_ACCESS_MODE_EXTERNAL_STORE
+      durability: { storage_ref: "db:{{.Table}}" }
+    }
+  };
+
+  rpc Create{{.Type}} (Create{{.Type}}Request) returns ({{.Type}}) {
+    option (google.api.http) = {
+      post: "/v1/{{.Table}}/create"
+      body: "{{.Name}}"
+    };
+    option (sf.arch.v2.port) = {
+      policy: {
+        auth: { permissions: ["{{.Name}}:write"] }
+        idempotent: true
+        audit_log: true
+      }
+    };
+  }
+
+  rpc List{{.Collection}} (List{{.Collection}}Request) returns ({{.Type}}Set) {
+    option (google.api.http) = {
+      get: "/v1/{{.Table}}/list"
+    };
+    option (sf.arch.v2.port) = {
+      policy: {
+        auth: { permissions: ["{{.Name}}:read"] }
+        cache: { ttl_seconds: 15, key_fields: ["page_size", "page_token", "filter", "order_by"] }
+      }
+    };
+  }
+
+  rpc Get{{.Type}} (Get{{.Type}}Request) returns ({{.Type}}) {
+    option (google.api.http) = {
+      get: "/v1/{{.Table}}/{id}"
+    };
+    option (sf.arch.v2.port) = {
+      policy: {
+        auth: { permissions: ["{{.Name}}:read"] }
+        cache: { ttl_seconds: 30, key_fields: ["id"] }
+      }
+    };
+  }
+
+  rpc Update{{.Type}} (Update{{.Type}}Request) returns ({{.Type}}) {
+    option (google.api.http) = {
+      put: "/v1/{{.Table}}/update"
+      body: "{{.Name}}"
+    };
+    option (sf.arch.v2.port) = {
+      policy: {
+        auth: { permissions: ["{{.Name}}:write"] }
+        audit_log: true
+      }
+    };
+  }
+
+  rpc Delete{{.Type}} (Delete{{.Type}}Request) returns (google.protobuf.Empty) {
+    option (google.api.http) = {
+      delete: "/v1/{{.Table}}/{id}"
+    };
+    option (sf.arch.v2.port) = {
+      policy: {
+        auth: { permissions: ["{{.Name}}:write"] }
+        audit_log: true
+      }
+    };
+  }
+}
+{{if .SoftDelete}}
+enum {{.Type}}Status {
+  {{upper .Name}}_STATUS_UNSPECIFIED = 0;
+  {{upper .Name}}_STATUS_ACTIVE = 1;
+  {{upper .Name}}_STATUS_DELETED = 2;
+}
+{{end}}
+{{- if .ModelDeclaration}}
+{{.ModelDeclaration}}
+  string id = 10001 [(buf.validate.field) = { string: { uuid: true }, ignore: IGNORE_IF_ZERO_VALUE }];
+  google.protobuf.Timestamp created_at = 10002;
+  google.protobuf.Timestamp updated_at = 10003;
+  {{.Type}}Status status = 10004;
+{{- else}}
+message {{.Type}} {
+  string id = 1 [(buf.validate.field) = { string: { uuid: true }, ignore: IGNORE_IF_ZERO_VALUE }];
+{{- range $i, $field := .Fields}}
+  {{$field.ProtoType}} {{$field.Name}} = {{add $i 2}} [(sf.arch.v2.field_contract) = { filterable: true, sortable: true }];
+{{- end}}
+  google.protobuf.Timestamp created_at = {{add (len .Fields) 2}};
+  google.protobuf.Timestamp updated_at = {{add (len .Fields) 3}};
+{{- if .SoftDelete}}
+  {{.Type}}Status status = {{add (len .Fields) 4}};
+{{- end}}
+{{- end}}
+}
+
+message {{.Type}}Set {
+  repeated {{.Type}} {{.Table}} = 1;
+  string next_page_token = 2;
+}
+
+message Create{{.Type}}Request {
+  {{.Type}} {{.Name}} = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message Get{{.Type}}Request {
+  string id = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message List{{.Collection}}Request {
+  int32 page_size = 1 [(buf.validate.field).int32 = { gte: 0, lte: 100 }];
+  string page_token = 2;
+  string filter = 3;
+  string order_by = 4;
+}
+
+message Update{{.Type}}Request {
+  {{.Type}} {{.Name}} = 1 [(google.api.field_behavior) = REQUIRED];
+  google.protobuf.FieldMask update_mask = 2 [(google.api.field_behavior) = REQUIRED];
+  option (buf.validate.message).cel = {
+    id: "{{.Name}}.update.identity"
+    message: "{{.Name}}.id and at least one update_mask path are required"
+    expression: "has(this.{{.Name}}) && this.{{.Name}}.id != '' && this.update_mask.paths.size() > 0"
+  };
+}
+
+message Delete{{.Type}}Request {
+  string id = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.uuid = true
+  ];
+}

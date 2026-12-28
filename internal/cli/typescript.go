@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -10,44 +11,34 @@ import (
 	"slices"
 	"strings"
 
-	"schema-first-demo/internal/archir"
+	"schema-first-demo/internal/plugin/sftypescript"
 	"schema-first-demo/templates"
 
 	"go.yaml.in/yaml/v3"
-	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/types/descriptorpb"
 )
 
 const tsPlan = "buf.gen.typescript.yaml"
 
 // A layout export preserves the templates that sf new renders in a project.
 func installTypeScriptScaffold(root string, data projectTemplateData, export bool) error {
-	install := func(name string, raw []byte) error {
+	for _, name := range []string{"buf.lock", ".gitignore", ".gitleaks.toml", ".jscpd.json.tmpl"} {
 		rel := name
 		if !export {
 			rel = strings.TrimSuffix(name, ".tmpl")
 		}
 		dst := filepath.Join(root, rel)
 		if fileExists(dst) {
-			return nil
+			continue
 		}
-		return writeTemplateFile(dst, raw, name != rel, data, "", rel)
-	}
-	for _, name := range []string{"buf.lock", ".gitignore", ".gitleaks.toml", ".jscpd.json.tmpl"} {
 		raw, err := templates.FS.ReadFile("kratos-layout/" + name)
 		if err != nil {
 			return err
 		}
-		if err := install(name, raw); err != nil {
+		if err := writeTemplateFile(dst, raw, name != rel, data, "", rel); err != nil {
 			return err
 		}
 	}
-	if !data.Todo {
-		return nil
-	}
-	return templates.Walk([]string{"todo/go/proto/api"}, func(name string, raw []byte) error {
-		return install("proto/api/"+name, raw)
-	})
+	return nil
 }
 
 // No Go skeleton or Go compiler is needed for a Node-only application.
@@ -57,11 +48,6 @@ func newTypeScriptApp(root string, data projectTemplateData) error {
 	}
 	if err := prepareAPIWorkspace(root, "generated.local"); err != nil {
 		return err
-	}
-	if data.Todo {
-		if err := installWebLayout(root, "web", true); err != nil {
-			return err
-		}
 	}
 	values := map[string]string{"name": data.Name, "target": targetTypeScript}
 	if serverDB(data.DB) {
@@ -95,49 +81,31 @@ func copyEmbeddedOnce(src, dest string) error {
 	return os.WriteFile(dest, raw, 0644)
 }
 
-// Only the Todo starter and its exported layout include these sources.
-func installWebLayout(root, dir string, node bool) error {
-	if err := installWebAssets(root, dir, node); err != nil {
-		return err
-	}
-	web := filepath.Join(root, dir)
-	if err := copyLayoutOnce("todo/web", web); err != nil || !node {
-		return err
-	}
-	for _, part := range []string{"server", "test"} {
-		if err := copyLayoutOnce("todo/node/"+part, filepath.Join(web, part)); err != nil {
-			return err
-		}
-	}
-	return copyEmbeddedOnce("todo/node/README.md", filepath.Join(root, "README.md"))
+func installWebAssets(root, dir string, node bool) error {
+	return installWebLayout(root, dir, sftypescript.WebLayout{Node: node})
 }
 
-func installWebAssets(root, dir string, node bool) error {
-	return fs.WalkDir(templates.FS, "typescript", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+func installWebLayout(root, dir string, layout sftypescript.WebLayout) error {
+	if err := copyEmbeddedOnce("typescript/"+tsPlan, filepath.Join(root, tsPlan)); err != nil {
+		return err
+	}
+	return layout.Render(func(rel string, data []byte) error {
+		dest := filepath.Join(root, dir, filepath.FromSlash(rel))
+		if fileExists(dest) {
+			return nil
+		}
+		if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 			return err
 		}
-		rel := strings.TrimPrefix(path, "typescript/")
-		if strings.HasPrefix(rel, "console/") || (!node && strings.HasPrefix(rel, "server/")) {
-			return nil
-		}
-		switch rel {
-		case "buf.yaml", "api-config.ts":
-			return nil
-		case tsPlan:
-			return copyEmbeddedOnce(path, filepath.Join(root, rel))
-		}
-		return copyEmbeddedOnce(path, filepath.Join(root, dir, filepath.FromSlash(rel)))
+		return os.WriteFile(dest, data, 0644)
 	})
 }
 
 // A schema-only service starts with a usable client and an editable entry
 // point. The stock manifest may already exist in a previously headless app.
 // Never turn a custom SDK workspace or a private worker into a website.
-func installRPCWeb(root string, cfg *ProjectConfig, arch *archir.Architecture) error {
-	if !slices.ContainsFunc(arch.Cells, func(c *archir.Cell) bool {
-		return c.IsInput() && !c.Internal && c.Deployment.Language == cfg.language() && len(c.RPCInputs) != 0
-	}) || filepath.Clean(cfg.Web.DistDir) != filepath.Join(cfg.Web.Dir, "dist") {
+func installRPCWeb(root string, cfg *ProjectConfig) error {
+	if filepath.Clean(cfg.Web.DistDir) != filepath.Join(cfg.Web.Dir, "dist") {
 		return nil
 	}
 	web := filepath.Join(root, cfg.Web.Dir)
@@ -160,11 +128,12 @@ func installRPCWeb(root string, cfg *ProjectConfig, arch *archir.Architecture) e
 			return nil
 		}
 	}
-	if err := copyLayoutOnce("typescript/console", web); err != nil {
-		return err
+	// installNodeServer owns the runtime. Only install the shared UI here.
+	view := sftypescript.Console
+	if fileExists(filepath.Join(web, "src/gen/pages/App.tsx")) {
+		view = sftypescript.Pages
 	}
-	// installNodeServer owns the runtime; the console only needs the shared UI.
-	return installWebAssets(root, cfg.Web.Dir, false)
+	return installWebLayout(root, cfg.Web.Dir, sftypescript.WebLayout{Name: cfg.Name, View: view})
 }
 
 func ensureWebDeps(web string, node bool, env []string) error {
@@ -223,24 +192,6 @@ const (
 // under Buf with their own output paths, options and generation strategies.
 type tsBufPlans struct {
 	sdk, extra []byte
-}
-
-// Protobuf-ES needs include_imports to emit cross-package message types.
-// Remove unrelated imported RPCs and private services at descriptor level,
-// keeping even messages declared in the same file as an excluded service.
-func tsExcludedServices(fds *descriptorpb.FileDescriptorSet, arch *archir.Architecture) []string {
-	var excluded []string
-	for _, f := range fds.File {
-		pkg := protoreflect.FullName(f.GetPackage())
-		for _, service := range f.Service {
-			name := string(pkg.Append(protoreflect.Name(service.GetName())))
-			if cell := arch.CellByFullName[name]; cell == nil || cell.Internal {
-				excluded = append(excluded, name)
-			}
-		}
-	}
-	slices.Sort(excluded)
-	return excluded
 }
 
 func tsGenerationPlan(root, web, exe, overrides string, excluded []string, node bool, db string) (tsBufPlans, error) {
@@ -325,7 +276,7 @@ func configureTSPlugin(p map[string]any, web, exe, overrides string, excluded []
 						}
 					}
 				}
-				if serverDB(db) && !hasPluginOption(opts, "db") {
+				if db != "" && !hasPluginOption(opts, "db") {
 					opts = append(opts, "db="+db)
 				}
 			}
@@ -378,7 +329,7 @@ func configureTSPlugin(p map[string]any, web, exe, overrides string, excluded []
 	return true, nil
 }
 
-func generateTypeScript(root string, cfg *ProjectConfig, fds *descriptorpb.FileDescriptorSet, arch *archir.Architecture, env []string) error {
+func generateTypeScript(root string, cfg *ProjectConfig, services sftypescript.ServicePlan, env []string) error {
 	web := filepath.Join(root, cfg.Web.Dir)
 	if err := ensureWebDeps(web, cfg.Target == targetTypeScript, env); err != nil {
 		return err
@@ -387,7 +338,7 @@ func generateTypeScript(root string, cfg *ProjectConfig, fds *descriptorpb.FileD
 	if err != nil {
 		return err
 	}
-	plan, err := tsGenerationPlan(root, web, exe, cfg.Codegen.TemplateDir, tsExcludedServices(fds, arch), cfg.Target == targetTypeScript, cfg.DB)
+	plan, err := tsGenerationPlan(root, web, exe, cfg.Codegen.TemplateDir, services.Excluded, cfg.Target == targetTypeScript, cfg.DB)
 	if err != nil {
 		return err
 	}
@@ -428,7 +379,10 @@ func generateTypeScript(root string, cfg *ProjectConfig, fds *descriptorpb.FileD
 	if err := syncSDK(src, filepath.Join(web, "src", "gen")); err != nil {
 		return err
 	}
-	return installRPCWeb(root, cfg, arch)
+	if services.HasBrowserRPC {
+		return installRPCWeb(root, cfg)
+	}
+	return nil
 }
 
 // Run only after codegen.custom so generated UI and server modules enter
@@ -490,22 +444,33 @@ func installNodeServer(src, web string) error {
 // Existing projects own their manifests. Only request a migration when a
 // generated worker actually imports a dependency absent from the project.
 func checkNodeCellDeps(src, web string) error {
+	raw, err := templates.FS.ReadFile("typescript/server/package.json")
+	if err != nil {
+		return err
+	}
+	var manifest struct{ Dependencies map[string]string }
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return err
+	}
 	var missing []string
-	for _, dep := range []struct{ file, name, version string }{
-		{"cell_runtime.ts", "p-queue", "10.0.0"},
-		{"cells.ts", "@sindresorhus/fnv1a", "4.0.0"},
-	} {
-		body, err := os.ReadFile(filepath.Join(src, "gen", dep.file))
+	for _, file := range []string{"cell_runtime.ts", "cells.ts"} {
+		body, err := os.ReadFile(filepath.Join(src, "gen", file))
 		if err != nil {
 			return err
 		}
-		if bytes.Contains(body, []byte(dep.name)) && !fileExists(filepath.Join(web, "node_modules", dep.name, "package.json")) &&
-			!fileExists(filepath.Join(web, "server", "node_modules", dep.name, "package.json")) {
-			missing = append(missing, dep.name+"@"+dep.version)
+		for name, version := range manifest.Dependencies {
+			if !bytes.Contains(body, []byte(`from "`+name+`"`)) && !bytes.Contains(body, []byte("from '"+name+"'")) {
+				continue
+			}
+			if !fileExists(filepath.Join(web, "node_modules", name, "package.json")) &&
+				!fileExists(filepath.Join(web, "server", "node_modules", name, "package.json")) {
+				missing = append(missing, name+"@"+version)
+			}
 		}
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("missing Node cell dependencies in %s: run npm install --save-exact %s there and regenerate", web, strings.Join(missing, " "))
+		slices.Sort(missing)
+		return fmt.Errorf("missing Node cell dependencies in %s: run npm install --save-exact %s there and regenerate", web, strings.Join(slices.Compact(missing), " "))
 	}
 	return nil
 }
@@ -599,4 +564,33 @@ func syncSDK(src, dst string) error {
 		}
 	}
 	return nil
+}
+
+// Run the application's own scripts against this generation, never a stale
+// default output. The temporary tsconfig extends all application settings.
+func buildApplicationWeb(source, generated string, env []string, test bool) error {
+	sdk := filepath.Join(generated, "web")
+	config := filepath.Join(generated, ".sf", "tsconfig.json")
+	body, err := json.Marshal(map[string]any{
+		"extends": filepath.Join(source, "tsconfig.json"),
+		"compilerOptions": map[string]any{
+			"paths": map[string][]string{"@gen/*": {filepath.ToSlash(filepath.Join(sdk, "*"))}},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(config, body, 0600); err != nil {
+		return err
+	}
+	env = append(env, "SF_WEB_SDK="+sdk, "TSX_TSCONFIG_PATH="+config)
+	if err := runCmd(source, env, "npm", "run", "check", "--", "--project", config); err != nil {
+		return err
+	}
+	if test {
+		if err := runCmd(source, env, "npm", "test", "--if-present"); err != nil {
+			return err
+		}
+	}
+	return runCmd(source, env, "npm", "run", "build")
 }

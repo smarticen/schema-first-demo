@@ -16,15 +16,7 @@ import (
 
 func TestArchV2MultiParadigmGoGenerationAndRace(t *testing.T) {
 	sfBin := buildTestSF(t)
-	projDir := filepath.Join(t.TempDir(), "multiparadigm")
-	if out, err := runBin(filepath.Dir(projDir), sfBin, "new", projDir, "--name", "multiparadigm", "--module", "example.com/multiparadigm", "--db", "sqlite"); err != nil {
-		t.Fatalf("sf new failed: %v\n%s", err, out)
-	}
-
-	protoPath := filepath.Join(projDir, "proto/api", "mesh", "v1", "mesh.proto")
-	if err := os.MkdirAll(filepath.Dir(protoPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	model, projDir := t.TempDir(), t.TempDir()
 	meshProto := `syntax = "proto3";
 
 package mesh.v1;
@@ -160,11 +152,8 @@ service DocReplicaService {
   rpc Merge (DocState) returns (Ack);
 }
 `
-	if err := os.WriteFile(protoPath, []byte(meshProto), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if out, err := runBin(projDir, sfBin, "generate"); err != nil {
+	writeEchoFile(t, model, "proto/api/mesh/v1/mesh.proto", meshProto)
+	if out, err := runBin(model, sfBin, "generate", "--out", projDir); err != nil {
 		t.Fatalf("sf generate failed: %v\n%s", err, out)
 	}
 	if err := os.WriteFile(filepath.Join(projDir, "internal/biz/lifecycle_probe.go"), []byte(lifecycleProbe), 0o644); err != nil {
@@ -300,8 +289,6 @@ func assertArchitectureShutdown(t *testing.T, dir, server string, sig os.Signal)
 	const localConfig = `server:
   http: {addr: "127.0.0.1:0", timeout: 5s}
   grpc: {addr: "127.0.0.1:0", timeout: 5s}
-data:
-  database: {driver: sqlite, source: ":memory:"}
 `
 	if err := os.WriteFile(config, []byte(localConfig), 0o600); err != nil {
 		t.Fatal(err)

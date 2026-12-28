@@ -2,16 +2,15 @@ package cli
 
 import (
 	"bytes"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/dbsnapshot"
+	"schema-first-demo/internal/migration"
 
 	"github.com/spf13/cobra"
 )
@@ -24,104 +23,26 @@ func migrationDir(root string) string {
 }
 
 func atlas(work string, args ...string) ([]byte, error) {
-	return runAtlas(work, nil, args...)
+	return migration.Atlas(findAtlasBin()).Run(work, nil, args...)
 }
 
-func runAtlas(work string, extraEnv []string, args ...string) ([]byte, error) {
-	bin := findAtlasBin()
-	if bin == "" {
-		return nil, fmt.Errorf("atlas is required for versioned migrations (run sf tools install)")
-	}
-	cmd := exec.Command(bin, args...)
-	cmd.Dir = work
-	cmd.Env = append(os.Environ(), extraEnv...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("atlas %s %s: %w\n%s%s", args[0], args[1], err, out, stderr.String())
-	}
-	return out, nil
-}
-
-func atlasDevURL(db string) string {
-	switch db {
-	case "postgres":
-		return "docker://postgres/17/dev?search_path=public"
-	case "mysql":
-		return "docker://mysql/8.4/dev"
-	case "sqlite":
-		return "sqlite://file?mode=memory&_fk=1"
-	}
-	return ""
-}
+func atlasDevURL(db string) string { return migration.DevURL(db) }
 
 func migrationURL(dir string) string { return "file://" + filepath.ToSlash(dir) }
 
 func checkHistory(dir string) error {
-	files, err := filepath.Glob(filepath.Join(dir, "*.sql"))
-	if err != nil {
-		return err
-	}
-	if len(files) == 0 {
-		return fmt.Errorf("no SQL migrations in %s: use sf migrate new <name>", dir)
-	}
-	if !fileExists(filepath.Join(dir, "atlas.sum")) {
-		return fmt.Errorf("missing atlas.sum in %s: review migrations and run sf migrate hash", dir)
-	}
-	_, err = atlas("", "migrate", "validate", "--dir", migrationURL(dir))
-	return err
+	return migration.Atlas(findAtlasBin()).CheckHistory(dir)
 }
 
-// Replay the actual Atlas history in isolation so transaction directives and
-// data migrations follow the same execution path as a fresh installation.
 func replaySQLite(dir, name string, starters ...*resourceSpec) (*dbsnapshot.Schema, []byte, error) {
-	if err := checkHistory(dir); err != nil {
-		return nil, nil, err
-	}
-	tmp, err := os.MkdirTemp("", "sf-replay-*")
-	if err != nil {
-		return nil, nil, err
-	}
-	defer os.RemoveAll(tmp)
-	// Atlas SQLite uses a process-wide temporary lock filename, even across
-	// unrelated database URLs. Isolate it only for this private replay. Real
-	// deployments still coordinate through Atlas's shared lock.
-	env := []string{"TMPDIR=" + tmp, "TMP=" + tmp, "TEMP=" + tmp}
-	if _, err = runAtlas(tmp, env, "migrate", "apply", "--dir", migrationURL(dir), "--url", "sqlite://replay.db?_fk=1"); err != nil {
-		return nil, nil, err
-	}
-	conn, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(tmp, "replay.db"))+"?mode=ro")
-	if err != nil {
-		return nil, nil, err
-	}
-	defer func() { _ = conn.Close() }()
-	for _, starter := range starters {
-		if starter == nil {
-			continue
-		}
-		if err := checkStarterStorage(conn, starter); err != nil {
-			return nil, nil, err
-		}
-	}
-	sc, err := dbsnapshot.IntrospectConn(name, conn)
-	if err != nil {
-		return nil, nil, err
-	}
-	ddl, err := dbsnapshot.SQLiteDDL(conn)
-	return sc, ddl, err
+	return migration.Atlas(findAtlasBin()).InspectSQLite(dir, name, starters...)
 }
 
 // inspectHistory returns both views of one isolated replay. Never point the
 // replay at the deployment URL, even when ATLAS_DATABASE_URL is set.
 func inspectHistory(dir string, cfg *ProjectConfig, starters ...*resourceSpec) (ddl, metadata []byte, err error) {
 	if cfg.DB == "sqlite" {
-		sc, raw, err := replaySQLite(dir, cfg.Name, starters...)
-		if err != nil {
-			return nil, nil, err
-		}
-		data, err := json.MarshalIndent(sc, "", "  ")
-		return raw, data, err
+		return migration.Atlas(findAtlasBin()).ReplaySQLite(dir, cfg.Name, starters...)
 	}
 	if err := checkHistory(dir); err != nil {
 		return nil, nil, err

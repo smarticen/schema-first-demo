@@ -23,7 +23,9 @@ var (
 
 func protoPaths(root string) protoLayout {
 	switch {
-	case dirExists(filepath.Join(root, standardProto.api)):
+	// A plugin-only build has generated Go packages in api/ and its
+	// configuration contract in proto/conf/. No API copies are required.
+	case dirExists(filepath.Join(root, standardProto.api)), fileExists(filepath.Join(root, standardProto.conf, "conf.proto")):
 		return standardProto
 	case dirExists(filepath.Join(root, legacyApp.api)):
 		return legacyApp
@@ -49,8 +51,8 @@ func apiRoot(root string) string {
 	return filepath.Join(root, protoPaths(root).api)
 }
 
-// A schema-only model has no application workspace yet. Legacy models may
-// contain only schema/sql or schema/templates before adding their first RPC.
+// A fresh model may consist of sf.yaml alone after a Git checkout because
+// Git omits empty proto directories. Keep legacy schema trees without sf.yaml.
 func isSchemaOnlyDir(root string) bool {
 	if isProtoSource(root) {
 		return true
@@ -58,8 +60,11 @@ func isSchemaOnlyDir(root string) bool {
 	if fileExists(filepath.Join(root, "go.mod")) || dirExists(filepath.Join(root, "api")) {
 		return false
 	}
+	if fileExists(filepath.Join(root, "sf.yaml")) && !fileExists(filepath.Join(root, "buf.yaml")) {
+		return true
+	}
 	if dirExists(filepath.Join(root, "proto/api")) || hasCRUDModels(root) {
-		return fileExists(filepath.Join(root, "sf.yaml")) && !fileExists(filepath.Join(root, "buf.yaml"))
+		return false
 	}
 	return dirExists(filepath.Join(root, "schema"))
 }

@@ -31,7 +31,9 @@ func MaskedResource(request protoreflect.MessageDescriptor) string {
 	needed := false
 	for i := 0; i < obj.Fields().Len(); i++ {
 		f := obj.Fields().Get(i)
-		if child := f.Message(); child != nil && child.FullName() != "google.protobuf.Timestamp" {
+		// A scalar map's synthetic entry has no nested required fields.
+		if child := f.Message(); child != nil && child.FullName() != "google.protobuf.Timestamp" &&
+			(!f.IsMap() || f.MapValue().Message() != nil) {
 			return ""
 		}
 		if f.Name() != "id" && fieldbehavior.Has(f, annotations.FieldBehavior_REQUIRED) {

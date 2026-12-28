@@ -3,6 +3,7 @@ import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { ArrowUpRight, Pencil, Plus, X } from "lucide-react";
 import { AlertDialog, Dialog, Switch } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import { Button } from "@/components/ui/button.js";
 import {
   childrenOf,
@@ -18,7 +19,7 @@ import {
 } from "./fields.js";
 import type { ResourceRecord } from "./gen/resource.js";
 import { Picker } from "./picker.js";
-import { ReferenceName } from "./records.js";
+import { ReferenceName, useClient } from "./records.js";
 import { href, type Panel as RoutePanel, type Scope } from "./routes.js";
 
 export type Panel = RoutePanel | { kind: "delete"; record: ResourceRecord };
@@ -200,7 +201,8 @@ function Details({ model, record, edit }: { model: Model; record: ResourceRecord
     ["创建时间", record.createdAt && dateFormat.format(timestampDate(record.createdAt))],
     ["更新时间", record.updatedAt && dateFormat.format(timestampDate(record.updatedAt))],
   ];
-  const children = childrenOf(model);
+  const { access, granted } = useClient(model);
+  const children = childrenOf(model).filter(({ model }) => access.get(model)?.list);
   return (
     <>
       <div className="-mx-2 min-h-0 overflow-y-auto overscroll-contain px-2 py-1">
@@ -232,22 +234,22 @@ function Details({ model, record, edit }: { model: Model; record: ResourceRecord
                   key={`${child.name}.${field.name}`}
                   className="flex items-center justify-between gap-3 text-primary"
                 >
-                  <a
+                  <Link
                     className="flex min-h-12 flex-1 items-center gap-2 font-semibold wrap-anywhere hover:underline"
-                    href={href(child, undefined, scope)}
+                    to={href(child, undefined, scope)}
                   >
                     {title}
                     <ArrowUpRight className="size-4 shrink-0" aria-hidden />
-                  </a>
-                  {!field.outputOnly && (
-                    <a
+                  </Link>
+                  {access.get(child)?.create && !field.outputOnly && (
+                    <Link
                       className="flex min-h-12 items-center gap-1 text-sm font-medium hover:underline"
                       aria-label={`新增${title}`}
-                      href={href(child, { kind: "create" }, scope)}
+                      to={href(child, { kind: "create" }, scope)}
                     >
                       <Plus className="size-4" aria-hidden />
                       新增
-                    </a>
+                    </Link>
                   )}
                 </div>
               );
@@ -266,7 +268,7 @@ function Details({ model, record, edit }: { model: Model; record: ResourceRecord
           )}
         </dl>
       </div>
-      {model.editable && (
+      {granted.edit && (
         <footer className="mt-5 flex justify-end">
           <Button onClick={edit}>
             <Pencil aria-hidden />

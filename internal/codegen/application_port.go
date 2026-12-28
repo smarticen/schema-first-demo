@@ -1,0 +1,125 @@
+package codegen
+
+import (
+	"fmt"
+	"go/token"
+
+	"google.golang.org/protobuf/compiler/protogen"
+)
+
+// The application implements only the hooks and RPCs selected by its schema.
+// The port and each transport adapter use the same domain contract packages.
+func (model *ProjectModel) applicationPort(b *Bindings) ([]byte, error) {
+	g := new(protogen.Plugin).NewGeneratedFile("application_gen.go", protogen.GoImportPath(model.GoModule+"/internal/biz"))
+	g.P(generatedHeader, "package biz")
+	g.P("type ", b.Application, " interface {")
+	declared := map[string]bool{}
+	declare := func(name string) error {
+		if !token.IsIdentifier(name) || !token.IsExported(name) {
+			return fmt.Errorf("invalid application method %q", name)
+		}
+		if declared[name] {
+			return fmt.Errorf("duplicate application method %q", name)
+		}
+		declared[name] = true
+		return nil
+	}
+	overrides := make(map[string]bool, len(b.Overrides))
+	for _, name := range b.Overrides {
+		if overrides[name] {
+			return nil, fmt.Errorf("duplicate CRUD override %q", name)
+		}
+		overrides[name] = true
+	}
+	for _, svc := range model.PublicServices() {
+		for _, method := range svc.Methods {
+			if svc.IsCRUD && method.CRUDRole != "" {
+				if !overrides[method.GoName] {
+					continue
+				}
+				delete(overrides, method.GoName)
+				crudPortMethod(g, svc, method)
+			} else {
+				rpcPortMethod(g, model.contractPackage(svc), method)
+			}
+			if err := declare(method.GoName); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for name := range overrides {
+		return nil, fmt.Errorf("unknown CRUD override %q", name)
+	}
+	ctx := protogen.GoImportPath("context").Ident("Context")
+	for _, hook := range []struct {
+		enabled bool
+		name    string
+		args    []any
+	}{
+		{b.Principal != "", b.Principal, []any{ctx, ") (string, []string, []string, []string, error)"}},
+		{b.Middleware != "", b.Middleware, []any{ctx, ", ", protogen.GoImportPath("google.golang.org/protobuf/reflect/protoreflect").Ident("Message"), ", string, string) (", ctx, ", error)"}},
+		{b.Local != "", "LocalEnabled", []any{") bool"}},
+		{b.Local != "", "LocalData", []any{") any"}},
+		{b.Downloads != "", "Download", []any{ctx, ", ", protogen.GoImportPath("net/url").Ident("Values"), ") ([]byte, string, string, error)"}},
+		{b.Schedule != "", "Tick", []any{ctx, ", ", protogen.GoImportPath("time").Ident("Time"), ", *", protogen.GoImportPath("log/slog").Ident("Logger"), ")"}},
+	} {
+		if !hook.enabled {
+			continue
+		}
+		if err := declare(hook.name); err != nil {
+			return nil, err
+		}
+		g.P(append([]any{hook.name, "("}, hook.args...)...)
+	}
+	g.P("}")
+	// Expose the default operations as injectable ports as well. A business
+	// override can delegate to the default implementation without recursion.
+	for _, svc := range model.Services {
+		if !svc.IsCRUD {
+			continue
+		}
+		g.P("type ", svc.Resource, "Actions interface {")
+		for _, method := range svc.Methods {
+			if method.CRUDRole != "" {
+				crudPortMethod(g, svc, method)
+			}
+		}
+		g.P("}")
+	}
+	if b.Cookie != "" {
+		g.P("type SessionState struct { Token string; Changed bool }")
+		g.P("type sessionKey struct{}")
+		g.P("func WithSession(ctx ", ctx, ", state *SessionState) ", ctx, " { return ", protogen.GoImportPath("context").Ident("WithValue"), "(ctx, sessionKey{}, state) }")
+		g.P("func Session(ctx ", ctx, ") *SessionState { state, _ := ctx.Value(sessionKey{}).(*SessionState); return state }")
+	}
+	return g.Content()
+}
+
+func crudPortMethod(g *protogen.GeneratedFile, svc *ServiceModel, m *MethodModel) {
+	ctx := protogen.GoImportPath("context").Ident("Context")
+	id := protogen.GoImportPath("github.com/google/uuid").Ident("UUID")
+	switch m.CRUDRole {
+	case "create", "update":
+		g.P(m.GoName, "(", ctx, ", *", svc.Resource, ") (*", svc.Resource, ", error)")
+	case "get":
+		g.P(m.GoName, "(", ctx, ", ", id, ") (*", svc.Resource, ", error)")
+	case "delete":
+		g.P(m.GoName, "(", ctx, ", ", id, ") error")
+	case "list":
+		g.P(m.GoName, "(", ctx, ", ...ListOption) ([]*", svc.Resource, ", error)")
+	}
+}
+
+func rpcPortMethod(g *protogen.GeneratedFile, domain protogen.GoImportPath, m *MethodModel) {
+	ctx := protogen.GoImportPath("context").Ident("Context")
+	in := "*" + g.QualifiedGoIdent(domain.Ident(m.Input.GoIdent.GoName))
+	out := "*" + g.QualifiedGoIdent(domain.Ident(m.Output.GoIdent.GoName))
+	if m.ClientStream {
+		in = "func() (" + in + ", error)"
+	}
+	if m.ServerStream {
+		g.P(m.GoName, "(", ctx, ", ", in, ", func(", out, ") error) error")
+	} else {
+		g.P(m.GoName, "(", ctx, ", ", in, ") (", out, ", error)")
+	}
+}

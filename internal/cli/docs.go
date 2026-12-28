@@ -2,9 +2,9 @@ package cli
 
 import (
 	"bytes"
-	"embed"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -19,12 +19,6 @@ import (
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 )
-
-//go:embed docsassets/server.go.txt
-var docsServer []byte
-
-//go:embed docsassets/starlight
-var starlightAssets embed.FS
 
 func newDocsCmd() *cobra.Command {
 	var dir, out, format string
@@ -177,6 +171,8 @@ func buildReference(root, tmp string, cfg *ProjectConfig) (*reference, error) {
 			return nil, err
 		}
 		root = project
+	} else if err := prepareModelWorkspace(root, cfg, buildToolEnv()); err != nil {
+		return nil, err
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -194,12 +190,34 @@ plugins:
     strategy: all
     opt: [fq_schema_naming=true, default_response=false]
   - local: [%q, "_plugin", "topology"]
-    opt: default_language=%s
+    opt: [default_language=%s, reference=true]
     out: .
     strategy: all
 `, filepath.ToSlash(exe), strings.ToLower(strings.TrimPrefix(cfg.language().String(), "TARGET_LANGUAGE_")))
 	env := buildToolEnv()
-	if err := runCmd(root, env, "buf", "generate", protoPaths(root).api, "--template", plan, "--output", tmp); err != nil {
+	// Include project configuration for the reference and keep dependencies
+	// out of FileToGenerate. Buf requires file paths for multi-module inputs.
+	args := []string{"generate", ".", "--template", plan, "--output", tmp}
+	paths := protoPaths(root)
+	for _, dir := range []string{paths.api, paths.conf} {
+		if dir == paths.conf && !dirExists(filepath.Join(root, dir)) {
+			continue
+		}
+		start := len(args)
+		err := fs.WalkDir(os.DirFS(root), dir, func(name string, entry fs.DirEntry, err error) error {
+			if err == nil && entry.Type().IsRegular() && strings.HasSuffix(name, ".proto") {
+				args = append(args, "--path", name)
+			}
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		if dir == paths.api && len(args) == start {
+			return nil, fmt.Errorf("no .proto inputs in %s", dir)
+		}
+	}
+	if err := runCmd(root, env, "buf", args...); err != nil {
 		return nil, err
 	}
 	spec, err := os.ReadFile(filepath.Join(tmp, "openapi.yaml"))
@@ -236,21 +254,14 @@ plugins:
 		}
 		ref.DB = &schema
 	}
-	// Resolve the full descriptor set for service docs, policy matrices,
-	// config reference, MCP tools and PII inventory. buf build keeps source comments.
-	descPath := filepath.Join(tmp, "docs.binpb")
-	if err := runCmd(root, env, "buf", "build", "-o", descPath); err != nil {
-		return nil, err
-	}
-	descRaw, err := os.ReadFile(descPath)
+	raw, err := os.ReadFile(filepath.Join(tmp, "reference.json"))
 	if err != nil {
 		return nil, err
 	}
-	rich, err := buildRichDocs(descRaw, cfg, apiInputs(root))
-	if err != nil {
+	ref.Docs = new(richDocs)
+	if err := json.Unmarshal(raw, ref.Docs); err != nil {
 		return nil, err
 	}
-	ref.Docs = rich
 	return ref, nil
 }
 
@@ -452,7 +463,7 @@ func (ref *reference) pagesForSite(site docSite) []docPage {
 	if ref.Docs != nil {
 		for _, svc := range ref.Docs.Services {
 			slug := "services/" + svc.Slug
-			add(slug, groupSvc, svc.Name, svc.Summary, svc.markdown(), ref.serviceMDX(svc, slug), "", "")
+			add(slug, groupSvc, svc.Name, svc.Summary, serviceMarkdown(svc), ref.serviceMDX(svc, slug), "", "")
 		}
 		add("specs/rbac-matrix", groupGov, "RBAC 与策略矩阵", "鉴权、缓存、限流、幂等与审计声明", ref.Docs.rbacMarkdown(), ref.rbacMDX("specs/rbac-matrix"), "", "")
 		add("specs/error-catalog", groupGov, "错误目录", "错误码、HTTP 状态与 i18n key", ref.Docs.errorMarkdown(), ref.errorMDX("specs/error-catalog"), "", "")
@@ -491,7 +502,7 @@ func (ref *reference) pagesForSite(site docSite) []docPage {
 		add("ai-context/overview", groupAICtx, "AI 上下文索引", "按服务索引的 AI 上下文包与可复用清单", ref.Docs.aiIndexMarkdown(), ref.aiIndexMDX("ai-context/overview"), "", "")
 		for _, svc := range ref.Docs.Services {
 			slug := "ai-context/" + svc.Slug
-			add(slug, groupAICtx, svc.Name+" · AI 上下文", "服务职责、可编辑范围与实现约束", svc.aiContextMarkdown(), ref.aiContextMDX(svc, slug), "", "")
+			add(slug, groupAICtx, svc.Name+" · AI 上下文", "服务职责、可编辑范围与实现约束", aiContextMarkdown(svc), ref.aiContextMDX(svc, slug), "", "")
 		}
 	}
 	return out
@@ -553,7 +564,7 @@ func (site docSite) write(tmp, dest string) error {
 	if err := copyDirRecursive(dist, filepath.Join(serverDir, "dist")); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(serverDir, "main.go"), docsServer, 0o644); err != nil {
+	if err := copyEmbeddedOnce("docs/server.go.txt", filepath.Join(serverDir, "main.go")); err != nil {
 		return err
 	}
 	binaryTmp := filepath.Join(tmp, exeName("docs"))

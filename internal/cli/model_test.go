@@ -1,13 +1,92 @@
 package cli
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"schema-first-demo/internal/plugin/sftopology"
 )
+
+func TestBlankProject(t *testing.T) {
+	for _, tc := range []struct {
+		name, target, db string
+		flags            []string
+	}{
+		{"default", targetGo, "", nil},
+		{"schema-only", targetGo, "", []string{"--schema-only"}},
+		{"fullstack", targetFullStack, "", []string{"--target", "fullstack"}},
+		{"typescript", targetTypeScript, "", []string{"--target", "typescript"}},
+		{"sqlite", targetGo, "sqlite", []string{"--db", "sqlite"}},
+		{"postgres", targetTypeScript, "postgres", []string{"--target", "typescript", "--db", "postgres"}},
+		{"none", targetGo, dbNone, []string{"--db", "none"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "project")
+			cmd := newNewCmd()
+			cmd.SetArgs(append([]string{dir}, tc.flags...))
+			if err := cmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			var paths []string
+			if err := fs.WalkDir(os.DirFS(dir), ".", func(path string, _ fs.DirEntry, err error) error {
+				paths = append(paths, path)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(paths, []string{".", "proto", "proto/api", "sf.yaml"}) {
+				t.Fatalf("unexpected blank project contents: %v", paths)
+			}
+			cfg, err := LoadConfig(dir)
+			if err != nil || cfg.Target != tc.target || !isSchemaOnlyDir(dir) {
+				t.Fatalf("expected a %s model, got %+v (%v)", tc.target, cfg, err)
+			}
+			out := filepath.Join(t.TempDir(), "missing")
+			for _, build := range []func() error{
+				func() error { return GenerateTo(dir, out) },
+				func() error { return VerifyTo(dir, out, false) },
+			} {
+				if err := build(); err == nil || !strings.Contains(err.Error(), "proto/model/ or proto/api/") {
+					t.Fatalf("missing input should explain where to add a contract: %v", err)
+				}
+				if _, err := os.Stat(out); !os.IsNotExist(err) {
+					t.Fatalf("empty input created an application: %v", err)
+				}
+			}
+			raw := fixtureContent(t, filepath.Join(dir, "sf.yaml"))
+			if strings.Contains(raw, "db:") != (tc.db != "") || (tc.db != "" && cfg.DB != tc.db) {
+				t.Fatalf("unexpected database selection in %s", raw)
+			}
+		})
+	}
+}
+
+func TestBlankProjectAfterCheckout(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "app")
+	if err := New(dir, "app", "example.org/app", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"proto/api", "proto"} {
+		if err := os.Remove(filepath.Join(dir, path)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !isSchemaOnlyDir(dir) {
+		t.Fatal("Git checkout lost the project's model layout")
+	}
+	cmd := newAddPipelineCmd()
+	cmd.SetArgs([]string{"--dir", dir, "flow"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !fileExists(filepath.Join(dir, "proto/api/flow/v1/flow.proto")) || !isSchemaOnlyDir(dir) {
+		t.Fatal("sf add failed to restore the model's API root")
+	}
+}
 
 func TestPipelineDocsSeparateExecutionAndDependencies(t *testing.T) {
 	g := &sftopology.Graph{
@@ -110,6 +189,26 @@ func TestResourceModelAndRejectedOptions(t *testing.T) {
 	}
 	if strings.Contains(body, "go_package") || strings.Contains(body, "TARGET_LANGUAGE_") || dirExists(filepath.Join(dir, "web")) || dirExists(filepath.Join(dir, "schema/sql")) {
 		t.Error("unexpected layout, SQL or explicit deployment in portable TypeScript model")
+	}
+}
+
+func TestNoStorageCannotActivateManagedCRUD(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "notes")
+	if err := NewWithOptions(NewOptions{TargetDir: root, Target: targetTypeScript, Resource: "story", SchemaOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	putFixture(t, root, "sf.yaml", "name: notes\ngo_module: example.com/notes\ndb: none\n")
+	for _, target := range []string{targetGo, targetFullStack, targetTypeScript} {
+		t.Run(target, func(t *testing.T) {
+			err := lintTarget(root, target, "", false, false)
+			want := "db:stories"
+			if target == targetTypeScript {
+				want = "Node CRUD"
+			}
+			if err == nil || !strings.Contains(err.Error(), "db: none") || !strings.Contains(err.Error(), want) {
+				t.Fatalf("expected a storage conflict before generating: %v", err)
+			}
+		})
 	}
 }
 

@@ -2,22 +2,27 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { createContext, use, useState } from "react";
+import { Link } from "react-router";
 import { Button } from "@/components/ui/button.js";
 import { type Model, nameFor, recordId, referenced, textFor } from "./fields.js";
 import type { ResourceClient, ResourceRecord } from "./gen/resource.js";
-import { href } from "./routes.js";
+import { type accessFor, href } from "./routes.js";
 import { failure, type useSession } from "./session.js";
 
 export type Session = ReturnType<typeof useSession>;
-export const Directory = createContext<{ session: Session; clients: Map<Model, ResourceClient> } | null>(
-  null,
-);
+type Access = Map<Model, ReturnType<typeof accessFor>>;
+export const Directory = createContext<{
+  session: Session;
+  clients: Map<Model, ResourceClient>;
+  access: Access;
+} | null>(null);
 
 export function useClient(model: Model) {
   const context = use(Directory);
   const client = context?.clients.get(model);
-  if (!context || !client) throw new Error(`Missing client for ${model.name}`);
-  return { client, clients: context.clients, session: context.session };
+  const granted = context?.access.get(model);
+  if (!context || !client || !granted) throw new Error(`Missing client for ${model.name}`);
+  return { client, clients: context.clients, session: context.session, access: context.access, granted };
 }
 
 // A list can supply display names, never a substitute for an authorized Get.
@@ -32,6 +37,7 @@ const nameTTL = 60_000;
 async function rememberReferences(
   cache: QueryClient,
   clients: Map<Model, ResourceClient>,
+  access: Access,
   model: Model,
   rows: ResourceRecord[],
   signal: AbortSignal,
@@ -41,6 +47,7 @@ async function rememberReferences(
   for (const field of model.columns) {
     if (!field.reference) continue;
     const target = referenced(field);
+    if (!access.get(target)?.list) continue;
     const ids = groups.get(target) ?? new Set<string>();
     for (const item of rows) {
       const id = textFor(item, field);
@@ -80,18 +87,18 @@ export function usePage(model: Model, options?: PageOptions) {
   const { filter = "", enabled = true } = options ?? {};
   const [pages, setPages] = useState([""]);
   const cursor = pages.at(-1) ?? "";
-  const { client, clients, session } = useClient(model);
+  const { client, clients, session, access, granted } = useClient(model);
   const cache = useQueryClient();
   const list = useQuery({
     queryKey: [model.name, "list", filter, cursor],
-    enabled,
+    enabled: enabled && granted.list,
     queryFn: async ({ signal }) => {
       await Promise.resolve();
       signal.throwIfAborted();
       const page = await session.write(() => client.list(cursor, { signal }, filter, "created_at desc"));
       signal.throwIfAborted();
       for (const item of page.items) remember(cache, model, item);
-      if (options) await rememberReferences(cache, clients, model, page.items, signal);
+      if (options) await rememberReferences(cache, clients, access, model, page.items, signal);
       return page;
     },
   });
@@ -120,11 +127,11 @@ export function usePage(model: Model, options?: PageOptions) {
 }
 
 export function useRecord(model: Model, id: string) {
-  const { client, session } = useClient(model);
+  const { client, session, granted } = useClient(model);
   const cache = useQueryClient();
   return useQuery({
     queryKey: [model.name, "record", id],
-    enabled: Boolean(id),
+    enabled: granted.detail && Boolean(id),
     queryFn: async ({ signal }) => {
       await Promise.resolve();
       signal.throwIfAborted();
@@ -140,9 +147,10 @@ export function useRecord(model: Model, id: string) {
 // Only a prefilled create link may require sign-in before the first List or Get.
 type NameProps = { model: Model; id: string; link?: boolean; prefilled?: boolean };
 export function ReferenceName({ model, id, link = false, prefilled }: NameProps) {
-  const { client, session } = useClient(model);
+  const { client, session, granted } = useClient(model);
   const name = useQuery({
     queryKey: [model.name, "name", id],
+    enabled: granted.detail,
     staleTime: nameTTL,
     retryOnMount: false,
     queryFn: async ({ signal }) => {
@@ -152,6 +160,10 @@ export function ReferenceName({ model, id, link = false, prefilled }: NameProps)
       return nameFor(await (prefilled || session.signedIn ? session.write(get) : get()), model);
     },
   });
+  if (!granted.detail)
+    return (
+      <span className="text-muted-foreground">{granted.list && name.data ? name.data : "无查看权限"}</span>
+    );
   if (name.isError) {
     const code = ConnectError.from(name.error).code;
     return (
@@ -167,11 +179,11 @@ export function ReferenceName({ model, id, link = false, prefilled }: NameProps)
   if (name.isPending) return <span className="text-muted-foreground">加载中…</span>;
   if (!link) return <>{name.data}</>;
   return (
-    <a
+    <Link
       className="text-primary underline decoration-primary/35 underline-offset-4 hover:decoration-current"
-      href={href(model, { kind: "detail", id })}
+      to={href(model, { kind: "detail", id })}
     >
       {name.data}
-    </a>
+    </Link>
   );
 }

@@ -6,10 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"schema-first-demo/internal/archir"
-	"schema-first-demo/internal/codegen"
-	"schema-first-demo/internal/plugin"
-	"schema-first-demo/internal/plugin/sfgo"
+	"schema-first-demo/internal/plugin/sfapp"
+	"schema-first-demo/internal/plugin/sftemplate"
 )
 
 // Generate runs the kratos-layout v3 generation pipeline (skipping 3 and 4 with db: none):
@@ -39,22 +37,110 @@ func generateTarget(projectDir, outDir, target, db string) error {
 	if err != nil {
 		return err
 	}
-	if isSchemaOnlyDir(absDir) {
-		if outDir == "" {
-			outDir = filepath.Join("out", cfg.Name)
-		}
-		absOut, err := filepath.Abs(outDir)
-		if err != nil {
-			return err
-		}
-		fmt.Printf("[%s] Materializing schema-only directory -> %s...\n", cfg.Name, absOut)
-		if err := materializeSchemaDir(absDir, absOut, cfg); err != nil {
-			return err
-		}
-		absDir = absOut
-	} else if outDir != "" {
-		return fmt.Errorf("--out is only supported when generating from a schema-only directory")
+	if isSchemaOnlyDir(absDir) && outDir == "" {
+		outDir = filepath.Join("out", cfg.Name)
 	}
+	return buildModule(absDir, outDir, cfg, false)
+}
+
+func buildModule(absDir, outDir string, cfg *ProjectConfig, buildWeb bool) error {
+	work, err := prepareBuild(absDir, outDir, cfg)
+	if err != nil {
+		return err
+	}
+	defer work.cleanup()
+	if err := generateWorkspace(absDir, work.dir, cfg); err != nil {
+		return err
+	}
+	if buildWeb {
+		if err := buildApplicationWeb(absDir, work.dir, buildToolEnv(), false); err != nil {
+			return err
+		}
+	}
+	return work.publish(cfg.Target)
+}
+
+// A bound application consumes a generated Go module. Keep authoring inputs
+// and intermediate tools private, even when the caller requests a stable --out.
+type buildWorkspace struct {
+	dir, output string
+	temporary   bool
+}
+
+func (w buildWorkspace) cleanup() {
+	if w.temporary {
+		_ = os.RemoveAll(w.dir)
+	}
+}
+
+func (w buildWorkspace) publish(target string) error {
+	if w.temporary && w.output != "" {
+		return sfapp.PublishModule(w.dir, w.output, target)
+	}
+	return nil
+}
+
+func (cfg *ProjectConfig) separateModule() bool {
+	return cfg.Target != targetTypeScript && cfg.Codegen.BusinessDir != ""
+}
+
+func (cfg *ProjectConfig) separateWeb() bool {
+	return cfg.Target == targetFullStack && cfg.separateModule()
+}
+
+func prepareBuild(source, out string, cfg *ProjectConfig) (buildWorkspace, error) {
+	var w buildWorkspace
+	if !isSchemaOnlyDir(source) {
+		if out != "" {
+			return w, fmt.Errorf("--out is only supported for a schema-only directory")
+		}
+		return buildWorkspace{dir: source, output: source}, nil
+	}
+	if out != "" {
+		dst, err := filepath.Abs(out)
+		if err != nil {
+			return w, err
+		}
+		if cfg.separateModule() {
+			if err := checkModelDestination(source, dst); err != nil {
+				return w, err
+			}
+			if err := checkBusinessDestination(filepath.Join(source, cfg.Codegen.BusinessDir), dst); err != nil {
+				return w, err
+			}
+			if fileExists(filepath.Join(dst, "go.mod")) {
+				mod, err := parseGoModModule(dst)
+				if err != nil {
+					return w, err
+				}
+				if mod != cfg.GoModule {
+					return w, fmt.Errorf("output %s belongs to module %s, select a different --out for %s", dst, mod, cfg.GoModule)
+				}
+			}
+		}
+		w.output, w.dir = dst, dst
+	}
+	if out == "" || cfg.separateModule() {
+		// A private SDK resolves the same locked npm dependencies as the
+		// application, including when --out points outside this checkout.
+		parent := ""
+		if cfg.separateWeb() {
+			parent = source
+		}
+		tmp, err := os.MkdirTemp(parent, ".sf-build-"+cfg.Name+"-*")
+		if err != nil {
+			return w, err
+		}
+		w.dir, w.temporary = tmp, true
+	}
+	if err := materializeSchemaDir(source, w.dir, cfg); err != nil {
+		w.cleanup()
+		return w, err
+	}
+	return w, nil
+}
+
+func generateWorkspace(source, absDir string, cfg *ProjectConfig) error {
 	env := buildToolEnv()
 	sfExe, err := os.Executable()
 	if err != nil {
@@ -66,50 +152,25 @@ func generateTarget(projectDir, outDir, target, db string) error {
 		return err
 	}
 
-	if err := prepareModelWorkspace(absDir, cfg, env); err != nil {
-		return err
+	if source == absDir {
+		if err := prepareModelWorkspace(absDir, cfg, env); err != nil {
+			return err
+		}
 	}
 	fds, err := buildAPIDescriptors(absDir, env)
 	if err != nil {
 		return err
 	}
-	include := apiInputs(absDir)
-	goPlan, err := appGoBufPlan(absDir, cfg, fds)
+	app, err := prepareApplication(absDir, cfg, fds)
 	if err != nil {
 		return err
 	}
-	opts := codegen.Options{
-		IncludeFile: include, GoMappings: goPlan.mappings,
-		GoModule: cfg.GoModule, DefaultLanguage: cfg.language(), DB: cfg.DB,
-		Connect: cfg.Target == targetFullStack, WebDir: cfg.Web.Dir,
-		TemplateDir: filepath.Join(absDir, filepath.FromSlash(cfg.Codegen.TemplateDir)),
-		Custom:      cfg.Codegen.Custom,
+	if app.goApp != nil {
+		if err := app.goApp.ValidateGeneration(); err != nil {
+			return err
+		}
 	}
-	var arch *archir.Architecture
-	var goApp *sfgo.Plan
-	var starters []*codegen.ResourceSpec
-	if cfg.Target == targetTypeScript {
-		gen, err := opts.NewPlugin(fds)
-		if err != nil {
-			return err
-		}
-		arch, err = plugin.Architecture(gen, cfg.language())
-		if err != nil {
-			return err
-		}
-		if serverDB(cfg.DB) {
-			starters, err = codegen.StarterResources(arch, cfg.language())
-			if err != nil {
-				return err
-			}
-		}
-	} else {
-		goApp, err = sfgo.Prepare(opts, fds)
-		if err != nil {
-			return err
-		}
-		arch, starters = goApp.Arch, goApp.Storage
-	}
+	starters := app.Storage
 	// Reject type changes before refreshing the Go types or browser SDK.
 	var ddl, metadata []byte
 	if len(starters) != 0 {
@@ -119,7 +180,7 @@ func generateTarget(projectDir, outDir, target, db string) error {
 			return err
 		}
 	}
-	if err := installStarter(absDir, cfg, arch); err != nil {
+	if err := installStarter(absDir, cfg, app.Resources); err != nil {
 		return err
 	}
 	if cfg.Target != targetTypeScript && fileExists(filepath.Join(absDir, "buf.yaml")) {
@@ -127,10 +188,22 @@ func generateTarget(projectDir, outDir, target, db string) error {
 			return err
 		}
 	}
-	if cfg.hasTypeScript() {
-		if err := generateTypeScript(absDir, cfg, fds, arch, env); err != nil {
+	if cfg.separateWeb() {
+		if fileExists(filepath.Join(source, "package.json")) {
+			if err := ensureWebDeps(source, false, env); err != nil {
+				return err
+			}
+		}
+		if err := sfapp.RenderBrowserSDK(absDir, source, fds, app.opts); err != nil {
 			return err
 		}
+	} else if cfg.hasTypeScript() {
+		if err := generateTypeScript(absDir, cfg, app.services, env); err != nil {
+			return err
+		}
+	}
+	if err := generateAppPlugins(source, absDir, env, fds); err != nil {
+		return err
 	}
 	if cfg.Target == targetTypeScript {
 		if len(starters) > 0 {
@@ -138,14 +211,8 @@ func generateTarget(projectDir, outDir, target, db string) error {
 				return err
 			}
 		}
-		if len(opts.Custom) > 0 {
-			model, err := codegen.ParseDescriptors(opts, fds)
-			if err != nil {
-				return err
-			}
-			if err := model.RenderCustom(absDir, opts.Custom); err != nil {
-				return err
-			}
+		if err := sftemplate.RenderCustom(absDir, app.opts, fds); err != nil {
+			return err
 		}
 		return buildTypeScript(absDir, cfg, env)
 	}
@@ -155,7 +222,7 @@ func generateTarget(projectDir, outDir, target, db string) error {
 		steps = 4
 	}
 	fmt.Printf("\n[%s] [1/%d] buf generate (pb, grpc, http, openapi, errors, policy, topology, conf)...\n", cfg.Name, steps)
-	apiGenCfg, err := goPlan.render(absDir, sfExeSlash, cfg.GoModule, fds)
+	apiGenCfg, err := app.goBuf.render(absDir, sfExeSlash, cfg.GoModule, fds)
 	if err != nil {
 		return err
 	}
@@ -163,7 +230,16 @@ func generateTarget(projectDir, outDir, target, db string) error {
 	if err := os.WriteFile(apiGenPath, apiGenCfg, 0o644); err != nil {
 		return err
 	}
-	if err := generateGoBindings(absDir, env, apiGenPath); err != nil {
+	// Match the standalone plugin: a disposable module needs only the
+	// option bindings actually imported by the application descriptors.
+	var imports map[string]bool
+	if cfg.separateModule() {
+		imports = make(map[string]bool)
+		for _, file := range fds.File {
+			imports[file.GetName()] = true
+		}
+	}
+	if err := generateGoBindings(absDir, env, apiGenPath, imports); err != nil {
 		return err
 	}
 	if cfg.Web.SDKCmd != "" && dirExists(filepath.Join(absDir, filepath.FromSlash(cfg.Web.Dir))) {
@@ -174,11 +250,11 @@ func generateTarget(projectDir, outDir, target, db string) error {
 	}
 
 	fmt.Printf("\n[%s] [2/%d] Generating kratos-layout layers (db=%s)...\n", cfg.Name, steps, cfg.DB)
-	if err := goApp.Render(absDir); err != nil {
+	if err := app.goApp.Render(absDir); err != nil {
 		return err
 	}
 
-	if cfg.Target == targetFullStack {
+	if cfg.Target == targetFullStack && !cfg.separateModule() {
 		if err := buildTypeScript(absDir, cfg, env); err != nil {
 			return err
 		}

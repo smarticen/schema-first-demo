@@ -3,10 +3,11 @@ package codegen
 import (
 	"bytes"
 	"fmt"
-	"google.golang.org/protobuf/compiler/protogen"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"google.golang.org/protobuf/compiler/protogen"
 )
 
 // Contracts contain plain Go values. Each RPC adapter owns the conversion at
@@ -19,6 +20,10 @@ type contractWriter struct {
 	domain protogen.GoImportPath
 }
 
+func (model *ProjectModel) contractPackage(svc *ServiceModel) protogen.GoImportPath {
+	return protogen.GoImportPath(model.GoModule + "/internal/biz/contracts/" + svc.Slug)
+}
+
 func (model *ProjectModel) contracts(root string) error {
 	for _, svc := range model.Services {
 		if svc.Internal {
@@ -26,7 +31,7 @@ func (model *ProjectModel) contracts(root string) error {
 		}
 		plugin := new(protogen.Plugin)
 		file := svc.Slug + "_rpc_gen.go"
-		c := &contractWriter{GeneratedFile: plugin.NewGeneratedFile(file, protogen.GoImportPath(model.GoModule+"/internal/service")), svc: svc, seen: map[string]protogen.GoIdent{}, domain: protogen.GoImportPath(model.GoModule + "/internal/biz/contracts/" + svc.Slug)}
+		c := &contractWriter{GeneratedFile: plugin.NewGeneratedFile(file, protogen.GoImportPath(model.GoModule+"/internal/service")), svc: svc, seen: map[string]protogen.GoIdent{}, domain: model.contractPackage(svc)}
 		c.P(generatedHeader, "package service")
 		fmt.Fprintf(&c.types, "%spackage %s\n", generatedHeader, svc.Slug)
 		for _, m := range svc.Methods {
@@ -42,6 +47,9 @@ func (model *ProjectModel) contracts(root string) error {
 		}
 		if len(c.seen) == 0 {
 			if err := removeOwnedAdapter(filepath.Join(root, "internal/service", file)); err != nil {
+				return err
+			}
+			if err := removeOwnedAdapter(filepath.Join(root, "internal/biz/contracts", svc.Slug, "types_gen.go")); err != nil {
 				return err
 			}
 			continue

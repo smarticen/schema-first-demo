@@ -2,13 +2,49 @@ package codegen
 
 import (
 	"bytes"
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/descriptorpb"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/descriptorpb"
 )
+
+// Each added method has its own file. A unary sibling cannot supply a use
+// for an import accidentally placed in a server-streaming stub.
+func TestIncrementalStreamStubs(t *testing.T) {
+	root := t.TempDir()
+	svc := &ServiceModel{
+		Slug: "feed", Resource: "Feed", GoName: "FeedService",
+		PkgAlias: "feedv1", PkgImportPath: "example.com/demo/api/feed/v1",
+		Methods: []*MethodModel{
+			{GoName: "Echo", InputGoName: "Frame", OutputGoName: "Frame"},
+			{GoName: "Upload", ClientStream: true},
+			{GoName: "Chat", ClientStream: true, ServerStream: true},
+		},
+	}
+	sync := func() {
+		t.Helper()
+		if err := syncMissingMethods(root, "", &ProjectModel{}, svc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sync()
+	svc.Methods = append(svc.Methods, &MethodModel{GoName: "Watch", InputGoName: "Frame", ServerStream: true})
+	sync()
+	for name, args := range map[string]string{
+		"echo": "(ctx, req)", "watch": "(req, stream)", "upload": "(stream)", "chat": "(stream)",
+	} {
+		body, err := os.ReadFile(filepath.Join(root, "internal/service/feed_"+name+".go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(body, []byte(`"context"`)) != (name == "echo") || !bytes.Contains(body, []byte(args)) {
+			t.Errorf("incorrect %s stub:\n%s", name, body)
+		}
+	}
+}
 
 func TestStreamContracts(t *testing.T) {
 	for _, tool := range []string{"protoc", "protoc-gen-go", "protoc-gen-go-grpc", "protoc-gen-go-http"} {
@@ -45,7 +81,15 @@ func TestStreamContracts(t *testing.T) {
 		}
 	}
 	put("go.mod", []byte("module example.com/demo\n\ngo 1.26.11\nrequire (\ngithub.com/go-kratos/kratos/v3 v3.0.1-0.20261123032133-56cfd65deee9\ngithub.com/google/wire v0.7.0\ngithub.com/google/uuid v1.6.0\ngoogle.golang.org/grpc v1.86.0\ngoogle.golang.org/protobuf v1.36.12\n)\n"))
-	put("schema/bindings/app.yaml", []byte("application: Application\n"))
+	put("schema/bindings/app.yaml", []byte(`application: Application
+principal: Principal
+middleware: Authenticate
+cookie: sid
+local: /local
+header: X-Local
+downloads: /download
+schedule: "@hourly"
+`))
 	put("stream.proto", read("../../proto/testdata/stream/v1/stream.proto"))
 	run("go", "mod", "download", "github.com/go-kratos/kratos/v3")
 	location := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/go-kratos/kratos/v3")

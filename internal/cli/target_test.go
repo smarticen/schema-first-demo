@@ -28,8 +28,8 @@ func TestSchemaTargetSelection(t *testing.T) {
 			if err := materializeSchemaDir(model, dst, cfg); err != nil {
 				t.Fatal(err)
 			}
-			if fileExists(filepath.Join(dst, goSource)) != (target != targetTypeScript) {
-				t.Fatal("Go-only business source copied to the wrong target")
+			if fileExists(filepath.Join(dst, goSource)) {
+				t.Fatal("application source copied to generated workspace")
 			}
 			output, err := LoadConfig(dst)
 			if err != nil || output.Target != target || (target != targetTypeScript && output.DB != dbNone) {

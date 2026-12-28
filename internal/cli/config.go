@@ -7,6 +7,7 @@ import (
 
 	sfarchv2 "schema-first-demo/gen/go/sf/arch/v2"
 	"schema-first-demo/internal/codegen"
+	"schema-first-demo/internal/plugin/sfgo"
 
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/mod/modfile"
@@ -17,7 +18,7 @@ type ProjectConfig struct {
 	protoOnly      bool // No sf.yaml or application workspace in the source.
 	targetOverride bool
 	dbOverride     bool
-	inferredNoDB   bool          // db omitted and schema/sql not yet created.
+	inferredNoDB   bool          // Go storage must be resolved from model inputs.
 	Name           string        `yaml:"name"`
 	Target         string        `yaml:"target"`
 	GoModule       string        `yaml:"go_module"`
@@ -84,11 +85,7 @@ func (q QualityConfig) ExcludesGenerated() bool {
 }
 
 // CodegenConfig configures template overrides and custom template directories.
-type CodegenConfig struct {
-	BusinessDir string                 `yaml:"business_dir"`
-	TemplateDir string                 `yaml:"template_dir"`
-	Custom      []CustomTemplateConfig `yaml:"custom"`
-}
+type CodegenConfig = sfgo.CodegenConfig
 
 // CustomTemplateConfig describes one user-defined template directory rendered during `sf generate`.
 type CustomTemplateConfig = codegen.CustomTemplate
@@ -215,9 +212,11 @@ func loadConfigForTarget(projectDir, target string) (*ProjectConfig, error) {
 	if cfg.Target != targetTypeScript {
 		schemaOnly := isSchemaOnlyDir(projectDir)
 		sqlDir := filepath.Dir(migrationDir(projectDir))
-		if cfg.DB == "" && schemaOnly && !dirExists(sqlDir) {
+		if schemaOnly && !dirExists(sqlDir) && (cfg.DB == "" || cfg.DB == "sqlite") {
 			cfg.inferredNoDB = true
-			cfg.DB = dbNone
+			if cfg.DB == "" {
+				cfg.DB = dbNone
+			}
 		}
 		if cfg.DB == dbNone && dirExists(sqlDir) {
 			return nil, fmt.Errorf("%s: db: none conflicts with SQL directory %s", cfgPath, sqlDir)
@@ -227,8 +226,10 @@ func loadConfigForTarget(projectDir, target string) (*ProjectConfig, error) {
 		return nil, fmt.Errorf("unsupported db %q", cfg.DB)
 	}
 	applyConfigDefaults(&cfg)
-	if dir := cfg.Codegen.BusinessDir; dir != "" && !filepath.IsLocal(dir) {
-		return nil, fmt.Errorf("%s: codegen.business_dir must be within the project", cfgPath)
+	if dir := cfg.Codegen.BusinessDir; dir != "" {
+		if err := sfgo.ValidateBusinessDir(dir); err != nil {
+			return nil, fmt.Errorf("%s: %w", cfgPath, err)
+		}
 	}
 	if cfg.hasTypeScript() && (!projectSubdir(cfg.Web.Dir) || !projectSubdir(cfg.Web.DistDir)) {
 		return nil, fmt.Errorf("%s: web.dir and web.dist_dir must be project subdirectories", cfgPath)

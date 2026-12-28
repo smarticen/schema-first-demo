@@ -7,14 +7,10 @@ import {
   type HandlerContext,
 } from "@connectrpc/connect";
 import type { ConnectNodeAdapterOptions } from "@connectrpc/connect-node";
-import type { Policy } from "../src/gen/sdk.js";
+import { grantsMatch, type Policy, type Principal as SDKPrincipal } from "../src/gen/sdk.js";
 
-export interface Principal {
-  id: string;
-  roles: readonly string[];
-  permissions: readonly string[];
-  scopes: readonly string[];
-}
+// Server auth must provide every grant list, including empty ones.
+export type Principal = Required<SDKPrincipal>;
 
 export interface AuthOptions {
   local?: boolean;
@@ -91,21 +87,25 @@ export async function authorize(ctx: HandlerContext, policy: Policy, options: Au
     // An authentication backend failure must not disclose credentials or exception text.
   }
   ctx.signal.throwIfAborted();
-  if (!user?.id)
+  if (typeof user?.id !== "string" || !user.id)
     throw new ConnectError("authentication required", Code.Unauthenticated, {
       "X-Error-Reason": "UNAUTHENTICATED",
     });
   // The identity is authenticated even when permission checks below deny it.
   ctx.values.set(principalKey, user);
-  const missing = policy.permissions.find((p) => !user.permissions.includes(p));
+  if (!policy.permissions.length && !policy.roles.length) return;
+  if (grantsMatch(ctx.method, user)) return;
+
+  // Preserve the original error reason and first missing grant on denials.
+  const missing = policy.permissions.find(
+    (p) => !Array.isArray(user.permissions) || !user.permissions.includes(p),
+  );
   if (missing !== undefined) {
     throw new ConnectError(`missing permission: ${missing}`, Code.PermissionDenied, {
       "X-Error-Reason": "PERMISSION_DENIED",
     });
   }
-  if (policy.roles.length && !policy.roles.some((r) => user.roles.includes(r))) {
-    throw new ConnectError("missing required role", Code.PermissionDenied, {
-      "X-Error-Reason": "ROLE_DENIED",
-    });
-  }
+  throw new ConnectError("missing required role", Code.PermissionDenied, {
+    "X-Error-Reason": "ROLE_DENIED",
+  });
 }

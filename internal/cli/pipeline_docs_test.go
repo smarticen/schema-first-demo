@@ -28,7 +28,11 @@ func TestLongPipelineCertificate(t *testing.T) {
 	const count, capacity = 128, 256
 	sf, root := buildTestSF(t), t.TempDir()
 	dir := filepath.Join(root, "compute")
-	mustRunSF(t, root, sf, "new", dir, "--target", "typescript")
+	// The direct Buf invocation below needs a workspace with the framework
+	// options installed. A blank model only contains application inputs.
+	layout := filepath.Join(root, "layout")
+	mustRunSF(t, root, sf, "template", "export", "--layout", "--target", "typescript", layout)
+	mustRunSF(t, root, sf, "new", dir, "-r", layout)
 	stages := make([]string, count)
 	for i := range stages {
 		stages[i] = fmt.Sprintf("step%d:%d", i, 1+i%4)

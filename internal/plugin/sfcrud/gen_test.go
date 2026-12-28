@@ -95,6 +95,9 @@ func TestMultiFileResourceGraph(t *testing.T) {
 func TestRejectInvalidResourceModels(t *testing.T) {
 	type message = descriptorpb.DescriptorProto
 	type field = descriptorpb.FieldDescriptorProto
+	identity := func(m *message, value string) {
+		proto.SetExtension(m.Options, v2.E_TypeContract, &v2.TypeContractOptions{Crud: &v2.CrudOptions{Identity: value}})
+	}
 	for _, tc := range []struct {
 		name, want string
 		change     func(*message, *message, *field)
@@ -103,7 +106,23 @@ func TestRejectInvalidResourceModels(t *testing.T) {
 		{"reserved tag", "reserved tag 10003", func(b, s *message, f *field) { f.Number = proto.Int32(10003) }},
 		{"reserved name", "generated id field", func(b, s *message, f *field) { b.ReservedName = []string{"id"} }},
 		{"bad type", "must match", func(b, s *message, f *field) {
+			identity(b, "demo.example.com/Book")
 			proto.SetExtension(b.Options, annotations.E_Resource, &annotations.ResourceDescriptor{Type: "demo.example.com/Other"})
+		}},
+		{"invalid identity", "invalid CRUD identity", func(b, s *message, f *field) {
+			identity(b, "demo.example.com/old_book")
+		}},
+		{"duplicate identity", "duplicate CRUD identity", func(b, s *message, f *field) {
+			identity(b, "demo.example.com/Entry")
+			identity(s, "demo.example.com/Entry")
+		}},
+		{"identity occupies current type", "current resource type", func(b, s *message, f *field) {
+			identity(b, "demo.example.com/Shelf")
+			identity(s, "demo.example.com/Collection")
+		}},
+		{"historical identity as reference", "unknown local CRUD resource", func(b, s *message, f *field) {
+			identity(s, "demo.example.com/Collection")
+			proto.SetExtension(f.Options, annotations.E_ResourceReference, &annotations.ResourceReference{Type: "demo.example.com/Collection"})
 		}},
 		{"path pattern", "literal IDs", func(b, s *message, f *field) {
 			proto.SetExtension(b.Options, annotations.E_Resource, &annotations.ResourceDescriptor{Type: "demo.example.com/Book", Pattern: []string{"books/{id}"}})

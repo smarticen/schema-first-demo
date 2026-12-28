@@ -16,7 +16,7 @@ func TestApplicationSourceLayout(t *testing.T) {
 	for _, target := range []string{targetGo, targetFullStack, targetTypeScript} {
 		t.Run(target, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "inventory")
-			if err := NewWithOptions(NewOptions{TargetDir: root, Target: target}); err != nil {
+			if err := NewWithOptions(NewOptions{TargetDir: root, Target: target, Resource: "item"}); err != nil {
 				t.Fatal(err)
 			}
 			if isSchemaOnlyDir(root) {
@@ -25,7 +25,7 @@ func TestApplicationSourceLayout(t *testing.T) {
 			if err := AddResource(root, "book", "title:string", true); err != nil {
 				t.Fatal(err)
 			}
-			for _, file := range []string{"api/book/v1/book.proto", "api/todo/v1/todo.proto", "third_party/errors/errors.proto", "third_party/sf/v1/options.proto", "third_party/sf/arch/v2/arch.proto"} {
+			for _, file := range []string{"api/book/v1/book.proto", "api/item/v1/item.proto", "third_party/errors/errors.proto", "third_party/sf/v1/options.proto", "third_party/sf/arch/v2/arch.proto"} {
 				if !fileExists(filepath.Join(root, "proto", file)) {
 					t.Errorf("missing proto/%s", file)
 				}
@@ -229,5 +229,21 @@ func TestProofFromStandaloneModel(t *testing.T) {
 	handwritten := putFixture(t, root, "Manual.lean", "theorem keep : True := trivial\n")
 	if err := saveProof(handwritten, first); err == nil || !strings.Contains(fixtureContent(t, handwritten), "theorem keep") {
 		t.Fatal("replaced a user proof")
+	}
+}
+
+func TestPluginOutputWithOnlyConfigurationContract(t *testing.T) {
+	root := t.TempDir()
+	putFixture(t, root, "proto/conf/conf.proto", "syntax = \"proto3\";")
+	putFixture(t, root, "api/book/v1/book.pb.go", "package book")
+	if protoPaths(root) != standardProto {
+		t.Fatal("generated Go bindings are not legacy API inputs")
+	}
+	if err := checkProtoLayout(root); err != nil {
+		t.Fatal(err)
+	}
+	putFixture(t, root, "api/book/v1/book.proto", "syntax = \"proto3\";")
+	if err := checkProtoLayout(root); err == nil {
+		t.Fatal("expected a mixed layout conflict")
 	}
 }

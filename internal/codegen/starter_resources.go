@@ -54,6 +54,21 @@ func ResolveReferences(resources []*ResourceSpec) error {
 		}
 		types[r.ResourceType] = r
 	}
+	// Historical identities share the same namespace as live resource types.
+	// References always target the current type, never a migration alias.
+	identities := map[string]*ResourceSpec{}
+	for _, r := range resources {
+		if r.Identity == "" {
+			continue
+		}
+		if other := types[r.Identity]; other != nil && other != r {
+			return fmt.Errorf("%s: CRUD identity %q is the current resource type of %s", r.FullName, r.Identity, other.FullName)
+		}
+		if other := identities[r.Identity]; other != nil {
+			return fmt.Errorf("duplicate CRUD identity %q on %s and %s", r.Identity, other.FullName, r.FullName)
+		}
+		identities[r.Identity] = r
+	}
 	for _, r := range resources {
 		for i := range r.Fields {
 			f := &r.Fields[i]
@@ -204,6 +219,9 @@ func starterResource(cell *archir.Cell) (*ResourceSpec, error) {
 		f := fields.Get(i)
 		switch f.Name() {
 		case "id", "status", "created_at", "updated_at":
+			if contract, _ := sfopts.GetFieldContractOptions(f); contract.GetBackfill() != nil {
+				return nil, fmt.Errorf("%s: a system field cannot be backfilled", f.FullName())
+			}
 			if proto.HasExtension(f.Options(), annotations.E_ResourceReference) {
 				return nil, fmt.Errorf("%s: a system field cannot reference another resource", f.FullName())
 			}
@@ -234,6 +252,12 @@ func (r *ResourceSpec) ApplyResourceOptions(msg protoreflect.MessageDescriptor) 
 	r.ResourceType = kind
 	opts, _ := sfopts.GetTypeContractOptions(msg)
 	hints := opts.GetCrud()
+	r.Identity = hints.GetIdentity()
+	if r.Identity == "" {
+		r.Identity = kind
+	} else if err := aipreflect.ResourceType(r.Identity).Validate(); err != nil {
+		return fmt.Errorf("%s: invalid CRUD identity %q: %w", msg.FullName(), r.Identity, err)
+	}
 	if title := hints.GetTitle(); title != "" {
 		if r.Title != "" && r.Title != title {
 			return fmt.Errorf("%s: conflicting service and message titles", msg.FullName())
@@ -310,6 +334,26 @@ func ProjectResourceField(f protoreflect.FieldDescriptor) (ResourceField, error)
 	field, ok := NewResourceField(name, kind)
 	if !ok || !ValidModelName(name) || f.IsList() || f.IsMap() || f.ContainingOneof() != nil || f.HasOptionalKeyword() {
 		return ResourceField{}, fmt.Errorf("unsupported starter field %s (expected a singular scalar or google.protobuf.Timestamp)", f.FullName())
+	}
+	field.Number = int32(f.Number())
+	contract, _ := sfopts.GetFieldContractOptions(f)
+	if backfill := contract.GetBackfill(); backfill != nil {
+		switch value := backfill.GetValue().(type) {
+		case *v2.FieldBackfill_Literal:
+			// The migration planner parses the target type, including empty strings.
+		case *v2.FieldBackfill_FromField:
+			source := f.ContainingMessage().Fields().ByNumber(protoreflect.FieldNumber(value.FromField))
+			if source == nil || source.Number() == f.Number() {
+				return ResourceField{}, fmt.Errorf("%s: backfill.from_field %d must refer to another field in this message", f.FullName(), value.FromField)
+			}
+			switch source.Name() {
+			case "id", "status", "created_at", "updated_at":
+				return ResourceField{}, fmt.Errorf("%s: backfill.from_field cannot reference system field %s", f.FullName(), source.Name())
+			}
+		default:
+			return ResourceField{}, fmt.Errorf("%s: backfill requires literal or from_field", f.FullName())
+		}
+		field.Backfill = proto.CloneOf(backfill)
 	}
 	opts, _ := sfopts.EffectiveFieldOptions(f)
 	if column := opts.GetColumn(); column != "" {

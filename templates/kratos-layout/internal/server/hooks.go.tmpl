@@ -3,7 +3,7 @@ package server
 import (
 	"context"
 	"log/slog"
-{{if or .Todo .Resource}}
+{{if .Resources}}
 	"crypto/subtle"
 	"net"
 	"net/url"
@@ -42,31 +42,23 @@ type ServerOptions struct {
 func NewServerOptions(logger *slog.Logger) *ServerOptions {
 	return &ServerOptions{
 		Logger: logger,
-{{- if .Todo}}
-		Auth: todoAuth(os.Getenv("SF_TODO_TOKEN"), os.Getenv("SF_DEV_LOCAL") == "1"),
-{{- else if .Resource}}
+{{- if .Resources}}
 		Auth: resourceAuth(os.Getenv("SF_API_TOKEN"), os.Getenv("SF_DEV_LOCAL") == "1"),
 {{- end}}
 	}
 }
 
-{{if or .Todo .Resource}}
-{{- $type := "Resource"}}
-{{- if .Todo}}{{$type = "Todo"}}{{end}}
+{{if .Resources}}
 // The starter identity is limited to the selected services. Replace this hook with
 // your own authentication and do not enable SF_DEV_LOCAL on a public server.
-func {{if .Todo}}todoAuth{{else}}resourceAuth{{end}}(token string, local bool) func(context.Context, transport.Header) (AuthPrincipal, error) {
+func resourceAuth(token string, local bool) func(context.Context, transport.Header) (AuthPrincipal, error) {
 	return func(ctx context.Context, h transport.Header) (AuthPrincipal, error) {
 		tr, ok := transport.FromServerContext(ctx)
 		if ok {
 			domain := ""
-{{- if .Todo}}
-			if strings.HasPrefix(tr.Operation(), "/todo.v1.TodoService/") { domain = "todo" }
-{{- else}}
 			if service, method, found := strings.Cut(strings.TrimPrefix(tr.Operation(), "/"), "/"); found && method != "" {
 				domain = starterDomain(service)
 			}
-{{- end}}
 			if domain == "" {
 				return AuthPrincipal{}, kerrors.Unauthorized("UNAUTHENTICATED", "authentication required")
 			}
@@ -74,7 +66,7 @@ func {{if .Todo}}todoAuth{{else}}resourceAuth{{end}}(token string, local bool) f
 			switch {
 			case token != "" && subtle.ConstantTimeCompare([]byte(h.Get("Authorization")), []byte("Bearer "+token)) == 1:
 				return AuthPrincipal{ID:domain+"-token", Permissions:permissions},nil
-			case local && h.Get("Authorization")=="" && h.Get("X-SF-Local")=="1" && local{{$type}}Request(ctx):
+			case local && h.Get("Authorization")=="" && h.Get("X-SF-Local")=="1" && localResourceRequest(ctx):
 				return AuthPrincipal{ID:domain+"-local", Permissions:permissions},nil
 			}
 		}
@@ -82,7 +74,7 @@ func {{if .Todo}}todoAuth{{else}}resourceAuth{{end}}(token string, local bool) f
 	}
 }
 
-func local{{$type}}Request(ctx context.Context) bool {
+func localResourceRequest(ctx context.Context) bool {
 	req,ok := http.RequestFromServerContext(ctx)
 	if !ok || req == nil || !localHeaders(req.Header) { return false }
 	host,_,err := net.SplitHostPort(req.RemoteAddr)

@@ -1,5 +1,6 @@
+target: fullstack
 name: todo
 go_module: example.com/todo
 db: sqlite
 codegen:
-  business_dir: out/todo
+  business_dir: src

@@ -1,0 +1,129 @@
+syntax = "proto3";
+
+package pipeline.v1;
+
+import "sf/arch/v2/arch.proto";
+
+// Test the three-stage capacity bound and reference-only data transfer.
+option (sf.arch.v2.file_arch) = {
+  manifest: {
+    arch_id: "resident-batch-pipeline"
+    version: "2.0.0"
+    topology: {
+      name: "resident-pipeline"
+      combinators: [COMPOSITION_COMBINATOR_PIPELINE]
+      units: [{
+        id: "worker"
+        locality_zone: "local-memory"
+        cells: ["pipeline.v1.InspectService", "pipeline.v1.ComputeService", "pipeline.v1.PublishService"]
+      }]
+      channels: [
+        {
+          id: "inspect-to-compute"
+          src: { cell: "pipeline.v1.InspectService" port: "out" }
+          dst: { cell: "pipeline.v1.ComputeService" port: "in" }
+          message_type: "pipeline.v1.BatchRef"
+          interaction: INTERACTION_KIND_ASYNC_MESSAGE
+          delivery: DELIVERY_GUARANTEE_AT_MOST_ONCE
+          transport: WIRE_TRANSPORT_IN_PROCESS_DIRECT
+          locality: LOCALITY_MODE_MOVE_COMPUTE_TO_DATA
+          combinator: COMPOSITION_COMBINATOR_PIPELINE
+          backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_BLOCK capacity: 32 }
+        },
+        {
+          id: "compute-to-publish"
+          src: { cell: "pipeline.v1.ComputeService" port: "out" }
+          dst: { cell: "pipeline.v1.PublishService" port: "in" }
+          message_type: "pipeline.v1.BatchRef"
+          interaction: INTERACTION_KIND_ASYNC_MESSAGE
+          delivery: DELIVERY_GUARANTEE_AT_MOST_ONCE
+          transport: WIRE_TRANSPORT_IN_PROCESS_DIRECT
+          locality: LOCALITY_MODE_MOVE_COMPUTE_TO_DATA
+          combinator: COMPOSITION_COMBINATOR_PIPELINE
+          backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_BLOCK capacity: 16 }
+        }
+      ]
+    }
+  }
+};
+
+message BatchRef {
+  option (sf.arch.v2.type_contract) = { algebra_kind: TYPE_ALGEBRA_KIND_COMMAND };
+  uint32 slot = 1;
+  uint64 generation = 2;
+  uint32 offset = 3;
+  uint32 length = 4;
+}
+
+service InspectService {
+  option (sf.arch.v2.cell) = {
+    internal: true
+    domain: "pipeline"
+    state: { access_mode: STATE_ACCESS_MODE_STATELESS }
+    concurrency: { model: CONCURRENCY_MODEL_DATAFLOW_PIPELINE parallelism: 2 }
+    codegen_boundary: { boundary: CODEGEN_BOUNDARY_PURE_KERNEL_HOOK kernel_contract: "InspectKernel" }
+    ports: [
+      {
+        port_name: "in"
+        direction: PORT_DIRECTION_IN
+        message_type: "pipeline.v1.BatchRef"
+        interaction: INTERACTION_KIND_ASYNC_MESSAGE
+        backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_BLOCK capacity: 64 }
+      },
+      {
+        port_name: "out"
+        direction: PORT_DIRECTION_OUT
+        message_type: "pipeline.v1.BatchRef"
+        interaction: INTERACTION_KIND_ASYNC_MESSAGE
+      }
+    ]
+  };
+}
+
+service ComputeService {
+  option (sf.arch.v2.cell) = {
+    internal: true
+    domain: "pipeline"
+    state: { access_mode: STATE_ACCESS_MODE_SHARED_READ_VIEW }
+    concurrency: { model: CONCURRENCY_MODEL_DATAFLOW_PIPELINE parallelism: 4 }
+    codegen_boundary: { boundary: CODEGEN_BOUNDARY_PURE_KERNEL_HOOK kernel_contract: "ComputeKernel" }
+    ports: [
+      {
+        port_name: "in"
+        direction: PORT_DIRECTION_IN
+        message_type: "pipeline.v1.BatchRef"
+        interaction: INTERACTION_KIND_ASYNC_MESSAGE
+      },
+      {
+        port_name: "out"
+        direction: PORT_DIRECTION_OUT
+        message_type: "pipeline.v1.BatchRef"
+        interaction: INTERACTION_KIND_ASYNC_MESSAGE
+      }
+    ]
+  };
+}
+
+service PublishService {
+  option (sf.arch.v2.cell) = {
+    internal: true
+    domain: "pipeline"
+    state: { access_mode: STATE_ACCESS_MODE_STATELESS }
+    concurrency: { model: CONCURRENCY_MODEL_DATAFLOW_PIPELINE parallelism: 1 }
+    codegen_boundary: { boundary: CODEGEN_BOUNDARY_PURE_KERNEL_HOOK kernel_contract: "PublishKernel" }
+    ports: [
+      {
+        port_name: "in"
+        direction: PORT_DIRECTION_IN
+        message_type: "pipeline.v1.BatchRef"
+        interaction: INTERACTION_KIND_ASYNC_MESSAGE
+      },
+      {
+        port_name: "out"
+        direction: PORT_DIRECTION_OUT
+        message_type: "pipeline.v1.BatchRef"
+        interaction: INTERACTION_KIND_ASYNC_MESSAGE
+      }
+    ]
+  };
+}

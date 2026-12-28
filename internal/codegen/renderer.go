@@ -77,7 +77,7 @@ func hasPolicyAny(services []*ServiceModel) bool {
 	return false
 }
 
-// RenderTemplate loads name from overrideDir if present, else from embedded templates/codegen/<name>.
+// RenderTemplate loads name from overrideDir if present, else from embedded templates/codegen/<target>/<name>.
 func RenderTemplate(overrideDir, name string, data any) ([]byte, error) {
 	var raw []byte
 	var err error
@@ -88,7 +88,7 @@ func RenderTemplate(overrideDir, name string, data any) ([]byte, error) {
 		}
 	}
 	if raw == nil {
-		raw, err = fs.ReadFile(templates.FS, "codegen/"+name)
+		raw, err = templates.ReadCodegen(name)
 		if err != nil {
 			return nil, fmt.Errorf("read template codegen/%s: %w", name, err)
 		}

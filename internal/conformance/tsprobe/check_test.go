@@ -110,10 +110,25 @@ func TestGeneratedTypeScript(t *testing.T) {
 	}
 	tmp := t.TempDir()
 	app, sf := filepath.Join(tmp, "app"), filepath.Join(tmp, "sf")
-	web := filepath.Join(app, "web")
+	out := filepath.Join(tmp, "out")
+	web := filepath.Join(out, "web")
 	run("../../..", "go", "build", "-o", sf, "./cmd/sf")
 	run(tmp, sf, "new", app, "--target", "typescript")
-	write(filepath.Join(app, "proto/api/pipeline/v1/pipeline.proto"), read("../../../proto/sf/arch/v2/examples/pipeline.proto"))
+	run(app, sf, "add", "resource", "todo", "--fields", "title:string")
+	// Exercise public and authenticated calls, plus both response stream
+	// shapes, on the temporary contract used by the dispatch probes.
+	todo := filepath.Join(app, "proto/api/todo/v1/todo.proto")
+	api := strings.Replace(read(todo), "idempotent: true", "idempotent: true timeout_ms: 5000", 1)
+	api = strings.Replace(api, `permissions: ["todo:read"]`, "public: true", 1)
+	write(todo, strings.Replace(api, "\n}", `
+  rpc WatchTodos(ListTodosRequest) returns (stream Todo) {
+    option (sf.arch.v2.port) = { policy: { auth: { public: true } } };
+  }
+  rpc SyncTodos(stream UpdateTodoRequest) returns (stream Todo) {
+    option (sf.arch.v2.port) = { policy: { auth: { permissions: ["todo:write"] } } };
+  }
+}`, 1))
+	write(filepath.Join(app, "proto/api/pipeline/v1/pipeline.proto"), read("../../../proto/testdata/pipeline/v1/pipeline.proto"))
 	write(filepath.Join(app, "proto/third_party/acme/v1/box.proto"), `syntax = "proto3";
 package acme.v1;
 import "google/protobuf/struct.proto";
@@ -181,7 +196,7 @@ service ExtraService {
 	run(app, sf, "add", "cell", "queue", "--paradigm", "sharded", "--shards", "8")
 	run(app, sf, "add", "cell", "session", "--paradigm", "actor")
 	run(app, sf, "add", "cell", "scoring", "--paradigm", "pipeline", "--workers", "3")
-	run(app, sf, "generate")
+	run(app, sf, "generate", "--out", out)
 
 	contract := func(app string) *semantics.Source {
 		t.Helper()
@@ -198,7 +213,7 @@ service ExtraService {
 		}
 		return src
 	}
-	src := contract(app)
+	src := contract(out)
 
 	// A user module must not be run, even if it has top-level effects.
 	for _, path := range []string{"server/cells/pipeline.v1.ComputeService", "server/handlers/extra.v1.ExtraService"} {
@@ -376,16 +391,17 @@ service ExtraService {
 		{"disabled request gate", "server/app", "...createPolicy(options)", "...createPolicy(options),\n        requestGate: undefined", "missing policy request gate"},
 		{"skipped authorization", "server/policy", "await call.wait(() => authorize({ ...ctx, signal, timeoutMs }, policy, options));", "await call.wait(() => Promise.resolve());", "anonymous request not rejected"},
 		{"bad token accepted", "server/auth", "timingSafeEqual(value, token)", "timingSafeEqual(token, token)", "invalid bearer accepted"},
-		{"missing permission", "server/auth", "user.permissions.includes(p)", "policy.permissions.includes(p)", "missing permission accepted"},
-		{"missing later permission", "server/auth", "policy.permissions.find(", "policy.permissions.slice(0, 1).find(", "missing permission accepted"},
-		{"permission count only", "server/auth", "policy.permissions.find((p) => !user.permissions.includes(p))", "user.permissions.length < policy.permissions.length ? policy.permissions[0] : undefined", "missing permission accepted"},
-		{"any nonempty role", "server/auth", "!policy.roles.some((r) => user.roles.includes(r))", "user.roles.length === 0", "missing role accepted"},
-		{"missing later role", "server/auth", "policy.roles.some(", "policy.roles.slice(0, 1).some(", "validation failure not enforced for /extra.v1.ExtraService/Echo"},
+		{"Node ignores CASL", "server/auth", "grantsMatch(ctx.method, user)", "user.id", "missing permission accepted"},
+		{"missing permission", sdk, "$all: [...permissions]", "$exists: true", "missing permission accepted"},
+		{"missing later permission", sdk, "$all: [...permissions]", "$all: permissions.slice(0, 1)", "missing permission accepted"},
+		{"permission count only", sdk, "permissions: { $all: [...permissions] }", `["permissions." + (permissions.length - 1)]: { $exists: true }`, "missing permission accepted"},
+		{"any nonempty role", sdk, "roles: { $in: [...roles] }", `"roles.0": { $exists: true }`, "missing role accepted"},
+		{"missing later role", sdk, "$in: [...roles]", "$in: roles.slice(0, 1)", "validation failure not enforced for /extra.v1.ExtraService/Echo"},
 		{"lost permission reason", "server/auth", `"PERMISSION_DENIED"`, `"OTHER"`, "missing permission accepted"},
 		{"lost role reason", "server/auth", `"ROLE_DENIED"`, `"OTHER"`, "missing role accepted"},
 		{"lost auth reason", "server/auth", `"UNAUTHENTICATED"`, `"OTHER"`, "anonymous request not rejected"},
 		{"lost validation reason", "server/gen/validation", `"VALIDATOR"`, `"OTHER"`, "validation failure not enforced"},
-		{"missing role", "server/auth", "user.roles.includes(r)", "policy.roles.includes(r)", "missing role accepted"},
+		{"missing role", sdk, "$in: [...roles]", "$exists: true", "missing role accepted"},
 		{"skipped validation", "server/policy", "validate(req.method.input, message);", "void message;", "validation failure not enforced"},
 		{"duplicate validation", "server/policy", "validate(req.method.input, message);", `try {
         validate(req.method.input, message);
@@ -512,7 +528,9 @@ async function* reverseFrames<T>(messages: AsyncIterable<T>) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ name, from, to, reason string }{
-		{"resource remove", "api.deleteArticle(", "api.getArticle(", "incorrect resource RPC for article.v1.ArticleService.remove"},
+		// Keep the declared Empty result so only the dispatch probe can
+		// detect that a read was substituted for the delete.
+		{"resource remove", "api.deleteArticle({ id }, options)", `api.getArticle({ id }, options).then(() => Object.freeze({ $typeName: "google.protobuf.Empty" }))`, "incorrect resource RPC for article.v1.ArticleService.remove"},
 		{"resource mask", "updateMask: { paths }", "updateMask: { paths: [] }", "incorrect resource RPC for article.v1.ArticleService.update"},
 		{"resource field", `kind: "int64"`, `kind: "int32"`, "incorrect resource field views"},
 	} {

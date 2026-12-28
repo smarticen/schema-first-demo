@@ -1,19 +1,23 @@
 # Todo 全栈示例
 
-在本目录运行 `task dev`，打开 [应用](http://localhost:8000/)。前端由 Go 同端口提供。只生成代码时运行 `task generate`。
+在本目录运行 `task dev`，打开[应用](http://localhost:8000/)。Go 同端口提供页面与 API。`task generate` 会安装 npm 依赖，默认按 [Buf 生成计划](buf.gen.yaml)重建 Go 模块和 TypeScript SDK，再检查类型并用 Vite 构建页面。
 
-直接在 `out/todo/internal/biz/` 和 `out/todo/internal/service/` 中维护业务和测试。Git 保留已选的实现，新增手写文件用 `git add -f <文件>` 单独纳入。前端入口为 `web/index.html`。请勿整体清空 `out/todo/`。
+[应用入口](src/cmd/server/main.go)调用 `bootstrap.Run(biz.Build, web.Files())`，接入[业务](src/internal/biz/todo.go)、[开发身份](src/internal/biz/principal.go)和[页面](src/web/index.html)。[src/go.mod](src/go.mod) 通过 `replace example.com/todo => ../out/todo` 引用生成模块。业务与测试只在 `src/` 维护，禁止手改 `out/todo/`。
 
-Todo 是使用 `sf` 开发的独立应用。安装 `sf` 并将它加入 PATH 后，在本目录执行下列命令。可以把本目录的源码单独复制到其他位置，无需保留框架源码。复制时保留 Git 跟踪的文件，排除本地数据库和编译产物。
+[前端入口](src/web/src/main.tsx)调用生成的 `mountApp`，只扩展清单与详情。去掉 `views` 即可使用完整的默认页面，导航、路由和 Connect Query 由插件接线。[任务契约](proto/api/todo/v1/todo.proto)生成 `@gen/pages/Todo`。[清单页面](src/web/src/TodoList.tsx)复用 `TodoList`、`TodoDetail` 和 `TodoForm`，快速添加只显示标题，完整编辑还可修改备注和完成状态。筛选、进度和弹窗由应用控制。标题长度取自 Proto 校验选项，更新只发送有变化的字段及其掩码。
+
+修改 Proto 后运行 `task generate`。开发页面用 `npm run dev`，单独检查页面和[类型反例](src/web/test/client.contract.ts)用 `npm run check`。`npm run build` 检查类型并将前端打包到 `src/web/dist/`。
+
+Todo 是使用 `sf` 开发的独立应用。在框架仓库内，开发和验收命令默认运行当前源码。独立使用时请将 `sf` 加入 PATH，也可通过 `SF_BIN` 指定可执行文件。可以把本目录的源码单独复制到其他位置，无需保留框架源码。复制时保留 Git 跟踪的文件，排除本地数据库和编译产物。
 
 ## 启动应用
 
-需要 Go 和 `sf` 工具链。安装 Task 后可使用下列快捷命令，也可直接运行对应的 `sf` 命令。
+需要 Go、Node.js 22.13+（22 系列）或 24+、npm 和 `sf` 工具链。安装 Task 后可使用下列快捷命令。
 
 ```powershell
 sf doctor           # 缺少工具时执行 sf tools install
 task --list
-task generate       # sf generate
+task generate       # 重建 Go 模块、SDK 和页面
 task dev            # sf dev，自动生成并执行待应用的迁移
 ```
 
@@ -22,8 +26,8 @@ task dev            # sf dev，自动生成并执行待应用的迁移
 | 命令 | 用途 |
 | --- | --- |
 | `task lint` | 检查契约、迁移和分层 |
-| `task verify` | 在 `out/todo` 生成、测试并编译 |
-| `task build` | 生成并编译独立业务服务到 `out/todo/bin/` |
+| `task verify` | 生成前后端代码、检查类型、运行测试并编译应用 |
+| `task build` | 重建代码和页面，将 Todo 服务编译到 `bin/` |
 | `task docs:build` | 独立生成文档并编译到 `out/todo-docs/` |
 | `task docs:open` | 构建文档服务并在默认浏览器打开 http://127.0.0.1:8081/ |
 | `task docs:dev` | 构建并启动 [独立文档服务](http://127.0.0.1:8081/) |
@@ -32,11 +36,11 @@ task dev            # sf dev，自动生成并执行待应用的迁移
 
 ## 本地数据
 
-默认开发库为 `out/todo/data/todo.db`，请定期备份数据。已有旧库时先停止写入并备份，再将数据库放到该路径。独立部署时先运行 `sf migrate apply`，应用二进制本身不会执行迁移。
+`sf dev` 默认使用 `data/todo.db`。若生成目录中仍有旧库，请先停服备份，再将备份恢复到新路径，或用 `KRATOS_DATABASE_SOURCE` 指定数据库的绝对路径。独立部署时先运行 `sf migrate apply`，用 `--url` 或 `ATLAS_DATABASE_URL` 指定目标库。应用二进制本身不会执行迁移。
 
 ## 源文件与生成结果
 
-- `proto/api/`、`proto/conf/` 定义服务与配置。`web/index.html` 嵌入 Go 服务，与 API 同源。
+- `proto/api/`、`proto/conf/` 定义服务与配置。[应用绑定](schema/bindings/app.yaml)指定自定义的创建、更新和身份解析方法。
 - `schema/sql/migrations/` 保存手写 SQL 和 `atlas.sum`。第一版建表，第二版添加部分索引，第三版通过建新表、复制数据和重建索引显式约束主键非空。
 - `schema/sql/queries/` 保存 sqlc 命名查询。列表的 AIP 筛选和排序由 Go 动态构建。
 - `out/todo/internal/data/sql/snapshot/` 保存回放后的 `schema.sql` 和 `schema.json`。SQL 快照只包含结构，供 sqlc 和测试使用。种子数据与回填逻辑由 Atlas 执行。
@@ -61,8 +65,8 @@ task verify
 先停止写入并备份数据库。只有旧库没有 Atlas 记录，且已确认结构和数据与某个版本一致时，才指定该版本为基线。Atlas 会跳过基线及之前的脚本，立即应用后续版本。以下例子适用于只有初始表、三个普通索引且尚无部分索引的旧版 Todo 库。若有空 ID，先处理这些记录。
 
 ```powershell
-sf migrate apply --url sqlite://out/todo/data/todo.db --baseline 20261223122455
-sf migrate status --url sqlite://out/todo/data/todo.db
+sf migrate apply --url sqlite://data/todo.db --baseline 20261223122455
+sf migrate status --url sqlite://data/todo.db
 ```
 
 全新数据库直接运行 `task dev`。已有 Atlas 版本记录的数据库会自动应用待执行版本，不需要再设置基线。
@@ -74,11 +78,10 @@ sf migrate status --url sqlite://out/todo/data/todo.db
 
 - `sf dev` 的同源本机网页使用 `X-SF-Local: 1`。独立启动的服务默认拒绝受保护的请求，设置 `SF_TODO_TOKEN` 后可通过 Bearer 凭证调用。
 - 插入成功才发布创建事件。审计只记录序号、任务 ID 和创建时间。邮箱有 256 个位置，等待入队最多 25 毫秒。进程内投递至多一次，丢弃时记录 `todo.audit_dropped`，已经提交的创建仍返回成功。需要可靠审计时可把待发送事件与任务写入同一个事务。
-- `codegen.business_dir` 指向 `out/todo`。完整示例在临时验收时也会带入[手写业务](out/todo/internal/biz/todo.go)及[测试](out/todo/internal/biz/title_test.go)。单独复制契约、不带这个目录时可生成标准 CRUD 骨架，手写审计与标题规范化逻辑只在完整示例中生效。
 
 在本目录执行 `sf verify` 可在临时目录完成验收。保留生成结果并检查并发行为时使用以下命令。
 
 ```sh
 sf verify --out out/todo
-go -C out/todo test -race ./internal/biz/... -run TestAuditOnlyRecordsCommittedCreates
+go -C src test -race ./internal/biz/... -run TestAuditOnlyRecordsCommittedCreates
 ```

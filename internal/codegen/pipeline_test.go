@@ -20,7 +20,9 @@ func TestGoLocalPipelineProjection(t *testing.T) {
 	}
 	root := t.TempDir()
 	out := filepath.Join(root, "pipeline.binpb")
-	cmd := exec.CommandContext(t.Context(), protoc, "-I", "../../proto", "--include_imports", "--descriptor_set_out="+out, "sf/arch/v2/examples/pipeline.proto")
+	cmd := exec.CommandContext(t.Context(), protoc,
+		"-I", "../../proto", "-I", "../../proto/testdata",
+		"--include_imports", "--descriptor_set_out="+out, "pipeline/v1/pipeline.proto")
 	if log, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("protoc failed: %v\n%s", err, log)
 	}
@@ -45,7 +47,6 @@ func TestGoLocalPipelineProjection(t *testing.T) {
 		if fd.GetPackage() != "pipeline.v1" {
 			continue
 		}
-		fd.Name = proto.String("pipeline/v1/pipeline.proto")
 		for _, svc := range fd.Service {
 			cell := proto.GetExtension(svc.Options, sfarchv2.E_Cell).(*sfarchv2.CellOptions)
 			switch svc.GetName() {

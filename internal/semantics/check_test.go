@@ -27,7 +27,8 @@ func pipelineSource(t *testing.T) *descriptorpb.FileDescriptorSet {
 		t.Skip("requires Buf")
 	}
 	out := filepath.Join(t.TempDir(), "model.binpb")
-	cmd := exec.CommandContext(t.Context(), "buf", "build", "--path", "proto/sf/arch/v2/examples/pipeline.proto", "--as-file-descriptor-set", "-o", out)
+	cmd := exec.CommandContext(t.Context(), "buf", "build", "--config", "tests/buf.architecture.yaml",
+		"--path", "proto/testdata/pipeline/v1/pipeline.proto", "--as-file-descriptor-set", "-o", out)
 	cmd.Dir = "../.."
 	if raw, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, raw)

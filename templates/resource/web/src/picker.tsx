@@ -3,7 +3,7 @@ import { Popover } from "radix-ui";
 import { useState } from "react";
 import { Button } from "@/components/ui/button.js";
 import { type Field, type Model, nameFor, referenced } from "./fields.js";
-import { ReferenceName, usePage } from "./records.js";
+import { ReferenceName, useClient, usePage } from "./records.js";
 import { failure } from "./session.js";
 
 type ChoicesProps = { model: Model; value: string; choose: (id: string) => void };
@@ -61,6 +61,7 @@ export function Picker({ field, initial, error, changed, prefilled }: Props) {
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState(initial);
   const target = referenced(field);
+  const { granted } = useClient(target);
   const id = `field-${field.name}`;
   function choose(next: string) {
     changed();
@@ -73,6 +74,7 @@ export function Picker({ field, initial, error, changed, prefilled }: Props) {
       <Popover.Root open={open} onOpenChange={setOpen} modal>
         <Popover.Trigger
           id={id}
+          disabled={!granted.list}
           aria-invalid={Boolean(error)}
           aria-describedby={error ? `${id}-error` : undefined}
           className="task-input flex cursor-pointer items-center justify-between gap-3 text-left wrap-anywhere hover:border-primary"
@@ -80,7 +82,9 @@ export function Picker({ field, initial, error, changed, prefilled }: Props) {
           {value ? (
             <ReferenceName model={target} id={value} prefilled={prefilled && value === initial} />
           ) : (
-            <span className="text-muted-foreground">选择{field.label}</span>
+            <span className="text-muted-foreground">
+              {granted.list ? `选择${field.label}` : "无查看权限"}
+            </span>
           )}
           <ChevronsUpDown aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         </Popover.Trigger>

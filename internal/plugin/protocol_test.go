@@ -2,47 +2,58 @@ package plugin_test
 
 import (
 	"bytes"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	sfv1 "schema-first-demo/gen/go/sf/v1"
-	"schema-first-demo/internal/plugin/sfcrud"
-	"schema-first-demo/internal/plugin/sferrors"
-	"schema-first-demo/internal/plugin/sfgo"
-	"schema-first-demo/internal/plugin/sfpolicy"
-	"schema-first-demo/internal/plugin/sftemplate"
-	"schema-first-demo/internal/plugin/sftopology"
-	"schema-first-demo/internal/plugin/sftypescript"
+	sfproto "schema-first-demo/proto"
+	"schema-first-demo/templates"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/pluginpb"
 )
 
-// Expose the real entry points as a temporary protoc plugin without building
-// the CLI or writing shell wrappers. stdout must contain only the response.
+var (
+	pluginDir   string
+	pluginNames = []string{"crud", "errors", "go", "policy", "template", "topology", "typescript"}
+)
+
+// Test the shipped protoc executables, including process exit status and
+// stdout framing. Never put an sf CLI or a wrapper in the plugin directory.
 func TestMain(m *testing.M) {
-	run := map[string]func() error{
-		"crud": sfcrud.Run, "errors": sferrors.Run, "go": sfgo.Run, "policy": sfpolicy.Run, "template": sftemplate.Run,
-		"topology": sftopology.Run, "typescript": sftypescript.Run,
-	}[os.Getenv("SF_TEST_PROTOC_PLUGIN")]
-	if run == nil {
-		os.Exit(m.Run())
+	dir, err := os.MkdirTemp("", "sf-plugins-*")
+	if err != nil {
+		panic(err)
 	}
-	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	defer os.RemoveAll(dir)
+	pluginDir = dir
+	args := []string{"build", "-o", dir}
+	for _, name := range pluginNames {
+		args = append(args, "../../cmd/protoc-gen-sf-"+name)
 	}
-	os.Exit(0)
+	build := exec.Command("go", args...)
+	build.Stderr = os.Stderr
+	if err := build.Run(); err != nil {
+		panic(err)
+	}
+	m.Run()
+}
+
+func executable(name string) string {
+	file := filepath.Join(pluginDir, "protoc-gen-sf-"+name)
+	if runtime.GOOS == "windows" {
+		file += ".exe"
+	}
+	return file
 }
 
 func invoke(t *testing.T, name string, cmd *exec.Cmd) []byte {
 	t.Helper()
-	cmd.Env = append(os.Environ(), "SF_TEST_PROTOC_PLUGIN="+name)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -53,16 +64,18 @@ func invoke(t *testing.T, name string, cmd *exec.Cmd) []byte {
 }
 
 func TestMalformedInputFailsBeforeGenerating(t *testing.T) {
-	// Wire errors have no request to answer. Test both the Go and the
-	// language-neutral protogen entry points.
-	for _, name := range []string{"crud", "go", "policy", "typescript"} {
-		cmd := exec.Command(os.Args[0])
-		cmd.Env = append(os.Environ(), "SF_TEST_PROTOC_PLUGIN="+name)
-		cmd.Stdin = bytes.NewReader([]byte{0xff})
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		if out, err := cmd.Output(); err == nil || len(out) != 0 || stderr.Len() == 0 {
-			t.Fatalf("%s: expected diagnostic on stderr and empty stdout, got %v, %q, %q", name, err, out, stderr.Bytes())
+	// Neither malformed bytes nor a CLI-style flag supply a request to answer.
+	for _, name := range pluginNames {
+		for _, args := range [][]string{nil, {"--help"}} {
+			cmd := exec.Command(executable(name), args...)
+			if len(args) == 0 {
+				cmd.Stdin = bytes.NewReader([]byte{0xff})
+			}
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			if out, err := cmd.Output(); err == nil || len(out) != 0 || stderr.Len() == 0 {
+				t.Fatalf("%s %v: expected diagnostic on stderr and empty stdout, got %v, %q, %q", name, args, err, out, stderr.Bytes())
+			}
 		}
 	}
 }
@@ -101,7 +114,7 @@ func TestGenerationErrorsUseResponseNotProcessFailure(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command(os.Args[0])
+			cmd := exec.Command(executable(tc.plugin))
 			cmd.Stdin = bytes.NewReader(raw)
 			var response pluginpb.CodeGeneratorResponse
 			if err := proto.Unmarshal(invoke(t, tc.plugin, cmd), &response); err != nil {
@@ -172,7 +185,7 @@ service ExportService {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dest := t.TempDir()
-			args := []string{"-I.", "-I" + include, "--plugin=protoc-gen-probe=" + os.Args[0], "--probe_out=" + dest}
+			args := []string{"-I.", "-I" + include, "--plugin=protoc-gen-probe=" + executable(tc.name), "--probe_out=" + dest}
 			if tc.option != "" {
 				args = append(args, "--probe_opt="+tc.option)
 			}
@@ -196,10 +209,9 @@ service ExportService {
 		{"errors", "DefaultErrorBusy"}, {"policy", "ExportServicePrincipal"},
 	} {
 		t.Run(tc.plugin+"-shared-package", func(t *testing.T) {
-			cmd := exec.Command(protoc, "-I.", "-I"+include, "--plugin=protoc-gen-probe="+os.Args[0],
+			cmd := exec.Command(protoc, "-I.", "-I"+include, "--plugin=protoc-gen-probe="+executable(tc.plugin),
 				"--probe_out="+t.TempDir(), "--probe_opt=Mapp.proto=example.org/shared,Mdep.proto=example.org/shared", "app.proto")
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "SF_TEST_PROTOC_PLUGIN="+tc.plugin)
 			out, err := cmd.CombinedOutput()
 			if err == nil || !bytes.Contains(out, []byte("support.v1."+tc.symbol)) || bytes.Contains(out, []byte("Plugin failed with status")) {
 				t.Fatalf("expected a response error naming the imported declaration, got %v, %s", err, out)
@@ -214,15 +226,103 @@ func TestBufLocalPlugin(t *testing.T) {
 		t.Skip("buf not installed")
 	}
 	dir := t.TempDir()
-	put(t, dir, "buf.yaml", "version: v2\n")
-	put(t, dir, "buf.gen.yaml", fmt.Sprintf("version: v2\nplugins:\n  - local: %q\n    out: gen\n    strategy: all\n", os.Args[0]))
-	put(t, dir, "app.proto", `syntax = "proto3"; package app.v1; service Echo {}`)
-	cmd := exec.Command(buf, "generate")
-	cmd.Dir = dir
-	invoke(t, "typescript", cmd)
-	data, err := os.ReadFile(filepath.Join(dir, "gen/sdk.ts"))
-	if err != nil || !bytes.Contains(data, []byte("app.v1.Echo")) {
-		t.Fatalf("missing service in generated SDK: %v\n%s", err, data)
+	for _, name := range []string{"model", "api", "tpl"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.CopyFS(filepath.Join(dir, "deps"), sfproto.FS); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := templates.FS.ReadFile("kratos-layout/buf.lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "buf.lock", string(lock))
+	put(t, dir, "buf.yaml", `version: v2
+modules:
+  - path: model
+  - path: api
+    name: buf.build/sample/catalog
+  - path: deps
+deps:
+  - buf.build/googleapis/googleapis
+  - buf.build/bufbuild/protovalidate
+`)
+	put(t, dir, "model/domain.proto", `syntax = "proto3";
+package app.v1;
+import "google/api/resource.proto";
+message Book {
+  option (google.api.resource) = { type: "app.example.com/Book" };
+  string title = 1;
+}
+`)
+	put(t, dir, "tpl/index.txt.tmpl", `{{range .Services}}{{.FullName}} {{.PkgImportPath}}{{end}}
+`)
+	put(t, dir, "buf.gen.model.yaml", `version: v2
+inputs:
+  - directory: model
+plugins:
+  - local: protoc-gen-sf-crud
+    out: api
+    strategy: all
+`)
+	put(t, dir, "buf.gen.yaml", `version: v2
+inputs:
+  - directory: api
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: example.org/app/api
+      module: buf.build/sample/catalog
+plugins:
+  - local: protoc-gen-sf-go
+    out: gen
+    strategy: all
+    opt: [go_module=example.org/app,connect=true]
+  - local: protoc-gen-sf-errors
+    out: gen/api
+    opt: paths=source_relative
+  - local: protoc-gen-sf-policy
+    out: gen/api
+    opt: paths=source_relative
+  - local: protoc-gen-sf-topology
+    out: gen
+    strategy: all
+    opt: reference=true
+  - local: protoc-gen-sf-template
+    out: gen
+    strategy: all
+    opt: dir=tpl
+  - local: protoc-gen-sf-typescript
+    out: gen/web
+    strategy: all
+    opt: server=true
+`)
+	// Only the seven standalone plugin binaries are discoverable. No sf CLI,
+	// shell, or other code generator can participate in these two Buf runs.
+	for _, plan := range []string{"buf.gen.model.yaml", "buf.gen.yaml"} {
+		cmd := exec.CommandContext(t.Context(), buf, "generate", "--template", plan)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "PATH="+pluginDir)
+		invoke(t, plan, cmd)
+	}
+	for name, want := range map[string]string{
+		"api/book/v1/book.proto":                            "rpc ListBooks",
+		"gen/api/book/v1/error_reason_error_helpers.pb.go":  "func DefaultErrorBookNotFound()",
+		"gen/api/book/v1/book_policy.pb.go":                 "book:write",
+		"gen/internal/server/connect_gen.go":                "/book.v1.BookService/CreateBook",
+		"gen/index.txt":                                     "book.v1.BookService example.org/app/api/book/v1",
+		"gen/reference.json":                                "book.v1.BookService",
+		"gen/web/sdk.ts":                                    "book.v1.BookService",
+		"gen/web/resource.ts":                               "BookSchema",
+		"gen/web/__sf_node/handlers/book.v1.BookService.ts": "openResource",
+	} {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || !bytes.Contains(raw, []byte(want)) {
+			t.Errorf("%s: expected %q, got %v", name, want, err)
+		}
 	}
 }
 
@@ -250,7 +350,7 @@ enum Fault {
   INVALID_HTTP_STATUS = 2 [(errors.code) = 422, (sf.arch.v2.error_contract).message = "invalid"];
   USER_2FA_MessageID = 3 [(errors.code) = 403, (sf.arch.v2.error_contract).message = "invalid"];
 }`)
-	cmd := exec.Command(protoc, "-I.", "-I"+include, "--plugin=protoc-gen-probe="+os.Args[0],
+	cmd := exec.Command(protoc, "-I.", "-I"+include, "--plugin=protoc-gen-probe="+executable("errors"),
 		"--go-errors_out=paths=source_relative:.", "--probe_out=paths=source_relative:.", "fault.proto")
 	cmd.Dir = dir
 	invoke(t, "errors", cmd)

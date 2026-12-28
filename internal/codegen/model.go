@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"path"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -262,15 +263,22 @@ func (s *ServiceModel) DomainFields() []*FieldModel {
 	return out
 }
 
-// MutableFields returns domain fields that are NOT marked immutable and NOT the optimistic-lock version column.
+// StorageUpdateFields includes values derived by the application after a
+// masked update has merged client changes with the stored record. A legacy
+// unmasked update passes the request directly through, so it cannot safely
+// replace server-owned values.
+func (s *ServiceModel) StorageUpdateFields() []*FieldModel {
+	return slices.DeleteFunc(s.DomainFields(), func(f *FieldModel) bool {
+		version := s.VersionField != "" && f.ProtoName == s.VersionField
+		return f.Immutable || version || (f.OutputOnly && !s.HasUpdateMask)
+	})
+}
+
+// MutableFields is the set a client may change, including via a wildcard mask.
 func (s *ServiceModel) MutableFields() []*FieldModel {
-	var out []*FieldModel
-	for _, f := range s.DomainFields() {
-		if !f.Immutable && (s.VersionField == "" || f.ProtoName != s.VersionField) {
-			out = append(out, f)
-		}
-	}
-	return out
+	return slices.DeleteFunc(s.StorageUpdateFields(), func(f *FieldModel) bool {
+		return f.OutputOnly
+	})
 }
 
 // HasJSONFields reports whether any domain field is stored as JSON.
@@ -1173,7 +1181,7 @@ func buildMessageModel(m *protogen.Message) *MessageModel {
 			}
 			fm.SQLType = fo.SqlType
 		}
-		fm.Immutable = fm.Immutable || fm.AIPImmutable || fm.OutputOnly
+		fm.Immutable = fm.Immutable || fm.AIPImmutable
 		fm.SQLGoName = sqlcGoName(fm.ColumnName)
 		switch {
 		case fm.IsList && f.Desc.Kind() == protoreflect.StringKind:

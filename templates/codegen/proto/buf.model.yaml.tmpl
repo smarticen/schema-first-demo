@@ -1,0 +1,14 @@
+version: v2
+modules:
+  - path: proto/model
+    lint:
+      use: [STANDARD]
+      except: [PACKAGE_DIRECTORY_MATCH]
+  # Application extension definitions may also be API inputs.
+  - path: proto/api
+  - path: proto/third_party
+    lint:
+      use: [MINIMAL]
+deps:
+  - buf.build/googleapis/googleapis
+  - buf.build/bufbuild/protovalidate

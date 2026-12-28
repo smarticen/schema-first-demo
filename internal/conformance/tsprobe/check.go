@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os/exec"
@@ -17,16 +16,11 @@ import (
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
 	v1 "schema-first-demo/gen/go/sf/v1"
 	"schema-first-demo/internal/semantics"
+	scripts "schema-first-demo/tools/tsprobe"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
-
-//go:embed probe.mjs
-var probe string
-
-//go:embed cache.mjs
-var cacheProbe string
 
 // Result is runtime evidence from the emitted modules. Browser omits RPCs
 // requiring request streams. Registered, Access, Routes and Workers apply to Node.
@@ -113,7 +107,7 @@ func Check(ctx context.Context, web string, fds *descriptorpb.FileDescriptorSet,
 	if err != nil {
 		return nil, err
 	}
-	out, err := runNode(ctx, web, input, "--experimental-vm-modules", "--no-warnings", "--input-type=module", "-e", probe+"\n"+cacheProbe, mode)
+	out, err := runNode(ctx, web, input, "--experimental-vm-modules", "--no-warnings", "--input-type=module", "-e", scripts.Probe+"\n"+scripts.Cache, mode)
 	if err != nil {
 		return nil, fmt.Errorf("TypeScript probe: %w", err)
 	}

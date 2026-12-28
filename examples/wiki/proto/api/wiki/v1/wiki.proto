@@ -2,8 +2,10 @@ syntax = "proto3";
 
 package wiki.v1;
 
+import "buf/validate/validate.proto";
 import "google/api/annotations.proto";
 import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
 import "google/protobuf/empty.proto";
 import "google/protobuf/field_mask.proto";
 import "google/protobuf/timestamp.proto";
@@ -154,18 +156,63 @@ enum WikiPageStatus {
 }
 
 message WikiPage {
-  option (sf.arch.v2.type_contract) = { algebra_kind: TYPE_ALGEBRA_KIND_STATE_SNAPSHOT };
-  string id = 1;
-  string space_id = 2 [(sf.arch.v2.field_contract) = { immutable: true, filterable: true, index: true }];
-  string page_key = 3 [(sf.arch.v2.field_contract) = { immutable: true, filterable: true }];
-  string title = 4 [(sf.arch.v2.field_contract) = { filterable: true, sortable: true }];
-  string summary = 5;
-  string markdown_body = 6;
+  option (google.api.resource) = { type: "wiki.example.com/WikiPage" pattern: "{id}" name_field: "id" };
+  option (sf.arch.v2.type_contract) = {
+    algebra_kind: TYPE_ALGEBRA_KIND_STATE_SNAPSHOT
+    crud: { title: "页面" display_field: "title" }
+  };
+
+  string id = 1 [
+    (google.api.field_behavior) = IDENTIFIER,
+    (buf.validate.field) = { string: { uuid: true }, ignore: IGNORE_IF_ZERO_VALUE }
+  ];
+  string space_id = 2 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.field_behavior) = IMMUTABLE,
+    (google.api.resource_reference).type = "wiki.example.com/Space",
+    (sf.arch.v2.field_contract) = { immutable: true, filterable: true, index: true },
+    (buf.validate.field) = { string: { uuid: true }, ignore: IGNORE_IF_ZERO_VALUE }
+  ];
+  string page_key = 3 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.field_behavior) = IMMUTABLE,
+    (sf.arch.v2.field_contract) = {
+      immutable: true, filterable: true,
+      meta: { key: "label" value: "页面键" }
+    },
+    (buf.validate.field) = { string: { pattern: "\\S" }, ignore: IGNORE_IF_ZERO_VALUE }
+  ];
+  string title = 4 [
+    (google.api.field_behavior) = REQUIRED,
+    (sf.arch.v2.field_contract) = {
+      filterable: true, sortable: true,
+      meta: { key: "label" value: "标题" }
+    },
+    (buf.validate.field) = { string: { pattern: "\\S" }, ignore: IGNORE_IF_ZERO_VALUE }
+  ];
+  // The server derives the summary from the first line of the cited body.
+  string summary = 5 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (sf.arch.v2.field_contract).meta = { key: "label" value: "摘要" }
+  ];
+  string markdown_body = 6 [
+    (google.api.field_behavior) = REQUIRED,
+    (sf.arch.v2.field_contract) = {
+      meta: { key: "label" value: "Markdown 正文" }
+      meta: { key: "multiline" value: "true" }
+    }
+  ];
   int64 version = 7;
-  repeated string source_refs = 8;
-  WikiPageStatus status = 9;
-  google.protobuf.Timestamp created_at = 10;
-  google.protobuf.Timestamp updated_at = 11;
+  // Each citation can pin a source revision and paragraph (id@version#pN).
+  repeated string source_refs = 8 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference).type = "wiki.example.com/Source",
+    (sf.arch.v2.field_contract).meta = { key: "label" value: "原稿" },
+    (buf.validate.field).repeated.items.string.min_len = 1
+  ];
+  WikiPageStatus status = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp created_at = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp updated_at = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 message WikiPageSet {

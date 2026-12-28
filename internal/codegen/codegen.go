@@ -1,5 +1,5 @@
 // Package codegen generates and incrementally syncs kratos-layout v3 layers
-// using overridable Go templates (templates/codegen/*.tmpl or project-local override dir)
+// using overridable Go templates (templates/codegen/<target>/*.tmpl or project-local override dir)
 // driven directly by compiled Protobuf FileDescriptorSets and sf.v1 options.
 package codegen
 
@@ -95,9 +95,10 @@ func Generate(root string, opts Options, fds *descriptorpb.FileDescriptorSet) er
 // incremental stubs and application bindings. Emit receives a fresh set of
 // slash-separated files without reading or writing an application tree.
 type GoOutput struct {
-	Root   string
-	Emit   func(name string, body []byte) error
-	layers *crudLayers
+	Root      string
+	Emit      func(name string, body []byte) error
+	InlineRPC func(name string, body []byte) // Optional original form when emitting per-method stubs.
+	layers    *crudLayers
 }
 
 func (out GoOutput) path(name string) string {
@@ -153,11 +154,8 @@ func (out GoOutput) create(dir, template, name string, ctx serviceRenderCtx) err
 	return err
 }
 
-// RenderGo emits the same Go layers and SQL queries for protoc and sf generate.
-func (model *ProjectModel) RenderGo(opts Options, out GoOutput) error {
-	if out.Emit != nil && (out.Root != "" || len(opts.Custom) != 0 || model.Bindings != nil) {
-		return fmt.Errorf("incremental bindings and custom outputs require a project directory")
-	}
+// ValidateGo checks whether this model can produce unambiguous Go services.
+func (model *ProjectModel) ValidateGo() error {
 	if len(model.Services) == 0 {
 		return fmt.Errorf("no Go services in the application model, select a matching target or declare a Go cell")
 	}
@@ -172,6 +170,17 @@ func (model *ProjectModel) RenderGo(opts Options, out GoOutput) error {
 			return fmt.Errorf("duplicate generated file internal/biz/%s.go for %s and %s", svc.Slug, prior, svc.FullName)
 		}
 		slugs[svc.Slug] = svc.FullName
+	}
+	return nil
+}
+
+// RenderGo emits the same Go layers and SQL queries for protoc and sf generate.
+func (model *ProjectModel) RenderGo(opts Options, out GoOutput) error {
+	if out.Emit != nil && (out.Root != "" || len(opts.Custom) != 0 || model.Bindings != nil) {
+		return fmt.Errorf("incremental bindings and custom outputs require a project directory")
+	}
+	if err := model.ValidateGo(); err != nil {
+		return err
 	}
 	for _, warning := range model.PipelineWarnings {
 		fmt.Fprintln(os.Stderr, "[codegen]", warning)
@@ -276,7 +285,8 @@ func (model *ProjectModel) RenderGo(opts Options, out GoOutput) error {
 		return err
 	}
 	if opts.Connect && opts.WebDir != "" {
-		model.HasWebDist = out.exists(filepath.Join(opts.WebDir, "index.html"))
+		// For fresh plugin output, WebDir is set only when the frontend was emitted.
+		model.HasWebDist = out.Emit != nil || out.exists(filepath.Join(opts.WebDir, "index.html"))
 	}
 	return out.generate(dir, "server_register.go.tmpl", "internal/server/register_gen.go", model)
 }
@@ -314,6 +324,31 @@ func (model *ProjectModel) renderService(out GoOutput, dir string, svc *ServiceM
 		}
 		return nil
 	}
+	if out.Emit != nil && out.InlineRPC != nil && (!svc.IsCRUD || svc.HasCustomMethods()) {
+		// Keep the inline form for recognizing unchanged projects. The service
+		// itself retains its constructor and every generated CRUD operation.
+		original := GoOutput{Emit: func(file string, body []byte) error {
+			out.InlineRPC(file, body)
+			return nil
+		}}
+		if err := original.create(dir, service, name, ctx); err != nil {
+			return err
+		}
+		base := *svc
+		base.Methods = nil
+		for _, method := range svc.Methods {
+			if svc.IsCRUD && method.CRUDRole != "" {
+				base.Methods = append(base.Methods, method)
+				continue
+			}
+			methodCtx := methodRenderCtx{Project: model, Service: svc, Method: method}
+			file := "internal/service/" + svc.Slug + "." + method.GoName + ".rpc.go"
+			if err := out.generate(dir, "stub_service.go.tmpl", file, methodCtx); err != nil {
+				return err
+			}
+		}
+		ctx.Service = &base
+	}
 	if err := out.create(dir, service, name, ctx); err != nil {
 		return err
 	}
@@ -331,7 +366,7 @@ func (model *ProjectModel) RenderCustom(root string, custom []CustomTemplate) er
 		}
 		srcDir := filepath.Join(root, filepath.FromSlash(ct.TemplateDir))
 		outDir := filepath.Join(root, filepath.FromSlash(ct.Out))
-		fmt.Printf("[codegen] rendering custom template %q (%s -> %s)\n", ct.Name, ct.TemplateDir, ct.Out)
+		fmt.Fprintf(os.Stderr, "[codegen] rendering custom template %q (%s -> %s)\n", ct.Name, ct.TemplateDir, ct.Out)
 		if err := RenderCustomDir(srcDir, outDir, model); err != nil {
 			return fmt.Errorf("custom template %q: %w", ct.Name, err)
 		}
@@ -388,7 +423,7 @@ func createFileIfMissing(path string, content []byte) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	fmt.Printf("[codegen] created %s\n", path)
+	fmt.Fprintf(os.Stderr, "[codegen] created %s\n", path)
 	return true, nil
 }
 

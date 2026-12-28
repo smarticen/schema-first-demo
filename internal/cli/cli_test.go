@@ -1,10 +1,15 @@
 package cli_test
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"schema-first-demo/internal/cli"
@@ -13,14 +18,44 @@ import (
 	"google.golang.org/protobuf/types/pluginpb"
 )
 
+// Integration cases share a read-only executable, never their projects.
+// Build lazily so unit-only runs do not need to link a CLI.
+var testBinDir string
+
+func TestMain(m *testing.M) {
+	var err error
+	testBinDir, err = os.MkdirTemp("", "sf-cli-tests-*")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(testBinDir)
+	m.Run()
+}
+
+var testExecutable = sync.OnceValues(func() (string, error) {
+	bin := filepath.Join(testBinDir, "sf.exe")
+	if out, err := exec.Command("go", "build", "-o", bin, "../../cmd/sf").CombinedOutput(); err != nil {
+		return "", fmt.Errorf("build sf binary: %w\n%s", err, out)
+	}
+	return bin, nil
+})
+
 func buildTestSF(t *testing.T) string {
 	t.Helper()
-	sfBin := filepath.Join(t.TempDir(), "sf.exe")
-	build := exec.Command("go", "build", "-o", sfBin, "../../cmd/sf")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build sf binary: %v\n%s", err, string(out))
+	bin, err := testExecutable()
+	if err != nil {
+		t.Fatal(err)
 	}
-	return sfBin
+	return bin
+}
+
+func mustRunSF(t *testing.T, dir, sf string, args ...string) string {
+	t.Helper()
+	out, err := runBin(dir, sf, args...)
+	if err != nil {
+		t.Fatalf("sf %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return out
 }
 
 // Exercise the executable's multicall dispatch, including the binary-only
@@ -52,7 +87,7 @@ func TestExecutablePluginDispatch(t *testing.T) {
 func TestNewGenerateVerifyAndAddResource(t *testing.T) {
 	sfBin := buildTestSF(t)
 	projDir := filepath.Join(t.TempDir(), "demo")
-	if out, err := runBin(filepath.Dir(projDir), sfBin, "new", projDir, "--name", "demo", "--module", "example.com/demo", "--db", "sqlite"); err != nil {
+	if out, err := runBin(filepath.Dir(projDir), sfBin, "new", projDir, "--resource", "item", "--fields", "title:string", "--name", "demo", "--module", "example.com/demo", "--db", "sqlite"); err != nil {
 		t.Fatalf("sf new failed: %v\n%s", err, out)
 	}
 
@@ -78,12 +113,12 @@ func TestNewGenerateVerifyAndAddResource(t *testing.T) {
 	if strings.Contains(string(sfOptPB), "schema-first-demo") {
 		t.Fatal("api/sf/v1/options.pb.go must not reference schema-first-demo")
 	}
-	todoPB, err := os.ReadFile(filepath.Join(projDir, "api/todo/v1/todo.pb.go"))
+	itemPB, err := os.ReadFile(filepath.Join(projDir, "api/item/v1/item.pb.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(todoPB), "schema-first-demo") || strings.Contains(string(todoPB), `"sf/v1"`) {
-		t.Fatalf("todo.pb.go must not reference schema-first-demo or bare sf/v1")
+	if strings.Contains(string(itemPB), "schema-first-demo") || strings.Contains(string(itemPB), `"sf/v1"`) {
+		t.Fatalf("item.pb.go must not reference schema-first-demo or bare sf/v1")
 	}
 	if out, err := runBin(projDir, sfBin, "verify"); err != nil {
 		t.Fatalf("starter sf verify failed: %v\n%s", err, out)
@@ -113,15 +148,8 @@ func TestNewGenerateVerifyAndAddResource(t *testing.T) {
 	}
 
 	// Add a new CRUD resource with sf.arch.v2 options
-	if out, err := runBin(projDir, sfBin, "add", "resource", "article", "--fields", "title:string,body:string,published:bool,views:int64"); err != nil {
+	if out, err := runBin(projDir, sfBin, "add", "resource", "article", "--fields", "title:string,body:string,published:bool,views:int64", "--with-migration"); err != nil {
 		t.Fatalf("sf add resource failed: %v\n%s", err, out)
-	}
-	migration := filepath.Join(projDir, "internal/data/sql/migrations/002_create_articles.sql")
-	if err := os.WriteFile(migration, []byte(`CREATE TABLE articles (
- id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL,
- published INTEGER NOT NULL, views BIGINT NOT NULL, status INTEGER NOT NULL,
- created_at TEXT NOT NULL, updated_at TEXT NOT NULL);`), 0644); err != nil {
-		t.Fatal(err)
 	}
 	if out, err := runBin(projDir, sfBin, "migrate", "hash"); err != nil {
 		t.Fatalf("%s: %v", out, err)
@@ -131,7 +159,7 @@ func TestNewGenerateVerifyAndAddResource(t *testing.T) {
 	}
 
 	for _, rel := range []string{
-		"api/todo/v1/todo_policy.pb.go",
+		"api/item/v1/item_policy.pb.go",
 		"api/article/v1/error_reason_errors.pb.go",
 		"api/article/v1/article_policy.pb.go",
 		"internal/data/sql/snapshot/schema.sql",
@@ -165,7 +193,7 @@ func TestNewGenerateVerifyAndAddResource(t *testing.T) {
 		t.Fatalf("expected overridden biz.go.tmpl marker in internal/biz/article.go: err=%v", err)
 	}
 	matrix, err := os.ReadFile(filepath.Join(projDir, "gen/docs/API_MATRIX.md"))
-	if err != nil || !strings.Contains(string(matrix), "ArticleService") || !strings.Contains(string(matrix), "TodoService") {
+	if err != nil || !strings.Contains(string(matrix), "ArticleService") || !strings.Contains(string(matrix), "ItemService") {
 		t.Fatalf("unexpected API_MATRIX.md: err=%v body=%s", err, string(matrix))
 	}
 
@@ -174,7 +202,7 @@ func TestNewGenerateVerifyAndAddResource(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := string(regBytes)
-	if !strings.Contains(reg, "TodoService") || !strings.Contains(reg, "ArticleService") || !strings.Contains(reg, "NewArticleServiceMiddleware") {
+	if !strings.Contains(reg, "ItemService") || !strings.Contains(reg, "ArticleService") || !strings.Contains(reg, "NewArticleServiceMiddleware") {
 		t.Fatalf("register_gen.go missing services or policy middlewares:\n%s", reg)
 	}
 
@@ -253,6 +281,9 @@ func TestCustomLayoutRepoLocalAndModuleRewrite(t *testing.T) {
 	if err != nil || !strings.Contains(string(goMod), "module example.com/mycustom") {
 		t.Fatalf("expected rewritten go.mod module: err=%v body=%s", err, string(goMod))
 	}
+	// The exported layout leaves the business model to the project owner.
+	mustRunSF(t, projDir, sfBin, "add", "resource", "book", "--fields", "title:string", "--with-migration")
+	mustRunSF(t, projDir, sfBin, "migrate", "hash")
 	if out, err := runBin(projDir, sfBin, "verify"); err != nil {
 		t.Fatalf("custom layout sf verify failed: %v\n%s", err, out)
 	}
@@ -260,10 +291,13 @@ func TestCustomLayoutRepoLocalAndModuleRewrite(t *testing.T) {
 
 func TestLintDetectsLayerViolation(t *testing.T) {
 	projDir := filepath.Join(t.TempDir(), "layered")
-	if err := cli.New(projDir, "layered", "example.com/layered", "sqlite"); err != nil {
-		t.Fatalf("cli.New failed: %v", err)
+	if err := cli.NewWithOptions(cli.NewOptions{TargetDir: projDir, Resource: "item"}); err != nil {
+		t.Fatal(err)
 	}
 	badFile := filepath.Join(projDir, "internal/service/violation.go")
+	if err := os.MkdirAll(filepath.Dir(badFile), 0755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(badFile, []byte("package service\nimport _ \"example.com/layered/internal/data\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -278,22 +312,13 @@ func TestLintDetectsLayerViolation(t *testing.T) {
 
 func TestTopologyLintDetectsCycleAndUnknownDep(t *testing.T) {
 	projDir := filepath.Join(t.TempDir(), "topo")
-	if err := cli.New(projDir, "topo", "example.com/topo", "sqlite"); err != nil {
+	if err := cli.New(projDir, "topo", "example.com/topo", ""); err != nil {
 		t.Fatalf("cli.New failed: %v", err)
 	}
-	todoProto := filepath.Join(projDir, "proto/api/todo/v1/todo.proto")
-	raw, err := os.ReadFile(todoProto)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bad := strings.Replace(string(raw), `depends_on: ["db:todos"]`, `depends_on: ["db:todos", "ghost.v1.GhostService", "todo.v1.TodoService"]`, 1)
-	if bad == string(raw) {
-		t.Fatal("failed to inject bad depends_on into todo.proto")
-	}
-	if err := os.WriteFile(todoProto, []byte(bad), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	err = cli.Lint(projDir, false)
+	writeEchoFile(t, projDir, "proto/api/echo/v1/echo.proto", strings.Replace(echoProto,
+		`depends_on: ["echo.v1.InboxService"]`,
+		`depends_on: ["ghost.v1.GhostService", "echo.v1.EchoService"]`, 1))
+	err := cli.Lint(projDir, false)
 	if err == nil {
 		t.Fatal("expected cli.Lint to fail on unknown dep and cycle")
 	}
@@ -302,24 +327,25 @@ func TestTopologyLintDetectsCycleAndUnknownDep(t *testing.T) {
 	}
 }
 
-func listFilesRel(t *testing.T, root string) []string {
+func listFilesRel(t *testing.T, root string, skip ...string) []string {
 	t.Helper()
 	var files []string
 	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() {
-			if p == filepath.Join(root, "out") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
 		rel, err := filepath.Rel(root, p)
 		if err != nil {
 			return err
 		}
-		files = append(files, filepath.ToSlash(rel))
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if rel == "out" || slices.Contains(skip, rel) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		files = append(files, rel)
 		return nil
 	})
 	if err != nil {
@@ -328,72 +354,212 @@ func listFilesRel(t *testing.T, root string) []string {
 	return files
 }
 
-func TestSchemaOnlyExampleGenerateAndVerify(t *testing.T) {
-	sfBin := buildTestSF(t)
-	srcExample, err := filepath.Abs("../../examples/todo")
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := listFilesRel(t, srcExample)
-	expected := map[string]bool{
-		"Taskfile.yml": true, ".gitignore": true, ".gitattributes": true,
-		"web/index.html":                                       true,
-		"schema/sql/queries/todo.sql":                          true,
-		"schema/sql/migrations/20261223122455_sync_schema.sql": true,
-		"schema/sql/migrations/atlas.sum":                      true,
-		"README.md":                                            true,
-		"sf.yaml":                                              true,
-		"proto/api/todo/v1/todo.proto":                         true,
-		"proto/api/todo/v1/error_reason.proto":                 true,
-		"proto/api/audit/v1/audit.proto":                       true,
-		"proto/conf/conf.proto":                                true,
-	}
-	for _, f := range before {
-		if strings.HasPrefix(f, "schema/sql/migrations/") && strings.HasSuffix(f, ".sql") {
-			expected[f] = true
-		}
-	}
-	if len(before) != len(expected) {
-		t.Fatalf("unexpected Todo source tree, got: %v", before)
-	}
-	for _, f := range before {
-		if !expected[f] {
-			t.Fatalf("unexpected file in examples/todo: %s", f)
-		}
-	}
+func exampleFiles(t *testing.T, root string, skip ...string) []string {
+	t.Helper()
+	return listFilesRel(t, root, append(skip, "bin", "src/.sf", "node_modules", "src/web/node_modules", "src/web/dist")...)
+}
 
-	// Run as an installed CLI consumer, outside the framework checkout.
-	standalone := filepath.Join(t.TempDir(), "todo")
-	for _, rel := range before {
-		data, err := os.ReadFile(filepath.Join(srcExample, rel))
+// Keep the checkout and all previous outputs outside the test workspace.
+func isolatedExample(t *testing.T, name string, required ...string) string {
+	t.Helper()
+	root := filepath.Join("..", "..", "examples", name)
+	source := filepath.Join(t.TempDir(), name)
+	files := exampleFiles(t, root, "data", ".sf", ".task")
+	for _, rel := range append(required, "package.json", "package-lock.json", "tsconfig.json", "src/go.mod", "src/cmd/server/main.go", "src/web/assets.go", "src/web/src/main.tsx") {
+		if !slices.Contains(files, rel) {
+			t.Fatalf("examples/%s missing %s", name, rel)
+		}
+	}
+	originals := make(map[string][]byte, len(files))
+	for _, rel := range files {
+		data, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
 			t.Fatal(err)
 		}
-		path := filepath.Join(standalone, rel)
+		path := filepath.Join(source, rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(path, data, 0644); err != nil {
 			t.Fatal(err)
 		}
+		originals[rel] = data
 	}
-	if out, err := runBin(standalone, sfBin, "generate"); err != nil {
-		t.Fatalf("standalone generate: %v %s", err, out)
+	t.Cleanup(func() {
+		if after := exampleFiles(t, source); !slices.Equal(files, after) {
+			t.Errorf("%s input files changed!\nbefore: %v\nafter: %v", name, files, after)
+		}
+		for rel, original := range originals {
+			if data, err := os.ReadFile(filepath.Join(source, rel)); err != nil || !bytes.Equal(original, data) {
+				t.Errorf("%s input %s changed: %v", name, rel, err)
+			}
+		}
+	})
+	return source
+}
+
+func verifyExample(t *testing.T, sfBin, source, out string, tests ...string) {
+	t.Helper()
+	log := mustRunSF(t, filepath.Dir(source), sfBin, "verify", "--dir", source, "--out", out)
+	for _, test := range append(tests, "TestArchLifecycle") {
+		if !strings.Contains(log, "--- PASS: "+test+" ") {
+			t.Fatalf("verify did not run %s in the generated and application modules:\n%s", test, log)
+		}
 	}
-	if _, err := os.Stat(filepath.Join(standalone, "out/todo/cmd/server/wire_gen.go")); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(source, "src/web/dist/index.html")); err != nil || !strings.Contains(log, "tsc --noEmit") {
+		t.Fatalf("client did not typecheck and build: %v", err)
 	}
+	checkGeneratedExample(t, source, out)
+	if testing.Short() {
+		return
+	}
+	// The production Buf plans and CLI must publish the same file set and
+	// bytes. Their manifests hash every artifact, including custom templates.
+	name, base := filepath.Base(source), t.TempDir()
+	app := "examples/" + name
+	t.Setenv("PATH", filepath.Join(source, "node_modules", ".bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if log, err := runBin("../..", "buf", "generate", "--config", app+"/buf.app.yaml", "--template", app+"/buf.gen.yaml", "--output", base); err != nil {
+		t.Fatalf("standalone generation: %v\n%s", err, log)
+	}
+	manifest := func(dir string) []byte {
+		raw, err := os.ReadFile(filepath.Join(dir, ".sf", "app.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	if !bytes.Equal(manifest(out), manifest(filepath.Join(base, app, "out", name))) {
+		t.Fatalf("%s: sf verify and standalone Buf published different generated files", name)
+	}
+	t.Run("page_rejects_renamed_proto_field", func(t *testing.T) {
+		// Change just the field name in the isolated model. A stale SDK, untyped
+		// view or excluded TSX entry would silently accept the old property.
+		file, decl, field, page := "todo/v1/todo.proto", "bool completed = 4", "completed", "TodoList.tsx"
+		if name == "wiki" {
+			file, decl, field, page = "retrieval/v1/retrieval.proto", "string snippet = 3", "snippet", "Reader.tsx"
+		}
+		path := filepath.Join(source, "proto/api", file)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.WriteFile(path, raw, 0644); err != nil {
+				t.Error(err)
+			}
+		})
+		changed := strings.Replace(decl, field, "renamed_"+field, 1)
+		if err := os.WriteFile(path, bytes.Replace(raw, []byte(decl), []byte(changed), 1), 0644); err != nil {
+			t.Fatal(err)
+		}
+		before := manifest(out)
+		log, err := runBin(source, sfBin, "verify", "--out", out)
+		if err == nil || !strings.Contains(log, page+"(") || !strings.Contains(log, "TS2339: Property '"+field+"'") {
+			t.Fatalf("expected a TypeScript error in %s for %s: %v\n%s", page, field, err, log)
+		}
+		if !bytes.Equal(manifest(out), before) {
+			t.Fatal("failed typecheck published a broken SDK")
+		}
+	})
+}
+
+func checkGeneratedExample(t *testing.T, source, out string) {
+	t.Helper()
+	read := func(root, rel string) string {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	module := "example.com/" + filepath.Base(source)
+	if mod := read(out, "go.mod"); !strings.HasPrefix(mod, "module "+module+"\n") ||
+		strings.Contains(mod, "replace ") || strings.Contains(mod, module+"/app") || strings.Contains(mod, "schema-first-demo") {
+		t.Fatalf("generated module has unexpected dependencies:\n%s", mod)
+	}
+	for rel, wants := range map[string][]string{
+		"internal/server/connect_gen.go":  {"registerConnect", "connect.NewUnaryHandlerSimple"},
+		"web/sdk.ts":                      {"createBrowserClients", "useBinaryFormat: true", "idempotency"},
+		"internal/biz/application_gen.go": {"type Application interface {"},
+		"internal/biz/provider_gen.go":    {"type Dependencies struct {", "type Factory func(Dependencies) Application"},
+		"cmd/server/main.go":              {"package bootstrap", "func Run(", "biz.Factory", "fs.FS"},
+		"cmd/server/wire_gen.go":          {"Code generated by Wire", "biz.Dependencies{", "biz.ProvideApplication(", "server.NewWebOptions("},
+	} {
+		body := read(out, rel)
+		for _, want := range wants {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s missing %q", rel, want)
+			}
+		}
+	}
+	for _, rel := range []string{"src", "integration", "sf.yaml", "schema", "proto", "internal/data/sql/migrations", "internal/data/sql/queries", "web/src", "web/index.html", "web/dist", "web/package.json", "node_modules", "internal/server/webdist", "internal/server/index.html", "internal/biz/handbook.json"} {
+		if _, err := os.Lstat(filepath.Join(out, rel)); !os.IsNotExist(err) {
+			t.Errorf("application file or directory in generated module: %s", rel)
+		}
+	}
+	// Some paths (e.g. internal/biz/todo.go) exist in both modules. Reject
+	// copies even when renamed or prefixed with a generated-file marker.
+	handwritten := make(map[string]string)
+	directRPC := regexp.MustCompile(`\bfetch\s*\(|["']/v1/`)
+	for _, rel := range exampleFiles(t, source) {
+		if !strings.HasPrefix(rel, "src/") {
+			continue
+		}
+		switch filepath.Ext(rel) {
+		case ".ts", ".tsx", ".js", ".jsx", ".go", ".json", ".html":
+			body := read(source, rel)
+			handwritten[strings.TrimSpace(body)] = rel
+			if strings.HasPrefix(rel, "src/web/src/") {
+				if ext := filepath.Ext(rel); ext == ".jsx" || ext == ".js" {
+					t.Errorf("%s bypasses strict TypeScript checks", rel)
+				}
+				if directRPC.MatchString(body) {
+					t.Errorf("%s bypasses generated RPC clients", rel)
+				}
+			}
+		}
+	}
+	for _, rel := range listFilesRel(t, out) {
+		page := strings.HasPrefix(rel, "web/pages/") && strings.HasSuffix(rel, ".tsx")
+		if strings.HasPrefix(rel, "web/") && !strings.HasSuffix(rel, ".ts") && !page {
+			t.Errorf("unexpected web artifact %s", rel)
+		}
+		if !strings.HasSuffix(rel, ".go") && !strings.HasSuffix(rel, ".json") && !strings.HasSuffix(rel, ".ts") && !strings.HasSuffix(rel, ".tsx") {
+			continue
+		}
+		body := read(out, rel)
+		if strings.Contains(body, module+"/app") || strings.Contains(body, "../src") || strings.Contains(body, source) {
+			t.Errorf("generated %s references the application source", rel)
+		}
+		if strings.HasPrefix(body, "// Code generated ") || strings.HasPrefix(body, "// @generated by ") {
+			_, body, _ = strings.Cut(body, "\n")
+		}
+		if path, ok := handwritten[strings.TrimSpace(body)]; ok {
+			t.Errorf("%s was copied to generated %s", path, rel)
+		}
+	}
+}
+
+func TestSchemaOnlyExampleGenerateAndVerify(t *testing.T) {
+	sfBin := buildTestSF(t)
+	srcExample := isolatedExample(t, "todo",
+		"proto/api/todo/v1/todo.proto", "proto/api/todo/v1/error_reason.proto", "proto/api/audit/v1/audit.proto",
+		"proto/conf/conf.proto", "schema/sql/queries/todo.sql", "schema/sql/migrations/atlas.sum",
+		"src/internal/biz/todo.go", "src/internal/biz/principal.go", "src/internal/biz/title_test.go",
+		"src/internal/server/validator_test.go", "src/internal/service/todo_test.go", "src/web/index.html")
+
 	// Lint directly from the project directory.
 	if out, err := runBin(srcExample, sfBin, "lint"); err != nil {
 		t.Fatalf("schema-only sf lint failed: %v\n%s", err, out)
 	}
 
-	// 2. Verify into explicit --out dir and inspect generated artifacts
+	// Verify from a clean source tree before creating the default out/ directory.
 	outDir := filepath.Join(t.TempDir(), "todo-app")
-	if out, err := runBin(filepath.Dir(srcExample), sfBin, "verify", "--dir", srcExample, "--out", outDir); err != nil {
-		t.Fatalf("schema-only sf verify --out failed: %v\n%s", err, out)
+	verifyExample(t, sfBin, srcExample, outDir, "TestTodoTitleIsTrimmed", "TestAuditOnlyRecordsCommittedCreates", "TestProtoValidatorTodoRules", "TestTodoServiceCRUD")
+	if out, err := runBin(srcExample, sfBin, "verify"); err != nil {
+		t.Fatalf("schema-only ephemeral sf verify failed: %v\n%s", err, out)
 	}
-
 	spec, err := os.ReadFile(filepath.Join(outDir, "openapi.yaml"))
 	if err != nil || !strings.Contains(string(spec), "/v1/todos/list:") {
 		t.Fatalf("missing Todo OpenAPI routes: %v", err)
@@ -401,8 +567,13 @@ func TestSchemaOnlyExampleGenerateAndVerify(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(outDir, "cmd", "docs")); !os.IsNotExist(err) {
 		t.Fatal("default application includes documentation service")
 	}
-	docs := filepath.Join(standalone, "out/todo-docs")
-	if out, err := runBin(standalone, sfBin, "docs", "build"); err != nil {
+	if out, err := runBin(srcExample, sfBin, "generate"); err != nil {
+		t.Fatalf("standalone generate: %v %s", err, out)
+	}
+	defaultOut := filepath.Join(srcExample, "out", "todo")
+	checkGeneratedExample(t, srcExample, defaultOut)
+	docs := filepath.Join(srcExample, "out/todo-docs")
+	if out, err := runBin(srcExample, sfBin, "docs", "build"); err != nil {
 		t.Fatalf("build docs: %v %s", err, out)
 	}
 	for file, wants := range map[string][]string{
@@ -437,20 +608,6 @@ func TestSchemaOnlyExampleGenerateAndVerify(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(docs, "likec4", "likec4-views.js")); err != nil {
 		t.Fatalf("missing built LikeC4 application: %v", err)
 	}
-	for src, dst := range map[string]string{
-		"web/index.html":                  "internal/server/index.html",
-		"schema/sql/migrations/atlas.sum": "internal/data/sql/migrations/atlas.sum",
-		"schema/sql/queries/todo.sql":     "internal/data/sql/queries/todo.sql",
-	} {
-		want, err := os.ReadFile(filepath.Join(srcExample, src))
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := os.ReadFile(filepath.Join(outDir, dst))
-		if err != nil || string(got) != string(want) {
-			t.Fatalf("source mismatch for %s: %v", dst, err)
-		}
-	}
 	for _, file := range []string{"schema.sql", "schema.json"} {
 		raw, err := os.ReadFile(filepath.Join(outDir, "internal/data/sql/snapshot", file))
 		if err != nil || !strings.Contains(string(raw), "idx_todos_active_created") || strings.Contains(string(raw), "atlas_schema_revisions") {
@@ -460,17 +617,9 @@ func TestSchemaOnlyExampleGenerateAndVerify(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(outDir, "internal/data/sql/schema")); !os.IsNotExist(err) {
 		t.Fatal("legacy DDL directory should not exist")
 	}
-	goModBytes, err := os.ReadFile(filepath.Join(outDir, "go.mod"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(goModBytes), "replace ") || strings.Contains(string(goModBytes), "schema-first-demo") {
-		t.Fatalf("generated go.mod must have zero lock-in:\n%s", string(goModBytes))
-	}
-
 	// Internal module AuditService must be injected into TodoUsecase and excluded from server registrar
 	bizTodo, err := os.ReadFile(filepath.Join(outDir, "internal/biz/todo.go"))
-	if err != nil || !strings.Contains(string(bizTodo), "audit *AuditUsecase") {
+	if err != nil || !strings.Contains(strings.Join(strings.Fields(string(bizTodo)), " "), "audit *AuditUsecase") {
 		t.Fatalf("expected AuditUsecase injected into TodoUsecase: err=%v body=%s", err, string(bizTodo))
 	}
 	reg, err := os.ReadFile(filepath.Join(outDir, "internal/server/register_gen.go"))
@@ -480,17 +629,6 @@ func TestSchemaOnlyExampleGenerateAndVerify(t *testing.T) {
 	topoMMD, err := os.ReadFile(filepath.Join(outDir, "topology.mmd"))
 	if err != nil || !strings.Contains(string(topoMMD), "audit_v1_auditservice") || !strings.Contains(string(topoMMD), "emits") || !strings.Contains(string(topoMMD), "consumes") {
 		t.Fatalf("unexpected topology.mmd: err=%v body=%s", err, string(topoMMD))
-	}
-
-	// 3. Verify without --out (ephemeral workspace)
-	if out, err := runBin(srcExample, sfBin, "verify"); err != nil {
-		t.Fatalf("schema-only ephemeral sf verify failed: %v\n%s", err, out)
-	}
-
-	// 4. Confirm examples/todo was NEVER modified on disk
-	after := listFilesRel(t, srcExample)
-	if strings.Join(before, "\n") != strings.Join(after, "\n") {
-		t.Fatalf("examples/todo was mutated on disk!\nbefore: %v\nafter:  %v", before, after)
 	}
 }
 
@@ -503,11 +641,9 @@ func runBin(dir, name string, args ...string) (string, error) {
 
 func TestWikiExampleFullCapabilities(t *testing.T) {
 	sfBin := buildTestSF(t)
-	srcExample, err := filepath.Abs(filepath.Join("..", "..", "examples", "wiki"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := listFilesRel(t, srcExample)
+	srcExample := isolatedExample(t, "wiki",
+		"schema/bindings/app.yaml", "src/internal/biz/architecture.go", "src/internal/biz/handbook.json",
+		"src/internal/biz/search_test.go", "src/integration/fixture_test.go", "src/integration/workspace_test.go")
 
 	if out, err := runBin(srcExample, sfBin, "lint"); err != nil {
 		t.Fatalf("wiki sf lint failed: %v\n%s", err, out)
@@ -515,18 +651,7 @@ func TestWikiExampleFullCapabilities(t *testing.T) {
 
 	tmp := t.TempDir()
 	outDir := filepath.Join(tmp, "wiki-app")
-	if out, err := runBin(tmp, sfBin, "verify", "--dir", srcExample, "--out", outDir); err != nil {
-		t.Fatalf("wiki sf verify --out failed: %v\n%s", err, out)
-	}
-
-	// Zero custom runtime lock-in
-	goModBytes, err := os.ReadFile(filepath.Join(outDir, "go.mod"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(goModBytes), "replace ") || strings.Contains(string(goModBytes), "schema-first-demo") {
-		t.Fatalf("generated wiki go.mod must have zero lock-in:\n%s", string(goModBytes))
-	}
+	verifyExample(t, sfBin, srcExample, outDir, "TestSignupHandbook", "TestSpaceOverrides", "TestBlueprintOverrides", "TestPolicyIdentityAndSpaceIsolation")
 
 	// Internal services must stay out of server registrar
 	reg, err := os.ReadFile(filepath.Join(outDir, "internal/server/register_gen.go"))
@@ -604,19 +729,13 @@ func TestWikiExampleFullCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	// Confirm examples/wiki remains untouched pure schema-only
-	after := listFilesRel(t, srcExample)
-	if strings.Join(before, "\n") != strings.Join(after, "\n") {
-		t.Fatalf("examples/wiki was mutated on disk!\nbefore: %v\nafter:  %v", before, after)
-	}
 }
 
 func TestQualityCheckDetectsInjectedDefects(t *testing.T) {
 	sfBin := buildTestSF(t)
 	projDir := filepath.Join(t.TempDir(), "qcheck")
-	if err := cli.New(projDir, "qcheck", "example.com/qcheck", "sqlite"); err != nil {
-		t.Fatalf("cli.New failed: %v", err)
+	if err := cli.NewWithOptions(cli.NewOptions{TargetDir: projDir, Resource: "item"}); err != nil {
+		t.Fatal(err)
 	}
 	// Start from a buildable project. Missing generated imports would
 	// otherwise trigger a type-check failure unrelated to the fixture.
