@@ -17,6 +17,12 @@ const compactModel = `syntax = "proto3";
 package fixture.v1;
 import "google/api/resource.proto";
 import "sf/arch/v2/arch.proto";
+option (sf.arch.v2.file_arch) = {
+  roles: [
+    { name: "reader" permissions: ["entry:read", "parent:read"] },
+    { name: "writer" inherits: ["reader"] permissions: ["entry:write"] }
+  ]
+};
 message Entry {
   option (google.api.resource).type = "test.example.com/Entry";
   string title = 7;
@@ -75,6 +81,12 @@ func TestProtoOnlyApplications(t *testing.T) {
 			if err != nil || cfg.Target != target {
 				t.Fatalf("output target: %v %v", cfg, err)
 			}
+			if !strings.Contains(read(out, "proto/api/access/v1/roles.proto"), `inherits: "reader"`) {
+				t.Fatal("CRUD expansion lost the file-level role hierarchy")
+			}
+			if target != "typescript" {
+				read(out, "api/access/v1/rbac/roles_policy.pb.go")
+			}
 			const contract = "proto/api/entry/v1/entry.proto"
 			api := read(out, contract)
 			if !strings.Contains(api, "string title = 7") || !strings.Contains(api, "string id = 10001") {
@@ -85,6 +97,31 @@ func TestProtoOnlyApplications(t *testing.T) {
 					t.Fatal("missing relationship in the browser SDK")
 				}
 				read(out, "web/dist/index.html")
+				cmd := exec.CommandContext(t.Context(), "node", "--input-type=module", "-e", `
+import assert from "node:assert/strict";
+import { can, hasRoleModel, resolvePrincipal } from "./.build/src/gen/sdk.js";
+assert.ok(hasRoleModel);
+for (const [role, read, write] of [["reader", true, false], ["writer", true, true], ["unknown", false, false]]) {
+  const user = { id: "user", roles: [role] };
+  assert.equal(can("/entry.v1.EntryService/GetEntry", user), read);
+  assert.equal(can("/entry.v1.EntryService/CreateEntry", user), write);
+  assert.equal(can("/parent.v1.ParentService/GetParent", user), read);
+  assert.equal(can("/parent.v1.ParentService/CreateParent", user), false);
+}
+const bindings = [[], ["unknown"], ["reader"], ["writer"], ["reader","writer","reader"]];
+console.log(JSON.stringify(bindings.map(roles => {
+  const p = resolvePrincipal({ id: "user", roles });
+  return [p.roles, p.permissions];
+})));
+`)
+				cmd.Dir = filepath.Join(out, "web")
+				log, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("role-only SDK: %v %s", err, log)
+				}
+				if target == "fullstack" {
+					checkRoleParity(t, out, log)
+				}
 			}
 			if target == "typescript" {
 				read(out, "web/server/gen/registry.ts")
@@ -158,5 +195,37 @@ func TestProtoOnlyApplications(t *testing.T) {
 	}
 	if got := listFilesRel(t, src); !slices.Equal(got, []string{modelFile}) || read(src, modelFile) != compactModel {
 		t.Fatalf("modified proto-only source: %v", got)
+	}
+}
+
+// Compare the generated SDK and Go starter in the same application. Include
+// unbound and unknown identities to catch any fallback to direct CRUD grants.
+func checkRoleParity(t *testing.T, root string, sdk []byte) {
+	t.Helper()
+	writeEchoFile(t, root, "internal/server/role_parity_test.go", `package server
+import (
+    "encoding/json"
+    "os"
+    "testing"
+    "example.com/fixture/api/access/v1/rbac"
+)
+func TestParity(t *testing.T) {
+    var grants [][2][]string
+    for _, input := range []string{"", "unknown", "reader", "writer", "reader, writer,reader"} {
+        p := starterPrincipal("user", "entry", starterRoles(input))
+        roles, permissions := rbac.Expand(p.Roles, p.Permissions)
+        grants = append(grants, [2][]string{append([]string{}, roles...), append([]string{}, permissions...)})
+    }
+    got, err := json.Marshal(grants)
+    if err != nil || string(got) != os.Getenv("SDK_GRANTS") {
+        t.Fatalf("Go grants %s (%v), SDK grants %s", got, err, os.Getenv("SDK_GRANTS"))
+    }
+}
+`)
+	cmd := exec.CommandContext(t.Context(), "go", "test", "./internal/server", "-run", "^TestParity$")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "SDK_GRANTS="+strings.TrimSpace(string(sdk)))
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("cross-runtime authorization: %v %s", err, output)
 	}
 }

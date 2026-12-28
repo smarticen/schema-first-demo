@@ -24,6 +24,7 @@ plugins:
     out: api
     opt: paths=source_relative
   - local: ["sf", "_plugin", "policy"]
+    strategy: all
     out: api
     opt: paths=source_relative
   - local: ["sf", "_plugin", "topology"]

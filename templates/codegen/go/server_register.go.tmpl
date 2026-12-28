@@ -48,6 +48,7 @@ import (
 {{- if eq (index .Meta "sf.starter") "crud"}}{{$hasStarters = true}}{{end}}
 {{- end}}
 {{if $hasStarters}}
+const starterRoleModel = {{if and .Arch .Arch.RoleSet.Roles}}true{{else}}false{{end}}
 // The editable authentication hook uses this exact service allow-list.
 // Rebuilding the model never copies credentials to unmarked services.
 func starterDomain(service string) string {

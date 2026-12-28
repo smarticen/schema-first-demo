@@ -3,6 +3,8 @@ package biz
 import (
 	"slices"
 	"testing"
+
+	"example.com/wiki/api/space/v1/rbac"
 )
 
 func TestRoleGrants(t *testing.T) {
@@ -17,25 +19,18 @@ func TestRoleGrants(t *testing.T) {
 		"editor":  editor,
 		"admin":   admin,
 		"owner":   slices.Concat(admin, []string{"space:delete"}),
-		"account": nil, "": nil, "unknown": nil,
+		"account": {"space:create", "space:join", "space:read"},
+		"":        nil, "unknown": nil,
 	} {
-		got := memberPermissions(role)
+		got := rbac.Permissions(role)
 		slices.Sort(got)
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
 			t.Errorf("%s grants = %v, want %v", role, got, want)
 		}
 	}
-	got := accountPermissions()
-	slices.Sort(got)
-	if !slices.Equal(got, []string{"space:create", "space:join", "space:read"}) {
-		t.Errorf("account grants = %v", got)
-	}
-
-	// Mutating one request's grants must not change another's.
-	memberPermissions("viewer")[0] = "space:delete"
-	accountPermissions()[0] = "wiki:write"
-	if slices.Contains(memberPermissions("viewer"), "space:delete") || slices.Contains(accountPermissions(), "wiki:write") {
-		t.Fatal("request changed the shared Casbin grants")
+	// Session and member replies expose a role binding, never derived grants.
+	if accountReply(Account{}).Role != "account" {
+		t.Fatal("account reply must carry its own role")
 	}
 }

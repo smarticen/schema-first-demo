@@ -3,12 +3,12 @@ package biz
 import (
 	"context"
 	"io"
-	"slices"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
+	"example.com/wiki/api/space/v1/rbac"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
 )
 
@@ -150,13 +150,16 @@ func (app *Workspace) pushLive(ctx context.Context, p *participant, req *wiki.Li
 	if err != nil {
 		return err
 	}
+	if !rbac.HasPermission(role, "wiki:read") {
+		return Denied()
+	}
 	change := Mutation{ID: p.key.id, Space: p.key.space, After: p.after, Peer: Presence{Client: p.peer.Client, Author: actor.Name}}
 	if req != nil {
 		if req.Id != "" || req.SpaceId != "" || len(req.Cursor) > 4096 || len(req.Focus) > 128 || len(req.Mutation) > 128 {
 			return Denied()
 		}
 		if len(req.Payload) > 0 {
-			if !slices.Contains(roleGrants[role], "wiki:write") {
+			if !rbac.HasPermission(role, "wiki:write") {
 				return Denied()
 			}
 			change.Payload = req.Payload

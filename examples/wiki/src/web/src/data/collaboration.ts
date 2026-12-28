@@ -108,12 +108,9 @@ export function connect(
         return;
       }
       // The live role can change before the next roster query completes.
-      // Neither a stale roster role nor a role alone may authorize edits.
-      const canWrite = can(
-        syncDocument,
-        { ...principal(), roles: [data.role] },
-        spaceId,
-      );
+      // Only the current stream membership may grant access to this document.
+      const { id, scopes } = principal();
+      const canWrite = can(syncDocument, { id, scopes, roles: [data.role] }, spaceId);
       permission(canWrite);
       if (data.client) peer.client = data.client;
       for (const bytes of data.updates) Y.applyUpdate(doc, bytes, "remote");

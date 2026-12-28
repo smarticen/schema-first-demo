@@ -9,7 +9,7 @@
 | 契约、兼容性 | [Buf](https://buf.build/docs/configuration/v2/buf-gen-yaml/)、标准 `protoc` 插件、`proto.GetExtension` | 解析 `sf.arch.v2` 和历史 `sf.v1`，建立统一拓扑，选择本地服务 |
 | 资源关联 | [Google 资源类型和引用](https://google.aip.dev/123)、`aipreflect`、[protoprint](https://pkg.go.dev/github.com/jhump/protoreflect/v2/protoprint) | 从消息扩展和描述符生成 CRUD 契约，按完整类型绑定本地 UUID 引用，保留原始字段号与校验 |
 | API | `protoc-gen-go`、`protoc-gen-go-grpc`、Kratos `protoc-gen-go-http`、`protoc-gen-openapi` | 传递 Buf 配置，补全 Go 包映射，组合服务和钩子 |
-| 角色继承 | [Casbin](https://casbin.apache.org/docs/rbac/) | [Wiki 业务适配](../examples/wiki/src/internal/biz/roles.go)计算角色授权。生成的 Go 中间件只接收当前请求的身份与授权，可接入已有身份系统 |
+| 角色继承 | [Casbin](https://casbin.apache.org/docs/rbac/) | [策略插件](../internal/plugin/sfpolicy/rbac.go)从 `file_arch.roles` 生成 [Casbin 策略](../templates/codegen/go/rbac.go.tmpl)。身份系统提供当前用户的角色和作用域 |
 | 浏览器访问 Go | [Connect-Go](https://github.com/connectrpc/connect-go) | 将 `/rpc` 对接 Kratos 的 operation、校验、授权和错误，复用业务方法 |
 | 校验与更新 | [Protovalidate](https://protovalidate.com/)、`go.einride.tech/aip`、`google.api.field_behavior`、Protobuf FieldMask | 按输入消息预编译校验，识别 [AIP-203](https://google.aip.dev/203) 的必填、不可变、仅输出字段，按[字段掩码](https://google.aip.dev/161)限制可写列 |
 | 错误 | `protoc-gen-go-errors/v3`、`(errors.code)` 和 `(errors.default_code)` | 复用官方 `Error*` 与 `Is*`，补充默认消息、国际化键和可重试标记 |
@@ -27,7 +27,7 @@
 | --- | --- | --- |
 | 消息与传输 | [Protobuf-ES](https://github.com/bufbuild/protobuf-es) 2、[Connect-Web](https://connectrpc.com/docs/web/choosing-a-protocol/)、Connect Node 2 | 两个后端共用浏览器 SDK。协议编解码、流和错误交给官方库 |
 | 请求状态 | [Connect Query](https://github.com/connectrpc/connect-query-es)、[TanStack Query](https://tanstack.com/query/latest) 5 | 资源页面复用生成的查询和变更，写入成功后刷新列表和详情。跨服务查询由应用组合 |
-| 页面授权 | [CASL](https://github.com/stalniy/casl) | TypeScript SDK 从操作契约构建规则，浏览器控制导航和操作，Node 独立检查经过认证的请求 |
+| 页面授权 | [CASL](https://github.com/stalniy/casl) | TypeScript SDK 从同一角色模型和操作契约构建规则，浏览器控制导航和操作，Node 独立检查经过认证的请求 |
 | 页面 | React 19、[React Router](https://reactrouter.com/start/declarative/routing)、Vite 8、[Tailwind CSS 4](https://tailwindcss.com/docs/installation/using-vite) | [资源页面](buf.md#资源页面)从 Proto 推导列表、表单、详情和关联选择，使用 Protovalidate 校验请求。开发时 Vite 代理同源请求，构建后由服务直接提供静态文件 |
 | 交互与样式 | [Radix UI](https://www.radix-ui.com/)、Lucide、class-variance-authority、clsx、tailwind-merge | 复用对话框、复选框和切换组。提供 [shadcn/ui 配置](https://ui.shadcn.com/docs/installation/vite)和按钮组件，按需引入更多组件 |
 | Node 接口 | `@bufbuild/protovalidate`、Connect handler 和 interceptor、`lru-cache`、`limiter` | 生成策略与注册表。保留应用自己的鉴权入口，按消息检查流输入，审计只记录元数据 |

@@ -35,6 +35,14 @@ func WithUser(ctx context.Context, user Account) context.Context {
 func User(ctx context.Context) Account { user, _ := ctx.Value(identityKey{}).(Account); return user }
 func Denied() error                    { return errors.Forbidden("NO_ACCESS", "没有此空间的操作权限") }
 func LoginRequired() error             { return errors.Unauthorized("SIGN_IN", "请先登录") }
+
+// Invitations may assign only these space roles. Ownership requires transfer.
+func ValidRole(role string) bool {
+	return role == "viewer" || role == "editor" || role == "admin"
+}
+
+const accountRole = "account"
+
 func verifier(secret string) (string, error) {
 	if len(secret) < 8 || len(secret) > 72 {
 		return "", invalid("密码长度应为 8 至 72 字节")

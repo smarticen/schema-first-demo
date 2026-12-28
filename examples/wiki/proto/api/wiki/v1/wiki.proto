@@ -41,7 +41,7 @@ service WikiService {
     };
     option (sf.arch.v2.port) = {
       policy: {
-        auth: { roles: ["owner", "admin", "editor"], permissions: ["wiki:write"], scope_field: "wiki_page.space_id" }
+        auth: { permissions: ["wiki:write"], scope_field: "wiki_page.space_id" }
       }
       emits_events: ["events.v1.WikiPublishedEvent"]
     };
@@ -81,7 +81,7 @@ service WikiService {
     };
     option (sf.arch.v2.port) = {
       policy: {
-        auth: { roles: ["owner", "admin", "editor"], permissions: ["wiki:write"], scope_field: "wiki_page.space_id" }
+        auth: { permissions: ["wiki:write"], scope_field: "wiki_page.space_id" }
       }
       emits_events: ["events.v1.WikiPublishedEvent"]
     };
@@ -94,7 +94,7 @@ service WikiService {
     };
     option (sf.arch.v2.port) = {
       policy: {
-        auth: { roles: ["owner", "admin", "editor"], permissions: ["wiki:write"] }
+        auth: { permissions: ["wiki:write"] }
         audit_log: true
       }
     };
@@ -103,13 +103,13 @@ service WikiService {
   rpc ListLibrary (ListLibraryRequest) returns (ListLibraryResponse) {
     option (google.api.http) = { get: "/v1/spaces/{space_id}/library" };
     option (sf.arch.v2.port) = {
-      policy: { auth: { roles: ["owner", "admin", "editor", "viewer"], permissions: ["wiki:read"], scope_field: "space_id" } }
+      policy: { auth: { roles: ["viewer"], permissions: ["wiki:read"], scope_field: "space_id" } }
     };
   }
   rpc SaveLibraryItem (SaveLibraryItemRequest) returns (SaveLibraryItemResponse) {
     option (google.api.http) = { post: "/v1/spaces/{space_id}/library" body: "*" };
     option (sf.arch.v2.port) = {
-      policy: { auth: { roles: ["owner", "admin", "editor"], permissions: ["wiki:write"], scope_field: "space_id" } }
+      policy: { auth: { permissions: ["wiki:write"], scope_field: "space_id" } }
     };
   }
   // Clients merge Yjs updates. The server authorizes, stores and replays opaque bytes.
@@ -127,13 +127,13 @@ service WikiService {
   rpc SyncDocument (SyncDocumentRequest) returns (SyncDocumentResponse) {
     option (google.api.http) = { post: "/v1/spaces/{space_id}/library/{id}/sync" body: "*" };
     option (sf.arch.v2.port) = {
-      policy: { auth: { roles: ["owner", "admin", "editor"], permissions: ["wiki:write"], scope_field: "space_id" } }
+      policy: { auth: { permissions: ["wiki:write"], scope_field: "space_id" } }
     };
   }
   rpc SpaceGraph (SpaceGraphRequest) returns (SpaceGraphResponse) {
     option (google.api.http) = { get: "/v1/spaces/{space_id}/graph" };
     option (sf.arch.v2.port) = {
-      policy: { auth: { roles: ["owner", "admin", "editor", "viewer"], permissions: ["wiki:read"], scope_field: "space_id" } }
+      policy: { auth: { roles: ["viewer"], permissions: ["wiki:read"], scope_field: "space_id" } }
     };
   }
   // GetPageGraph returns outbound and inbound citations for a compiled wiki page.

@@ -78,7 +78,7 @@ function listPages(spaceId: string, filter = "", signal?: AbortSignal) {
 }
 
 export function accountAccess(account: Account): Principal {
-  return { id: account.email, permissions: account.permissions };
+  return { id: account.email, roles: [account.role] };
 }
 
 export async function load(account: Account, id: string, signal?: AbortSignal) {
@@ -106,8 +106,7 @@ export async function load(account: Account, id: string, signal?: AbortSignal) {
   // the roster before starting any scoped queries.
   const principal: Principal = {
     id: actor.id,
-    permissions: [...account.permissions, ...roster.permissions],
-    roles: [roster.role],
+    roles: [account.role, roster.role],
     scopes: [id],
   };
   const allowed = (method: DescMethod) => can(method, principal, id);

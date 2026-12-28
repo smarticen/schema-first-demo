@@ -394,8 +394,19 @@ message ArchitectureManifest {
   map<string, string> meta = 5;
 }
 
+// Application grants are distinct from an RPC's required permissions.
+// Inheritance is additive. Membership and scope come from the authenticated
+// request and are never part of the schema.
+message RoleSpec {
+  string name = 1;
+  repeated string permissions = 2;
+  repeated string inherits = 3;
+}
+
 message FileArchOptions {
   ArchitectureManifest manifest = 1;
+  // Optional. Declare the application role hierarchy once in an input file.
+  repeated RoleSpec roles = 2;
 }
 
 // ============================================================================

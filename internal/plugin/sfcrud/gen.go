@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"schema-first-demo/internal/archir"
 	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/plugin"
 
@@ -31,7 +32,9 @@ func Generate(gen *protogen.Plugin, override string) error {
 		return err
 	}
 	var resources []*codegen.ResourceSpec
+	var inputs []protoreflect.FileDescriptor
 	for _, file := range plugin.Files(gen) {
+		inputs = append(inputs, file.Desc)
 		if file.Desc.Syntax() != protoreflect.Proto3 || len(file.Services) != 0 || len(file.Enums) != 0 || len(file.Extensions) != 0 {
 			return fmt.Errorf("%s: expected proto3 resource messages. Place RPCs, enums and other contracts in proto/api", file.Desc.Path())
 		}
@@ -60,7 +63,20 @@ func Generate(gen *protogen.Plugin, override string) error {
 	if err := codegen.ResolveReferences(resources); err != nil {
 		return err
 	}
+	// The authoring descriptors are replaced on the second link. Keep
+	// application grants exactly once, independent of the resource count.
+	roles, err := archir.CollectRoles(inputs)
+	if err != nil {
+		return err
+	}
 	var contracts []Contract
+	if len(roles.Roles) != 0 {
+		body, err := codegen.RenderTemplate(override, "roles.proto.tmpl", roles)
+		if err != nil {
+			return err
+		}
+		contracts = append(contracts, Contract{"access/v1/roles.proto", body})
+	}
 	for _, r := range resources {
 		files, err := RenderContracts(r, override, nil)
 		if err != nil {

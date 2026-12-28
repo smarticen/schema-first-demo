@@ -14,6 +14,10 @@ import "sf/arch/v2/arch.proto";
 option go_package = "example.com/todo/api/todo/v1;v1";
 
 option (sf.arch.v2.file_arch) = {
+  roles: [
+    { name: "reader" permissions: ["todo:read"] },
+    { name: "writer" inherits: ["reader"] permissions: ["todo:write"] }
+  ]
   manifest: {
     arch_id: "todo-app"
     version: "2.0.0"

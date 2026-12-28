@@ -57,10 +57,15 @@ func TestProtoValidatorTodoRules(t *testing.T) {
 	}
 }
 
-type readRepo struct{ biz.TodoRepo }
+type testRepo struct{ biz.TodoRepo }
 
-func (readRepo) FindByID(_ context.Context, id uuid.UUID) (*biz.Todo, error) {
+func (testRepo) FindByID(_ context.Context, id uuid.UUID) (*biz.Todo, error) {
 	return &biz.Todo{ID: id, Title: "ship it"}, nil
+}
+
+func (testRepo) CreateTodo(_ context.Context, item *biz.Todo) (*biz.Todo, error) {
+	item.ID = uuid.MustParse(testTodoID)
+	return item, nil
 }
 
 func TestValidatorMiddlewareRejectsInvalidRequest(t *testing.T) {
@@ -70,7 +75,7 @@ func TestValidatorMiddlewareRejectsInvalidRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo := readRepo{}
+	repo := testRepo{}
 	events := biz.NewEventBus()
 	audit := biz.NewAuditUsecase(events)
 	todo := biz.NewTodoUsecase(repo, events, audit)
@@ -114,5 +119,54 @@ func TestValidatorMiddlewareRejectsInvalidRequest(t *testing.T) {
 	handler.ServeHTTP(res, req)
 	if res.Code != http.StatusBadRequest {
 		t.Fatalf("blank title returned %d: %s", res.Code, res.Body)
+	}
+}
+
+// Bind only the current role. The generated policy must resolve its grants.
+type roleApplication struct {
+	biz.Application
+	role string
+}
+
+func (a roleApplication) Principal(context.Context) (string, []string, []string, []string, error) {
+	return "user", []string{a.role}, nil, nil, nil
+}
+
+func TestRoleOnlyRequests(t *testing.T) {
+	validator, err := server.NewProtoValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := testRepo{}
+	events := biz.NewEventBus()
+	todo := biz.NewTodoUsecase(repo, events, biz.NewAuditUsecase(events))
+	work := app.Build(biz.Dependencies{TodoRepo: repo, Todo: todo, Events: events})
+	for _, tc := range []struct {
+		role        string
+		read, write int
+	}{
+		{"reader", http.StatusOK, http.StatusForbidden},
+		{"writer", http.StatusOK, http.StatusOK},
+		{"unknown", http.StatusForbidden, http.StatusForbidden},
+	} {
+		t.Run(tc.role, func(t *testing.T) {
+			bound := roleApplication{Application: work, role: tc.role}
+			opts := server.NewServerOptions(slog.Default(), bound)
+			reg := server.NewRegistrar(opts, service.NewTodoService(todo, bound))
+			handler := server.NewHTTPServer(&conf.Server{Http: &conf.Server_HTTP{}}, reg, bound, validator)
+			read := httptest.NewRequest(http.MethodGet, "/v1/todos/"+testTodoID, nil)
+			write := httptest.NewRequest(http.MethodPost, "/v1/todos/create", strings.NewReader(`{"title":"ship it"}`))
+			write.Header.Set("Content-Type", "application/json")
+			check := func(req *http.Request, want int) {
+				t.Helper()
+				res := httptest.NewRecorder()
+				handler.ServeHTTP(res, req)
+				if res.Code != want {
+					t.Errorf("%s returned %d, want %d: %s", req.Method, res.Code, want, res.Body)
+				}
+			}
+			check(read, tc.read)
+			check(write, tc.write)
+		})
 	}
 }

@@ -95,7 +95,7 @@ func authorize(ctx context.Context, work *Workspace, method string, message prot
 	id := "account/" + digest(User(ctx).Email)
 	switch method {
 	case "LiveDocument", "LogoutAccount", "CurrentAccount", "ChangePassword", "CreateSpace", "ListSpaces", "AcceptInvitation":
-		account := grant{id: id, permissions: accountPermissions()}
+		account := grant{id: id, role: accountRole}
 		return context.WithValue(ctx, grantKey{}, account), nil
 	}
 	space, err := resolve(ctx, work, method, message)
@@ -106,15 +106,13 @@ func authorize(ctx context.Context, work *Workspace, method string, message prot
 	if err != nil {
 		return nil, err
 	}
-	// Each operation's required roles and permissions already live in Proto.
-	permissions := memberPermissions(role)
-	if len(permissions) == 0 {
+	if role != "owner" && !ValidRole(role) {
 		return nil, Denied()
 	}
 	if method == "InviteMember" && role != "owner" && field(message, "role") == "admin" {
 		return nil, Denied()
 	}
-	member := grant{id: id, role: role, space: space, permissions: permissions}
+	member := grant{id: id, role: role, space: space}
 	return context.WithValue(ctx, grantKey{}, member), nil
 }
 
@@ -135,6 +133,7 @@ func agentRequest(ctx context.Context, work *Workspace, method, header string, r
 	if !ok || work.Authorize(ctx, token, space, permission) != nil {
 		return nil, Denied()
 	}
-	agent := grant{id: "agent/" + digest(token), role: "agent", space: space, permissions: []string{permission}}
+	// Tokens carry explicit grants only. They never inherit a space membership.
+	agent := grant{id: "agent/" + digest(token), space: space, permissions: []string{permission}}
 	return context.WithValue(ctx, grantKey{}, agent), nil
 }

@@ -14,6 +14,7 @@ import (
 func (arch *Architecture) collectInputs(files []protoreflect.FileDescriptor, include func(string) bool) ([]*v2.ArchitectureManifest, error) {
 	var manifests []*v2.ArchitectureManifest
 	var pending []string
+	var owned []protoreflect.FileDescriptor
 	services := make(map[string]protoreflect.ServiceDescriptor)
 	inputs := make(map[string]bool)
 	for _, f := range files {
@@ -35,6 +36,7 @@ func (arch *Architecture) collectInputs(files []protoreflect.FileDescriptor, inc
 		if !input {
 			continue
 		}
+		owned = append(owned, f)
 		opts, _ := sfopts.GetFileArchOptions(f)
 		manifest := opts.GetManifest()
 		if manifest == nil {
@@ -48,6 +50,12 @@ func (arch *Architecture) collectInputs(files []protoreflect.FileDescriptor, inc
 			pending = append(pending, ch.GetSrc().GetCell(), ch.GetDst().GetCell())
 		}
 	}
+
+	roles, err := CollectRoles(owned)
+	if err != nil {
+		return nil, err
+	}
+	arch.RoleSet = roles
 
 	// Follow service-level references, leaving unresolved names for the
 	// existing unit, channel and dependency diagnostics.

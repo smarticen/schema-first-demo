@@ -21,9 +21,9 @@ func (app *application) Principal(ctx context.Context) (string, []string, []stri
 		auth := headers.Get("Authorization")
 		switch {
 		case app.token != "" && subtle.ConstantTimeCompare([]byte(auth), []byte("Bearer "+app.token)) == 1:
-			return "todo-token", nil, []string{"todo:read", "todo:write"}, nil, nil
+			return "todo-token", []string{"writer"}, nil, nil, nil
 		case app.local && auth == "" && headers.Get("X-SF-Local") == "1" && localTodoRequest(ctx):
-			return "todo-local", nil, []string{"todo:read", "todo:write"}, nil, nil
+			return "todo-local", []string{"writer"}, nil, nil, nil
 		}
 	}
 	return "", nil, nil, nil, kerrors.Unauthorized("UNAUTHENTICATED", "authentication required")

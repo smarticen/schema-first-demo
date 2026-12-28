@@ -4,6 +4,8 @@
 
 [应用入口](src/cmd/server/main.go)调用 `bootstrap.Run(biz.Build, web.Files())`，接入[业务](src/internal/biz/todo.go)、[开发身份](src/internal/biz/principal.go)和[页面](src/web/index.html)。[src/go.mod](src/go.mod) 通过 `replace example.com/todo => ../out/todo` 引用生成模块。业务与测试只在 `src/` 维护，禁止手改 `out/todo/`。
 
+[任务契约](proto/api/todo/v1/todo.proto)在 `file_arch.roles` 中声明 `reader` 与继承它的 `writer`。列表公开，读取详情需要 `todo:read`，写入需要 `todo:write`。[开发身份](src/internal/biz/principal.go)只给本机用户和有效令牌绑定 `writer`。插件为 Go 生成 Casbin 策略，为浏览器生成 CASL 规则。Todo 没有会话查询接口，页面默认由服务端判断每次受保护的请求。
+
 [前端入口](src/web/src/main.tsx)调用生成的 `mountApp`，只扩展清单与详情。去掉 `views` 即可使用完整的默认页面，导航、路由和 Connect Query 由插件接线。[任务契约](proto/api/todo/v1/todo.proto)生成 `@gen/pages/Todo`。[清单页面](src/web/src/TodoList.tsx)复用 `TodoList`、`TodoDetail` 和 `TodoForm`，快速添加只显示标题，完整编辑还可修改备注和完成状态。筛选、进度和弹窗由应用控制。标题长度取自 Proto 校验选项，更新只发送有变化的字段及其掩码。
 
 修改 Proto 后运行 `task generate`。开发页面用 `npm run dev`，单独检查页面和[类型反例](src/web/test/client.contract.ts)用 `npm run check`。`npm run build` 检查类型并将前端打包到 `src/web/dist/`。

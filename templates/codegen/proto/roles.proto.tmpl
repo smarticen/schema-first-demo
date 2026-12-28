@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package access.v1;
+
+import "sf/arch/v2/arch.proto";
+
+option (sf.arch.v2.file_arch) = {
+{{- range .Roles}}
+  roles: {
+    name: {{quote .Name}}
+{{- range .Inherits}}
+    inherits: {{quote .}}
+{{- end}}
+{{- range .Permissions}}
+    permissions: {{quote .}}
+{{- end}}
+  }
+{{- end}}
+};

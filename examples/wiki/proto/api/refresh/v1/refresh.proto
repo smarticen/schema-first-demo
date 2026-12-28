@@ -92,7 +92,7 @@ service RefreshService {
     };
     option (sf.arch.v2.port) = {
       policy: {
-        auth: { roles: ["owner", "admin"], permissions: ["refresh:trigger"], scope_field: "space_id" }
+        auth: { permissions: ["refresh:trigger"], scope_field: "space_id" }
         idempotent: true
         audit_log: true
         transaction: "tx"
@@ -121,7 +121,7 @@ service RefreshService {
     };
     option (sf.arch.v2.port) = {
       policy: {
-        auth: { roles: ["owner", "admin"], permissions: ["refresh:trigger"] }
+        auth: { permissions: ["refresh:trigger"] }
         audit_log: true
       }
     };

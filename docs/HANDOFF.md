@@ -10,7 +10,7 @@
 | 描述符解析与约束 | [archir](../internal/archir/)、[lint](../internal/lint/) |
 | 生成计划与代码 | [标准插件入口](../cmd/)、[插件实现](../internal/plugin/)、[共享生成器](../internal/codegen/)、[模板](../templates/) |
 | 资源页面 | [资源投影](../internal/plugin/sftypescript/pages.go)读取公开服务的状态和 CRUD 契约，[React 模板](../templates/codegen/web/pages/)生成应用入口、导航、列表、详情、编辑器和查询 |
-| 角色和授权 | [SDK](../templates/codegen/web/sdk.ts.tmpl) 将操作要求交给 CASL，[Go 策略插件](../internal/plugin/sfpolicy/)生成服务端检查。Wiki 在[业务层](../examples/wiki/src/internal/biz/roles.go)用 Casbin 解析角色继承 |
+| 角色和授权 | [角色模型](../internal/archir/roles.go)读取 `file_arch.roles`。[策略插件](../internal/plugin/sfpolicy/rbac.go)生成 Go Casbin 授权包，[SDK](../templates/codegen/web/sdk.ts.tmpl)为 Node 和浏览器提供 CASL 规则。示例仅绑定身份和作用域 |
 | 项目操作 | [CLI](../internal/cli/)、[独立应用插件](../internal/plugin/sfapp/) |
 | 领域契约、数据与业务 | [Todo](../examples/todo/)、[Wiki](../examples/wiki/) 各自的 `proto/`、`schema/` 和 `src/`，页面在 `src/web/` |
 

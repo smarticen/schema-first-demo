@@ -9,6 +9,7 @@ import (
 
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 
+	"example.com/wiki/api/space/v1/rbac"
 	gen "example.com/wiki/internal/biz"
 )
 
@@ -123,7 +124,7 @@ func (data *State) Manage(ctx context.Context, space, actor, action string, memb
 		if err != nil {
 			return err
 		}
-		if role != "owner" && role != "admin" {
+		if !rbac.HasPermission(role, "space:write") {
 			return Denied()
 		}
 		if action == "cancel" {

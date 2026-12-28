@@ -147,14 +147,46 @@ export interface Policy {
 
 export const policies: Readonly<Record<string, Policy>> = {{.Policies}};
 
-// The application supplies grants for the active identity and workspace.
-// This is a visibility check. The server authorizes every request independently.
+// Bind the active identity to roles in its current workspace. Explicit grants
+// from existing identity providers can be supplied alongside those roles.
 export type Principal = Readonly<{
   id: string;
   permissions?: readonly string[];
   roles?: readonly string[];
   scopes?: readonly string[];
 }>;
+
+type Grants = Required<Pick<Principal, "roles" | "permissions">>;
+const roleGrants = new Map<string, Grants>({{.RoleGrants}});
+export const hasRoleModel = roleGrants.size > 0;
+
+// Identity providers can return untyped data. A string is never a grant list.
+function strings(values?: readonly string[]): readonly string[] {
+  return Array.isArray(values) && values.every(value => typeof value === "string") ? values : [];
+}
+
+function expandGrants(identity: Pick<Principal, "roles" | "permissions">): Grants {
+  const assigned = strings(identity.roles);
+  const explicit = strings(identity.permissions);
+  if (!hasRoleModel) return { roles: assigned, permissions: explicit };
+  const roles = new Set(assigned);
+  const permissions = new Set(explicit);
+  for (const name of assigned) {
+    const grants = roleGrants.get(name);
+    if (!grants) continue;
+    for (const inherited of grants.roles) roles.add(inherited);
+    for (const grant of grants.permissions) permissions.add(grant);
+  }
+  return { roles: [...roles], permissions: [...permissions] };
+}
+
+export function permissionsForRoles(roles: readonly string[]): readonly string[] {
+  return expandGrants({ roles }).permissions;
+}
+
+export function resolvePrincipal(identity: Principal): Required<Principal> {
+  return { id: identity.id, ...expandGrants(identity), scopes: strings(identity.scopes) };
+}
 
 function operationOf(method: DescMethod | string) {
   return typeof method === "string" ? method : "/" + method.parent.typeName + "/" + method.name;
@@ -171,12 +203,12 @@ const ability = createMongoAbility(Object.entries(policies).map(([action, { perm
   },
 })));
 
-// Shared by browser checks and Node's request gate. Authentication and
-// request-derived scope are separate checks on both sides.
-export function grantsMatch(method: DescMethod | string, user: Principal): boolean {
+// Apply CASL to resolved grants. Node may have further limited them for the
+// selected service, so never re-expand roles after this point.
+export function grantsMatch(method: DescMethod | string, user: Grants): boolean {
   return ability.can(operationOf(method), subject("Principal", {
-    permissions: Array.isArray(user.permissions) ? user.permissions : [],
-    roles: Array.isArray(user.roles) ? user.roles : [],
+    permissions: user.permissions,
+    roles: user.roles,
   }));
 }
 
@@ -186,8 +218,8 @@ export function can(method: DescMethod | string, principal?: Principal | null, s
   if (!Object.hasOwn(policies, key) || !rule) return false;
   if (rule.public) return true;
   if (typeof principal?.id !== "string" || !principal.id) return false;
-  return grantsMatch(key, principal) && (!rule.scopeField ||
-    (!!scope && Array.isArray(principal.scopes) && principal.scopes.includes(scope)));
+  const user = resolvePrincipal(principal);
+  return grantsMatch(key, user) && (!rule.scopeField || (!!scope && user.scopes.includes(scope)));
 }
 
 // Only for navigation and controls. Without a session projection (undefined),

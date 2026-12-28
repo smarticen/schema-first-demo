@@ -52,6 +52,7 @@ func NewServerOptions(logger *slog.Logger) *ServerOptions {
 // The starter identity is limited to the selected services. Replace this hook with
 // your own authentication and do not enable SF_DEV_LOCAL on a public server.
 func resourceAuth(token string, local bool) func(context.Context, transport.Header) (AuthPrincipal, error) {
+	roles := starterRoles(os.Getenv("SF_API_ROLES"))
 	return func(ctx context.Context, h transport.Header) (AuthPrincipal, error) {
 		tr, ok := transport.FromServerContext(ctx)
 		if ok {
@@ -62,16 +63,38 @@ func resourceAuth(token string, local bool) func(context.Context, transport.Head
 			if domain == "" {
 				return AuthPrincipal{}, kerrors.Unauthorized("UNAUTHENTICATED", "authentication required")
 			}
-			permissions := []string{domain+":read", domain+":write"}
 			switch {
 			case token != "" && subtle.ConstantTimeCompare([]byte(h.Get("Authorization")), []byte("Bearer "+token)) == 1:
-				return AuthPrincipal{ID:domain+"-token", Permissions:permissions},nil
+				return starterPrincipal(domain+"-token", domain, roles), nil
 			case local && h.Get("Authorization")=="" && h.Get("X-SF-Local")=="1" && localResourceRequest(ctx):
-				return AuthPrincipal{ID:domain+"-local", Permissions:permissions},nil
+				return starterPrincipal(domain+"-local", domain, roles), nil
 			}
 		}
 		return AuthPrincipal{}, kerrors.Unauthorized("UNAUTHENTICATED", "authentication required")
 	}
+}
+
+func starterRoles(value string) []string {
+	if value == "" {
+		return nil
+	}
+	roles := []string{}
+	for name := range strings.SplitSeq(value, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			roles = append(roles, name)
+		}
+	}
+	return roles
+}
+
+// Never grant the default CRUD permissions to an unbound user when the
+// application defines its own roles. The policy resolves the assigned role.
+func starterPrincipal(id, domain string, roles []string) AuthPrincipal {
+	p := AuthPrincipal{ID: id, Roles: roles}
+	if roles == nil && !starterRoleModel {
+		p.Permissions = []string{domain+":read", domain+":write"}
+	}
+	return p
 }
 
 func localResourceRequest(ctx context.Context) bool {

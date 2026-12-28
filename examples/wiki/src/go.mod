@@ -5,7 +5,6 @@ go 1.26.11
 require (
 	connectrpc.com/connect v1.21.1
 	example.com/wiki v0.0.0
-	github.com/casbin/casbin/v3 v3.12.0
 	github.com/go-kratos/kratos/v3 v3.0.1-0.20261123032133-56cfd65deee9
 	github.com/google/uuid v1.6.0
 	github.com/robfig/cron/v3 v3.0.1
@@ -20,6 +19,7 @@ require (
 	cel.dev/expr v0.27.0 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
 	github.com/bmatcuk/doublestar/v4 v4.6.1 // indirect
+	github.com/casbin/casbin/v3 v3.12.0 // indirect
 	github.com/casbin/govaluate v1.10.1-0.20261119145852-7973ae37dc38 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect

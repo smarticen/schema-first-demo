@@ -31,7 +31,7 @@ sf dev -d ./out/my-app
 | 开发用 Go | `KRATOS_HTTP_ADDR` 默认 `127.0.0.1:8000`，`KRATOS_GRPC_ADDR` 默认 `127.0.0.1:9000`，`KRATOS_DATABASE_SOURCE` 覆盖 SQLite 文件。 |
 | 开发用 Node | `SF_HOST` 默认 `127.0.0.1`，`PORT` 默认 `8000`。可选 `SF_HTTP2_PORT` 提供 h2c 监听，供支持上传流的客户端使用。 |
 | [Todo](../examples/todo/)网页 | `sf dev` 默认开启 `SF_DEV_LOCAL=1`。写操作要求本机直接访问并携带 `X-SF-Local: 1`，或提供有效的 `Authorization: Bearer …`。`SF_DEV_LOCAL=0` 可关闭开发身份，`SF_TODO_TOKEN` 配置演示令牌。 |
-| CRUD 网页 | 读取和写入均需权限。`sf dev` 支持同源本机直接访问。示例令牌由 `SF_API_TOKEN` 设置，按当前命中的 CRUD 服务授予相应读写权限。Node 使用 `SF_DATABASE` 指定 SQLite 文件。 |
+| CRUD 网页 | 读取和写入均需权限。`sf dev` 支持同源本机直接访问。示例令牌由 `SF_API_TOKEN` 设置。有[角色模型](buf.md#角色授权)时用 `SF_API_ROLES` 绑定角色，未绑定则没有默认授权。未建模角色时保留原有按服务授予读写权限的行为。Node 使用 `SF_DATABASE` 指定 SQLite 文件。 |
 | 自定义服务 | Go 在 `internal/server/hooks.go` 或应用绑定中实现认证与作用域检查。通用 Node 配置接受 `SF_API_TOKEN`、`SF_API_PERMISSIONS`、`SF_API_ROLES`、`SF_API_SCOPES`，列表用逗号分隔。可替换为 `authenticate(ctx)`。新增服务的权限须显式授予。 |
 
 不要将本地开发身份用于公网或代理部署。上线前接入真实身份提供方、TLS 和密钥管理，限制数据库访问。Node 部署需保留 `web/.build`、`web/dist`（有网页时）及工作区依赖，在 `web/` 运行 `node .build/server/main.js`。Go 全栈构建把静态文件嵌入二进制，运行时仅需服务、配置与数据依赖。
@@ -170,7 +170,7 @@ codegen:
 | `sf _plugin crud` | 对 `proto/model` 使用 `strategy: all`，渲染模板可用 `opt: dir=…` | 每个资源生成服务和错误契约，交由后续标准插件编译 |
 | `sf _plugin go` | `strategy: all`，`opt: go_module=example.com/app` | Kratos 业务、服务、数据层、sqlc 查询、注册、测试和流水线代码 |
 | `sf _plugin errors` | 读取 `(sf.arch.v2.error_contract)` 及旧版错误元数据 | `*_error_helpers.pb.go`（`DefaultError*`，含 `i18n_key`、`retryable` 与 `fault_class`） |
-| `sf _plugin policy` | 读取 `port.policy` 和 `field_contract.pii` 及旧版策略 | `*_policy.pb.go`（自包含 Kratos 中间件：Auth/RBAC、限流、幂等重放、LRU+singleflight 缓存、超时、PII 脱敏审计日志） |
+| `sf _plugin policy` | 使用 `strategy: all` 读取 `file_arch.roles`、`port.policy`、`field_contract.pii` 及旧版策略 | `*_policy.pb.go`（自包含 Kratos 中间件：Auth/RBAC、限流、幂等重放、LRU+singleflight 缓存、超时、PII 脱敏审计日志） |
 | `sf _plugin topology` | 读取 `depends_on`/`internal`/`deployment_unit`/事件 | `topology.mmd`（Mermaid）、`topology.json`（图、依赖顺序和本地流水线）、`topology.c4`（LikeC4）。`reference=true` 额外输出 `reference.json`，供 `sf docs` 生成接口、字段、权限、配置和事件文档 |
 | `sf _plugin typescript` | 与官方 `protoc-gen-es` 和 `protoc-gen-connect-query` 合作 | 服务索引、策略、客户端工厂、可选资源绑定、Node 注册表、处理器和流水线 |
 | `sf _plugin template` | 读取 `opt: dir=<tmpl_dir>,go_module=...,db=...` | 按用户模板渲染项目级或 `__service__` 级代码/文档 |

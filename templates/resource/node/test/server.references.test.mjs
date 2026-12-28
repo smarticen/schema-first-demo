@@ -18,7 +18,8 @@ const reason = (code, name) => (error) =>
 
 async function references(t, database) {
   const app = await startServer({
-    ...config,
+    credentialService: config.credentialService,
+    permissions: [...config.credentialService.values()].flat(),
     token: "test",
     database,
     port: 0,

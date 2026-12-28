@@ -12,6 +12,7 @@ import (
 
 // Architecture is the parsed whole-system graph of cells, channels, and message contracts.
 type Architecture struct {
+	RoleSet        RoleSet
 	ID             string
 	Version        string
 	Summary        string

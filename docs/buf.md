@@ -108,7 +108,33 @@ mountApp({
 - [Todo](../examples/todo/src/web/src/main.tsx) 保留清单和进度交互。[Wiki](../examples/wiki/src/web/src/app/KnowledgeBase.tsx) 在登录后传入 `principal` 和当前 `scope`，用 `layout` 渲染生成的导航。专用功能通过 `extensions` 绑定已有 RPC 描述符。
 - 操作要求来自 Proto。浏览器和 Node 共用 [CASL](https://github.com/stalniy/casl) 规则。受保护操作要求有效身份、全部所需权限、指定角色中的任意一个，并检查声明的作用域。菜单、按钮和直接访问的 URL 使用同一规则。编辑还需读取原记录的权限。
 - `can(method, principal, scope)` 拒绝未知方法。显式传入 `null` 表示匿名。没有身份查询接口的应用可省略 `principal`，此时 `mayAccess` 允许展示作用域齐备的已知操作，由服务端发起身份挑战。前端隐藏操作不能替代服务端授权。
-- 谁属于哪个角色由应用或身份服务提供。Wiki 使用 [Casbin](../examples/wiki/src/internal/biz/roles.go) 解析[角色继承和授权](../examples/wiki/src/internal/biz/roles.csv)，每次请求从数据库读取当前空间成员关系。服务端独立执行授权，不采信页面传入的权限。普通应用无需部署角色服务。
+### 角色授权
+
+在应用的一个输入文件中声明角色。使用 `proto/model` 时也可直接写在资源文件里。下面是 [Todo](../examples/todo/proto/api/todo/v1/todo.proto) 使用的授权关系。
+
+```proto
+import "sf/arch/v2/arch.proto";
+
+option (sf.arch.v2.file_arch) = {
+  roles: [
+    { name: "reader" permissions: ["todo:read"] },
+    { name: "writer" inherits: ["reader"] permissions: ["todo:write"] }
+  ]
+};
+```
+
+每个角色只有名称、直接权限和父角色。继承可以有多个父角色，权限取并集，角色要求也接受其子角色。已有 `port.policy.auth` 仍决定每项操作要求什么。普通读操作可以只要求 `todo:read`。同一权限下需要额外限制的操作可以再指定 `roles`，例如 Wiki 的蓝图差异计算同时要求 `schema:read` 和 `admin`，继承了管理员的所有者也能使用。
+
+| 层次 | 生成或接入方式 |
+| --- | --- |
+| 模型 | 只读取本次生成的输入文件。拒绝多个声明文件、重复角色、未知父角色、循环继承和未声明的 RPC 角色。仅导入第三方协议不会授予权限 |
+| Go | 策略插件在声明文件对应的 Go 包下生成 `rbac/roles_policy.pb.go`，由 Casbin 在启动时解析继承。认证钩子返回 `ID`、`Roles` 和必要的 `Scopes`。普通 RPC 由中间件处理，实时协作可调用生成的 `rbac.HasPermission` |
+| Node 与浏览器 | SDK 生成同一模型的角色授权和 CASL 规则。Node 的 `authenticate` 返回身份，浏览器向 `Application` 传入当前身份，例如 `{ id, roles: [membership.role], scopes: [space.id] }` |
+| 用户和空间 | 用户绑定留在数据库或身份服务。只绑定本次请求所在空间的角色，切换空间时重新查询。服务端不采信浏览器提供的角色。独立的受限令牌也可以只绑定显式权限 |
+
+重新执行 `buf generate` 后构建和重启应用。独立组合插件时，给 `policy`、`typescript` 和 `crud` 使用 `strategy: all`，并包含角色声明文件和全部服务。CRUD 插件把资源文件中的角色保留在生成的 `access/v1/roles.proto`。未声明角色时仍可由外部身份系统提供授权。
+
+默认 CRUD 项目用 `SF_API_ROLES=reader` 把部署时的示例令牌或本机开发身份绑定到角色，多个角色用逗号分隔。声明模型后，未绑定或未知角色不会自动取得读写权限。生产应用应从每次认证得到的用户和空间成员关系确定绑定。[Todo 身份钩子](../examples/todo/src/internal/biz/principal.go)和 [Wiki 空间绑定](../examples/wiki/src/internal/biz/permissions.go)展示了两种接入方式。
 
 ## 应用自己的工作区
 

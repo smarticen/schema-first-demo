@@ -26,8 +26,13 @@ func Generate(gen *protogen.Plugin) error {
 	if err := plugin.ValidateSchemas(gen); err != nil {
 		return err
 	}
+	files := plugin.Files(gen)
+	rbac, err := generateRBAC(gen, files)
+	if err != nil {
+		return err
+	}
 	names := plugin.NewGoNames(gen)
-	for _, f := range plugin.Files(gen) {
+	for _, f := range files {
 		if err := sfopts.ValidateLocalOptions(f.Desc); err != nil {
 			return err
 		}
@@ -388,6 +393,9 @@ func Generate(gen *protogen.Plugin) error {
 				g.P("\t\t\t\tif err != nil || p.ID == \"\" {")
 				g.P("\t\t\t\t\treturn nil, ", g.QualifiedGoIdent(kerrorsPkg.Ident("Unauthorized")), `("UNAUTHENTICATED", "authentication required")`)
 				g.P("\t\t\t\t}")
+				if rbac != "" {
+					g.P("p.Roles, p.Permissions = ", rbac.Ident("Expand"), "(p.Roles, p.Permissions)")
+				}
 				g.P("\t\t\t\tprincipal = p")
 				g.P("\t\t\t\tctx = ContextWith", svcName, "Principal(ctx, principal)")
 				g.P("\t\t\t\tfor _, perm := range policy.Permissions {")

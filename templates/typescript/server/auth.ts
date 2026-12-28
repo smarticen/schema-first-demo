@@ -7,10 +7,9 @@ import {
   type HandlerContext,
 } from "@connectrpc/connect";
 import type { ConnectNodeAdapterOptions } from "@connectrpc/connect-node";
-import { grantsMatch, type Policy, type Principal as SDKPrincipal } from "../src/gen/sdk.js";
+import { grantsMatch, type Policy, type Principal, resolvePrincipal } from "../src/gen/sdk.js";
 
-// Server auth must provide every grant list, including empty ones.
-export type Principal = Required<SDKPrincipal>;
+export type { Principal };
 
 export interface AuthOptions {
   local?: boolean;
@@ -20,11 +19,11 @@ export interface AuthOptions {
   permissions?: readonly string[];
   roles?: readonly string[];
   scopes?: readonly string[];
-  authenticate?: (ctx: HandlerContext) => Promise<Principal | undefined>;
+  authenticate?: (ctx: HandlerContext) => Principal | undefined | Promise<Principal | undefined>;
 }
 
 export const peerKey = createContextKey("");
-export const principalKey = createContextKey<Principal | undefined>(undefined);
+export const principalKey = createContextKey<Required<Principal> | undefined>(undefined);
 const isLocal = createContextKey(false);
 
 export const contextValues: ConnectNodeAdapterOptions["contextValues"] = (req) => {
@@ -54,35 +53,37 @@ export const contextValues: ConnectNodeAdapterOptions["contextValues"] = (req) =
   return createContextValues().set(peerKey, peer).set(isLocal, local);
 };
 
-function configuredPrincipal(ctx: HandlerContext, options: AuthOptions): Principal | undefined {
+function configuredPrincipal(ctx: HandlerContext, options: AuthOptions): Required<Principal> | undefined {
   const service = options.credentialService;
-  const { roles = [], scopes = [] } = options;
-  let permissions = options.permissions ?? [];
-  if (typeof service === "string") {
-    if (service !== ctx.service.typeName) return;
-  } else if (service !== undefined) {
-    const grants = service.get(ctx.service.typeName);
-    if (!grants) return;
-    permissions = grants.filter((grant) => permissions.includes(grant));
-  }
   const authorization = ctx.requestHeader.get("Authorization");
+  let id: string;
   if (authorization !== null) {
     if (!options.token) return;
     const token = Buffer.from(`Bearer ${options.token}`);
     const value = Buffer.from(authorization);
-    if (value.length === token.length && timingSafeEqual(value, token)) {
-      return { id: "token", permissions, roles, scopes };
-    }
+    if (value.length !== token.length || !timingSafeEqual(value, token)) return;
+    id = "token";
   } else if (options.local && ctx.values.get(isLocal)) {
-    return { id: "local", permissions, roles, scopes };
-  }
+    id = "local";
+  } else return;
+  const { roles, scopes, permissions } = options;
+  const user = resolvePrincipal({ id, roles, scopes, permissions });
+  if (typeof service === "string") return service === ctx.service.typeName ? user : undefined;
+  if (service === undefined) return user;
+  // A starter token's service allowlist also caps inherited permissions.
+  const grants = service.get(ctx.service.typeName);
+  if (!grants) return;
+  return { ...user, permissions: grants.filter((p) => user.permissions.includes(p)) };
 }
 
 export async function authorize(ctx: HandlerContext, policy: Policy, options: AuthOptions) {
   if (policy.public) return;
-  let user: Principal | undefined;
+  let user: Required<Principal> | undefined;
   try {
-    user = options.authenticate ? await options.authenticate(ctx) : configuredPrincipal(ctx, options);
+    if (options.authenticate) {
+      const identity = await options.authenticate(ctx);
+      if (identity) user = resolvePrincipal(identity);
+    } else user = configuredPrincipal(ctx, options);
   } catch {
     // An authentication backend failure must not disclose credentials or exception text.
   }
@@ -97,9 +98,7 @@ export async function authorize(ctx: HandlerContext, policy: Policy, options: Au
   if (grantsMatch(ctx.method, user)) return;
 
   // Preserve the original error reason and first missing grant on denials.
-  const missing = policy.permissions.find(
-    (p) => !Array.isArray(user.permissions) || !user.permissions.includes(p),
-  );
+  const missing = policy.permissions.find((p) => !user.permissions.includes(p));
   if (missing !== undefined) {
     throw new ConnectError(`missing permission: ${missing}`, Code.PermissionDenied, {
       "X-Error-Reason": "PERMISSION_DENIED",

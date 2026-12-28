@@ -10,13 +10,11 @@ import { triggerRefresh } from "@gen/refresh/v1/refresh-RefreshService_connectqu
 const viewer = {
   id: "a",
   roles: ["viewer"],
-  permissions: ["wiki:read", "space:read"],
   scopes: ["team"],
 };
 const editor = {
   ...viewer,
   roles: ["editor"],
-  permissions: [...viewer.permissions, "wiki:write"],
 };
 
 function render(path: string, principal: Principal | null) {
@@ -52,8 +50,8 @@ test("navigation and deep links apply the same generated policy before mounting 
   for (const [path, principal] of [
     ["/WikiPage", null],
     ["/WikiPage/new", viewer],
-    ["/WikiPage/p/edit", { ...editor, roles: viewer.roles }],
-    ["/WikiPage/p/edit", { ...editor, permissions: viewer.permissions }],
+    ["/WikiPage/p/edit", viewer],
+    ["/WikiPage/p/edit", { ...editor, roles: ["unknown"] }],
     ["/WikiPage/p/edit?scope=other", editor],
     ["/WikiPage/p", { ...editor, scopes: ["other"] }],
     ["/sync", editor],
@@ -68,7 +66,6 @@ test("navigation and deep links apply the same generated policy before mounting 
     render("/sync", {
       ...editor,
       roles: ["admin"],
-      permissions: [...editor.permissions, "refresh:trigger"],
     }).result,
     /任务/,
   );

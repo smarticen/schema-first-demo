@@ -38,7 +38,7 @@ service MetaSchemaService {
     };
     option (sf.arch.v2.port) = {
       policy: {
-        auth: { roles: ["owner", "admin"], permissions: ["schema:write"], scope_field: "meta_schema.space_id" }
+        auth: { permissions: ["schema:write"], scope_field: "meta_schema.space_id" }
         audit_log: true
       }
     };
@@ -76,7 +76,7 @@ service MetaSchemaService {
     };
     option (sf.arch.v2.port) = {
       policy: {
-        auth: { roles: ["owner", "admin"], permissions: ["schema:write"], scope_field: "meta_schema.space_id" }
+        auth: { permissions: ["schema:write"], scope_field: "meta_schema.space_id" }
         audit_log: true
       }
       emits_events: ["events.v1.SchemaSavedEvent"]
@@ -90,7 +90,7 @@ service MetaSchemaService {
     };
     option (sf.arch.v2.port) = {
       policy: {
-        auth: { roles: ["owner", "admin"], permissions: ["schema:write"] }
+        auth: { permissions: ["schema:write"] }
         audit_log: true
       }
     };
@@ -104,7 +104,7 @@ service MetaSchemaService {
     };
     option (sf.arch.v2.port) = {
       policy: {
-        auth: { roles: ["owner", "admin"], permissions: ["schema:read"] }
+        auth: { roles: ["admin"], permissions: ["schema:read"] }
       }
     };
   }

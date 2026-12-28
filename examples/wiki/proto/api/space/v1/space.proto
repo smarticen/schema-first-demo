@@ -13,6 +13,27 @@ import "sf/arch/v2/arch.proto";
 
 option go_package = "example.com/wiki/api/space/v1;spacev1";
 
+// Account and space memberships are independent. Bind one space role per request.
+option (sf.arch.v2.file_arch) = {
+  roles: [
+    { name: "account" permissions: ["space:read", "space:create", "space:join"] },
+    {
+      name: "viewer"
+      permissions: ["space:read", "schema:read", "wiki:read", "retrieval:read", "refresh:read"]
+    },
+    { name: "editor" inherits: ["viewer"] permissions: ["wiki:write"] },
+    {
+      name: "admin"
+      inherits: ["editor"]
+      permissions: [
+        "space:write", "space:token", "source:read", "source:write", "source:sync",
+        "schema:write", "refresh:trigger"
+      ]
+    },
+    { name: "owner" inherits: ["admin"] permissions: ["space:delete"] }
+  ]
+};
+
 // SpaceService manages isolated knowledge spaces, refresh schedules, members, and agent tokens.
 service SpaceService {
   option (sf.arch.v2.cell) = {
@@ -67,13 +88,13 @@ service SpaceService {
   rpc ListMembers (ListMembersRequest) returns (ListMembersResponse) {
     option (google.api.http) = { get: "/v1/spaces/{space_id}/members" };
     option (sf.arch.v2.port) = {
-      policy: { auth: { roles: ["owner", "admin", "editor", "viewer"], permissions: ["space:read"], scope_field: "space_id" } }
+      policy: { auth: { roles: ["viewer"], permissions: ["space:read"], scope_field: "space_id" } }
     };
   }
   rpc ManageMember (ManageMemberRequest) returns (ManageMemberResponse) {
     option (google.api.http) = { post: "/v1/spaces/{space_id}/members" body: "*" };
     option (sf.arch.v2.port) = {
-      policy: { auth: { roles: ["owner", "admin"], permissions: ["space:write"], scope_field: "space_id" } }
+      policy: { auth: { permissions: ["space:write"], scope_field: "space_id" } }
     };
   }
   // CreateSpace provisions a new isolated space inside a transaction and emits SpaceCreatedEvent.
@@ -125,7 +146,7 @@ service SpaceService {
     };
     option (sf.arch.v2.port) = {
       policy: {
-        auth: { roles: ["owner", "admin"], permissions: ["space:write"] }
+        auth: { permissions: ["space:write"] }
         audit_log: true
       }
     };
@@ -138,7 +159,7 @@ service SpaceService {
     };
     option (sf.arch.v2.port) = {
       policy: {
-        auth: { roles: ["owner"], permissions: ["space:delete"] }
+        auth: { permissions: ["space:delete"] }
         audit_log: true
       }
     };
@@ -152,7 +173,7 @@ service SpaceService {
     };
     option (sf.arch.v2.port) = {
       policy: {
-        auth: { roles: ["owner", "admin"], permissions: ["space:write"], scope_field: "space_id" }
+        auth: { permissions: ["space:write"], scope_field: "space_id" }
         audit_log: true
       }
     };
@@ -179,7 +200,7 @@ service SpaceService {
     };
     option (sf.arch.v2.port) = {
       policy: {
-        auth: { roles: ["owner", "admin"], permissions: ["space:token"], scope_field: "space_id" }
+        auth: { permissions: ["space:token"], scope_field: "space_id" }
         audit_log: true
       }
     };
@@ -293,8 +314,10 @@ message IssueAgentTokenResponse {
 message Account {
   string email = 1;
   string name = 2;
-  // Account-level grants independent of membership in any space.
-  repeated string permissions = 3;
+  reserved 3;
+  reserved "permissions";
+  // The account role is independent of the selected space.
+  string role = 4;
 }
 message RegisterAccountRequest { string email = 1; string name = 2; string passphrase = 3; }
 message RegisterAccountResponse { Account account = 1; }
@@ -311,8 +334,8 @@ message ListMembersRequest { string space_id = 1; }
 message ListMembersResponse {
   repeated Member members = 1;
   string role = 2;
-  // Grants of the caller for the requested space only.
-  repeated string permissions = 3;
+  reserved 3;
+  reserved "permissions";
 }
 message ManageMemberRequest { string space_id = 1; string email = 2; string role = 3; string action = 4; string invitation_id = 5; }
 message ManageMemberResponse {}

@@ -20,6 +20,12 @@ flowchart LR
 
 项目布局、迁移、sqlc、Wire、网页和 SDK 在临时目录组装。导出模式使用标准插件响应，由 Buf 写文件。配置 `project` 后，[本地发布逻辑](../internal/plugin/sfapp/project.go)用上次生成摘要核对手写改动、删除过时产物并保留历史文件。[迁移规划](../internal/plugin/sfapp/history.go)通过 Atlas 在隔离环境生成增量 SQL，部署单独执行。详见[使用方式和生成边界](buf.md)。
 
+## 角色与操作授权
+
+[角色投影](../internal/archir/roles.go)校验 `file_arch.roles` 的继承关系，保留直接授权与继承边，并计算每个角色的有效授权。Go 使用 [Casbin](../templates/codegen/go/rbac.go.tmpl) 解析直接声明。TypeScript [SDK](../templates/codegen/web/sdk.ts.tmpl) 使用有效授权和 CASL 判定操作。角色绑定和作用域来自当前请求，具体操作的要求仍来自 `port.policy.auth`。详见[角色授权](buf.md#角色授权)。
+
+[跨端回归测试](../internal/cli/crud_models_test.go)比较相同绑定在生成的 Go 和 TypeScript 代码中的有效授权。[Casbin 测试](../internal/plugin/sfpolicy/rbac_test.go)覆盖深层与多重继承。现有 Lean 检查覆盖原有模型投影，不证明角色展开。若某个 RPC 同时要求角色和权限，而该角色又授予该权限，旧的缺权限探针仍保留角色，不能构造有效的缺权限反例。此类运行时检查可能报告不一致。
+
 ## 资源页面的边界
 
 [TypeScript 插件](../internal/plugin/sftypescript/pages.go)从公开服务的状态消息识别资源，核对方法签名、字段掩码、分页和作用域，再解析跨包引用。[生成的应用入口](../templates/codegen/web/pages/app.tsx.tmpl)从同一投影创建 React Router 路由、导航和资源组件。扩展页绑定已有 RPC，登录和空间选择留给应用。映射和用法见[资源页面](buf.md#资源页面)。

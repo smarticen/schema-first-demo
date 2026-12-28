@@ -3,11 +3,12 @@ package biz
 import (
 	"context"
 
+	"example.com/wiki/api/space/v1/rbac"
 	space "example.com/wiki/internal/biz/contracts/space"
 )
 
 func accountReply(user Account) *space.Account {
-	return &space.Account{Name: user.Name, Email: user.Email, Permissions: accountPermissions()}
+	return &space.Account{Name: user.Name, Email: user.Email, Role: accountRole}
 }
 func (work *Workspace) RegisterAccount(ctx context.Context, request *space.RegisterAccountRequest) (*space.RegisterAccountResponse, error) {
 	user, token, err := work.Signup(ctx, request.Email, request.Name, request.Passphrase)
@@ -46,9 +47,9 @@ func (work *Workspace) ListMembers(ctx context.Context, request *space.ListMembe
 		return nil, err
 	}
 	members, err := work.Roster(ctx, request.SpaceId)
-	reply := &space.ListMembersResponse{Role: role, Permissions: memberPermissions(role)}
+	reply := &space.ListMembersResponse{Role: role}
 	for _, member := range members {
-		if member.Invitation != "" && role != "owner" && role != "admin" {
+		if member.Invitation != "" && !rbac.HasPermission(role, "space:write") {
 			continue
 		}
 		reply.Members = append(reply.Members, &space.Member{Email: member.Email, Role: member.Role, Name: member.Name, InvitationId: member.Invitation})

@@ -20,6 +20,16 @@ func TestNodeStarterCredentials(t *testing.T) {
 	writeEchoFile(t, app, "proto/api/record/v1/extra.proto", `syntax = "proto3";
 package record.v1;
 import "sf/arch/v2/arch.proto";
+option (sf.arch.v2.file_arch) = {
+  roles: [
+    { name: "record-user", permissions: ["record:read"] },
+    { name: "manager", inherits: ["reader", "editor"], permissions: ["accounts:read"] },
+    { name: "director", inherits: ["manager", "reader"] },
+    { name: "reader", permissions: ["records:read"] },
+    { name: "editor" }, { name: "owner" },
+    { name: "__proto__", permissions: ["special"] }
+  ]
+};
 message Probe { string tenant_id = 1; }
 service RecordServiceExtra {
   rpc Inspect(Probe) returns (Probe) {
@@ -29,6 +39,12 @@ service RecordServiceExtra {
   rpc Open(Probe) returns (Probe) {
     option (sf.arch.v2.port) = { policy: { auth: { public: true } } };
   }
+  rpc Derived(Probe) returns (Probe) {
+    option (sf.arch.v2.port) = { policy: { auth: {
+      permissions: ["records:read", "accounts:read"]
+      roles: ["editor"]
+    } } };
+  }
   rpc Scoped(Probe) returns (Probe) {
     option (sf.arch.v2.port) = { policy: { auth: {
       permissions: ["records:read", "accounts:read"]
@@ -37,6 +53,11 @@ service RecordServiceExtra {
     } } };
   }
 }
+`)
+	// A production callback can bind only an id and roles. The generated
+	// middleware fills in the permission lists from the same schema.
+	writeEchoFile(t, app, "web/server/role-provider.ts", `import type { AuthOptions } from "./auth.js";
+export const authenticate: AuthOptions["authenticate"] = async () => ({ id: "u", roles: ["director"] });
 `)
 	mustRunSF(t, app, sf, "generate")
 	script, err := os.ReadFile("../../tests/web/credentials.mjs")

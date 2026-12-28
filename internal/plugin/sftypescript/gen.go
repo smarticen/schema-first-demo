@@ -47,6 +47,7 @@ type model struct {
 	Services                           []service
 	Resources                          []*resourceModel
 	Policies                           string
+	RoleGrants                         string
 	Faults                             string
 	Cells                              []nodeCell
 	Kernels                            []nodeCell
@@ -178,6 +179,21 @@ func (plan *Plan) RenderWithStubs(overrideDir string, inline func(string, []byte
 		return fmt.Errorf("marshal RPC policies: %w", err)
 	}
 	data.Policies = string(raw)
+
+	// A list of Map entries keeps names like "__proto__" as ordinary data.
+	// Both backends use the same closure, including multiple inheritance.
+	entries := make([][2]any, 0, len(arch.RoleSet.Roles))
+	for _, role := range arch.RoleSet.Roles {
+		entries = append(entries, [2]any{role.Name, map[string][]string{
+			"roles": role.EffectiveRoles, "permissions": append([]string{}, role.EffectivePermissions...),
+		}})
+	}
+	raw, err = json.Marshal(entries)
+	if err != nil {
+		return fmt.Errorf("marshal role grants: %w", err)
+	}
+	data.RoleGrants = string(raw)
+
 	sort.Slice(faults, func(i, j int) bool {
 		if faults[i].Enum == faults[j].Enum {
 			return faults[i].Name < faults[j].Name

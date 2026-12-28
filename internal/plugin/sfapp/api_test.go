@@ -30,6 +30,13 @@ extend google.protobuf.FieldOptions { uint32 threshold = 53567; }`,
 package local.v1;
 import "google/api/resource.proto";
 import "options.proto";
+import "sf/arch/v2/arch.proto";
+option (sf.arch.v2.file_arch) = {
+  roles: [
+    { name: "observer", permissions: ["meter:read"] },
+    { name: "supervisor", inherits: ["observer"] }
+  ]
+};
 message Meter {
   option (google.api.resource) = {type: "test.example/Meter"};
   uint32 reading = 7 [(threshold) = 17];
@@ -64,7 +71,7 @@ func TestMixedInputsAndApplicationExtension(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(api.inputs, []string{"meter/v1/error_reason.proto", "meter/v1/meter.proto", rpc}) {
+	if !slices.Equal(api.inputs, []string{"access/v1/roles.proto", "meter/v1/error_reason.proto", "meter/v1/meter.proto", rpc}) {
 		t.Fatalf("wrong downstream roots: %v", api.inputs)
 	}
 	request, err := (protogen.Options{}).New(&pluginpb.CodeGeneratorRequest{ProtoFile: api.set.File, FileToGenerate: api.inputs})
@@ -96,6 +103,9 @@ func TestMixedInputsAndApplicationExtension(t *testing.T) {
 	plan, err := sftypescript.Prepare(request, v2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT, "sqlite")
 	if err != nil || len(plan.Resources) != 1 || len(plan.Arch.Cells) != 2 {
 		t.Fatalf("expected one CRUD service and one plain RPC: %v", err)
+	}
+	if roles := plan.Arch.RoleSet.Roles; len(roles) != 2 || !slices.Equal(roles[1].EffectivePermissions, []string{"meter:read"}) {
+		t.Fatalf("role model lost when linking generated and explicit services: %+v", roles)
 	}
 	// Without model=, leave even a resource-annotated DTO alone.
 	plain, err := prepareAPI(gen, Config{GoModule: cfg.GoModule})

@@ -14,6 +14,7 @@ import { validate } from "@gen/pages/controls";
 import { updateSpaceInput } from "@gen/pages/Space";
 import { updateWikiPageInput } from "@gen/pages/WikiPage";
 import {
+  listLibrary,
   saveLibraryItem,
   updateWikiPage,
 } from "@gen/wiki/v1/wiki-WikiService_connectquery";
@@ -120,6 +121,20 @@ test("generated update masks preserve cleared fields and full int64 versions", a
   });
 });
 
+test("roles inherit grants without bypassing explicit RPC restrictions", () => {
+  const actor = { id: "test", scopes: ["a"] };
+  const owner = { ...actor, roles: ["owner"] };
+  const viewer = { ...actor, roles: ["viewer"] };
+  const agent = { ...actor, permissions: ["wiki:read"] };
+  assert.ok(can(deleteSpace, owner));
+  assert.ok(can(updateWikiPage, owner, "a"));
+  assert.ok(can(listLibrary, owner, "a"));
+  assert.ok(can(listLibrary, viewer, "a"));
+  assert.ok(!can(listLibrary, agent, "a"));
+  assert.ok(!can(listLibrary, owner, "b"));
+  assert.ok(!can(deleteSpace, { ...actor, roles: ["unknown"] }));
+});
+
 test("workspace follows page tokens and does not load restricted sources for viewers", async (t) => {
   serve(t, {
     "space.v1.SpaceService": {
@@ -129,7 +144,6 @@ test("workspace follows page tokens and does not load restricted sources for vie
           : { spaces: [{ id: "second" }] },
       listMembers: () => ({
         role: "viewer",
-        permissions: ["wiki:read", "space:read", "schema:read", "refresh:read"],
       }),
     },
     "wiki.v1.WikiService": {
@@ -153,7 +167,7 @@ test("workspace follows page tokens and does not load restricted sources for vie
   const workspace = await load(
     create(AccountSchema, {
       email: "viewer@example.test",
-      permissions: ["space:read", "space:create"],
+      role: "account",
     }),
     "second",
   );
@@ -182,18 +196,25 @@ test("workspace grants require both the active membership and the RPC policy", a
       listSpaces: () => ({ spaces: [{ id: "a" }, { id: "b" }] }),
       listMembers({ spaceId }) {
         rosterCalls++;
-        return spaceId === "a"
-          ? {
-              role: "admin",
-              permissions: ["space:write", "space:delete", "wiki:write"],
-            }
-          : { role: "viewer", permissions: ["wiki:write"] };
+        return { role: spaceId === "a" ? "admin" : "viewer" };
       },
     },
+    "wiki.v1.WikiService": {
+      listWikiPages: () => ({}),
+      listLibrary: () => ({}),
+    },
+    "source.v1.SourceService": {
+      listSources({ spaceId }) {
+        assert.equal(spaceId, "a");
+        return {};
+      },
+    },
+    "metaschema.v1.MetaSchemaService": { listMetaSchemas: () => ({}) },
+    "refresh.v1.RefreshService": { listRefreshRuns: () => ({}) },
   });
   const account = create(AccountSchema, { email: "user@example.test" });
   await assert.rejects(load(account, "a"), /无权访问/);
-  account.permissions = ["space:read"];
+  account.role = "account";
   const unknown = await load(account, "outside");
   assert.equal(unknown.id, undefined);
   assert.equal(rosterCalls, 0);
@@ -203,11 +224,12 @@ test("workspace grants require both the active membership and the RPC policy", a
   assert.equal(rosterCalls, 2);
   assert.ok(can(updateSpace, a.principal));
   assert.ok(!can(deleteSpace, a.principal));
-  assert.ok(!can(listSources, a.principal, "a"));
+  assert.ok(can(listSources, a.principal, "a"));
+  assert.ok(!can(listSources, b.principal, "b"));
   assert.ok(can(updateWikiPage, a.principal, "a"));
   assert.ok(!can(updateWikiPage, a.principal, "b"));
   assert.ok(!can(updateWikiPage, b.principal, "b"));
-  assert.ok(!can(createSpace, b.principal));
+  assert.ok(can(createSpace, b.principal));
 });
 
 test("Yjs bytes and the local mailbox header reach the generated RPCs", async (t) => {

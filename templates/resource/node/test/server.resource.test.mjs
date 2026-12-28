@@ -39,7 +39,8 @@ test("Connect enforces access and idempotency, preserves disjoint patches and hi
     database: ":memory:",
     port: 0,
     token: "test",
-    permissions: config.permissions,
+    credentialService: config.credentialService,
+    permissions: [...config.credentialService.values()].flat(),
     audit: () => {},
   });
   t.after(app.close);

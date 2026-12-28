@@ -14,7 +14,7 @@
 
 [页面入口](src/web/src/main.tsx)从 `@gen/pages/App` 启动应用。[工作区](src/web/src/app/KnowledgeBase.tsx)注入当前用户、空间和业务视图。插件生成 `@gen/pages/Space`、`Source` 和 `WikiPage`。[新建空间](src/web/src/features/NewSpace.tsx)和[空间设置](src/web/src/features/Manage.tsx)复用空间表单，应用负责模板初始化、上传和原稿版本选择。[阅读与搜索](src/web/src/features/Reader.tsx)组合生成的列表和专用查询。
 
-[Casbin 策略](src/internal/biz/roles.csv)定义角色继承与权限。成员角色按请求读取。各操作的权限要求在 Proto 中声明，Go 中间件执行授权，页面通过生成的 CASL 规则控制访问。[路由测试](src/web/test/routes.test.ts)覆盖直达编辑页、跨空间访问和业务扩展。
+[空间契约](proto/api/space/v1/space.proto)在 `file_arch.roles` 中定义账号角色、空间角色及继承。各 RPC 只声明所需权限和额外角色限制。插件从同一份模型生成 Go 的 Casbin 策略和浏览器的 CASL 规则。登录响应返回账号角色，成员列表返回当前空间的角色。切换空间时重新读取成员关系。[路由测试](src/web/test/routes.test.ts)覆盖直达编辑页、跨空间访问和业务扩展。
 
 `src/web/src/` 下的 `app/` 维护工作区状态与外壳，`features/` 维护各业务界面，`components/` 放共享组件，`styles/` 放主题与布局。`data/` 负责[跨服务操作](src/web/src/data/api.ts)与[协作编辑](src/web/src/data/collaboration.ts)。
 
@@ -28,7 +28,7 @@ Wire 注入应用实例，生成模块调用应用的 [RegisterArchitecture](src
 
 `NewAuditSupervisor` 管理单写者邮箱。编译器在提交前等待发布审计确认，审计写入沿用编译事务。若审计失败，快照、游标和页面一并回滚。停机时先排空编译任务，再关闭审计邮箱。
 
-`schema/bindings/app.yaml` 的 `Authenticate` 为每次请求解析登录会话或 Agent 凭证，`Principal` 将当前用户的角色、权限和已授权空间交给生成的策略中间件。更新已有资源时按数据库记录确定所属空间，跨空间请求会被拒绝。HTTP 路径使用 `space_id` 等 Protobuf 字段名，JSON 保留默认的 `spaceId`。Go 客户端使用生成项目 `go.mod` 中固定的 Kratos 版本展开路径变量。
+`schema/bindings/app.yaml` 的 `Authenticate` 为每次请求解析登录会话或 Agent 凭证，`Principal` 将当前用户的角色和已授权空间交给生成的策略中间件。Agent 凭证只携带显式授权，不继承成员角色。更新已有资源时按数据库记录确定所属空间，跨空间请求会被拒绝。HTTP 路径使用 `space_id` 等 Protobuf 字段名，JSON 保留默认的 `spaceId`。Go 客户端使用生成项目 `go.mod` 中固定的 Kratos 版本展开路径变量。
 
 `task build` 将 Wiki 服务编译到 `bin/`。`task verify` 会构建前端、运行前后端测试并编译应用。在本目录运行以下命令，覆盖多空间并发刷新、审计失败回滚、HTTP 作用域、双账号降权与文档重放。
 

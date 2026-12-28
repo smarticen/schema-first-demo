@@ -55,7 +55,6 @@ test("live handshake, relative cursors and replay until ack", (t) => {
     id: "user",
     roles: ["editor"],
     scopes: ["a"],
-    permissions: ["wiki:write"],
   };
   const stop = connect(
     "a",
@@ -92,14 +91,12 @@ test("live handshake, relative cursors and replay until ack", (t) => {
     false,
   );
   assert.equal(second.sent.at(-1)?.cursor, cursor);
-  member.permissions = [];
-  second.reply({ role: "editor" });
+  second.reply({ role: "unknown" });
   assert.equal(editable, false);
   assert.equal(
     second.sent.some((p) => p.mutation),
     false,
   );
-  member.permissions = ["wiki:write"];
   member.scopes = ["other"];
   second.reply({ role: "editor" });
   assert.equal(editable, false);
