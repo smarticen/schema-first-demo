@@ -89,13 +89,18 @@ func TestBehaviorDiagram(t *testing.T) {
 		Transitions: []*v2.TransitionSpec{
 			{Source: "start", Event: "check.again", Target: "start"},
 			{Source: "start", Event: "通过", Target: "end"},
+			{Source: "start", Event: "defer", Target: "start"},
 		},
 	}
 	diagram := behaviorDiagram(model)
-	for _, part := range []string{`s0(["start · 初态"])`, `s1(["end · 终态"])`, `s0 -->|"check.again"| s0`, `s0 -->|"通过"| s1`} {
+	for _, part := range []string{`s0(["start · 初态"])`, `s1(["end · 终态"])`, `s0 -->|"check.again / defer"| s0`, `s0 -->|"通过"| s1`} {
 		if !strings.Contains(diagram, part) {
 			t.Errorf("missing %q in %s", part, diagram)
 		}
+	}
+	if md := behaviorMarkdown(model); !strings.Contains(md, "| `start` | `check.again` | `start` |") ||
+		!strings.Contains(md, "| `start` | `defer` | `start` |") {
+		t.Fatal("parallel events must remain distinct in the transition table")
 	}
 	model.Transitions[0].Event = "check|`\nagain"
 	if md := behaviorMarkdown(model); strings.Contains(md, "```mermaid") || !strings.Contains(md, "check\\|`\\nagain") {

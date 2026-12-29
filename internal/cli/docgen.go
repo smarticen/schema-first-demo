@@ -153,11 +153,23 @@ func behaviorDiagram(model *v2.BehaviorSpec) string {
 		}
 		fmt.Fprintf(&b, "  s%d([\"%s\"])\n", i, label)
 	}
+	// Mermaid overwrites parallel self-loops. Combine their labels (and
+	// other parallel edges) in declaration order, only in this diagram.
+	type edge struct{ from, to int }
+	var order []edge
+	events := make(map[edge][]string)
 	for _, step := range model.Transitions {
 		if !diagramLabel.MatchString(step.Event) {
 			return ""
 		}
-		fmt.Fprintf(&b, "  s%d -->|\"%s\"| s%d\n", ids[step.Source], step.Event, ids[step.Target])
+		key := edge{ids[step.Source], ids[step.Target]}
+		if events[key] == nil {
+			order = append(order, key)
+		}
+		events[key] = append(events[key], step.Event)
+	}
+	for _, key := range order {
+		fmt.Fprintf(&b, "  s%d -->|\"%s\"| s%d\n", key.from, strings.Join(events[key], " / "), key.to)
 	}
 	if b.Len() > 50000 {
 		return ""
