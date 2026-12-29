@@ -451,7 +451,10 @@ service ExtraService {
 		{"Node ignores CASL", "server/auth", "grantsMatch(ctx.method, user)", "user.id", "missing permission accepted"},
 		{"missing permission", sdk, "$all: [...permissions]", "$exists: true", "missing permission accepted"},
 		{"missing later permission", sdk, "$all: [...permissions]", "$all: permissions.slice(0, 1)", "missing permission accepted"},
-		{"permission count only", sdk, "permissions: { $all: [...permissions] }", `["permissions." + (permissions.length - 1)]: { $exists: true }`, "missing permission accepted"},
+		// Echo repeats a required permission. Role expansion deduplicates grants,
+		// so counting raw entries rejects even a principal with all grants.
+		{"raw permission count", sdk, "permissions: { $all: [...permissions] }", `["permissions." + (permissions.length - 1)]: { $exists: true }`, "validation failure not enforced for /extra.v1.ExtraService/Echo"},
+		{"permission count only", sdk, "permissions: { $all: [...permissions] }", `["permissions." + (new Set(permissions).size - 1)]: { $exists: true }`, "missing permission accepted for /extra.v1.ExtraService/Echo"},
 		{"any nonempty role", sdk, "roles: { $in: [...roles] }", `"roles.0": { $exists: true }`, "missing role accepted"},
 		{"missing later role", sdk, "$in: [...roles]", "$in: roles.slice(0, 1)", "validation failure not enforced for /extra.v1.ExtraService/Echo"},
 		{"lost permission reason", "server/auth", `"PERMISSION_DENIED"`, `"OTHER"`, "missing permission accepted"},
