@@ -266,12 +266,18 @@ func Check(opts CheckOptions) (*Report, error) {
 		runExternal(rep, "gitleaks", opts.Root, opts.Env, ts.Path, args...)
 	}
 
-	// 5. ast-grep (if sgconfig.yml exists)
-	if fileExists(filepath.Join(opts.Root, "sgconfig.yml")) {
+	// A separate business module may have no generated project files. Apply
+	// the same Go rules in memory there, without overriding project rules.
+	hasRules := fileExists(filepath.Join(opts.Root, "sgconfig.yml"))
+	if hasRules || (!spec.TypeScriptOnly && fileExists(filepath.Join(opts.Root, "go.mod"))) {
 		if ts := tools["ast-grep"]; !ts.Available {
 			recordMissing(rep, ts, opts.StrictTools)
 		} else {
-			runExternal(rep, "ast-grep", opts.Root, opts.Env, ts.Path, "scan")
+			args := []string{"scan"}
+			if !hasRules {
+				args = append(args, "--inline-rules", string(RenderASTRulesYAML()))
+			}
+			runExternal(rep, "ast-grep", opts.Root, opts.Env, ts.Path, args...)
 		}
 	}
 
@@ -562,10 +568,19 @@ func runDeadcode(rep *Report, root string, spec Spec, env []string, bin string) 
 }
 
 func checkDeadcode(root string, spec Spec, env []string, bin string) ([]Issue, error) {
-	cmd := exec.Command(bin, "./...")
-	cmd.Dir = root
-	cmd.Env = env
-	out, err := cmd.CombinedOutput()
+	run := func(args ...string) ([]byte, error) {
+		cmd := exec.Command(bin, args...)
+		cmd.Dir = root
+		cmd.Env = env
+		return cmd.CombinedOutput()
+	}
+	out, err := run("./...")
+	// A generated library may be consumed by a separate executable module.
+	// Use test entry points only when the package graph has no main of its
+	// own. Keep ordinary binaries rooted at main, and propagate tool errors.
+	if err != nil && strings.TrimSpace(string(out)) == "deadcode: no main packages" {
+		out, err = run("-test", "./...")
+	}
 	if err != nil {
 		return nil, fmt.Errorf("deadcode: %w %s", err, strings.TrimSpace(string(out)))
 	}

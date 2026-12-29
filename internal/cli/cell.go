@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"schema-first-demo/internal/codegen"
 
@@ -69,10 +70,7 @@ func addCell(dir string, spec cellSpec) error {
 		return err
 	}
 	spec.Type, spec.Module = codegen.PascalName(spec.Name), cfg.GoModule
-	spec.Language = "GO"
-	if cfg.Target == targetTypeScript {
-		spec.Language = "TYPESCRIPT"
-	}
+	spec.Language = strings.TrimPrefix(cfg.language().String(), "TARGET_LANGUAGE_")
 	override := modelTemplateDir(root, cfg)
 	raw, err := codegen.RenderTemplate(override, "cell.proto.tmpl", spec)
 	if err != nil {
@@ -82,7 +80,7 @@ func addCell(dir string, spec cellSpec) error {
 	if err := createResourceFiles(root, []resourceFile{{path, raw}}); err != nil {
 		return err
 	}
-	if cfg.Target == targetTypeScript {
+	if cfg.plan().NodeServer() {
 		if spec.Paradigm == "ringbuf" || spec.Paradigm == "crdt" {
 			fmt.Println("Node models this cell in topology only. Provide a compatible worker or use the Go target.")
 		} else {

@@ -59,6 +59,46 @@ flowchart TB
 | 工作流与 Saga | `DURABLE_WORKFLOW`、`compensation_method` | 可表达步骤、失败和补偿意图。持久定时器、工作流重放和补偿实现需要专门的执行引擎。 |
 | 多语言部署 | `deployment`、显式传输 | 按语言选择本地实现。跨语言或跨部署依赖必须使用远程传输。服务发现、请求转发和集群编排需要应用配置。 |
 
+### 行为契约
+
+状态所有权说明谁保管数据。`CellOptions.behavior` 进一步描述一个实例可以经历哪些控制状态。下面的[作业示例](../proto/testdata/behavior/v1/behavior.proto)允许一次尝试成功，也允许它回到队列。
+
+```protobuf
+behavior: {
+  states: ["queued", "running", "done", "cancelled"]
+  initial: "queued"
+  terminal: ["done", "cancelled"]
+  transitions: [
+    { source: "queued" event: "start" target: "running" },
+    { source: "queued" event: "cancel" target: "cancelled" },
+    { source: "running" event: "attempt" target: "done" },
+    { source: "running" event: "attempt" target: "queued" }
+  ]
+}
+```
+
+同一事件可以对应多个结果。允许有环，也允许没有终态的常驻服务。状态和事件名不能为空或带首尾空白。每个状态必须从初始状态可达，终态无出边，其余状态至少有一条出边。生成器拒绝重复状态、重复终态、相同的转移三元组和未声明的状态引用。拓扑插件在 `topology.json` 的节点上保留行为表。
+
+从仓库根目录执行以下步骤。命令会在临时目录生成描述符与证书。
+
+```sh
+work=$(mktemp -d)
+buf build --config tests/buf.architecture.yaml --as-file-descriptor-set \
+  --path proto/testdata/behavior/v1/behavior.proto -o "$work/job.binpb"
+go run ./cmd/sf prove --descriptor-set "$work/job.binpb" \
+  --file-to-generate behavior/v1/behavior.proto --require-behavior \
+  --traces formal/lean/tests/job-traces.json --refinement formal/lean/tests/Job.lean \
+  --out "$work/Application.lean" --evidence-out "$work/evidence"
+```
+
+`--traces` 读取独立的轨迹文件。命令将重试后成功、取消两条轨迹关联到描述符中的服务，并验证它们能在作业程序中完整重放。自动采样与接入要求见[业务轨迹协议](behavior-traces.md)。
+
+`--refinement` 会执行显式传入的可信 Lean 文件。框架从描述符确定要检查的服务，要求每张已声明的行为图都有具体程序、初始状态和每一步的映射证明，以及每条边的可达见证。缺少任一服务或没有行为图都会失败。见[接入与复核步骤](../formal/lean/README.md#验证应用)。
+
+`--require-behavior` 要求所有输入服务都有行为契约，包括指定其他目标语言的输入服务。仅作为依赖导入的服务无需声明。默认按实际覆盖数报告，不会给未声明的服务补一张空图。该示例显式选择了自定义业务代码，因此会报告未绑定的作业单元。需要可执行绑定时另加 `--require-bindings`。
+
+Lean 从原始字节重新读取每张行为表，检查其与中间模型一致，再证明可达状态集合和终态条件。实例数据、重试次数、操作守卫与副作用由业务实现决定。某个状态存在抽象出边，无法保证调用者一定触发它，也无法保证重试最终成功。[作业的 Lean 实现](../formal/lean/tests/Job.lean) 直接引用生成的行为表，用无上限的失败次数示范如何证明每一步都符合契约。通用证明见[转移系统与抽象映射](../formal/lean/README.md#表达能力与应用证明)。
+
 ## 4. 兼容与生成
 
 ### 4.1 兼容 `sf.v1`
@@ -78,6 +118,7 @@ flowchart TB
 
 ### 4.2 后端与扩展
 
+- CLI 与独立应用插件使用[同一后端计划](architecture.md#后端计划与能力)，按产物注册适配器。运行时、默认语言、Web 输出和验证顺序分别由计划指定。
 - Go 的接口实现由 Kratos 官方插件和 Wire 接线。`RegisterArchitecture` 是业务把本地单元注册给 Kratos 的入口。参见 [Wiki 的业务注册](../examples/wiki/src/internal/biz/architecture.go)。
 - 浏览器使用 Protobuf-ES、Connect-Web 和 Connect Query。`fullstack` 的 `/rpc` 经 Connect-Go 进入同一套 Kratos 策略。Node 使用 Connect Node，通过 `openServices` 创建处理器和本地单元。
 - `sf _plugin typescript` 生成服务索引、策略、注册表和初始方法，消息编解码由 Protobuf-ES 负责。Java、Rust 可作为远程依赖建模，当前 CLI 没有这两种应用生成目标。
@@ -85,7 +126,7 @@ flowchart TB
 
 ### 4.3 协议测试
 
-[测试输入](../proto/testdata/)覆盖反馈、环形缓冲、分片、远端调用与流水线。应用级验证见[维护说明](HANDOFF.md)。
+[测试输入](../proto/testdata/)覆盖控制状态、反馈、环形缓冲、分片、远端调用与流水线。应用级验证见[维护说明](HANDOFF.md)。
 
 ## 5. Lean 4 证明与工程验收
 
@@ -108,6 +149,9 @@ flowchart TB
 | [Interfaces](../formal/lean/SfCore/Interfaces.lean) 与 [Wire](../formal/lean/SfCore/Wire.lean) | 核对服务、SDK、浏览器的方法集合与策略，检查具体字段与引用的类型 | 探针忠实性、外部动态消息与业务权限映射 |
 | [Mailboxes](../formal/lean/SfCore/Mailboxes.lean)、[ActorTrace](../formal/lean/SfCore/ActorTrace.lean) 与 [Trace](../formal/lean/SfCore/Trace.lean) | 单写者、分片、独立算子、流水线与实测样本的逐请求对应 | 样本之外的执行与任意用户代码 |
 | [Flow](../formal/lean/SfCore/Flow.lean) 和 [Progress](../formal/lean/SfCore/Progress.lean) | 从空态开始，在途加终止数等于已接收数。在途数不超过各段容量与并行度之和。无新准入或失败时，正常步骤数有界，任何无法继续的正常执行均已排空 | 真实调度公平性、内核返回、外部提交者、字节占用、任务身份和吞吐 |
+| [Software](../formal/lean/SfCore/Software.lean) 与 [Behavior](../formal/lean/SfCore/Behavior.lean) | 任意给定 LTS 的有限与无限运行对应。声明的行为图具有精确的可达状态集合和显式终态 | 实现与抽象之间的状态、事件映射和每一步模拟条件 |
+| [Deployment](../formal/lean/SfCore/Deployment.lean) | 每个服务和方法唯一归属，跨单元边界成对、传输和已声明端口兼容 | 网络可达性、远程路由和实际部署 |
+| [Roles](../formal/lean/SfCore/Roles.lean) 与 [Access](../formal/lean/SfCore/Access.lean) | 角色继承闭包、有效授权与受测身份的准入决定 | 真实用户的身份来源、成员关系与业务作用域 |
 | [Universality](../formal/lean/SfCore/Universality.lean) | 双计数器程序有限步模拟、串行交互轨迹嵌入、分布式有限轨迹对应 | 业务转移、计算资源和目标语言能否实现这些行为 |
 | [Paradigms](../formal/lean/SfCore/Paradigms.lean) | Actor 定向路由、状态隔离、有界缓冲和分片性质。半格律成立且副本收到相同更新时，合并结果一致 | 引用共享、故障恢复、分片热点、网络重试和业务合并律 |
 | [CodegenSoundness](../formal/lean/SfCore/CodegenSoundness.lean) | 从解码、内核计算、再编码和往返律推出 `wrap_sound_and_complete`。多语言双模拟要求彼此能解码对方的编码并还原逻辑消息，允许编码字节不同 | 真实 Go、TypeScript 和各插件的输出、数据库、协议栈及编译器 |
@@ -116,7 +160,7 @@ flowchart TB
 
 ### 5.3 防止证明退化
 
-`task test:formal` 执行[传递公理审计](../formal/lean/SfCore/Audit.lean)，只允许 `propext`、`Classical.choice` 和 `Quot.sound`。它用同一份 [pipeline.proto](../proto/testdata/pipeline/v1/pipeline.proto) 生成应用，回读导出文件核对声明、类型和证明体，再用六个检查器独立重放。`task test:models` 为四个真实示例执行严格鉴权检查和应用证明。`task verify:all` 还对四个实际产物执行 `--prove`，并运行[消息互通、逐请求轨迹与负载对照](semantic-consistency.md#复现和定位故障)。负向测试会注入环、错误容量、缺失定理、错误预算、私有公理与占位证明。证明库与真实二进制的验证边界详见[复现步骤](../formal/lean/README.md)。
+`task test:formal` 执行[传递公理审计](../formal/lean/SfCore/Audit.lean)，只允许 `propext`、`Classical.choice` 和 `Quot.sound`。它用[流水线](../proto/testdata/pipeline/v1/pipeline.proto)和[行为模型](../proto/testdata/behavior/v1/behavior.proto)生成一份应用证书，回读导出文件核对声明、类型和证明体，再用六个检查器独立重放。`task test:models` 对 Todo 和 Wiki 执行严格鉴权检查和模型证明。`task verify:all` 验证协议、框架与示例应用。CI 另行运行 `task test:formal` 和 `task test:polyglot`。更多测试见[消息互通、逐请求轨迹与负载对照](semantic-consistency.md#复现和定位故障)。负向测试会注入环、错误容量、缺失定理、错误预算、私有公理与占位证明。证明库与真实二进制的验证边界详见[复现步骤](../formal/lean/README.md)。
 
 ## 6. 进一步扩展的准入条件
 

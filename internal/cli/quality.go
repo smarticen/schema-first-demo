@@ -12,7 +12,7 @@ import (
 func qualitySpecFromConfig(cfg *ProjectConfig) quality.Spec {
 	return quality.NormalizeSpec(quality.Spec{
 		Name:             cfg.Name,
-		TypeScriptOnly:   cfg.Target == targetTypeScript,
+		TypeScriptOnly:   cfg.plan().NodeServer(),
 		GoModule:         cfg.GoModule,
 		DB:               cfg.DB,
 		Preset:           cfg.Quality.Preset,

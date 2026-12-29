@@ -6,8 +6,11 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"schema-first-demo/internal/backend"
 	"schema-first-demo/internal/plugin/sfapp"
 	"schema-first-demo/internal/plugin/sftemplate"
+
+	"google.golang.org/protobuf/types/descriptorpb"
 )
 
 // Generate runs the kratos-layout v3 generation pipeline (skipping 3 and 4 with db: none):
@@ -81,11 +84,11 @@ func (w buildWorkspace) publish(target string) error {
 }
 
 func (cfg *ProjectConfig) separateModule() bool {
-	return cfg.Target != targetTypeScript && cfg.Codegen.BusinessDir != ""
+	return cfg.plan().GoModule() && cfg.Codegen.BusinessDir != ""
 }
 
 func (cfg *ProjectConfig) separateWeb() bool {
-	return cfg.Target == targetFullStack && cfg.separateModule()
+	return cfg.plan().ConnectGo() && cfg.separateModule()
 }
 
 func prepareBuild(source, out string, cfg *ProjectConfig) (buildWorkspace, error) {
@@ -142,11 +145,6 @@ func prepareBuild(source, out string, cfg *ProjectConfig) (buildWorkspace, error
 
 func generateWorkspace(source, absDir string, cfg *ProjectConfig) error {
 	env := buildToolEnv()
-	sfExe, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("resolve sf executable path: %w", err)
-	}
-	sfExeSlash := filepath.ToSlash(sfExe)
 	sfTmp := filepath.Join(absDir, ".sf")
 	if err := os.MkdirAll(sfTmp, 0o755); err != nil {
 		return err
@@ -183,40 +181,47 @@ func generateWorkspace(source, absDir string, cfg *ProjectConfig) error {
 	if err := installStarter(absDir, cfg, app.Resources); err != nil {
 		return err
 	}
-	if cfg.Target != targetTypeScript && fileExists(filepath.Join(absDir, "buf.yaml")) {
+	if app.target.GoModule() && fileExists(filepath.Join(absDir, "buf.yaml")) {
 		if err := BootstrapSkeleton(absDir, cfg); err != nil {
 			return err
 		}
 	}
-	if cfg.separateWeb() {
-		if fileExists(filepath.Join(source, "package.json")) {
-			if err := ensureWebDeps(source, false, env); err != nil {
-				return err
+	err = app.target.Generate(backend.Adapters{
+		backend.TypeScriptPackage: func() error {
+			if !cfg.separateWeb() {
+				return generateTypeScript(absDir, cfg, app.services, env)
 			}
-		}
-		if err := sfapp.RenderBrowserSDK(absDir, source, fds, app.opts); err != nil {
-			return err
-		}
-	} else if cfg.hasTypeScript() {
-		if err := generateTypeScript(absDir, cfg, app.services, env); err != nil {
-			return err
-		}
-	}
-	if err := generateAppPlugins(source, absDir, env, fds); err != nil {
+			if fileExists(filepath.Join(source, "package.json")) {
+				if err := ensureWebDeps(source, false, env); err != nil {
+					return err
+				}
+			}
+			return sfapp.RenderBrowserSDK(absDir, source, fds, app.opts)
+		},
+		backend.GoModule: func() error {
+			return app.generateGo(absDir, cfg, fds, env, ddl, metadata)
+		},
+	}, func() error { return generateAppPlugins(source, absDir, env, fds) })
+	if err != nil || !app.target.NodeServer() {
 		return err
 	}
-	if cfg.Target == targetTypeScript {
-		if len(starters) > 0 {
-			if err := writeSnapshot(migrationDir(absDir), ddl, metadata); err != nil {
-				return err
-			}
-		}
-		if err := sftemplate.RenderCustom(absDir, app.opts, fds); err != nil {
+	if len(starters) > 0 {
+		if err := writeSnapshot(migrationDir(absDir), ddl, metadata); err != nil {
 			return err
 		}
-		return buildTypeScript(absDir, cfg, env)
 	}
+	if err := sftemplate.RenderCustom(absDir, app.opts, fds); err != nil {
+		return err
+	}
+	return buildTypeScript(absDir, cfg, env)
+}
 
+func (app *applicationPlan) generateGo(absDir string, cfg *ProjectConfig, fds *descriptorpb.FileDescriptorSet, env []string, ddl, metadata []byte) error {
+	sfExe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("resolve sf executable path: %w", err)
+	}
+	sfExeSlash := filepath.ToSlash(sfExe)
 	steps := 6
 	if cfg.DB == dbNone {
 		steps = 4
@@ -226,7 +231,7 @@ func generateWorkspace(source, absDir string, cfg *ProjectConfig) error {
 	if err != nil {
 		return err
 	}
-	apiGenPath := filepath.Join(sfTmp, "buf.gen.api.yaml")
+	apiGenPath := filepath.Join(absDir, ".sf", "buf.gen.api.yaml")
 	if err := os.WriteFile(apiGenPath, apiGenCfg, 0o644); err != nil {
 		return err
 	}
@@ -254,7 +259,7 @@ func generateWorkspace(source, absDir string, cfg *ProjectConfig) error {
 		return err
 	}
 
-	if cfg.Target == targetFullStack && !cfg.separateModule() {
+	if app.target.ConnectGo() && !cfg.separateModule() {
 		if err := buildTypeScript(absDir, cfg, env); err != nil {
 			return err
 		}
@@ -264,7 +269,7 @@ func generateWorkspace(source, absDir string, cfg *ProjectConfig) error {
 	sqlDir := filepath.Join(absDir, "internal", "data", "sql")
 	if cfg.DB != dbNone && dirExists(sqlDir) {
 		fmt.Printf("\n[%s] [3/6] Export schema from migration history...\n", cfg.Name)
-		if len(starters) == 0 {
+		if len(app.Storage) == 0 {
 			ddl, metadata, err = inspectHistory(migrationDir(absDir), cfg)
 			if err != nil {
 				return err

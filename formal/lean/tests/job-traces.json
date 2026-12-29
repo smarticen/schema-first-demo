@@ -1,0 +1,19 @@
+[
+  {
+    "service": "behavior.v1.JobService",
+    "id": "retry-success",
+    "steps": [
+      {"source":"queued","event":"start","target":"running"},
+      {"source":"running","event":"attempt","target":"queued"},
+      {"source":"queued","event":"start","target":"running"},
+      {"source":"running","event":"attempt","target":"done"}
+    ]
+  },
+  {
+    "service": "behavior.v1.JobService",
+    "id": "cancel",
+    "steps": [
+      {"source":"queued","event":"cancel","target":"cancelled"}
+    ]
+  }
+]

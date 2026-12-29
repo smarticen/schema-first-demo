@@ -4,6 +4,10 @@
 
 在 Proto 中[声明角色和继承](docs/buf.md#角色授权)后，插件同时生成 Go 的 Casbin 策略和 TypeScript 的 CASL 规则。应用只需绑定当前用户、角色和作用域。
 
+还可以为 Cell [声明状态与事件](docs/architecture-v2-design.md#行为契约)。`sf prove --require-behavior` 要求每个应用输入 Cell 都有行为契约，并用 Lean 验证可达状态和终态。加上 `--refinement FILE` 可[验证项目提供的 Lean 程序](formal/lean/README.md#验证应用)，检查每一步是否符合声明，以及每条边是否真的能从程序初始状态走到。`sf verify --require-traces` 从应用测试采集[业务执行轨迹](docs/behavior-traces.md)，检查每一步和整条路径。领域状态、采样逻辑和程序证明由项目维护。见 [Todo](examples/todo/README.md#行为契约) 和 [Wiki](examples/wiki/README.md#业务轨迹与-lean-证明) 的接入示例。
+
+`sf verify --refinement FILE --decisions DIR` 从当前构建选中的 Go 包[提取业务决策](docs/behavior-decisions.md)，核对真实调用点，证明函数对所有建模输入都满足独立规格，并把决策产生的可观测步骤关联到行为图。源码验证可单独运行，也能与轨迹验收组合。
+
 ## 快速体验
 
 准备 Go、[Task](https://taskfile.dev/)、`protoc`、Node.js 和 npm。[版本要求](docs/ecosystem.md#版本基线)见工具清单。

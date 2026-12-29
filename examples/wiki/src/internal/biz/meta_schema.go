@@ -41,6 +41,11 @@ func choices(list string) []string {
 func includesChoice(list, value string) bool {
 	return slices.ContainsFunc(choices(list), func(option string) bool { return strings.TrimSpace(option) == strings.TrimSpace(value) })
 }
+
+func validInstancePolicy(policy, choices string) bool {
+	return policy == "free" || (policy == "suggested" || policy == "strict") && choices != ""
+}
+
 func (work *Workspace) validateBlueprint(ctx context.Context, item *gen.MetaSchema) error {
 	if item == nil {
 		return gen.ErrMetaSchemaInvalidArgument
@@ -54,7 +59,7 @@ func (work *Workspace) validateBlueprint(ctx context.Context, item *gen.MetaSche
 	if item.Kind != "entity" && item.Kind != "record" {
 		return invalid("请选择实体或记录")
 	}
-	if !slices.Contains([]string{"free", "suggested", "strict"}, item.InstancePolicy) || item.InstancePolicy != "free" && strings.TrimSpace(item.InstanceList) == "" {
+	if !validInstancePolicy(item.InstancePolicy, strings.TrimSpace(item.InstanceList)) {
 		return invalid("请填写实体清单")
 	}
 	return work.validateProperties(ctx, item)

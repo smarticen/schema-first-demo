@@ -15,7 +15,7 @@ func (work *Workspace) Tick(ctx context.Context, now time.Time, logger *slog.Log
 	}
 	minute := now.Truncate(time.Minute)
 	for _, space := range spaces {
-		if space.RefreshSchedule == "manual" || space.RefreshSchedule == "" {
+		if !requiresCron(space.RefreshSchedule) {
 			continue
 		}
 		rule, err := cron.ParseStandard(space.RefreshSchedule)

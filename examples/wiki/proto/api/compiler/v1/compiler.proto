@@ -35,6 +35,16 @@ service CompilerService {
       max_restarts: 5
       window_seconds: 60
     }
+    // One compilation transaction, including the publication audit insert.
+    behavior: {
+      states: ["pending", "published", "rolledBack"]
+      initial: "pending"
+      terminal: ["published", "rolledBack"]
+      transitions: [
+        { source: "pending" event: "CompileSpace.commit" target: "published" },
+        { source: "pending" event: "CompileSpace.rollback" target: "rolledBack" }
+      ]
+    }
     deployment: { unit: "monolith" language: TARGET_LANGUAGE_GO locality_zone: "monolith-local" }
   };
 

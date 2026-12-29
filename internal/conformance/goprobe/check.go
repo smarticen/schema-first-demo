@@ -251,7 +251,7 @@ func (o *observation) checkPolicies(pkg string, svc *semantics.Service) (map[str
 	}
 	if registered {
 		prefix := pkg + ".New" + service + "Middleware."
-		i := slices.IndexFunc(o.Middleware, func(fn string) bool { return strings.Contains(fn, prefix) })
+		i := slices.IndexFunc(o.Middleware, func(fn string) bool { return strings.HasPrefix(fn, prefix) })
 		if i < 0 {
 			return nil, fmt.Errorf("missing policy middleware for %s", svc.Name)
 		}

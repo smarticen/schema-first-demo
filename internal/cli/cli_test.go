@@ -547,6 +547,7 @@ func TestSchemaOnlyExampleGenerateAndVerify(t *testing.T) {
 		"proto/api/todo/v1/todo.proto", "proto/api/todo/v1/error_reason.proto", "proto/api/audit/v1/audit.proto",
 		"proto/conf/conf.proto", "schema/sql/queries/todo.sql", "schema/sql/migrations/atlas.sum",
 		"src/internal/biz/todo.go", "src/internal/biz/principal.go", "src/internal/biz/title_test.go",
+		"proofs/Todo.lean", "src/internal/behavior/behavior_test.go",
 		"src/internal/server/validator_test.go", "src/internal/service/todo_test.go", "src/web/index.html")
 
 	// Lint directly from the project directory.
@@ -556,7 +557,7 @@ func TestSchemaOnlyExampleGenerateAndVerify(t *testing.T) {
 
 	// Verify from a clean source tree before creating the default out/ directory.
 	outDir := filepath.Join(t.TempDir(), "todo-app")
-	verifyExample(t, sfBin, srcExample, outDir, "TestTodoTitleIsTrimmed", "TestAuditOnlyRecordsCommittedCreates", "TestProtoValidatorTodoRules", "TestTodoServiceCRUD")
+	verifyExample(t, sfBin, srcExample, outDir, "TestTodoTitleIsTrimmed", "TestAuditOnlyRecordsCommittedCreates", "TestProtoValidatorTodoRules", "TestTodoServiceCRUD", "TestTodoAndAuditBehavior")
 	if out, err := runBin(srcExample, sfBin, "verify"); err != nil {
 		t.Fatalf("schema-only ephemeral sf verify failed: %v\n%s", err, out)
 	}

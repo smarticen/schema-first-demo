@@ -8,6 +8,7 @@ import (
 	sfarchv2 "schema-first-demo/gen/go/sf/arch/v2"
 	"schema-first-demo/internal/sfopts"
 
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
@@ -238,6 +239,12 @@ func buildCell(svc protoreflect.ServiceDescriptor) (*Cell, error) {
 
 	// 2. Overlay sf.arch.v2.cell specification when present
 	if co, ok := sfopts.GetCellOptions(svc); ok {
+		if b := co.GetBehavior(); b != nil {
+			if err := validateBehavior(b); err != nil {
+				return nil, fmt.Errorf("%s: behavior: %w", svc.FullName(), err)
+			}
+			c.Behavior = proto.CloneOf(b)
+		}
 		c.HasArchV2 = true
 		if co.CellId != "" {
 			c.ID = co.CellId

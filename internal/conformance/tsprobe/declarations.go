@@ -17,7 +17,7 @@ import (
 // the JS modules. They have already been compared to the source, including
 // the exact public service projection. Well-known types are supplied by the
 // runtime and have no generated module, so include them only as dependencies.
-func checkDeclarations(ctx context.Context, web string, fds *descriptorpb.FileDescriptorSet, observed []*descriptorpb.FileDescriptorProto, builtins []string) error {
+func checkDeclarations(ctx context.Context, web string, fds *descriptorpb.FileDescriptorSet, observed []*descriptorpb.FileDescriptorProto, builtins []string, mode string) error {
 	files := make(map[string]*descriptorpb.FileDescriptorProto)
 	for _, f := range fds.GetFile() {
 		files[f.GetName()] = f
@@ -51,7 +51,12 @@ func checkDeclarations(ctx context.Context, web string, fds *descriptorpb.FileDe
 	if err != nil {
 		return err
 	}
-	out, err := runNode(ctx, web, input, "node_modules/@bufbuild/protoc-gen-es/bin/protoc-gen-es")
+	plugin := []string{"node_modules/@bufbuild/protoc-gen-es/bin/protoc-gen-es"}
+	if mode == "sdk" {
+		// Resolve from the application like the other TypeScript dependencies.
+		plugin = []string{"--input-type=module", "-e", `import "@bufbuild/protoc-gen-es/bin/protoc-gen-es"`}
+	}
+	out, err := runNode(ctx, web, input, plugin...)
 	if err != nil {
 		return fmt.Errorf("run protoc-gen-es: %w", err)
 	}
@@ -71,6 +76,6 @@ func checkDeclarations(ctx context.Context, web string, fds *descriptorpb.FileDe
 	for path := range expected {
 		return fmt.Errorf("missing protoc-gen-es output %q", path)
 	}
-	_, err = runNode(ctx, web, out, "--input-type=module", "-e", scripts.Declarations)
+	_, err = runNode(ctx, web, out, "--input-type=module", "-e", scripts.Declarations, mode)
 	return err
 }

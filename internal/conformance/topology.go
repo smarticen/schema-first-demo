@@ -13,6 +13,8 @@ import (
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
 	"schema-first-demo/internal/plugin/sftopology"
 	"schema-first-demo/internal/semantics"
+
+	"google.golang.org/protobuf/proto"
 )
 
 // Topology checks the machine-readable plugin output against source options.
@@ -78,8 +80,14 @@ func checkGraph(g *sftopology.Graph, s *semantics.Source) error {
 		if kinds[node.ID] == "" || node.Kind != kinds[node.ID] {
 			return fmt.Errorf("unexpected node or exposure for %q", node.ID)
 		}
+		if node.Behavior != nil && s.ByName[node.ID] == nil {
+			return fmt.Errorf("unexpected behavior for %s", node.ID)
+		}
 		delete(kinds, node.ID)
 		if c := s.ByName[node.ID]; c != nil {
+			if !proto.Equal(node.Behavior, c.Cell.GetBehavior()) {
+				return fmt.Errorf("invalid behavior contract for %s", c.Name)
+			}
 			if node.Language != c.Language.String() || node.DeploymentUnit != c.Unit || node.LocalityZone != c.Zone {
 				return fmt.Errorf("invalid deployment of %s", c.Name)
 			}

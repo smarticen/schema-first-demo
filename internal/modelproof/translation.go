@@ -149,6 +149,10 @@ func (d *projection) sourceRows(s *semantics.Source, actors []semantics.ActorDec
 	d.Operators = list(operators, func(o semantics.Operator) string {
 		return fmt.Sprintf("⟨%d,%s,%d⟩", ids.services[o.Service], portRow(o.Input), o.Parallelism)
 	})
+	d.Grants = list(s.Grants, func(g semantics.Grant) string {
+		return fmt.Sprintf("⟨⟨%s,%s,%s⟩,%s,%s⟩", literal(g.Name), list(g.Direct, literal),
+			list(g.Parents, literal), list(g.Roles, literal), list(g.Permissions, literal))
+	})
 	d.Methods = list(sourceOperations(s), func(e sourceMethod) string {
 		c := s.ByName[e.Service]
 		return fmt.Sprintf("⟨%t,%t,%t,%s,%s⟩", c.LocalFile, c.Internal, c.Language == s.Target, literal(e.verb), ids.endpoint(e.Endpoint))
@@ -168,6 +172,9 @@ func (d *projection) sourceRows(s *semantics.Source, actors []semantics.ActorDec
 // Bind appends the independently observed rows as additional obligations.
 // Neither the source declarations nor the proposed IR certificate is changed.
 func (p *Proof) Bind(e Evidence) error {
+	if p.refinement != nil || p.traces != nil {
+		return fmt.Errorf("bind observations before attaching traces or a refinement")
+	}
 	if p.data.Server != "" {
 		return fmt.Errorf("proof already bound to an observation")
 	}

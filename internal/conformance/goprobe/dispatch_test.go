@@ -75,3 +75,43 @@ func TestProbe(t *testing.T) {
 		t.Fatalf("compiled dispatch observation: %v\n%s", err, out)
 	}
 }
+
+// Small constructors can be inlined into a server registrar even though
+// larger ones in the same application keep their API package identity.
+func TestProbePreservesMiddlewareOwner(t *testing.T) {
+	dir := t.TempDir()
+	for file, contents := range map[string]string{
+		"go.mod": "module example.org/fixture\n\ngo 1.26\n",
+		"api/policy.go": `package api
+func NewPolicyMiddleware(value int) func() int { return func() int { return value } }
+`,
+		"internal/server/registrar.go": `package server
+import "example.org/fixture/api"
+func Middleware() func() int { return api.NewPolicyMiddleware(1) }
+`,
+		"main.go": `package main
+import ("example.org/fixture/internal/server"; "fmt"; "runtime"; "reflect")
+func main() { fmt.Print(runtime.FuncForPC(reflect.ValueOf(server.Middleware()).Pointer()).Name()) }
+`,
+		"overlay.json": `{"Replace":{}}`,
+	} {
+		path := filepath.Join(dir, file)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exe := filepath.Join(dir, "probe.exe")
+	probe := build{Module: "example.org/fixture"}
+	cmd := exec.CommandContext(t.Context(), "go", append([]string{"build"}, probe.compileArgs("overlay.json", exe, ".")...)...)
+	cmd.Dir = dir
+	if _, err := output(cmd, "go build"); err != nil {
+		t.Fatal(err)
+	}
+	name, err := exec.CommandContext(t.Context(), exe).Output()
+	if err != nil || !bytes.HasPrefix(name, []byte("example.org/fixture/api.NewPolicyMiddleware.")) {
+		t.Fatalf("middleware lost constructor identity: %q, %v", name, err)
+	}
+}

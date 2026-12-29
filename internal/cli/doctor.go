@@ -6,10 +6,15 @@ import (
 	"path/filepath"
 	"strings"
 
+	"schema-first-demo/internal/backend"
 	"schema-first-demo/internal/quality"
 )
 
 func runDoctorWithOptions(strictQuality bool, target, db string) error {
+	plan, err := backend.Resolve(target)
+	if err != nil {
+		return err
+	}
 	tools := []struct {
 		name string
 		args []string
@@ -34,14 +39,7 @@ func runDoctorWithOptions(strictQuality bool, target, db string) error {
 	fmt.Printf("Schema-First toolchain (%s)\n", target)
 	fmt.Println("------------------------------------------------")
 	for _, t := range tools {
-		if t.name == "node" || t.name == "npm" {
-			if target == targetGo {
-				continue
-			}
-		} else if target == targetTypeScript && t.name != "git" && t.name != "buf" {
-			continue
-		}
-		if db == "none" && t.name == "sqlc" {
+		if !plan.UsesTool(t.name, db) {
 			continue
 		}
 		p, err := exec.LookPath(t.name)
@@ -85,7 +83,7 @@ func runDoctorWithOptions(strictQuality bool, target, db string) error {
 			fmt.Println("  [OK]   docker")
 		}
 	}
-	if (target != targetTypeScript && db != "none") || serverDB(db) {
+	if plan.UsesTool("atlas", db) {
 		if atlas := findAtlasBin(); atlas != "" {
 			fmt.Printf("  [OK]   %-24s %s\n", "atlas", atlas)
 		} else {
@@ -97,7 +95,7 @@ func runDoctorWithOptions(strictQuality bool, target, db string) error {
 	fmt.Println("-----------------------------------------------------------")
 	qMissing := 0
 	for _, ts := range quality.DetectTools(buildToolEnv()) {
-		if target == targetTypeScript && (ts.Name == "golangci-lint" || ts.Name == "deadcode") {
+		if !plan.GoModule() && (ts.Name == "golangci-lint" || ts.Name == "deadcode") {
 			continue
 		}
 		if ts.Available {

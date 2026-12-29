@@ -35,6 +35,9 @@ func Check(fds *descriptorpb.FileDescriptorSet, lang v2.TargetLanguage, include 
 }
 
 func (s *Source) checkGraph(a *archir.Architecture) error {
+	if err := s.checkGrants(a.RoleSet); err != nil {
+		return err
+	}
 	if err := s.checkMessages(a); err != nil {
 		return err
 	}

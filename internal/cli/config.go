@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	sfarchv2 "schema-first-demo/gen/go/sf/arch/v2"
+	"schema-first-demo/internal/backend"
 	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/plugin/sfgo"
 
@@ -29,30 +30,23 @@ type ProjectConfig struct {
 }
 
 const (
-	targetGo         = "go"
-	targetFullStack  = "fullstack"
-	targetTypeScript = "typescript"
+	targetGo         = backend.Go
+	targetFullStack  = backend.FullStack
+	targetTypeScript = backend.TypeScript
 	dbNone           = "none"
 )
 
 func validateTarget(t string) error {
-	switch t {
-	case "", targetGo, targetFullStack, targetTypeScript:
-		return nil
-	default:
-		return fmt.Errorf("unsupported target %q (choose go, fullstack or typescript)", t)
-	}
+	_, err := backend.Resolve(t)
+	return err
+}
+
+func (c *ProjectConfig) plan() backend.Plan {
+	return backend.Lookup(c.Target)
 }
 
 func (c *ProjectConfig) language() sfarchv2.TargetLanguage {
-	if c.Target == targetTypeScript {
-		return sfarchv2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT
-	}
-	return sfarchv2.TargetLanguage_TARGET_LANGUAGE_GO
-}
-
-func (c *ProjectConfig) hasTypeScript() bool {
-	return c.Target == targetFullStack || c.Target == targetTypeScript
+	return c.plan().Language
 }
 
 // QualityConfig configures quality shift-left tools and thresholds.
@@ -159,7 +153,7 @@ func loadBuildConfig(dir, target, db string) (*ProjectConfig, error) {
 		return nil, fmt.Errorf("--db %s conflicts with existing %s SQL history", db, cfg.DB)
 	}
 	cfg.DB, cfg.dbOverride = db, true
-	cfg.inferredNoDB = db == "sqlite" && cfg.Target != targetTypeScript && !dirExists(filepath.Dir(migrationDir(dir)))
+	cfg.inferredNoDB = db == "sqlite" && cfg.plan().GoModule() && !dirExists(filepath.Dir(migrationDir(dir)))
 	return cfg, nil
 }
 
@@ -206,10 +200,10 @@ func loadConfigForTarget(projectDir, target string) (*ProjectConfig, error) {
 		cfg.Target = target
 		cfg.targetOverride = true
 	}
-	if cfg.GoModule == "" && cfg.Target != targetTypeScript {
+	if cfg.GoModule == "" && cfg.plan().GoModule() {
 		return nil, fmt.Errorf("%s: go_module is required", cfgPath)
 	}
-	if cfg.Target != targetTypeScript {
+	if cfg.plan().GoModule() {
 		schemaOnly := isSchemaOnlyDir(projectDir)
 		sqlDir := filepath.Dir(migrationDir(projectDir))
 		if schemaOnly && !dirExists(sqlDir) && (cfg.DB == "" || cfg.DB == "sqlite") {
@@ -231,7 +225,7 @@ func loadConfigForTarget(projectDir, target string) (*ProjectConfig, error) {
 			return nil, fmt.Errorf("%s: %w", cfgPath, err)
 		}
 	}
-	if cfg.hasTypeScript() && (!projectSubdir(cfg.Web.Dir) || !projectSubdir(cfg.Web.DistDir)) {
+	if cfg.plan().TypeScript() && (!projectSubdir(cfg.Web.Dir) || !projectSubdir(cfg.Web.DistDir)) {
 		return nil, fmt.Errorf("%s: web.dir and web.dist_dir must be project subdirectories", cfgPath)
 	}
 	return &cfg, nil

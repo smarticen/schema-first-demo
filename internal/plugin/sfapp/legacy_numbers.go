@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	v2 "schema-first-demo/gen/go/sf/arch/v2"
 	"schema-first-demo/internal/archir"
+	"schema-first-demo/internal/backend"
 	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/migration"
 )
@@ -132,16 +132,16 @@ func savedResources(previous fs.FS) ([]*codegen.ResourceSpec, error) {
 	if err != nil {
 		return nil, err
 	}
-	lang := v2.TargetLanguage_TARGET_LANGUAGE_GO
-	if state.Target == "typescript" {
-		lang = v2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT
+	plan, err := backend.Resolve(state.Target)
+	if err != nil {
+		return nil, err
 	}
-	arch, err := archir.BuildForInputs(fds, lang, func(name string) bool {
+	arch, err := archir.BuildForInputs(fds, plan.Language, func(name string) bool {
 		_, present := sources[name]
 		return present
 	})
 	if err != nil {
 		return nil, err
 	}
-	return codegen.StarterResources(arch, lang)
+	return codegen.StarterResources(arch, plan.Language)
 }

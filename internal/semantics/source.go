@@ -20,6 +20,8 @@ import (
 // Source is limited to the application roots and their referenced services.
 // Imported DTOs remain visible. Synthetic links have no user-supplied ID.
 type Source struct {
+	RoleFile    string
+	Grants      []Grant
 	Descriptors *descriptorpb.FileDescriptorSet
 	Target      v2.TargetLanguage
 	Files       map[string]bool
@@ -69,6 +71,16 @@ func Read(fds *descriptorpb.FileDescriptorSet, lang v2.TargetLanguage, include f
 		if input {
 			s.Files[f.GetName()] = true
 			opt, _ := proto.GetExtension(f.GetOptions(), v2.E_FileArch).(*v2.FileArchOptions)
+			if len(opt.GetRoles()) > 0 {
+				if s.RoleFile != "" {
+					return nil, fmt.Errorf("multiple role declarations: %s and %s", s.RoleFile, f.GetName())
+				}
+				grants, err := readGrants(opt.GetRoles())
+				if err != nil {
+					return nil, err
+				}
+				s.RoleFile, s.Grants = f.GetName(), grants
+			}
 			if m := opt.GetManifest(); m != nil {
 				manifests = append(manifests, m)
 			}

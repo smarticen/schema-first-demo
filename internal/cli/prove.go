@@ -18,7 +18,9 @@ import (
 type proveOptions struct {
 	dir, input, out, target, generated, peer, check, evidence, checkEvidence string
 	files                                                                    []string
-	requirePipeline, requireBindings                                         bool
+	refinement, traces, decisions                                            string
+	before                                                                   *decisionInputs
+	requirePipeline, requireBindings, requireBehavior                        bool
 }
 
 func newProveCmd() *cobra.Command {
@@ -27,7 +29,7 @@ func newProveCmd() *cobra.Command {
 		Use:   "prove",
 		Args:  cobra.NoArgs,
 		Short: "Check the Protobuf model and optional generated Go and TypeScript contracts in Lean 4",
-		Long:  "Check the source graph, method contracts and typed pipelines in Lean 4. With --generated, inspect an already built, trusted application without regenerating it. Use --peer to compare a second built application with the other backend language against the very same model. This runs project initialization code and local toolchains. It does not prove custom kernels or compiled binaries.",
+		Long:  "Check deployment units, behavior contracts, effective grants, methods and typed pipelines in Lean 4. With --generated, inspect an already built, trusted application without regenerating it. Use --peer to compare a second built application with the other backend language against the very same model. This runs project initialization code and local toolchains. It does not prove custom kernels or compiled binaries.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return opts.prove(cmd.Context())
 		},
@@ -39,14 +41,33 @@ func newProveCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.generated, "generated", "", "also check an existing trusted application directory (runs Go/Node probes)")
 	cmd.Flags().StringVar(&opts.peer, "peer", "", "with --generated, prove agreement with a trusted application using the other backend")
 	cmd.Flags().StringVar(&opts.check, "check", "", "require an existing .lean module to equal the verified terms and provenance")
-	cmd.Flags().StringVar(&opts.checkEvidence, "check-evidence", "", "compare a saved bundle with fresh inputs, reports and proof sources without running its code")
 	cmd.Flags().StringVar(&opts.evidence, "evidence-out", "", "save the verified Lean project, binary input and raw observations to a new directory")
 	cmd.Flags().StringVarP(&opts.out, "out", "o", "", "save the verified module to a .lean file")
 	cmd.Flags().BoolVar(&opts.requireBindings, "require-bindings", false, "require an RPC or typed worker binding for every hosted API cell and no unresolved pipeline channels")
+	cmd.Flags().BoolVar(&opts.requireBehavior, "require-behavior", false, "require nonempty behavior coverage of every application input cell, including remote units")
+	proofInputFlags(cmd, &opts.refinement, &opts.checkEvidence, &opts.decisions)
+	proofPathFlag(cmd, "traces", &opts.traces, "check a JSON `file` of execution paths covering all declared behavior transitions")
 	cmd.Flags().BoolVar(&opts.requirePipeline, "require-pipeline", false, "require an executable local pipeline and no unresolved local routes")
 	cmd.MarkFlagsMutuallyExclusive("dir", "descriptor-set")
 	cmd.MarkFlagsMutuallyExclusive("out", "check")
 	return cmd
+}
+
+// An explicitly supplied blank path must not disable a requested check.
+func proofPathFlag(cmd *cobra.Command, name string, path *string, usage string) {
+	cmd.Flags().Func(name, usage, func(value string) error {
+		if strings.TrimSpace(value) == "" || *path != "" {
+			return fmt.Errorf("--%s requires one nonempty path", name)
+		}
+		*path = value
+		return nil
+	})
+}
+
+func proofInputFlags(cmd *cobra.Command, refinement, evidence, decisions *string) {
+	proofPathFlag(cmd, "decisions", decisions, "verify production decisions against a trusted `directory` containing decisions.json, Rules.lean and Decisions.lean (requires --refinement)")
+	proofPathFlag(cmd, "refinement", refinement, "execute a trusted Lean `file` proving every declared behavior (implies proof, combine with --require-behavior for all input cells)")
+	proofPathFlag(cmd, "check-evidence", evidence, "compare the saved `directory` with fresh inputs, reports and proof sources without running its code (implies proof)")
 }
 
 // A plain FileDescriptorSet has neither a project target nor a plugin's
@@ -91,6 +112,9 @@ func (o proveOptions) projection() (*modelproof.Proof, v2.TargetLanguage, error)
 }
 
 func (o proveOptions) prove(ctx context.Context) error {
+	if err := o.validateDecisions(); err != nil {
+		return err
+	}
 	if o.peer != "" && o.generated == "" {
 		return fmt.Errorf("--peer requires --generated")
 	}
@@ -113,9 +137,35 @@ func (o proveOptions) prove(ctx context.Context) error {
 			return err
 		}
 	}
+	if o.traces != "" {
+		raw, err := os.ReadFile(o.traces)
+		if err != nil {
+			return fmt.Errorf("read business traces: %w", err)
+		}
+		proof, err = proof.WithTraces(raw)
+		if err != nil {
+			return fmt.Errorf("business traces: %w", err)
+		}
+	}
+	if o.refinement != "" {
+		// Never discover Lean code in project directories or saved evidence.
+		source, err := os.ReadFile(o.refinement)
+		if err != nil {
+			return fmt.Errorf("--refinement: %w", err)
+		}
+		proof, err = proof.WithRefinement(source)
+		if err != nil {
+			return fmt.Errorf("--refinement: %w", err)
+		}
+	}
+	if o.decisions != "" {
+		proof, err = o.attachDecisions(ctx, proof)
+		if err != nil {
+			return fmt.Errorf("--decisions: %w", err)
+		}
+	}
 	if o.check != "" {
-		// Compile only our freshly derived module. Never run Lean source
-		// supplied by an application even if it contains the right header.
+		// Only compare the saved module. Never compile the file passed to --check.
 		existing, err := os.ReadFile(o.check)
 		if err != nil {
 			return err
@@ -147,6 +197,24 @@ func (o proveOptions) prove(ctx context.Context) error {
 	}
 	fmt.Printf("Lean verified the model projection (cells=%d, internal=%d, synchronous=%d, bounded=%d, boundary channels=%d).\n", proof.Cells, proof.Internal, proof.Synchronous, proof.Bounded, proof.External)
 	fmt.Printf("Checked %d local pipeline(s).\n", len(proof.Pipelines))
+	declared := len(proof.BehaviorServices)
+	total := declared + len(proof.MissingBehaviors)
+	fmt.Printf("Checked behavior contracts for %d of %d input cell(s). Handler execution is outside this check.\n", declared, total)
+	if o.refinement != "" {
+		fmt.Printf("Verified Lean program refinements for %d of %d input cell(s): %s.\n", declared, total, strings.Join(proof.BehaviorServices, ", "))
+	} else if declared > 0 {
+		fmt.Println("Lean program refinements were not checked (use --refinement with a trusted Lean file).")
+	}
+	if o.traces != "" {
+		tr := proof.TraceSummary()
+		fmt.Printf("Lean verified %d execution trace(s), %d step(s), covering %d distinct transition(s) across %d declared behavior(s).\n", tr.Executions, tr.Steps, tr.Edges, declared)
+		if o.refinement != "" {
+			fmt.Println("Every sampled path replays in its Lean program with the same state and event projections.")
+		}
+	}
+	if n := proof.DecisionCount(); n != 0 {
+		fmt.Printf("Lean verified %d extracted decision function(s) across %d behavior(s) for all modeled inputs. Caller effects and binaries are outside this check.\n", n, declared)
+	}
 	for _, p := range proof.Pipelines {
 		fmt.Printf("  %s (%d stages, queued + running slots <= %d)\n", p.Name, len(p.Stages), p.Budget)
 	}
@@ -154,6 +222,14 @@ func (o proveOptions) prove(ctx context.Context) error {
 }
 
 func (o proveOptions) checkBindings(p *modelproof.Proof, label string) error {
+	if o.requireBehavior {
+		if len(p.MissingBehaviors) > 0 {
+			return fmt.Errorf("%s missing behavior contracts for %s", label, strings.Join(p.MissingBehaviors, ", "))
+		}
+		if len(p.BehaviorServices) == 0 {
+			return fmt.Errorf("%s has no input cells with behavior contracts", label)
+		}
+	}
 	if len(p.Unbound) > 0 {
 		const limit = 8
 		list := strings.Join(p.Unbound[:min(limit, len(p.Unbound))], ", ")
@@ -206,7 +282,7 @@ func proofSnapshot(dir, input, target string) (descriptorSnapshot, v2.TargetLang
 		// Same import roots and pinned dependencies as the application, with
 		// no configuration module (it contains no application services).
 		module := cfg.GoModule
-		if cfg.Target == targetTypeScript {
+		if cfg.plan().NodeServer() {
 			module = "generated.local"
 		}
 		if err = prepareAPIWorkspace(temp, module); err != nil {

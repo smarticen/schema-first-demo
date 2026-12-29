@@ -36,6 +36,7 @@ func (p *Proof) SetInputs(entries []string) error {
 type inputAudit struct {
 	Source    string
 	AllInputs bool
+	Traces    bool
 	Views     []auditView
 	Count     int
 }
@@ -99,11 +100,22 @@ func (p *Proof) auditFiles() (map[string][]byte, string, error) {
 		}
 		scope.Views = append(scope.Views, v)
 	}
+	if p.traces != nil {
+		files["behavior-traces.json"] = p.traces.raw
+		scope.Traces = true
+	}
 	var program bytes.Buffer
 	program.Write(p.obligations)
 	if err := audit.Execute(&program, scope); err != nil {
 		return nil, "", err
 	}
 	files["Obligations.lean"] = program.Bytes()
+	if p.refinement != nil {
+		files["Implementation.lean"] = p.refinement.module
+		files["RefinementCheck.lean"] = p.refinement.checks
+	}
+	if p.decisions != nil {
+		maps.Copy(files, p.decisions.files)
+	}
 	return files, fmt.Sprintf("Checked original Protobuf bytes and %d raw probe report(s).", scope.Count), nil
 }

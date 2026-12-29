@@ -122,7 +122,7 @@ private def orderedByMethod (xs : List α) (service : α → Nat) (method : α �
     if service a == service b then method a ≤ method b else service a < service b
 
 private def checkNode (j : Json) (g : Graph) (sites : List Site) (server : List Translation.Endpoint)
-    (access : List Access.Trial) (paths : List (List Binding)) (mailboxes workers : List Mailbox) :
+    (grants : List Roles.Grant) (access : List Access.Trial) (paths : List (List Binding)) (mailboxes workers : List Mailbox) :
     Result Unit := do
   same "hosted" (← field j "hosted") ((sites.filter Site.hosted).map Site.name)
   let actual ← rows j "registered" (endpoint g)
@@ -130,7 +130,7 @@ private def checkNode (j : Json) (g : Graph) (sites : List Site) (server : List 
   let log ← rows j "access" (trial g)
   -- Check the actual registration order first. A stable sort alone could
   -- conceal a trial split out of the block for its method.
-  same "access in registration order" log (Access.expected actual)
+  same "access in registration order" log (Access.expected grants actual)
   same "access" (orderedByMethod log Access.Trial.service Access.Trial.method) access
   same "routes" (← rows j "routes" (route g)) paths
   let actualWorkers ← rows j "workers" (mailbox g)
@@ -153,7 +153,7 @@ private def strings (j : Json) (key : String) : Result (List (String × String))
     fullstack project, Node-only records belong to the separate Go reader.
     Return descriptor payloads unmodified for the binary reader. -/
 def check (raw : String) (node : Bool) (graph : Translation.Graph) (catalog : Translation.Catalog)
-    (server sdk browser : List Translation.Endpoint) (access : List Access.Trial)
+    (server sdk browser : List Translation.Endpoint) (grants : List Roles.Grant) (access : List Access.Trial)
     (faults : List Faults.Fault) (replies : List Faults.Response)
     (paths : List (List Translation.Binding)) (mailboxes workers : List Translation.Mailbox)
     (challenge : String) (schema : Wire.Schema) :
@@ -171,7 +171,7 @@ def check (raw : String) (node : Bool) (graph : Translation.Graph) (catalog : Tr
   same "browser in SDK order" web (clients.filter fun e => !e.clientStream)
   same "faults" (← rows j "faults" fault) faults
   same "responses" (← rows j "responses" response) replies
-  if node then checkNode j graph sites server access paths mailboxes workers
+  if node then checkNode j graph sites server grants access paths mailboxes workers
   let files ← strings j "files"
   let builtins : List String ← field j "builtins"
   unless builtins.Nodup ∧ ∀ f ∈ builtins, f ∈ files.map Prod.fst do throw "invalid builtins"

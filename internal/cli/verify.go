@@ -20,7 +20,12 @@ type VerifyOptions struct {
 	Prove           bool
 	RequirePipeline bool
 	RequireBindings bool
+	RequireBehavior bool
+	RequireTraces   bool
+	Refinement      string
+	Decisions       string
 	EvidenceOut     string
+	CheckEvidence   string
 	ProofOut        string
 }
 
@@ -48,6 +53,17 @@ func VerifyWithOptions(opts VerifyOptions) error {
 	return verifyWithContext(context.Background(), opts)
 }
 
+func (opts VerifyOptions) proofOptions(source, generated string) (proveOptions, bool) {
+	enabled := opts.Prove || opts.RequireTraces || opts.RequirePipeline || opts.RequireBindings || opts.RequireBehavior ||
+		opts.Decisions != "" || opts.Refinement != "" || opts.ProofOut != "" || opts.EvidenceOut != "" || opts.CheckEvidence != ""
+	return proveOptions{
+		dir: source, target: opts.Target, generated: generated,
+		requirePipeline: opts.RequirePipeline, requireBindings: opts.RequireBindings,
+		requireBehavior: opts.RequireBehavior, refinement: opts.Refinement, decisions: opts.Decisions,
+		out: opts.ProofOut, evidence: opts.EvidenceOut, checkEvidence: opts.CheckEvidence,
+	}, enabled
+}
+
 func verifyWithContext(ctx context.Context, opts VerifyOptions) error {
 	absDir, err := filepath.Abs(opts.ProjectDir)
 	if err != nil {
@@ -65,8 +81,14 @@ func verifyWithContext(ctx context.Context, opts VerifyOptions) error {
 	defer work.cleanup()
 	absDir = work.dir
 	env := buildToolEnv()
+	plan := cfg.plan()
 
-	if cfg.Target != targetTypeScript && fileExists(filepath.Join(absDir, "cmd", "server", "wire_gen.go")) {
+	prove, enabled := opts.proofOptions(sourceDir, absDir)
+	if err := prove.validateDecisions(); err != nil {
+		return err
+	}
+
+	if plan.GoModule() && fileExists(filepath.Join(absDir, "cmd", "server", "wire_gen.go")) {
 		if err := Lint(absDir, false); err != nil {
 			return err
 		}
@@ -78,21 +100,45 @@ func verifyWithContext(ctx context.Context, opts VerifyOptions) error {
 		return err
 	}
 
+	// Only the application test process receives the fresh destination.
+	// Never discover a previous report in the project or the evidence directory.
+	var traceFile string
+	if opts.RequireTraces {
+		dir, err := os.MkdirTemp("", "sf-traces-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		traceFile, err = filepath.Abs(filepath.Join(dir, "behavior-traces.json"))
+		if err != nil {
+			return err
+		}
+	}
 	if cfg.separateWeb() {
 		if err := buildApplicationWeb(sourceDir, absDir, env, true); err != nil {
 			return err
 		}
-	} else if cfg.hasTypeScript() {
+	} else if plan.TypeScript() {
 		web := filepath.Join(absDir, cfg.Web.Dir)
 		if dirExists(filepath.Join(web, "test")) {
-			if err := runCmd(web, env, "npm", "test"); err != nil {
+			testEnv := env
+			if !plan.GoModule() && traceFile != "" {
+				testEnv = append(testEnv, "SF_BEHAVIOR_TRACES="+traceFile)
+			}
+			if err := runCmd(web, testEnv, "npm", "test"); err != nil {
 				return err
 			}
 		}
 	}
 
-	if cfg.Target != targetTypeScript {
-		if err = verifyGoBuild(sourceDir, absDir, env, cfg, opts); err != nil {
+	if opts.Decisions != "" {
+		prove.before, err = prove.extractDecisions(ctx)
+		if err != nil {
+			return fmt.Errorf("--decisions: %w", err)
+		}
+	}
+	if plan.GoModule() {
+		if err = verifyGoBuild(sourceDir, absDir, env, cfg, opts, traceFile); err != nil {
 			return err
 		}
 	} else if !opts.NoQuality && cfg.Quality.IsEnabled() {
@@ -100,8 +146,14 @@ func verifyWithContext(ctx context.Context, opts VerifyOptions) error {
 			return err
 		}
 	}
-	if opts.Prove || opts.RequirePipeline || opts.RequireBindings || opts.ProofOut != "" || opts.EvidenceOut != "" {
-		prove := proveOptions{dir: sourceDir, target: opts.Target, generated: absDir, requirePipeline: opts.RequirePipeline, requireBindings: opts.RequireBindings, out: opts.ProofOut, evidence: opts.EvidenceOut}
+	if enabled {
+		if opts.RequireTraces {
+			info, err := os.Lstat(traceFile)
+			if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+				return fmt.Errorf("--require-traces: application tests must write a fresh nonempty JSON file to SF_BEHAVIOR_TRACES")
+			}
+			prove.traces = traceFile
+		}
 		if err = prove.prove(ctx); err != nil {
 			return err
 		}
@@ -147,13 +199,13 @@ func applicationBuild(source, generated, tmp string, cfg *ProjectConfig, env []s
 	return app, env, nil
 }
 
-func verifyGoBuild(source, generated string, env []string, cfg *ProjectConfig, opts VerifyOptions) error {
+func verifyGoBuild(source, generated string, env []string, cfg *ProjectConfig, opts VerifyOptions, traceFile string) error {
 	buildDir, err := os.MkdirTemp("", "sf-build-*")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(buildDir)
-	check := func(dir string, env []string) error {
+	check := func(dir string, env []string, collect bool) error {
 		if !opts.NoQuality && cfg.Quality.IsEnabled() {
 			if err := runQualityCheckAbs(dir, cfg, "full", opts.StrictTools, env); err != nil {
 				return err
@@ -163,9 +215,12 @@ func verifyGoBuild(source, generated string, env []string, cfg *ProjectConfig, o
 		if err := runCmd(dir, env, "go", "vet", "./..."); err != nil {
 			return err
 		}
+		if collect && traceFile != "" {
+			return runCmd(dir, append(env, "SF_BEHAVIOR_TRACES="+traceFile), "go", "test", "-count=1", "-v", "./...")
+		}
 		return runCmd(dir, env, "go", "test", "-v", "./...")
 	}
-	if err := check(generated, env); err != nil {
+	if err := check(generated, env, source == generated || cfg.Codegen.BusinessDir == ""); err != nil {
 		return err
 	}
 	app, buildEnv, err := applicationBuild(source, generated, buildDir, cfg, env)
@@ -173,7 +228,7 @@ func verifyGoBuild(source, generated string, env []string, cfg *ProjectConfig, o
 		return err
 	}
 	if app != generated {
-		if err := check(app, buildEnv); err != nil {
+		if err := check(app, buildEnv, true); err != nil {
 			return err
 		}
 	}

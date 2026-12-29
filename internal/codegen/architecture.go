@@ -53,7 +53,7 @@ func projectRPCs(arch *archir.Architecture, goOnly bool) (map[[2]string]bool, []
 		if src == nil || src.Deployment.Language != sfarchv2.TargetLanguage_TARGET_LANGUAGE_GO {
 			continue
 		}
-		if arch.IsLocalGoChannel(ch) {
+		if arch.IsLocalChannel(ch, sfarchv2.TargetLanguage_TARGET_LANGUAGE_GO) {
 			local[[2]string{ch.Src.Cell, ch.Dst.Cell}] = true
 		} else {
 			remote = append(remote, ch)

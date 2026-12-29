@@ -43,6 +43,14 @@ type build struct {
 	Bindings     bindings
 }
 
+func (b build) compileArgs(overlay, exe, target string) []string {
+	// Policy middleware is identified by its API package and constructor.
+	// When inlined into a registrar, its closure acquires the caller's package
+	// and name. Preserve the callee symbol only in this probe's server build.
+	noInline := "-gcflags=" + b.Module + "/internal/server=-l"
+	return []string{"-buildvcs=false", noInline, "-overlay=" + overlay, "-o", exe, target}
+}
+
 // Only inspect Go files selected for this build, including their build tags.
 // The overlay puts the probe inside the application's import boundary without
 // writing to that directory. A private modfile also isolates go.sum repairs.
@@ -140,7 +148,7 @@ func observe(ctx context.Context, dir string, b build) (observation, error) {
 	// Run the trusted project's initializers with a temporary working directory
 	// as well. A relative log or data path cannot then pollute the project.
 	exe := filepath.Join(tmp, "observer.exe")
-	if _, err = run("build", "-overlay="+overlay, "-o", exe, virt); err != nil {
+	if _, err = run("build", b.compileArgs(overlay, exe, virt)...); err != nil {
 		return out, err
 	}
 	result := filepath.Join(tmp, "observation.json")

@@ -81,6 +81,17 @@ service RefreshService {
       model: CONCURRENCY_MODEL_DURABLE_WORKFLOW
       partition_key_expr: "msg.space_id"
     }
+    // One persisted run ID. A retry starts a new run.
+    behavior: {
+      states: ["pending", "running", "succeeded", "failed"]
+      initial: "pending"
+      terminal: ["succeeded", "failed"]
+      transitions: [
+        { source: "pending" event: "TriggerRefresh" target: "running" },
+        { source: "running" event: "finish.success" target: "succeeded" },
+        { source: "running" event: "finish.failure" target: "failed" }
+      ]
+    }
     deployment: { unit: "monolith" language: TARGET_LANGUAGE_GO locality_zone: "monolith-local" }
   };
 

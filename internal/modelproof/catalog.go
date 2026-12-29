@@ -32,11 +32,15 @@ func site(c *archir.Cell, lang v2.TargetLanguage) string {
 	}
 	names := slices.Sorted(maps.Keys(c.RPCInputs))
 	d, co, state := c.Deployment, c.Concurrency, c.State
-	return fmt.Sprintf("⟨%s, %t, %t, %t, %s, %s, %s, %d, %d, %s, %s, %d, %d, %d, %d, %t, %t, %s, %t, %d, %t⟩",
+	remote := d.Language
+	if remote == lang {
+		remote = 0 // The same local model can be built for both peers.
+	}
+	return fmt.Sprintf("⟨%s, %t, %t, %t, %s, %s, %s, %d, %d, %s, %s, %d, %d, %d, %d, %t, %t, %s, %t, %d, %t, %d⟩",
 		literal(c.FullName), c.IsInput(), d.Language == lang, c.Internal, literal(d.Unit), list(names, literal), list(ports, irPort),
 		co.Model, state.AccessMode, literal(state.StateMessage), literal(co.PartitionKeyExpr), co.ShardCount,
 		co.Parallelism, co.BatchSize, co.WatermarkMS, co.PinCPUCore, c.CodegenBoundary == v2.CodegenBoundary_CODEGEN_BOUNDARY_FULL_CUSTOM,
-		literal(state.StorageRef), state.WALEnabled, state.SnapshotEveryNEvents, c.Supervision != (archir.SupervisionSpec{}))
+		literal(state.StorageRef), state.WALEnabled, state.SnapshotEveryNEvents, c.Supervision != (archir.SupervisionSpec{}), remote)
 }
 
 func irPort(p archir.PortDecl) string {

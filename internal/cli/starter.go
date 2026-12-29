@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"schema-first-demo/internal/backend"
 	"schema-first-demo/internal/plugin/sfcrud"
 	"schema-first-demo/internal/plugin/sftypescript"
 	"schema-first-demo/templates"
@@ -24,7 +25,7 @@ func initializeSchema(root string, data projectTemplateData) error {
 	if data.Target != "" {
 		model["target"] = data.Target
 	}
-	if data.Target != targetTypeScript {
+	if backend.Lookup(data.Target).GoModule() {
 		model["go_module"] = data.GoModule
 	}
 	if data.DB != "" {
@@ -67,12 +68,12 @@ func newResourceApp(root string, data projectTemplateData, name, fields string) 
 		}
 	}
 	if fileExists(filepath.Join(root, "sf.yaml")) && isSchemaOnlyDir(root) {
-		if cfg.Target == targetTypeScript || serverDB(cfg.DB) {
+		if cfg.plan().NodeServer() || serverDB(cfg.DB) {
 			return nil
 		}
 		return initialResourceMigration(root, spec)
 	}
-	if cfg.Target == targetTypeScript {
+	if cfg.plan().NodeServer() {
 		if err := newTypeScriptApp(root, data); err != nil {
 			return err
 		}
@@ -81,7 +82,7 @@ func newResourceApp(root string, data projectTemplateData, name, fields string) 
 			return err
 		}
 	}
-	if !cfg.hasTypeScript() || cfg.separateModule() {
+	if !cfg.plan().TypeScript() || cfg.separateModule() {
 		return nil
 	}
 	return installResourceWeb(root, cfg)
@@ -93,7 +94,7 @@ func installStarter(root string, cfg *ProjectConfig, resources []*resourceSpec) 
 	if len(resources) == 0 {
 		return nil
 	}
-	if cfg.Target != targetTypeScript && !fileExists(filepath.Join(root, "schema", "bindings", "app.yaml")) {
+	if cfg.plan().GoModule() && !fileExists(filepath.Join(root, "schema", "bindings", "app.yaml")) {
 		data := projectTemplateData{Name: cfg.Name, Target: cfg.Target, GoModule: cfg.GoModule, DB: cfg.DB, Resources: resources}
 		for _, rel := range []string{"internal/server/hooks.go", "README.md"} {
 			dest := filepath.Join(root, rel)
@@ -109,11 +110,11 @@ func installStarter(root string, cfg *ProjectConfig, resources []*resourceSpec) 
 			}
 		}
 	}
-	if !cfg.hasTypeScript() || cfg.separateModule() {
+	if !cfg.plan().TypeScript() || cfg.separateModule() {
 		return nil
 	}
 	web := filepath.Join(root, cfg.Web.Dir)
-	if cfg.Target == targetTypeScript && serverDB(cfg.DB) {
+	if cfg.plan().NodeServer() && serverDB(cfg.DB) {
 		if err := copyEmbeddedOnce("resource/drivers/"+cfg.DB+"/package.json", filepath.Join(web, "server", "db", cfg.DB, "package.json")); err != nil {
 			return err
 		}
@@ -123,7 +124,7 @@ func installStarter(root string, cfg *ProjectConfig, resources []*resourceSpec) 
 		// application. Its generated handlers still need their database
 		// implementation. Keep existing UI, config and handlers intact.
 		server := filepath.Join(web, "server")
-		if cfg.Target == targetTypeScript && !fileExists(filepath.Join(server, "resource.ts")) {
+		if cfg.plan().NodeServer() && !fileExists(filepath.Join(server, "resource.ts")) {
 			return copyLayoutOnce("resource/node/server", server)
 		}
 		return nil
@@ -133,7 +134,7 @@ func installStarter(root string, cfg *ProjectConfig, resources []*resourceSpec) 
 
 func installResourceWeb(root string, cfg *ProjectConfig) error {
 	layout := sftypescript.WebLayout{
-		Name: cfg.Name, View: sftypescript.CRUD, Node: cfg.Target == targetTypeScript, DB: cfg.DB,
+		Name: cfg.Name, View: sftypescript.CRUD, Node: cfg.plan().NodeServer(), DB: cfg.DB,
 	}
 	if err := installWebLayout(root, cfg.Web.Dir, layout); err != nil {
 		return err

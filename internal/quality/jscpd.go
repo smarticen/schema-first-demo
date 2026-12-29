@@ -163,7 +163,8 @@ func SaveBaseline(path string, clones []CloneFingerprint) error {
 	return os.WriteFile(path, append(raw, '\n'), 0o644)
 }
 
-// Go generators may use ordinary filenames such as internal/data/article.go.
+// Go and TypeScript generators may use ordinary filenames such as article.go
+// or sdk.ts in a published module.
 // Exclude their exact paths before clone detection, so a generated match
 // cannot hide a second occurrence in hand-written code. Keep the project's
 // config untouched and recalculate on every run in case ownership changes.
@@ -174,11 +175,13 @@ func cloneScanConfig(root string, spec Spec) ([]byte, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	if !spec.ExcludeGenerated || spec.TypeScriptOnly {
+	if !spec.ExcludeGenerated {
 		return raw, nil
 	}
 	files, err := collectFiles(root, spec, nil, func(name string) bool {
-		return strings.HasSuffix(name, ".go") && !strings.ContainsAny(name, "*?[]{}()!")
+		ext := filepath.Ext(name)
+		return (ext == ".ts" || ext == ".tsx" || (ext == ".go" && !spec.TypeScriptOnly)) &&
+			!strings.ContainsAny(name, "*?[]{}()!")
 	})
 	if err != nil {
 		return nil, err
@@ -202,7 +205,17 @@ func cloneScanConfig(root string, spec Spec) ([]byte, error) {
 	}
 	fset := token.NewFileSet()
 	for _, path := range files {
-		file, err := parser.ParseFile(fset, filepath.Join(root, path), nil, parser.PackageClauseOnly|parser.ParseComments)
+		abs := filepath.Join(root, path)
+		if st, err := os.Lstat(abs); err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		if filepath.Ext(path) != ".go" {
+			if body, err := os.ReadFile(abs); err == nil && IsGeneratedSDKFile(body) {
+				ignore = append(ignore, path)
+			}
+			continue
+		}
+		file, err := parser.ParseFile(fset, abs, nil, parser.PackageClauseOnly|parser.ParseComments)
 		if err == nil && ast.IsGenerated(file) {
 			ignore = append(ignore, path)
 		}

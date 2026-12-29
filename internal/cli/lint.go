@@ -111,6 +111,9 @@ func lintTarget(projectDir, target, db string, checkBreaking, strictAuth bool) e
 
 	if fds != nil {
 		fmt.Printf("[%s] Checking Protobuf topology, dependencies & events...\n", cfg.Name)
+		for _, feature := range cfg.plan().Capabilities(app.Arch) {
+			fmt.Printf("  [%s] %s %s %s — %s\n", feature.Support, cfg.Target, feature.Subject, feature.Feature, feature.Detail)
+		}
 		topoViolations := lint.CheckArchitecture(app.Arch, dbTables)
 		if strictAuth {
 			auth, err := lint.CheckExplicitAuthInFiles(fds, cfg.language(), apiInputs(absDir))
@@ -158,12 +161,12 @@ func lintTarget(projectDir, target, db string, checkBreaking, strictAuth bool) e
 		}
 	}
 
-	if cfg.Target == targetTypeScript {
+	if cfg.plan().NodeServer() {
 		fmt.Printf("[%s] sf lint PASSED!\n", cfg.Name)
 		return nil
 	}
 	fmt.Printf("[%s] Checking Clean Architecture layer boundaries...\n", cfg.Name)
-	if err := checkLayerBoundaries(absDir, cfg.GoModule, env); err != nil {
+	if err := checkProjectLayers(origDir, absDir, cfg, env); err != nil {
 		return fmt.Errorf("[%s] %w", cfg.Name, err)
 	}
 

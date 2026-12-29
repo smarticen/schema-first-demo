@@ -278,6 +278,23 @@ message PortDeclaration {
   uint32 timer_interval_ms = 8; // Used when interaction == TIMER_TICK
 }
 
+// A named observable action of the abstract cell. Multiple targets for the
+// same (source, event) are allowed, for example to model external choices.
+message TransitionSpec {
+  string source = 1;
+  string event = 2;
+  string target = 3;
+}
+
+// Optional finite control abstraction. Data, guards and effects belong to
+// the application. Terminal states must be explicit, cycles are permitted.
+message BehaviorSpec {
+  repeated string states = 1;
+  string initial = 2;
+  repeated string terminal = 3;
+  repeated TransitionSpec transitions = 4;
+}
+
 // Component / Cell specification extending google.protobuf.ServiceOptions.
 message CellOptions {
   string cell_id = 1;
@@ -294,6 +311,7 @@ message CellOptions {
   repeated string depends_on = 12;
   repeated string consumes_events = 13;
   map<string, string> meta = 14;
+  BehaviorSpec behavior = 15;
 }
 
 // ============================================================================

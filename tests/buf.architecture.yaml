@@ -5,6 +5,7 @@ modules:
     includes: [proto/sf]
   - path: proto/testdata
     includes:
+      - proto/testdata/behavior
       - proto/testdata/feedback
       - proto/testdata/pipeline
       - proto/testdata/remote

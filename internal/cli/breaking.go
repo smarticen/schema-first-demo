@@ -100,7 +100,7 @@ func checkAPIBreaking(source, project string, cfg *ProjectConfig, env []string) 
 	}
 	if !fileExists(filepath.Join(baseline, "buf.yaml")) {
 		module := cfg.GoModule
-		if cfg.Target == targetTypeScript {
+		if cfg.plan().NodeServer() {
 			module = "generated.local"
 		}
 		if err = prepareAPIWorkspace(baseline, module); err != nil {

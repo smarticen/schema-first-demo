@@ -81,9 +81,29 @@ sf migrate status --url sqlite://data/todo.db
 - `sf dev` 的同源本机网页使用 `X-SF-Local: 1`。独立启动的服务默认拒绝受保护的请求，设置 `SF_TODO_TOKEN` 后可通过 Bearer 凭证调用。
 - 插入成功才发布创建事件。审计只记录序号、任务 ID 和创建时间。邮箱有 256 个位置，等待入队最多 25 毫秒。进程内投递至多一次，丢弃时记录 `todo.audit_dropped`，已经提交的创建仍返回成功。需要可靠审计时可把待发送事件与任务写入同一个事务。
 
-在本目录执行 `sf verify` 可在临时目录完成验收。保留生成结果并检查并发行为时使用以下命令。
+## 行为契约
+
+[TodoService](proto/api/todo/v1/todo.proto) 的行为图跟踪单个任务 ID 的成功写入。创建时可以直接设为已完成。更新掩码不含 `completed` 时，编辑保持原状态。显式写入 `true` 或 `false` 分别对应 `UpdateTodo.complete`、`UpdateTodo.reopen`，重复写入同一值会回到原状态。软删除后该 ID 进入终态 `deleted`，后续读取、修改和再次删除均返回未找到。
+
+[AuditService](proto/api/audit/v1/audit.proto) 的行为图跟踪同一审计实例实际处理的创建事件。首次处理后从 `empty` 进入 `nonempty`，后续处理保持 `nonempty`。投递失败不计入轨迹。新的审计实例从 `empty` 开始。
+
+[行为测试](src/internal/behavior/behavior_test.go) 在临时 SQLite 库回放项目迁移，通过真实服务执行写入，读取提交后的行与审计记录，逐条核对生成的 Protobuf 描述符。测试覆盖全部声明的转换。并发与投递失败另由[审计测试](src/internal/biz/title_test.go)检查。
+
+[Todo.lean](proofs/Todo.lean) 从描述符提取两张行为图，证明单个 ID 上的成功写入和单个审计实例处理的事件都符合声明。它还证明未选中的字段保持原值、创建信息不随更新变化，且审计顺序与收到的事件一致。Lean 证明针对文件中的程序模型。Go 测试对照真实执行，覆盖 10 条任务转移和 2 条审计转移。两者都不保证每次创建都能投递到审计模块。
+
+[生产决策](proofs/decisions.json)关联两个 Go 函数。[独立规格](proofs/Rules.lean)和[一致性证明](proofs/Decisions.lean)要求创建成功且事件总线存在时才尝试通知，并验证审计序号按 UInt64 回绕。投递成功与否仍由运行环境决定。
+
+安装 Elan 和当前版本的 `sf` 后，在本目录执行以下命令。第一条只检查模型和证明，第二条采集两条单任务轨迹和一条审计轨迹，证明全部 12 步都能在 Lean 程序中逐步重放，并检查 Go 和浏览器 SDK 的实际接线。审计由应用手写接线，工具会提示缺少生成的绑定。要保存证据或重新采样，请参照[复核步骤](../../formal/lean/README.md#验证应用)。
+
+```sh
+sf prove --require-behavior --refinement proofs/Todo.lean
+sf verify --require-behavior --require-traces --refinement proofs/Todo.lean --decisions proofs
+```
+
+保留生成结果并检查并发行为时使用以下命令。
 
 ```sh
 sf verify --out out/todo
+go -C src test ./internal/behavior
 go -C src test -race ./internal/biz/... -run TestAuditOnlyRecordsCommittedCreates
 ```

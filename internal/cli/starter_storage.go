@@ -16,7 +16,7 @@ import (
 // DB-dependent configuration and Wire providers. Only an unconfigured model
 // with an explicit CRUD starter can initialize a new SQLite history.
 func inferStarterStorage(outDir string, cfg *ProjectConfig, fds *descriptorpb.FileDescriptorSet, include func(string) bool, mappings []string) error {
-	if !cfg.inferredNoDB || cfg.Target == targetTypeScript {
+	if !cfg.inferredNoDB || cfg.plan().NodeServer() {
 		return nil
 	}
 	resources, err := sfgo.InferStorage(codegen.Options{

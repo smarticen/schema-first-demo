@@ -1,8 +1,8 @@
 import SfCore
 
 /-!
-Independent signatures for the three replay fixtures. Each parameter denotes a
-concrete definition from Application or Observed. Each field names a theorem
+Independent signatures for the replay fixtures. Data parameters denote
+concrete definitions from the replayed modules. Each field names a theorem
 whose type must match *after substituting those constants*, without unfolding
 them. For example, replacing the Node side of a comparison with Go is a failure
 even when both applications really are definitionally equal.
@@ -12,14 +12,28 @@ open SfCore
 set_option autoImplicit false
 
 structure Model (budget : Nat)
+    (units : List Deployment.Slice) (behaviors : List Behavior.Spec)
     (rawInput : Protobuf.Bytes) (roots : List String) (language : Nat)
     (model : Certificate) (descriptor : Translation.Graph) (schema : Wire.Schema)
-    (methods : List Translation.Method) (faults : List Faults.Decl)
+    (grants : List Roles.Grant) (methods : List Translation.Method) (faults : List Faults.Decl)
     (actors : List Translation.Actor) (operators : List Translation.Operator)
     (catalog : Translation.Catalog) (paths : List (List Translation.Decl)) (unbound : List String)
     (chain0 : FlatPipeline) (route0 : List Nat) (declarations0 : List Translation.Decl) : Prop where
   fromProtobuf : Protobuf.Verified rawInput roots language descriptor catalog methods schema faults
+  grantsFromProtobuf :
+    Protobuf.roleDeclarations rawInput roots = some (grants.map Roles.Grant.source)
+  grantsValid : Roles.Valid grants methods
+  grantPermissions {u : Access.Principal} (a : String) :
+    a ∈ (Access.expand grants u).permissions ↔ a ∈ u.permissions ∨
+      ∃ g ∈ grants, g.source.name ∈ u.roles ∧
+        ∃ p ∈ grants, Roles.Reaches grants g p.source.name ∧ a ∈ p.source.permissions
+  grantRoles {u : Access.Principal} (r : String) :
+    r ∈ (Access.expand grants u).roles ↔ r ∈ u.roles ∨
+      ∃ g ∈ grants, g.source.name ∈ u.roles ∧ Roles.Reaches grants g r
   completeInput : Protobuf.Reads rawInput roots
+  composed : Deployment.Composed rawInput roots language descriptor catalog methods units
+  behaviorsChecked : Behavior.Checked rawInput roots descriptor.services behaviors
+  behaviorSafety : Behavior.Safe behaviors
   nonempty : 0 < model.ranks.length
   valid : model.Safe
   corresponds : descriptor.Agrees model
@@ -51,9 +65,21 @@ structure Model (budget : Nat)
     n = FlatPipeline.effort chain0.stages x ∧ FlatPipeline.Idle chain0 y ∧
       FlatPipeline.Run chain0 y a a ∧ ∀ k, FlatPipeline.Run chain0 y a k → k = a
 
+structure JobTraces (app_behaviors : List Behavior.Spec) (samples : List BehaviorTrace.Trace) : Prop where
+  checked : BehaviorTrace.Checked app_behaviors samples
+  safe : BehaviorTrace.Safe app_behaviors samples
+
+structure Job (app_behaviors : List Behavior.Spec)
+    (jobFound : (app_behaviors.find? (fun b => b.service == "behavior.v1.JobService")).isSome)
+    (cell0 : Behavior.Implementation (Behavior.named app_behaviors "behavior.v1.JobService" jobFound))
+    (traces_samples : List BehaviorTrace.Trace) : Prop where
+  coverage : app_behaviors.map Behavior.Spec.service = ["behavior.v1.JobService"]
+  conforms0 : cell0.Conforms
+  replayed0 : BehaviorTrace.Replayed cell0 traces_samples
+
 structure Backend (model : Certificate) (descriptor : Translation.Graph)
     (schema backendSchema : Wire.Schema) (faults : List Faults.Decl) (backendFaults : List Faults.Fault)
-    (methods : List Translation.Method) (server : List Translation.Endpoint) (access : List Access.Trial)
+    (grants : List Roles.Grant) (methods : List Translation.Method) (server : List Translation.Endpoint) (access : List Access.Trial)
     (catalog : Translation.Catalog) (actors : List Translation.Actor)
     (operators : List Translation.Operator) (mailboxes workers : List Translation.Mailbox)
     (paths : List (List Translation.Decl)) (emittedPaths : List (List Translation.Binding)) (unbound : List String)
@@ -66,8 +92,8 @@ structure Backend (model : Certificate) (descriptor : Translation.Graph)
   serverMatches : Translation.Matches descriptor methods .server server
   serverTyped {e : Translation.Endpoint} (h : e ∈ server) :
     e.input ∈ Wire.available backendSchema ∧ e.output ∈ Wire.available backendSchema
-  accessChecked : Access.expected server = access
-  accessMatches : Access.expected (Translation.expose .server methods) = access
+  accessChecked : Access.expected grants server = access
+  accessMatches : Access.expected grants (Translation.expose .server methods) = access
   validationReached {e : Translation.Endpoint} (h : e ∈ server) :
     ∃ u, (⟨e.service, e.method, u, Access.invalid⟩ : Access.Trial) ∈ access
   authBeforeValidation {e : Translation.Endpoint} (h : e ∈ server)
@@ -75,10 +101,13 @@ structure Backend (model : Certificate) (descriptor : Translation.Graph)
     ⟨e.service, e.method, Access.guest, Access.unauthenticated⟩ ∈ access
   substitutedDenied {e : Translation.Endpoint} (h : e ∈ server)
       (closed : e.policy.publicAccess = false) {a : String} (required : a ∈ e.policy.permissions) :
-    ⟨e.service, e.method, Access.substituted e.policy a, Access.permissionDenied⟩ ∈ access
+    ⟨e.service, e.method, Access.substituted grants e.policy a, Access.permissionDenied⟩ ∈ access
   foreignRoleDenied {e : Translation.Endpoint} (h : e ∈ server)
       (closed : e.policy.publicAccess = false) (roles : e.policy.roles ≠ []) :
-    ⟨e.service, e.method, Access.withRole e.policy (Access.foreignGrant e.policy), Access.roleDenied⟩ ∈ access
+    ⟨e.service, e.method, Access.withRole e.policy (Access.foreignGrant grants e.policy), Access.roleDenied⟩ ∈ access
+  roleChecked {e : Translation.Endpoint} (h : e ∈ server)
+    (closed : e.policy.publicAccess = false) {g : Roles.Grant} (mem : g ∈ grants) :
+    Access.trial grants e (Access.roleOnly g) ∈ access
   mailboxesMatch : Translation.Mailboxes descriptor actors mailboxes
   workersMatch : Translation.Workers descriptor actors operators workers
   constructors : (catalog.actors descriptor schema).map Translation.Actor.lower = mailboxes ∧

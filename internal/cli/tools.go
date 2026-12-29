@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+
+	"schema-first-demo/internal/backend"
 )
 
 func toolTarget(dir, target string) (string, string, error) {
@@ -39,6 +41,10 @@ func requestedTools(dir, target, db string) (string, string, error) {
 }
 
 func runToolsInstall(target, db string) error {
+	plan, err := backend.Resolve(target)
+	if err != nil {
+		return err
+	}
 	pkgs := []struct {
 		bin string
 		mod string
@@ -55,7 +61,7 @@ func runToolsInstall(target, db string) error {
 	env := buildToolEnv()
 	gb := goBinDir()
 	for _, p := range pkgs {
-		if target == targetTypeScript && p.bin != "buf" || db == dbNone && p.bin == "sqlc" {
+		if !plan.UsesTool(p.bin, db) {
 			continue
 		}
 		if path, err := exec.LookPath(p.bin); err == nil {
@@ -68,7 +74,7 @@ func runToolsInstall(target, db string) error {
 				continue
 			}
 		}
-		if target == targetTypeScript {
+		if !plan.GoModule() {
 			fmt.Println("[INSTALL] Buf CLI from npm (@bufbuild/buf)")
 			if err := runCmd(".", env, "npm", "install", "--global", "@bufbuild/buf@1.76.0", "--no-fund", "--no-audit"); err != nil {
 				return err
@@ -81,7 +87,7 @@ func runToolsInstall(target, db string) error {
 		}
 	}
 
-	if (target == targetTypeScript && !serverDB(db)) || db == dbNone {
+	if !plan.UsesTool("atlas", db) {
 		return nil
 	}
 	if findAtlasBin() != "" {
@@ -122,6 +128,10 @@ func runToolsInstall(target, db string) error {
 }
 
 func runQualityToolsInstall(target string) error {
+	plan, err := backend.Resolve(target)
+	if err != nil {
+		return err
+	}
 	pkgs := []struct {
 		bin string
 		mod string
@@ -133,7 +143,7 @@ func runQualityToolsInstall(target string) error {
 	env := buildToolEnv()
 	gb := goBinDir()
 	for _, p := range pkgs {
-		if target == targetTypeScript {
+		if !plan.GoModule() {
 			continue
 		}
 		if path, err := exec.LookPath(p.bin); err == nil {

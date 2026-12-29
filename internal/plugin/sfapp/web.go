@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	v2 "schema-first-demo/gen/go/sf/arch/v2"
+	"schema-first-demo/internal/backend"
 	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/plugin/sftypescript"
 
@@ -20,22 +20,18 @@ import (
 // renderWeb composes the same three generators as the standard Buf web plan.
 // Every file goes to the outer plugin's private tree, including Node handlers.
 func renderWeb(root string, cfg Config, api *descriptorpb.FileDescriptorSet, inputs []string) error {
-	lang := v2.TargetLanguage_TARGET_LANGUAGE_GO
-	if cfg.Target == "typescript" {
-		lang = v2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT
-	}
 	if cfg.DB == "" {
 		cfg.DB = "sqlite"
 	}
 	include := func(name string) bool { return slices.Contains(inputs, name) }
-	opts := codegen.Options{GoModule: cfg.GoModule, DefaultLanguage: lang, IncludeFile: include, DB: cfg.DB, TemplateDir: cfg.TemplateDir}
+	opts := codegen.Options{GoModule: cfg.GoModule, DefaultLanguage: cfg.plan.Language, IncludeFile: include, DB: cfg.DB, TemplateDir: cfg.TemplateDir}
 	return renderWebProject(root, cfg, api, opts)
 }
 
 // RenderBrowserSDK uses the same descriptor plan as a standalone fullstack
 // plugin, without scaffolding the application's own pages or npm manifest.
 func RenderBrowserSDK(root, source string, api *descriptorpb.FileDescriptorSet, opts codegen.Options) error {
-	cfg := Config{Source: source, Target: "fullstack", DB: opts.DB, TemplateDir: opts.TemplateDir, moduleOnly: true}
+	cfg := Config{Source: source, Target: backend.FullStack, DB: opts.DB, TemplateDir: opts.TemplateDir, moduleOnly: true}
 	return renderWebProject(root, cfg, api, opts)
 }
 

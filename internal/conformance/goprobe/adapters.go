@@ -202,6 +202,11 @@ func checkAdapters(project *os.Root, gen *protogen.Plugin, opts codegen.Options)
 	if err != nil {
 		return err
 	}
+	// A bound application passes assets and its business port to NewWebOptions.
+	// Derive that signature from the same binding input as RenderGo.
+	if err := model.LoadBindings(project.Name()); err != nil {
+		return err
+	}
 	// The stock registrar also contains optional go:embed declarations.
 	// Mirror the materialized layout without reading its web assets.
 	exists := func(name string) bool {

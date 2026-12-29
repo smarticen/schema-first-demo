@@ -28,6 +28,18 @@ service SourceService {
       scope_field: "space_id"
     }
     concurrency: { model: CONCURRENCY_MODEL_STATELESS_PARALLEL }
+    // One source ID. A saved cursor means at least one committed snapshot,
+    // not that a later edit has been synchronized.
+    behavior: {
+      states: ["absent", "pending", "synced"]
+      initial: "absent"
+      transitions: [
+        { source: "absent" event: "CreateSource" target: "pending" },
+        { source: "pending" event: "SyncSource.saved" target: "synced" },
+        { source: "synced" event: "SyncSource.saved" target: "synced" },
+        { source: "synced" event: "SyncSource.unchanged" target: "synced" }
+      ]
+    }
     deployment: { unit: "monolith" language: TARGET_LANGUAGE_GO locality_zone: "monolith-local" }
   };
 

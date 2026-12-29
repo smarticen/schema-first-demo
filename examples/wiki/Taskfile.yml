@@ -54,6 +54,18 @@ tasks:
     cmds:
       - '{{.SF_CMD}} lint'
 
+  prove:
+    vars: *sf
+    desc: 用 Lean 验证所有行为契约及程序精化
+    cmds:
+      - '{{.SF_CMD}} prove --require-behavior --refinement proofs/Wiki.lean'
+
+  verify:traces:
+    vars: *sf
+    desc: 运行严格质量检查，用 Lean 验证业务决策与测试轨迹
+    cmds:
+      - '{{.SF_CMD}} verify --strict-tools --require-behavior --require-traces --refinement proofs/Wiki.lean --decisions proofs'
+
   verify:
     vars: *sf
     desc: 在应用目录完成生成、检查、测试、编译与质量门禁

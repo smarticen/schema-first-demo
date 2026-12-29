@@ -95,9 +95,9 @@ func (ch *Channel) InProcess() bool {
 	}
 }
 
-// IsLocalGoChannel selects channels realizable by a Go kernel in this process,
-// including an external producer or consumer attached to a local Go endpoint.
-func (arch *Architecture) IsLocalGoChannel(ch *Channel) bool {
+// IsLocalChannel selects in-process channels for one language, including
+// external producers or consumers attached to a local endpoint.
+func (arch *Architecture) IsLocalChannel(ch *Channel, lang sfarchv2.TargetLanguage) bool {
 	if !ch.InProcess() {
 		return false
 	}
@@ -107,6 +107,6 @@ func (arch *Architecture) IsLocalGoChannel(ch *Channel) bool {
 	} else if ch.Dst.Cell == "external" {
 		dst = src
 	}
-	return src != nil && dst != nil && src.Deployment.Language == sfarchv2.TargetLanguage_TARGET_LANGUAGE_GO &&
+	return src != nil && dst != nil && src.Deployment.Language == lang &&
 		src.Deployment.SameProcess(dst.Deployment)
 }

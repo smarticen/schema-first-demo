@@ -125,7 +125,7 @@ func TestGeneratedRegistrarAndHTTPBindings(t *testing.T) {
 	}
 	fds := &descriptorpb.FileDescriptorSet{File: []*descriptorpb.FileDescriptorProto{fd}}
 	request := &pluginpb.CodeGeneratorRequest{ProtoFile: fds.File, FileToGenerate: []string{fd.GetName()}, Parameter: proto.String("paths=source_relative")}
-	plugin := func() *protogen.Plugin {
+	plugin := func(t *testing.T) *protogen.Plugin {
 		t.Helper()
 		gen, err := (protogen.Options{}).New(proto.CloneOf(request))
 		if err != nil {
@@ -133,7 +133,7 @@ func TestGeneratedRegistrarAndHTTPBindings(t *testing.T) {
 		}
 		return gen
 	}
-	gen := plugin()
+	gen := plugin(t)
 	if checkCoverage("protoc-gen-go-http", gen, nil) == nil {
 		t.Fatal("accepted an absent HTTP decoder")
 	}
@@ -141,11 +141,31 @@ func TestGeneratedRegistrarAndHTTPBindings(t *testing.T) {
 	if err := checkCoverage("protoc-gen-go-http", gen, []*pluginpb.CodeGeneratorResponse_File{http}); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("standalone", func(t *testing.T) { checkRegistrar(t, fds, plugin, false) })
+	t.Run("application bindings", func(t *testing.T) { checkRegistrar(t, fds, plugin, true) })
+	method.Options = nil
+	if err := checkCoverage("protoc-gen-go-http", plugin(t), nil); err != nil {
+		t.Fatalf("gRPC-only service: %v", err)
+	}
+}
+
+func checkRegistrar(t *testing.T, fds *descriptorpb.FileDescriptorSet, plugin func(*testing.T) *protogen.Plugin, bound bool) {
+	t.Helper()
 	dir := t.TempDir()
-	opts := codegen.Options{GoOnly: true, GoModule: "example.com/app", DB: "none"}
+	bindings := filepath.Join(dir, "schema", "bindings", "app.yaml")
+	if bound {
+		if err := os.MkdirAll(filepath.Dir(bindings), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bindings, []byte("application: CatalogApp\nprincipal: Principal\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opts := codegen.Options{GoOnly: true, GoModule: "example.com/app", DB: "none", Connect: bound}
 	if err := codegen.Generate(dir, opts, fds); err != nil {
 		t.Fatal(err)
 	}
+	gen := plugin(t)
 	if err := sfpolicy.Generate(gen); err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +183,7 @@ func TestGeneratedRegistrarAndHTTPBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = root.Close() }()
-	if err = checkAdapters(root, plugin(), opts); err != nil {
+	if err = checkAdapters(root, plugin(t), opts); err != nil {
 		t.Fatal(err)
 	}
 	name := filepath.Join("internal", "server", "register_gen.go")
@@ -179,12 +199,20 @@ func TestGeneratedRegistrarAndHTTPBindings(t *testing.T) {
 		if err = root.WriteFile(name, []byte(changed), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err = checkAdapters(root, plugin(), opts); err == nil || !strings.Contains(err.Error(), "register_gen.go") {
+		if err = checkAdapters(root, plugin(t), opts); err == nil || !strings.Contains(err.Error(), "register_gen.go") {
 			t.Errorf("accepted changed receiver %s: %v", registration, err)
 		}
 	}
-	method.Options = nil
-	if err := checkCoverage("protoc-gen-go-http", plugin(), nil); err != nil {
-		t.Fatalf("gRPC-only service: %v", err)
+	if bound {
+		// A correctly registered service still fails if the application port changed.
+		if err := root.WriteFile(name, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bindings, []byte("application: OtherApp\nprincipal: Principal\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkAdapters(root, plugin(t), opts); err == nil || !strings.Contains(err.Error(), "register_gen.go") {
+			t.Errorf("accepted a stale application binding: %v", err)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, posix, relative, resolve, sep } from "node:path";
 import vm from "node:vm";
 import { API } from "typescript/sync";
+import { createFileSystemLayer } from "typescript/fs";
 import { create, createFileRegistry, createRegistry, fromBinary, mergeFromBinary, ScalarType, toBinary } from "@bufbuild/protobuf";
 import { reflect } from "@bufbuild/protobuf/reflect";
 import * as wkt from "@bufbuild/protobuf/wkt";
@@ -15,11 +16,12 @@ import { createFetchHandler } from "@connectrpc/connect/protocol";
 import { createConnectTransport } from "@connectrpc/connect-web";
 
 const node = process.argv[1] === "node";
+const sdkOnly = process.argv[1] === "sdk";
 
 // The browser filter has two independent parts: the erased Pick<> type
 // and the methods removed from the JS object. Observe both.
 function clientTypes({ checker, program }) {
-  const file = program.getSourceFile(resolve("src/gen/sdk.ts"));
+  const file = program.getSourceFile(resolve(sdkOnly ? "sdk.ts" : "src/gen/sdk.ts"));
   assert(file, "missing SDK source");
   const exports = checker.getExportsOfModule(checker.getSymbolOfNode(file));
   function clients(name) {
@@ -38,7 +40,19 @@ function compile() {
   const config = resolve("tsconfig.json");
   const api = new API({ runExternalCode: false });
   try {
-    const snap = api.createSnapshot({ openProjects: [config] });
+    // Standalone applications receive sources, with no project config or JS
+    // build. Give their in-memory emit the same module paths as a full project.
+    const fileSystem = sdkOnly ? createFileSystemLayer([[config, JSON.stringify({
+      compilerOptions: {
+        target: "ES2022", module: "ESNext", moduleResolution: "Bundler",
+        lib: ["ES2022", "DOM", "DOM.Iterable"], types: [], jsx: "react-jsx",
+        strict: true, verbatimModuleSyntax: true, noEmitOnError: true,
+        noUncheckedIndexedAccess: true, skipLibCheck: true,
+        rootDir: ".", outDir: ".build/src/gen",
+      },
+      include: ["**/*.ts", "**/*.tsx"],
+    })]]) : undefined;
+    const snap = api.createSnapshot({ openProjects: [config], fileSystem });
     const project = snap.getConfiguredProject(config);
     assert(project, "cannot open " + config);
     const { program } = project;
@@ -56,9 +70,10 @@ function compile() {
       const path = relative(resolve(".build"), file).split(sep).join("/");
       if (!path.endsWith(".js") || !(path.startsWith("src/gen/") ||
         (node && path.startsWith("server/")))) continue;
-      const actual = readFileSync(file, "utf8");
-      assert(actual === output.text, "stale .build/" + path + ", rebuild TypeScript");
-      sources.set(path, actual);
+      if (!sdkOnly) {
+        assert(readFileSync(file, "utf8") === output.text, "stale .build/" + path + ", rebuild TypeScript");
+      }
+      sources.set(path, output.text);
     }
     const types = clientTypes(project);
     snap.dispose();
@@ -267,7 +282,7 @@ const files = Object.create(null);
 const builtins = [];
 // Walk the real ES import graph. Validation metadata alone imports descriptor.proto
 // and other WKTs, but only types used on the application's wire are evidence.
-const { Refs: refs, Starter: starter, Wire: wire } = JSON.parse(readFileSync(0, "utf8"));
+const { Refs: refs, Starter: starter, Wire: wire, Grants: declarations } = JSON.parse(readFileSync(0, "utf8"));
 function sample(schema) {
   return fromBinary(schema, Buffer.from(wire[schema.typeName], "base64"));
 }
@@ -381,6 +396,14 @@ function observeFaults(sdk, responses) {
 }
 
 const sdk = await load("src/gen/sdk.js");
+// Compare the compiled SDK against the independently read descriptor, even
+// in browser mode where this probe has no local Node middleware to exercise.
+const roleTable = new Map((declarations ?? []).map(g => [g.Name, g]));
+for (const [name, g] of roleTable) {
+  const resolved = sdk.resolvePrincipal({ id: "probe", roles: [name] });
+  assert.deepEqual([...resolved.roles].sort(), [...g.Roles].sort(), "incorrect roles for " + name);
+  assert.deepEqual([...resolved.permissions].sort(), [...(g.Permissions ?? [])].sort(), "incorrect grants for " + name);
+}
 const names = Object.keys(sdk.services).sort();
 const supplied = {};
 const all = sdk.createClients(supplied);
@@ -706,14 +729,20 @@ async function checkGates(router, token, createPolicy) {
     if (rpc.policy.public) continue;
     const { permissions, roles } = rpc.policy;
     let foreign = "sf_probe_other";
-    while (permissions.includes(foreign) || roles.includes(foreign)) foreign += "_";
+    while (permissions.includes(foreign) || roles.includes(foreign) || roleTable.has(foreign)) foreign += "_";
     for (const missing of permissions) {
-      await trial(true, permissions.filter((p) => p !== missing), roles, missingPermission);
-      await trial(true, permissions.map((p) => p === missing ? foreign : p), roles, missingPermission);
+      const remaining = roles.filter(r => !roleTable.get(r)?.Permissions?.includes(missing));
+      await trial(true, permissions.filter((p) => p !== missing), remaining, missingPermission);
+      await trial(true, permissions.map((p) => p === missing ? foreign : p), remaining, missingPermission);
     }
     await trial(true, permissions, [], roles.length ? missingRole : invalid);
     if (roles.length) await trial(true, permissions, [foreign], missingRole);
     for (const role of roles) await trial(true, permissions, [role], invalid);
+    for (const [name, g] of roleTable) {
+      const permits = permissions.every(p => g.Permissions?.includes(p));
+      const matches = !roles.length || roles.some(r => g.Roles.includes(r));
+      await trial(true, [], [name], !permits ? missingPermission : !matches ? missingRole : invalid);
+    }
   }
   delete context.Date;
 }

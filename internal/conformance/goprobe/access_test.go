@@ -104,6 +104,39 @@ func TestAccessMatrix(t *testing.T) {
 	}
 }
 
+func TestRoleChallengesUseEffectiveGrants(t *testing.T) {
+	// Same shape as Wiki ListMembers: viewer itself supplies the permission.
+	opts := new(descriptorpb.MethodOptions)
+	proto.SetExtension(opts, v2.E_Port, &v2.PortOptions{Policy: &v2.PolicySpec{Auth: &v2.AuthPolicySpec{
+		Permissions: []string{"space:read"}, Roles: []string{"viewer"},
+	}}})
+	method := &descriptorpb.MethodDescriptorProto{Name: proto.String("ListMembers"), Options: opts}
+	src := &semantics.Source{
+		Cells: []*semantics.Service{{LocalFile: true, Language: v2.TargetLanguage_TARGET_LANGUAGE_GO,
+			Descriptor: &descriptorpb.ServiceDescriptorProto{Method: []*descriptorpb.MethodDescriptorProto{method}}}},
+		Grants: []semantics.Grant{
+			{Name: "viewer", Roles: []string{"viewer"}, Permissions: []string{"space:read"}},
+			{Name: "editor", Roles: []string{"editor", "viewer"}, Permissions: []string{"space:read"}},
+			{Name: "account", Roles: []string{"account"}, Permissions: []string{"space:read"}},
+			{Name: "sf_probe_other", Roles: []string{"sf_probe_other"}},
+		},
+	}
+	var got []string
+	for _, c := range challenges(src) {
+		if c.Invalid && c.Authenticated {
+			got = append(got, strings.Join(c.Roles, ",")+"/"+strings.Join(c.Permissions, ",")+"/"+c.want.Reason)
+		}
+	}
+	want := []string{
+		"//PERMISSION_DENIED", "/sf_probe_other_/PERMISSION_DENIED",
+		"/space:read/ROLE_DENIED", "sf_probe_other_/space:read/ROLE_DENIED", "viewer/space:read/VALIDATOR",
+		"viewer//VALIDATOR", "editor//VALIDATOR", "account//ROLE_DENIED", "sf_probe_other//PERMISSION_DENIED",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
 func TestAccessEvidenceRejectsDrift(t *testing.T) {
 	cases := []challenge{{Operation: "/store.v1.InventoryService/Write", Case: "missing read", Authenticated: true, Invalid: true, Permissions: []string{"write"}, Roles: []string{"editor"},
 		want: accessOutcome{HTTP: 403, Code: 7, Reason: "PERMISSION_DENIED"}}}

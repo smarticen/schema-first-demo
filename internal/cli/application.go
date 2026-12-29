@@ -3,6 +3,7 @@ package cli
 import (
 	"path/filepath"
 
+	"schema-first-demo/internal/backend"
 	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/plugin"
 	"schema-first-demo/internal/plugin/sfgo"
@@ -14,6 +15,7 @@ import (
 // Generation, lint and Atlas inspect exactly the same plugin-selected inputs.
 type applicationPlan struct {
 	plugin.Application
+	target   backend.Plan
 	opts     codegen.Options
 	goBuf    goBufPlan
 	goApp    *sfgo.Plan
@@ -21,6 +23,10 @@ type applicationPlan struct {
 }
 
 func prepareApplication(root string, cfg *ProjectConfig, fds *descriptorpb.FileDescriptorSet) (*applicationPlan, error) {
+	target, err := backend.Resolve(cfg.Target)
+	if err != nil {
+		return nil, err
+	}
 	include := apiInputs(root)
 	goPlan, err := appGoBufPlan(root, cfg, fds)
 	if err != nil {
@@ -28,18 +34,18 @@ func prepareApplication(root string, cfg *ProjectConfig, fds *descriptorpb.FileD
 	}
 	opts := codegen.Options{
 		IncludeFile: include, GoMappings: goPlan.mappings,
-		GoModule: cfg.GoModule, DefaultLanguage: cfg.language(), DB: cfg.DB,
-		Connect: cfg.Target == targetFullStack, WebDir: cfg.Web.Dir,
+		GoModule: cfg.GoModule, DefaultLanguage: target.Language, DB: cfg.DB,
+		Connect: target.ConnectGo(), WebDir: cfg.Web.Dir,
 		TemplateDir: filepath.Join(root, filepath.FromSlash(cfg.Codegen.TemplateDir)),
 		Custom:      cfg.Codegen.Custom,
 	}
-	app := &applicationPlan{opts: opts, goBuf: goPlan}
-	if cfg.Target == targetTypeScript {
+	app := &applicationPlan{target: target, opts: opts, goBuf: goPlan}
+	if target.NodeServer() {
 		gen, err := opts.NewPlugin(fds)
 		if err != nil {
 			return nil, err
 		}
-		node, err := sftypescript.Prepare(gen, cfg.language(), cfg.DB)
+		node, err := sftypescript.Prepare(gen, target.Language, cfg.DB)
 		if err != nil {
 			return nil, err
 		}
@@ -53,8 +59,8 @@ func prepareApplication(root string, cfg *ProjectConfig, fds *descriptorpb.FileD
 			return nil, err
 		}
 		app.Application = app.goApp.Application
-		if cfg.hasTypeScript() {
-			app.services = sftypescript.PlanServices(fds.GetFile(), app.Arch, cfg.language())
+		if target.TypeScript() {
+			app.services = sftypescript.PlanServices(fds.GetFile(), app.Arch, target.Language)
 		}
 	}
 	return app, nil

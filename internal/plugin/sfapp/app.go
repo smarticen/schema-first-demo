@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	v2 "schema-first-demo/gen/go/sf/arch/v2"
+	"schema-first-demo/internal/backend"
 	"schema-first-demo/internal/plugin"
 	"schema-first-demo/internal/plugin/sftopology"
 
@@ -20,7 +20,7 @@ func Run() error {
 	var flags flag.FlagSet
 	flags.StringVar(&cfg.Name, "name", "", "project name")
 	flags.StringVar(&cfg.GoModule, "go_module", "", "application Go module")
-	flags.StringVar(&cfg.Target, "target", "fullstack", "go, fullstack or typescript")
+	flags.StringVar(&cfg.Target, "target", backend.FullStack, "go, fullstack or typescript")
 	flags.StringVar(&cfg.DB, "db", "", "none, sqlite, postgres or mysql")
 	flags.StringVar(&cfg.TemplateDir, "dir", "", "template override directory")
 	flags.StringVar(&cfg.Source, "source", "", "read application inputs from a local schema directory")
@@ -78,25 +78,27 @@ func buildProject(gen *protogen.Plugin, cfg Config, api *contracts, p *project) 
 	if err != nil {
 		return err
 	}
-	lang := v2.TargetLanguage_TARGET_LANGUAGE_GO
-	if cfg.Target == "typescript" {
-		lang = v2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT
-	}
-	if err := sftopology.GenerateForLanguage(graph, lang); err != nil {
+	if err := sftopology.GenerateForLanguage(graph, cfg.plan.Language); err != nil {
 		return err
 	}
 	if err := writeFiles(root, "", graph.Response()); err != nil {
 		return err
 	}
-	if cfg.Target != "go" {
-		if err := renderWeb(root, cfg, api.set, api.inputs); err != nil {
-			return fmt.Errorf("web: %w", err)
-		}
-	}
-	if cfg.Target != "typescript" {
-		if err := renderGo(root, cfg, api.set, api.inputs); err != nil {
-			return fmt.Errorf("render Go: %w", err)
-		}
+	if err := cfg.plan.Generate(backend.Adapters{
+		backend.TypeScriptPackage: func() error {
+			if err := renderWeb(root, cfg, api.set, api.inputs); err != nil {
+				return fmt.Errorf("web: %w", err)
+			}
+			return nil
+		},
+		backend.GoModule: func() error {
+			if err := renderGo(root, cfg, api.set, api.inputs); err != nil {
+				return fmt.Errorf("render Go: %w", err)
+			}
+			return nil
+		},
+	}, nil); err != nil {
+		return err
 	}
 	if p != nil {
 		return p.publish(root, cfg)

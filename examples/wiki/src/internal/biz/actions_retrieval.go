@@ -9,6 +9,17 @@ import (
 	retrievalv1 "example.com/wiki/internal/biz/contracts/retrieval"
 )
 
+// Zero in a request selects the default. A zero result rejects an invalid limit.
+func searchLimit(requested int) int {
+	if requested == 0 {
+		return 10
+	}
+	if requested < 1 || requested > 100 {
+		return 0
+	}
+	return requested
+}
+
 func (work *Workspace) SearchKnowledge(ctx context.Context, req *retrievalv1.SearchKnowledgeRequest) (*retrievalv1.SearchKnowledgeResponse, error) {
 	vector, err := work.vector(ctx, req)
 	if err != nil {
@@ -23,11 +34,8 @@ func (work *Workspace) SearchKnowledge(ctx context.Context, req *retrievalv1.Sea
 		return nil, err
 	}
 	result := &retrievalv1.SearchKnowledgeResponse{}
-	limit := int(req.TopK)
+	limit := searchLimit(int(req.TopK))
 	if limit == 0 {
-		limit = 10
-	}
-	if limit < 1 || limit > 100 {
 		return nil, gen.ErrWikiPageInvalidArgument
 	}
 	for _, page := range pages {

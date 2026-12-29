@@ -50,6 +50,7 @@ func TestIndependentSourceRejectsIRDrift(t *testing.T) {
 	fd := pipelineSource(t)
 	for name, change := range map[string]func(*archir.Architecture){
 		"missing cell":      func(a *archir.Architecture) { a.Cells = a.Cells[1:] },
+		"invented behavior": func(a *archir.Architecture) { a.Cells[0].Behavior = &v2.BehaviorSpec{Initial: "other"} },
 		"misplaced service": func(a *archir.Architecture) { a.Cells[0].Deployment.Unit = "other" },
 		"queue inheritance changed": func(a *archir.Architecture) {
 			p := &a.Cells[0].Ports[0].Backpressure

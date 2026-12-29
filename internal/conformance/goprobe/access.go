@@ -48,11 +48,7 @@ func challenges(src *semantics.Source) []challenge {
 			probe := func(label string, auth bool, permissions, roles []string, result accessOutcome) {
 				out = append(out, challenge{op, input, label, permissions, roles, auth, true, result})
 			}
-			allowed := func(label string, auth bool, roles []string) {
-				var permissions []string
-				if auth {
-					permissions = policy.Permissions
-				}
+			allowed := func(label string, auth bool, permissions, roles []string) {
 				probe("invalid input: "+label, auth, permissions, roles, accessOutcome{Validations: 1, HTTP: 400, Code: 3, Reason: "VALIDATOR"})
 				// On valid input also require a terminal call, or a closed
 				// scope gate when the empty request cannot resolve its scope.
@@ -63,16 +59,22 @@ func challenges(src *semantics.Source) []challenge {
 				out = append(out, challenge{op, input, label, permissions, roles, auth, false, pass})
 			}
 			if policy.Public {
-				allowed("public", false, nil)
+				allowed("public", false, nil, nil)
 				continue
 			}
 			probe("anonymous", false, nil, nil, accessOutcome{HTTP: 401, Code: 16, Reason: "UNAUTHENTICATED"})
 			// Permissions are conjunctive. Roles are alternatives.
-			foreign := policy.ForeignGrant()
+			foreign := policy.ForeignGrant(src.Grants)
 			for _, missing := range policy.Permissions {
 				denied := accessOutcome{HTTP: 403, Code: 7, Reason: "PERMISSION_DENIED"}
+				// Keep alternatives that do not restore the permission being removed.
+				remaining := slices.DeleteFunc(slices.Clone(policy.Roles), func(role string) bool {
+					return slices.ContainsFunc(src.Grants, func(g semantics.Grant) bool {
+						return g.Name == role && slices.Contains(g.Permissions, missing)
+					})
+				})
 				left := slices.DeleteFunc(slices.Clone(policy.Permissions), func(p string) bool { return p == missing })
-				probe("missing "+missing, true, left, policy.Roles, denied)
+				probe("missing "+missing, true, left, remaining, denied)
 				// Equal cardinality catches accidental length-only checks.
 				other := slices.Clone(policy.Permissions)
 				for i, permission := range other {
@@ -80,17 +82,30 @@ func challenges(src *semantics.Source) []challenge {
 						other[i] = foreign
 					}
 				}
-				probe("replaced "+missing, true, other, policy.Roles, denied)
+				probe("replaced "+missing, true, other, remaining, denied)
 			}
 			if len(policy.Roles) == 0 {
-				allowed("identified", true, nil)
-				continue
+				allowed("identified", true, policy.Permissions, nil)
+			} else {
+				denied := accessOutcome{HTTP: 403, Code: 7, Reason: "ROLE_DENIED"}
+				probe("no role", true, policy.Permissions, nil, denied)
+				probe("foreign role", true, policy.Permissions, []string{foreign}, denied)
+				for _, role := range policy.Roles {
+					allowed("role "+role, true, policy.Permissions, []string{role})
+				}
 			}
-			denied := accessOutcome{HTTP: 403, Code: 7, Reason: "ROLE_DENIED"}
-			probe("no role", true, policy.Permissions, nil, denied)
-			probe("foreign role", true, policy.Permissions, []string{foreign}, denied)
-			for _, role := range policy.Roles {
-				allowed("role "+role, true, []string{role})
+			// No explicit permissions: exercise actual expansion, including
+			// inherited alternatives and permissions-only policies.
+			for _, g := range src.Grants {
+				label, assigned := "role only "+g.Name, []string{g.Name}
+				switch {
+				case slices.ContainsFunc(policy.Permissions, func(p string) bool { return !slices.Contains(g.Permissions, p) }):
+					probe(label, true, nil, assigned, accessOutcome{HTTP: 403, Code: 7, Reason: "PERMISSION_DENIED"})
+				case len(policy.Roles) > 0 && !slices.ContainsFunc(policy.Roles, func(r string) bool { return slices.Contains(g.Roles, r) }):
+					probe(label, true, nil, assigned, accessOutcome{HTTP: 403, Code: 7, Reason: "ROLE_DENIED"})
+				default:
+					allowed(label, true, nil, assigned)
+				}
 			}
 		}
 	}

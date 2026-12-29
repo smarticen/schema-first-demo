@@ -11,12 +11,38 @@ private def expectRefusal {α : Type} (message : String) (action : IO α) : IO U
 
 run_cmd do
   expectRefusal "missing declaration Application." (targets (← getEnv))
+  expectRefusal "missing declaration Application." (targets (← getEnv) .job)
   expectRefusal "missing declaration Application." (targets (← getEnv) .observed)
   expectRefusal "missing declaration Go.Application." (targets (← getEnv) .paired)
   expectRefusal "missing declaration Application.nonempty" (requireEntry (← getEnv) `Application.nonempty true)
+  for name in [`RefinementCheck.conforms0, `BusinessTraces.checked, `BusinessTraces.safe,
+      `RefinementCheck.replayed0] do
+    expectRefusal s!"missing declaration {name}" (requireEntry (← getEnv) name true)
 
--- Correct namespace, wrong module. Do not accidentally accept this theorem.
+-- Correct names, wrong modules and weakened types.
 theorem Application.nonempty : True := True.intro
+theorem RefinementCheck.conforms0 : True := True.intro
+theorem BusinessTraces.checked : True := True.intro
+theorem BusinessTraces.safe : True := True.intro
+theorem RefinementCheck.replayed0 : True := True.intro
+
+run_cmd do
+  let env ← getEnv
+  for (name, ctor, index, head) in [
+      (`RefinementCheck.conforms0, ``Claims.Job.mk, 1, ``SfCore.Behavior.Implementation.Conforms),
+      (`BusinessTraces.checked, ``Claims.JobTraces.mk, 0, ``SfCore.BehaviorTrace.Checked),
+      (`BusinessTraces.safe, ``Claims.JobTraces.mk, 1, ``SfCore.BehaviorTrace.Safe),
+      (`RefinementCheck.replayed0, ``Claims.Job.mk, 2, ``SfCore.BehaviorTrace.Replayed)] do
+    let ownerName := if (`BusinessTraces).isPrefixOf name then `Application else `RefinementCheck
+    expectRefusal s!"not declared in the {ownerName} module" (requireEntry env name true)
+    let some weak := env.find? name | throwError "missing weakened claim {name}"
+    let some (.ctorInfo signature) := env.find? ctor | throwError "missing signature {ctor}"
+    let mut ty := signature.type
+    for _ in [:signature.numParams + index] do ty := ty.bindingBody!
+    let .forallE binder claim _ _ := ty | throwError "missing obligation {name}"
+    unless binder.getString! == name.getString! && claim.isAppOf head do
+      throwError "unexpected signature for {name}"
+    expectRefusal s!"unexpected theorem type for {name}" (checkClaimType name weak.type claim)
 
 run_cmd do
   let env ← getEnv

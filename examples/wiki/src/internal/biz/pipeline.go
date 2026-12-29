@@ -31,6 +31,11 @@ func (work *Workspace) Sync(ctx context.Context, id string, full bool) (Snapshot
 	return snap, count, err
 }
 func uuidFrom(id string) uuid.UUID { value, _ := uuid.Parse(id); return value }
+
+func skipSync(full bool, previous, next string) bool {
+	return !full && previous == next
+}
+
 func (work *Workspace) syncSource(ctx context.Context, source *gen.Source, full bool) (Snapshot, int32, error) {
 	config := source.Config
 	raw, _ := json.Marshal([]any{source.Name, source.Tags, config})
@@ -38,7 +43,7 @@ func (work *Workspace) syncSource(ctx context.Context, source *gen.Source, full 
 	if strings.TrimSpace(snap.Content) == "" {
 		return snap, 0, invalid("请导入来源正文")
 	}
-	if !full && source.SyncCursor == snap.Cursor {
+	if skipSync(full, source.SyncCursor, snap.Cursor) {
 		return snap, 0, nil
 	}
 	if err := work.store.Save(ctx, snap); err != nil {
@@ -84,6 +89,13 @@ func (work *Workspace) Refresh(ctx context.Context, space string, full bool, ids
 	return result.run, result.err
 }
 
+func refreshStatus(failed bool) string {
+	if failed {
+		return "failed"
+	}
+	return "succeeded"
+}
+
 // Hold the space lease until the worker has finished the transaction, even if
 // the caller stops waiting for its reply.
 func (work *Workspace) refresh(ctx context.Context, space string, full bool, ids []string) (Run, error) {
@@ -103,10 +115,9 @@ func (work *Workspace) refresh(ctx context.Context, space string, full bool, ids
 		return run, err
 	}
 	failed, err := work.compile(ctx, &run, full, ids)
-	run.State = "succeeded"
+	run.State = refreshStatus(err != nil)
 	run.Phase = "publish"
 	if err != nil {
-		run.State = "failed"
 		run.Phase = "compile"
 		run.Reason = err.Error()
 		run.Changed = 0
@@ -116,6 +127,12 @@ func (work *Workspace) refresh(ctx context.Context, space string, full bool, ids
 	defer cancel()
 	return run, work.store.Record(finishCtx, run, failed)
 }
+
+// Every source must have compiled successfully, even on a run with no changes.
+func mayRecordPublication(failed int) bool {
+	return failed == 0
+}
+
 func (work *Workspace) compile(ctx context.Context, run *Run, full bool, ids []string) ([]string, error) {
 	var failed []string
 	err := work.store.InTx(ctx, func(ctx context.Context) error {
@@ -138,13 +155,18 @@ func (work *Workspace) compile(ctx context.Context, run *Run, full bool, ids []s
 				run.Changed++
 			}
 		}
-		if first != nil {
-			return first
+		if mayRecordPublication(len(failed)) {
+			return work.recordPublication(ctx, run.Space, run.ID)
 		}
-		return work.recordPublication(ctx, run.Space, run.ID)
+		return first
 	})
 	return failed, err
 }
+
+func reusePublication(full bool, published, current string, schemaVersion, version int64) bool {
+	return !full && published == current && schemaVersion == version
+}
+
 func (work *Workspace) compileSource(ctx context.Context, source *gen.Source, full bool) (bool, error) {
 	snap, _, err := work.syncSource(ctx, source, full)
 	if err != nil {
@@ -162,11 +184,17 @@ func (work *Workspace) compileSource(ctx context.Context, source *gen.Source, fu
 	if err != nil {
 		return false, err
 	}
-	if !full && pub.Cursor == snap.Cursor && pub.SchemaVersion == version {
+	if reusePublication(full, pub.Cursor, snap.Cursor, pub.SchemaVersion, version) {
 		return false, nil
 	}
 	return work.publishPage(ctx, source, snap, pub, schemaID, version)
 }
+
+// Each new cursor for a record gets its own page. Other types update in place.
+func createPageVersion(pageID, schemaKind string) bool {
+	return pageID == "" || schemaKind == "record"
+}
+
 func (work *Workspace) publishPage(ctx context.Context, source *gen.Source, snap Snapshot, pub Publication, schemaID string, version int64) (bool, error) {
 	var err error
 	page := &gen.WikiPage{SpaceId: source.SpaceId, PageKey: "sources/" + snap.ID, Title: source.Name, MarkdownBody: snap.Content, Summary: strings.SplitN(snap.Content, "\n", 2)[0], SourceRefs: []string{snap.ID + "@" + snap.Cursor}}
@@ -174,21 +202,22 @@ func (work *Workspace) publishPage(ctx context.Context, source *gen.Source, snap
 	if err != nil {
 		return false, err
 	}
+	var schemaKind string
 	if schemaID != "" {
 		schema, lookupErr := work.schemas.GetMetaSchema(ctx, uuidFrom(schemaID))
 		if lookupErr != nil {
 			return false, lookupErr
 		}
 		page.PageKey = schema.SchemaKey + "/" + snap.ID
-		if schema.Kind == "record" {
+		schemaKind = schema.Kind
+		if schemaKind == "record" {
 			if pub.Cursor == snap.Cursor {
 				return false, nil
 			}
 			page.PageKey = schema.SchemaKey + "/" + snap.ID + "/" + snap.Cursor
-			pub.ID = ""
 		}
 	}
-	if pub.ID == "" {
+	if createPageVersion(pub.ID, schemaKind) {
 		page, err = work.pages.CreateWikiPage(ctx, page)
 	} else {
 		page.ID = uuidFrom(pub.ID)

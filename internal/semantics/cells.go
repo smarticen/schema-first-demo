@@ -27,6 +27,9 @@ func sameQueue(raw *v2.BackpressureSpec, actual archir.BackpressureSpec) bool {
 func (c *Service) checkCell(x *archir.Cell) error {
 	old, _ := proto.GetExtension(c.Descriptor.GetOptions(), v1.E_Service).(*v1.ServiceOptions)
 	opt := c.Cell
+	if !proto.Equal(opt.GetBehavior(), x.Behavior) {
+		return fmt.Errorf("%s: behavior contract changed", c.Name)
+	}
 	meta := map[string]string{}
 	maps.Copy(meta, old.GetMeta())
 	maps.Copy(meta, opt.GetMeta())

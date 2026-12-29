@@ -9,11 +9,15 @@ import (
 	gen "example.com/wiki/internal/biz"
 )
 
+func requiresCron(schedule string) bool {
+	return schedule != "" && schedule != "manual"
+}
+
 func validateSpace(item *gen.Space) error {
 	if item == nil {
 		return gen.ErrSpaceInvalidArgument
 	}
-	if item.RefreshSchedule != "" && item.RefreshSchedule != "manual" {
+	if requiresCron(item.RefreshSchedule) {
 		if _, err := cron.ParseStandard(item.RefreshSchedule); err != nil {
 			return invalid("请输入五段式 Cron 或 manual")
 		}

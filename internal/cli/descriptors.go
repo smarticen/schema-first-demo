@@ -63,7 +63,7 @@ func prepareAPIWorkspace(root, module string) error {
 
 // The lint, inference, and generation paths compile the same Buf workspace.
 func prepareModelWorkspace(root string, cfg *ProjectConfig, env []string) error {
-	if cfg.Target == targetTypeScript {
+	if cfg.plan().NodeServer() {
 		if err := prepareAPIWorkspace(root, "generated.local"); err != nil {
 			return err
 		}

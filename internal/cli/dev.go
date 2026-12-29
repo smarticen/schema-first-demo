@@ -78,7 +78,7 @@ func devTarget(projectDir, outDir, target, db string) error {
 		env = append(env, "SF_DEV_LOCAL=1")
 	}
 	var cmd *exec.Cmd
-	if cfg.Target == targetTypeScript {
+	if cfg.plan().NodeServer() {
 		if serverDB(cfg.DB) && dirExists(migrationDir(root)) {
 			if err := applyServerHistory(root, migrationDir(root), cfg.DB, os.Getenv("SF_DATABASE_URL"), true); err != nil {
 				return err
@@ -132,7 +132,7 @@ func devTarget(projectDir, outDir, target, db string) error {
 // A schema with its own business sources can rebuild the entire output tree.
 // Keep its default development database beside those sources, even with --out.
 func schemaDevSQLite(source, out string, cfg *ProjectConfig) (string, error) {
-	if cfg.Target == targetTypeScript || cfg.DB != "sqlite" || cfg.Codegen.BusinessDir == "" {
+	if cfg.plan().NodeServer() || cfg.DB != "sqlite" || cfg.Codegen.BusinessDir == "" {
 		return "", nil
 	}
 	if _, explicit := os.LookupEnv("KRATOS_DATABASE_SOURCE"); explicit {

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"schema-first-demo/internal/backend"
 	"schema-first-demo/internal/codegen"
 
 	"go.yaml.in/yaml/v3"
@@ -42,7 +43,7 @@ func goPluginName(plugin map[string]any) string {
 
 func readGoBufPlan(root, target string) (goBufPlan, error) {
 	var plan goBufPlan
-	if target == targetTypeScript {
+	if !backend.Lookup(target).GoModule() {
 		return plan, nil
 	}
 	file := filepath.Join(root, "buf.gen.yaml")
@@ -163,7 +164,7 @@ func (plan goBufPlan) hasDefaultTopology() bool {
 // source, overriding user mappings, or redirecting imported dependencies.
 func appGoBufPlan(root string, cfg *ProjectConfig, fds *descriptorpb.FileDescriptorSet) (goBufPlan, error) {
 	plan, err := readGoBufPlan(root, cfg.Target)
-	if err != nil || cfg.Target == targetTypeScript {
+	if err != nil || !cfg.plan().GoModule() {
 		return plan, err
 	}
 	plugins, _ := plan.config["plugins"].([]any)
