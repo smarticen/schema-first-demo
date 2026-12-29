@@ -35,11 +35,7 @@ for target in go typescript; do
     go) language=1 ;;
     typescript) language=4 ;;
   esac
-  grep -Fxq "def language : Nat := $language" "$tmp/$target.lean"
-  # Compare all semantic terms. Each original byte string was checked by Lean.
-  sed -n '/^import SfCore/,$p' "$tmp/$target.lean" | awk '
-    /^def rawInput :/ { skip = 1 }
-    /^def roots :/ { skip = 0 }
-    !skip' | sed "/^def language : Nat := $language\$/d" > "$tmp/$target.terms"
+  awk -v language="$language" -v nodes='0, 1, 2' \
+    -f "$here/../portable.awk" "$tmp/$target.lean" > "$tmp/$target.terms"
 done
 cmp "$tmp/go.terms" "$tmp/typescript.terms"
