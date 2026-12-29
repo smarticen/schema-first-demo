@@ -659,6 +659,28 @@ func (ref *reference) acceptanceMDX(site docSite, slug string) string {
 	return b.String()
 }
 
+func (ref *reference) behaviorIndex() string {
+	if ref.Public || ref.Docs == nil {
+		return ""
+	}
+	var rows [][]string
+	for _, svc := range ref.Docs.Services {
+		if svc.Cell == nil || svc.Cell.Behavior == nil {
+			continue
+		}
+		model := svc.Cell.Behavior
+		rows = append(rows, []string{
+			fmt.Sprintf("[`%s`](/services/%s/#behavior)", svc.FullName, svc.Slug),
+			fmt.Sprint(len(model.States)), fmt.Sprint(len(model.Transitions)),
+		})
+	}
+	if len(rows) == 0 {
+		return ""
+	}
+	return "\n## Cell 行为模型\n\n选择一个服务，从初态开始演练契约允许的状态变化。\n\n" +
+		mdTable([]string{"服务", "状态数", "迁移数"}, rows)
+}
+
 func (ref *reference) architectureMDX(slug string) string {
 	imp := docsImportPrefix(slug)
 	knownSvcs, knownTables := ref.knownMaps()
@@ -675,7 +697,8 @@ func (ref *reference) architectureMDX(slug string) string {
 		return b.String() + "_未定义服务依赖或事件。_\n"
 	}
 
-	b.WriteString("<Tabs>\n")
+	b.WriteString(ref.behaviorIndex())
+	b.WriteString("\n<Tabs>\n")
 	b.WriteString("<TabItem label=\"节点与依赖\">\n\n")
 	rows := make([][]string, 0, len(g.Nodes))
 	for _, n := range g.Nodes {
@@ -716,6 +739,10 @@ func (ref *reference) serviceMDX(s *richService, slug string) string {
 	knownSvcs, knownTables := ref.knownMaps()
 	var b strings.Builder
 	b.WriteString("import { Tabs, TabItem } from \"@astrojs/starlight/components\";\n")
+	hasBehavior := !ref.Public && s.Cell != nil && s.Cell.Behavior != nil
+	if hasBehavior {
+		fmt.Fprintf(&b, "import BehaviorExplorer from %s;\n", jsonString(imp+"BehaviorExplorer.astro"))
+	}
 	fmt.Fprintf(&b, "import MethodCard from %s;\n\n", jsonString(imp+"MethodCard.astro"))
 
 	kindLabel := "公开服务"
@@ -756,6 +783,11 @@ func (ref *reference) serviceMDX(s *richService, slug string) string {
 		rows = append(rows, []string{"**消费事件**", codeList(s.ConsumesEvents)})
 	}
 	b.WriteString(mdxTable([]string{"属性", "值"}, rows))
+	if hasBehavior {
+		model, _ := json.Marshal(s.Cell.Behavior)
+		fmt.Fprintf(&b, "\n## 行为模型\n\n<BehaviorExplorer model={%s} />\n\n", model)
+		b.WriteString(behaviorDiagram(s.Cell.Behavior))
+	}
 
 	if len(s.Methods) == 0 {
 		b.WriteString("\n_未定义 RPC 方法。_\n")
