@@ -39,7 +39,26 @@ jobs:
           sf doctor
       - name: Verify framework, Todo and Wiki
         if: matrix.suite == 'verify'
-        run: task verify:all
+        shell: bash
+        run: |
+          # Keep the complete log and surface failing Go tests in the PR checks.
+          log="$RUNNER_TEMP/verify.log"
+          task verify:all 2>&1 | tee "$log" || {
+            status=$?
+            awk '
+              /^ *=== RUN / { detail = "" }
+              /^ +[^ ]+_test\.go:[0-9]+:/ { detail = $0 }
+              /^        [^ ]/ && length(detail) < 800 && detail != "" { detail = detail " " $0 }
+              /^ *--- FAIL: / || /^FAIL[[:space:]]+/ {
+                message = $0 " " substr(detail, 1, 1000)
+                gsub(/%/, "%25", message)
+                gsub(/\r/, "%0D", message)
+                print "::error::" message
+                detail = ""
+              }
+            ' "$log"
+            exit "$status"
+          }
       - name: Install required quality tools
         if: matrix.suite == 'verify'
         working-directory: ${{ runner.temp }}
