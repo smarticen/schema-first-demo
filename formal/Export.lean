@@ -3,7 +3,7 @@ import LeanExport.Basic
 import LeanExport.Parse
 
 /-!
-Replay a local pipeline, observed traces or the two inventory applications. Verify declarations in the compiled module
+Replay a local pipeline, job refinement, observed traces or the two inventory applications. Verify declarations in the compiled module
 and in the file the external checkers will actually read. An export containing
 only the library is valid Lean, but is not a replay of the application.
 -/
@@ -17,7 +17,10 @@ private def owner (env : Environment) (name : Name) : Option Name := do
 
 def requireEntry (env : Environment) (name : Name) (proof : Bool) : IO ConstantInfo := do
   let some info := env.find? name | throw <| IO.userError s!"missing declaration {name}"
-  let expected := if (`Observed).isPrefixOf name then `Observed else `Application
+  let expected := if (`Observed).isPrefixOf name then `Observed
+    else if (`RefinementCheck).isPrefixOf name then `RefinementCheck
+    else if (`Refinements).isPrefixOf name then `Implementation
+    else `Application
   unless owner env name == some expected do
     throw <| IO.userError s!"{name} was not declared in the {expected} module"
   unless (if proof then info.isTheorem else info.isDefinition) do
@@ -33,11 +36,13 @@ private partial def exportedExpr (e : Expr) : Expr :=
     | _ => none
 
 inductive Scope where
-  | pipeline | observed | paired
+  | pipeline | job | observed | paired
   deriving BEq
 
 private def contracts : Scope → List (Name × Name)
   | .pipeline => [(`Application, ``Claims.Model.mk)]
+  | .job => [(`Application, ``Claims.Model.mk), (`BusinessTraces, ``Claims.JobTraces.mk),
+      (`RefinementCheck, ``Claims.Job.mk)]
   | .observed => [(`Application, ``Claims.Model.mk), (`Application, ``Claims.Backend.mk),
       (`Observed, ``Claims.Observations.mk)]
   | .paired =>
@@ -46,13 +51,14 @@ private def contracts : Scope → List (Name × Name)
       [(`Go.Application, ``Claims.Client.mk), (`Comparison, ``Claims.Comparison.mk)]
 
 private def Scope.budget : Scope → Nat
-  | .pipeline => 119
+  | .pipeline | .job => 119
   | .observed => 11
   | .paired => 103
 
 private def inputName (ns binder : Name) : Name :=
   let s := binder.toString
   if s.startsWith "app_" then `Application ++ Name.mkSimple (s.drop 4).toString
+  else if s.startsWith "traces_" then `BusinessTraces ++ Name.mkSimple (s.drop 7).toString
   else if s.startsWith "go_" then `Go.Application ++ Name.mkSimple (s.drop 3).toString
   else if s.startsWith "node_" then `Node.Application ++ Name.mkSimple (s.drop 5).toString
   else ns ++ binder
@@ -65,6 +71,17 @@ def checkClaimType (name : Name) (actual expected : Expr) : IO Unit := do
   unless exportedExpr actual == exportedExpr expected do
     throw <| IO.userError s!"unexpected theorem type for {name}"
 
+-- The generated lookup carries an anonymous proof of presence. Reuse only
+-- this argument. The trusted signature fixes the table, service and cell.
+private def jobLookup (env : Environment) : IO Expr := do
+  let impl ← requireEntry env `Refinements.«behavior.v1.JobService» false
+  let cell ← requireEntry env `RefinementCheck.cell0 false
+  unless (cell.value? true).map exportedExpr == some (mkConst impl.name) do
+    throw <| IO.userError "RefinementCheck.cell0 must reference the job implementation"
+  let .app (.const ``SfCore.Behavior.Implementation _) (.app _ found) := exportedExpr cell.type
+    | throw <| IO.userError "missing named contract for RefinementCheck.cell0"
+  return found
+
 -- Each observation comes from a separate probe. The emitted value may use
 -- library constructors but must not be a reference to the source or a peer.
 private def observation (name : Name) : Bool :=
@@ -73,7 +90,7 @@ private def observation (name : Name) : Bool :=
     else
       ["backendSchema", "clientSchema", "backendFaults", "clientFaults", "backendResponses",
        "clientResponses", "server", "sdk", "browser", "access", "mailboxes", "workers", "bindings0"]
-  fields.contains name.getString!
+  name == `BusinessTraces.samples || fields.contains name.getString!
 
 def checkObservation (env : Environment) (info : ConstantInfo) : IO Unit := do
   let some value := info.value? true | throw <| IO.userError s!"missing observation {info.name}"
@@ -97,6 +114,9 @@ def required (env : Environment) (scope : Scope) : IO Required := do
       if i < info.numParams && binder == `budget then
         t := body.instantiate1 (mkNatLit scope.budget)
         continue
+      if ctor == ``Claims.Job.mk && binder == `jobFound then
+        t := body.instantiate1 (← jobLookup env)
+        continue
       let proof := i >= info.numParams
       let name := if proof then ns ++ binder else inputName ns binder
       let entry ← requireEntry env name proof
@@ -104,7 +124,8 @@ def required (env : Environment) (scope : Scope) : IO Required := do
         checkClaimType name entry.type ty
         result := { result with proofs := name :: result.proofs }
       else
-        unless Kernel.isDefEqGuarded env {} entry.type ty do
+        unless (if ctor == ``Claims.Job.mk then exportedExpr entry.type == exportedExpr ty
+                else Kernel.isDefEqGuarded env {} entry.type ty) do
           throw <| IO.userError s!"unexpected input type for {name}"
         if observation name then checkObservation env entry
         result := { result with inputs := name :: result.inputs }
@@ -125,7 +146,9 @@ def targets (env : Environment) (scope : Scope := .pipeline) : IO (List Name × 
   for (name, info) in env.constants do
     if !info.isTheorem then continue
     let some mod := owner env name | continue
-    if mod == `Application || (scope == .observed && mod == `Observed) || (`SfCore).isPrefixOf mod then
+    if mod == `Application || (scope == .observed && mod == `Observed) ||
+        (scope == .job && (mod == `Implementation || mod == `RefinementCheck)) ||
+        (`SfCore).isPrefixOf mod then
       localTheorems := name :: localTheorems
   unless localTheorems.contains `SfCore.Certificate.sound do
     throw <| IO.userError "missing SfCore.Certificate.sound"
@@ -153,9 +176,10 @@ def checkEntries (env : Environment) (data : LeanExport.ExportedEnv) (requiredNa
 
 def checkExport (env : Environment) (names : List Name) (path : System.FilePath) (scope : Scope) (claims : Required) : IO Unit := do
   let data ← IO.FS.withFile path .read fun f => LeanExport.parseStream (.ofHandle f)
-  checkEntries env data (names ++ claims.inputs)
+  checkEntries env data (names ++ claims.inputs ++ claims.proofs)
   let kind := match scope with
     | .pipeline => "pipeline"
+    | .job => "pipeline, job refinement and trace replay"
     | .observed => "observed pipeline"
     | .paired => "paired application"
   IO.eprintln s!"Verified {names.length} exported local theorems including {claims.proofs.length} {kind} obligations"
@@ -166,12 +190,16 @@ def main (args : List String) : IO Unit := do
   let dir :: flags := args | throw <| IO.userError "expected the replay directory"
   let scope : SfReplay.Scope ← match flags with
     | [] => pure .pipeline
+    | ["--job"] => pure .job
     | ["--observed"] => pure .observed
     | ["--paired"] => pure .paired
-    | _ => throw <| IO.userError "expected --observed, --paired or no flag"
+    | _ => throw <| IO.userError "expected --job, --observed, --paired or no flag"
   let work := System.FilePath.mk dir
   initSearchPath (← findSysroot) [work]
-  let modules := `ReplayClaims :: (if scope == .observed then [`Application, `Observed] else [`Application])
+  let modules := `ReplayClaims :: `Application :: match scope with
+    | .job => [`Implementation, `RefinementCheck]
+    | .observed => [`Observed]
+    | _ => []
   for mod in modules do
     unless (← IO.FS.realPath (← findOLean mod)) == (← IO.FS.realPath (work / s!"{mod}.olean")) do
       throw <| IO.userError s!"unexpected {mod} module path"

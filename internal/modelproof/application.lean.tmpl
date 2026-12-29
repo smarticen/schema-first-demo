@@ -40,6 +40,18 @@ theorem mailboxesMatch : Translation.Mailboxes descriptor actors mailboxes :=
 theorem declared : Translation.Interface descriptor methods :=
   Translation.interfaceSound descriptor methods (by decide +kernel)
 
+def grants : List Roles.Grant := {{.Grants}}
+theorem grantsValid : Roles.Valid grants methods := Roles.sound grants methods (by decide +kernel)
+theorem grantPermissions {u : Access.Principal} (a : String) :
+    a ∈ (Access.expand grants u).permissions ↔ a ∈ u.permissions ∨
+      ∃ g ∈ grants, g.source.name ∈ u.roles ∧
+        ∃ p ∈ grants, Roles.Reaches grants g p.source.name ∧ a ∈ p.source.permissions :=
+  Access.effectivePermission grantsValid u a
+theorem grantRoles {u : Access.Principal} (r : String) :
+    r ∈ (Access.expand grants u).roles ↔ r ∈ u.roles ∨
+      ∃ g ∈ grants, g.source.name ∈ u.roles ∧ Roles.Reaches grants g r :=
+  Access.effectiveRole grantsValid u r
+
 def schema : Wire.Schema := {{.Schema}}
 theorem schemaValid : schema.Valid := Wire.Schema.sound schema (by decide +kernel)
 def faults : List Faults.Decl := {{.Faults}}
@@ -85,8 +97,8 @@ theorem interoperable (name : String) (tag : Nat) :
 theorem serverMatches : Translation.Matches descriptor methods .server server :=
   ⟨declared, by decide +kernel⟩
 def access : List Access.Trial := {{.Access}}
-theorem accessChecked : Access.expected server = access := by decide +kernel
-theorem accessMatches : Access.expected (Translation.expose .server methods) = access := by
+theorem accessChecked : Access.expected grants server = access := by decide +kernel
+theorem accessMatches : Access.expected grants (Translation.expose .server methods) = access := by
   rw [serverMatches.exactRows, accessChecked]
 theorem validationReached {e : Translation.Endpoint} (h : e ∈ server) :
     ∃ u, (⟨e.service, e.method, u, Access.invalid⟩ : Access.Trial) ∈ access :=
@@ -97,12 +109,16 @@ theorem authBeforeValidation {e : Translation.Endpoint} (h : e ∈ server)
   Access.anonymous accessChecked h closed
 theorem substitutedDenied {e : Translation.Endpoint} (h : e ∈ server)
     (closed : e.policy.publicAccess = false) {a : String} (required : a ∈ e.policy.permissions) :
-    ⟨e.service, e.method, Access.substituted e.policy a, Access.permissionDenied⟩ ∈ access :=
+    ⟨e.service, e.method, Access.substituted grants e.policy a, Access.permissionDenied⟩ ∈ access :=
   Access.testedSubstitution accessChecked h closed required
 theorem foreignRoleDenied {e : Translation.Endpoint} (h : e ∈ server)
     (closed : e.policy.publicAccess = false) (roles : e.policy.roles ≠ []) :
-    ⟨e.service, e.method, Access.withRole e.policy (Access.foreignGrant e.policy), Access.roleDenied⟩ ∈ access :=
+    ⟨e.service, e.method, Access.withRole e.policy (Access.foreignGrant grants e.policy), Access.roleDenied⟩ ∈ access :=
   Access.testedForeignRole accessChecked h closed roles
+theorem roleChecked {e : Translation.Endpoint} (h : e ∈ server)
+    (closed : e.policy.publicAccess = false) {g : Roles.Grant} (mem : g ∈ grants) :
+    Access.trial grants e (Access.roleOnly g) ∈ access :=
+  Access.testedGrant accessChecked h closed mem
 theorem serverTyped {e : Translation.Endpoint} (h : e ∈ server) :
     e.input ∈ Wire.available backendSchema ∧ e.output ∈ Wire.available backendSchema :=
   backendMatches.typedRPC referenced serverMatches h
@@ -171,7 +187,22 @@ theorem fromProtobuf : Protobuf.Verified rawInput roots language descriptor cata
     by decide +kernel,
     by first | decide +kernel | fail "decide failed for Protobuf field declarations",
     by first | decide +kernel | fail "decide failed for Protobuf extension declarations"⟩
+theorem grantsFromProtobuf :
+    Protobuf.roleDeclarations rawInput roots = some (grants.map Roles.Grant.source) := by decide +kernel
 theorem completeInput : Protobuf.Reads rawInput roots := fromProtobuf.reads
+def units : List Deployment.Slice := {{.Slices}}
+set_option maxHeartbeats 2000000 in
+theorem composed : Deployment.Composed rawInput roots language descriptor catalog methods units :=
+  Deployment.sound fromProtobuf declared (by decide +kernel)
+def behaviors : List Behavior.Spec := {{.Behaviors}}
+set_option maxHeartbeats 2000000 in
+theorem behaviorsChecked : Behavior.Checked rawInput roots descriptor.services behaviors :=
+  by decide +kernel
+theorem behaviorSafety : Behavior.Safe behaviors := Behavior.sound behaviorsChecked
+{{if .CompleteBehavior}}theorem allBehaviors : behaviors ≠ [] ∧
+    ∀ site ∈ catalog.sites, site.owned = true → site.name ∈ behaviors.map Behavior.Spec.service :=
+  by decide +kernel
+{{end}}
 def paths : List (List Translation.Decl) := [{{range $i, $p := .Pipelines}}{{if $i}}, {{end}}declarations{{$i}}{{end}}]
 def unbound : List String := {{.Unbound}}
 theorem gaps : catalog.gaps (Translation.declaredNodes methods actors operators paths) = unbound :=

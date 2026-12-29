@@ -157,8 +157,8 @@ private def trialRow (service : String) (t : Access.Trial) (connect invalid requ
 /-- Each principal reaching validation has a second, successful-input trial.
     An unresolved scope must still prevent the terminal callback. -/
 private def admission (j : Json) (connect : Bool) (g : Graph) (server : List Translation.Endpoint)
-    (trials : List Access.Trial) : Check Unit := do
-  expect (decide (trials = Access.expected server)) "challenge coverage"
+    (grants : List Roles.Grant) (trials : List Access.Trial) : Check Unit := do
+  expect (decide (trials = Access.expected grants server)) "challenge coverage"
   let rows ← (← (← j.getObjVal? "Access").getArr?).toList.mapM
     (slices · ["Permissions", "Roles"])
   let mut checked := 0
@@ -230,7 +230,7 @@ private def errors (j : Json) (connect : Bool) (faults : List Faults.Fault)
     each original descriptor value with its Go symbol or import path. -/
 def check (raw : String) (connect : Bool) (graph : Translation.Graph)
     (catalog : Translation.Catalog) (server : List Translation.Endpoint)
-    (access : List Access.Trial) (faults : List Faults.Fault) (replies : List Faults.Response)
+    (grants : List Roles.Grant) (access : List Access.Trial) (faults : List Faults.Fault) (replies : List Faults.Response)
     (input : Protobuf.Image) (roots : List String) :
     Except String (List (String × String)) := do
   -- The Lean JSON parser rejects duplicate object keys, including map keys.
@@ -242,7 +242,7 @@ def check (raw : String) (connect : Bool) (graph : Translation.Graph)
   let imports ← descriptors j "Imports"
   registrations j graph catalog server files
   ReadHTTP.check j connect input roots catalog
-  admission j connect graph server access
+  admission j connect graph server grants access
   errors j connect faults replies
   return files ++ imports
 

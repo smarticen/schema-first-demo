@@ -601,7 +601,7 @@ func (p *ProjectModel) RingBufferChannels() []*archir.Channel {
 	}
 	var out []*archir.Channel
 	for _, ch := range p.Arch.Channels {
-		if ch.Backpressure.IsRingBuffer() && (!p.GoOnly || p.Arch.IsLocalGoChannel(ch)) {
+		if ch.Backpressure.IsRingBuffer() && (!p.GoOnly || p.Arch.IsLocalChannel(ch, sfarchv2.TargetLanguage_TARGET_LANGUAGE_GO)) {
 			out = append(out, ch)
 		}
 	}

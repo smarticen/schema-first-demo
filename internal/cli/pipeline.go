@@ -92,7 +92,7 @@ func newAddPipelineCmd() *cobra.Command {
 				return err
 			}
 			entry := spec.Stages[0].Service
-			if cfg.Target == targetTypeScript {
+			if cfg.plan().NodeServer() {
 				fmt.Printf("Run sf generate, edit %s/server/cells/ and call options.cells[%q].send(ref, signal).\n", cfg.Web.Dir, spec.Name+".v1."+entry)
 			} else {
 				fmt.Printf("Run sf generate and pass your kernels to biz.New%sLocalPipeline in RegisterArchitecture.\n", strings.TrimSuffix(entry, "Service"))

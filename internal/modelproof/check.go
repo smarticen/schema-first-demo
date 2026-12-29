@@ -20,7 +20,7 @@ import (
 var checkerDigest = sync.OnceValue(func() string {
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "%x\n", sha256.Sum256(optionReference()))
-	for _, tmpl := range []string{source, requirements, pairedSource, pairedRequirements, auditSource} {
+	for _, tmpl := range []string{source, requirements, pairedSource, pairedRequirements, auditSource, traceSource, decisionSource} {
 		_, _ = fmt.Fprintf(h, "%x\n", sha256.Sum256([]byte(tmpl)))
 	}
 	err := fs.WalkDir(formal.FS, "lean", func(path string, d fs.DirEntry, err error) error {
@@ -41,8 +41,8 @@ var checkerDigest = sync.OnceValue(func() string {
 	return fmt.Sprintf("%x", h.Sum(nil))
 })
 
-// Check runs only the embedded, pinned Lake project in a clean directory.
-// Neither a caller's lakefile nor any existing proof file is executed.
+// Check uses the embedded Lake project in a clean directory. The only
+// application Lean code it may execute is an explicit WithRefinement input.
 func (p *Proof) Check(ctx context.Context) (string, error) {
 	return p.CheckWithEvidence(ctx, "")
 }
@@ -86,7 +86,9 @@ func (p *Proof) CheckWithEvidence(ctx context.Context, out string) (string, erro
 		if err != nil {
 			return "", fmt.Errorf("lake %s: %w\n%s", strings.Join(args, " "), err, raw)
 		}
-		if args[0] == "env" && !strings.Contains(string(raw), "SfCore checked ") {
+		// The trusted check module audits the imported implementation,
+		// even if the implementation contains no audit command itself.
+		if args[0] == "env" && !slices.Contains([]string{"Implementation.lean", "Rules.lean", "Decisions.lean"}, args[len(args)-1]) && !strings.Contains(string(raw), "SfCore checked ") {
 			return "", fmt.Errorf("missing axiom audit for %s", args[len(args)-1])
 		}
 		return strings.TrimSpace(string(raw)), nil
@@ -102,6 +104,28 @@ func (p *Proof) CheckWithEvidence(ctx context.Context, out string) (string, erro
 		return "", err
 	} else if !slices.Contains(strings.Split(auditReport, "\n"), marker) {
 		return "", fmt.Errorf("original input and observation audit did not run")
+	}
+	if p.refinement != nil {
+		if _, err := run("env", "lean", "-o", ".lake/build/lib/lean/Implementation.olean", "Implementation.lean"); err != nil {
+			return "", fmt.Errorf("compiling trusted refinement: %w", err)
+		}
+		if _, err := run("env", "lean", "RefinementCheck.lean"); err != nil {
+			return "", fmt.Errorf("checking implementation coverage: %w", err)
+		}
+	}
+	if p.decisions != nil {
+		for _, name := range []string{"Rules", "RuleCheck", "Code", "Decisions"} {
+			if _, err := run("env", "lean", "-o", ".lake/build/lib/lean/"+name+".olean", name+".lean"); err != nil {
+				return "", fmt.Errorf("compiling %s: %w", name, err)
+			}
+		}
+		result, err := run("env", "lean", "--run", "DecisionCheck.lean")
+		if err != nil {
+			return "", fmt.Errorf("checking business decisions: %w", err)
+		}
+		if !slices.Contains(strings.Split(result, "\n"), "Checked business source snapshot.") {
+			return "", fmt.Errorf("business source audit did not run")
+		}
 	}
 	if out != "" {
 		if err := exportEvidence(out, project, files, marker); err != nil {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -36,20 +37,29 @@ func checkAccessTrials(t *testing.T, got []semantics.AccessTrial) {
 	const other = "sf_probe_other__"
 	all := []string{"box:read", "sf_probe_other", "box:read"}
 	roles := []string{"sf_probe_other_", "admin"}
+	// admin would restore both permissions via reader. Keep the other alternative.
+	remaining := roles[:1]
 	add(extra, "Class", false, nil, nil, 1, 3, "VALIDATOR")
 	add(extra, "Echo", false, nil, nil, 0, 16, "UNAUTHENTICATED")
-	add(extra, "Echo", true, []string{"sf_probe_other"}, roles, 0, 7, "PERMISSION_DENIED")
-	add(extra, "Echo", true, []string{other, "sf_probe_other", other}, roles, 0, 7, "PERMISSION_DENIED")
-	add(extra, "Echo", true, []string{"box:read", "box:read"}, roles, 0, 7, "PERMISSION_DENIED")
-	add(extra, "Echo", true, []string{"box:read", other, "box:read"}, roles, 0, 7, "PERMISSION_DENIED")
-	add(extra, "Echo", true, []string{"sf_probe_other"}, roles, 0, 7, "PERMISSION_DENIED")
-	add(extra, "Echo", true, []string{other, "sf_probe_other", other}, roles, 0, 7, "PERMISSION_DENIED")
+	add(extra, "Echo", true, []string{"sf_probe_other"}, remaining, 0, 7, "PERMISSION_DENIED")
+	add(extra, "Echo", true, []string{other, "sf_probe_other", other}, remaining, 0, 7, "PERMISSION_DENIED")
+	add(extra, "Echo", true, []string{"box:read", "box:read"}, remaining, 0, 7, "PERMISSION_DENIED")
+	add(extra, "Echo", true, []string{"box:read", other, "box:read"}, remaining, 0, 7, "PERMISSION_DENIED")
+	add(extra, "Echo", true, []string{"sf_probe_other"}, remaining, 0, 7, "PERMISSION_DENIED")
+	add(extra, "Echo", true, []string{other, "sf_probe_other", other}, remaining, 0, 7, "PERMISSION_DENIED")
 	add(extra, "Echo", true, all, nil, 0, 7, "ROLE_DENIED")
 	add(extra, "Echo", true, all, []string{other}, 0, 7, "ROLE_DENIED")
 	add(extra, "Echo", true, all, []string{"sf_probe_other_"}, 1, 3, "VALIDATOR")
 	add(extra, "Echo", true, all, []string{"admin"}, 1, 3, "VALIDATOR")
+	add(extra, "Echo", true, nil, []string{"admin"}, 1, 3, "VALIDATOR")
+	add(extra, "Echo", true, nil, []string{"reader"}, 0, 7, "ROLE_DENIED")
+	add(extra, "Echo", true, nil, []string{"sf_probe_other_"}, 0, 7, "PERMISSION_DENIED")
 	add(extra, "Upload", false, nil, nil, 0, 16, "UNAUTHENTICATED")
 	add(extra, "Upload", true, nil, nil, 1, 3, "VALIDATOR")
+	declared := []string{"admin", "reader", "sf_probe_other_"}
+	for _, role := range declared {
+		add(extra, "Upload", true, nil, []string{role}, 1, 3, "VALIDATOR")
+	}
 	for _, method := range []string{"CreateTodo", "DeleteTodo", "GetTodo", "ListTodos", "SyncTodos", "UpdateTodo", "WatchTodos"} {
 		if method == "ListTodos" || method == "WatchTodos" {
 			add(todo, method, false, nil, nil, 1, 3, "VALIDATOR")
@@ -63,6 +73,9 @@ func checkAccessTrials(t *testing.T, got []semantics.AccessTrial) {
 		add(todo, method, true, nil, nil, 0, 7, "PERMISSION_DENIED")
 		add(todo, method, true, []string{"sf_probe_other"}, nil, 0, 7, "PERMISSION_DENIED")
 		add(todo, method, true, []string{permission}, nil, 1, 3, "VALIDATOR")
+		for _, role := range declared {
+			add(todo, method, true, nil, []string{role}, 0, 7, "PERMISSION_DENIED")
+		}
 	}
 	if len(got) != len(want) {
 		t.Fatalf("expected %d access trials, observed %d", len(want), len(got))
@@ -163,6 +176,13 @@ package extra.v1;
 import "acme/v1/box.proto";
 import "errors/errors.proto";
 import "sf/arch/v2/arch.proto";
+option (sf.arch.v2.file_arch) = {
+  roles: [
+    { name: "admin" inherits: ["reader"] },
+    { name: "reader" permissions: ["box:read", "sf_probe_other"] },
+    { name: "sf_probe_other_" }
+  ]
+};
 enum SdkFault {
   option allow_alias = true;
   SDK_FAULT_UNSPECIFIED = 0;
@@ -292,6 +312,42 @@ service ExtraService {
 		}
 		if node {
 			checkAccessTrials(t, got.Access)
+		} else {
+			t.Run("standalone browser SDK", func(t *testing.T) {
+				// A separate business directory gets just the SDK sources. Its
+				// application owns node_modules two directories above the SDK.
+				dir := filepath.Join(web, ".sf-build-test", "web")
+				if err := os.CopyFS(dir, os.DirFS(filepath.Join(web, "src/gen"))); err != nil {
+					t.Fatal(err)
+				}
+				result, err := CheckBrowserSDK(t.Context(), dir, src.Descriptors, src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var standalone observation
+				if err := json.Unmarshal(result.Raw, &standalone); err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(raw, standalone) || !bytes.Equal(got.WireRaw, result.WireRaw) {
+					t.Fatal("standalone SDK evidence differs from browser project")
+				}
+				if _, err := os.Stat(filepath.Join(dir, ".build")); !os.IsNotExist(err) {
+					t.Fatal("the SDK probe must compile in memory")
+				}
+				for _, tc := range []struct{ path, from, to, diagnostic string }{
+					{"sdk.ts", "useBinaryFormat: true, ...options", "useBinaryFormat: false, ...options", "incorrect browser transport options"},
+					{"acme/v1/box_pb.ts", "label: string;", "label: number;", "box_pb.ts: public type declaration changed"},
+				} {
+					path := filepath.Join(dir, tc.path)
+					original := read(path)
+					write(path, strings.Replace(original, tc.from, tc.to, 1))
+					_, err := CheckBrowserSDK(t.Context(), dir, src.Descriptors, src)
+					write(path, original)
+					if err == nil || !strings.Contains(err.Error(), tc.diagnostic) {
+						t.Fatalf("expected %q, got %v", tc.diagnostic, err)
+					}
+				}
+			})
 		}
 		if node && !slices.Equal(got.Workers, []semantics.Worker{
 			{Service: "queue.v1.QueueService", Input: "queue.v1.QueueCommand", State: "queue.v1.QueueState", Capacity: 256, Parallelism: 1, Shards: 8, KeyField: "key"},
@@ -391,10 +447,14 @@ service ExtraService {
 		{"disabled request gate", "server/app", "...createPolicy(options)", "...createPolicy(options),\n        requestGate: undefined", "missing policy request gate"},
 		{"skipped authorization", "server/policy", "await call.wait(() => authorize({ ...ctx, signal, timeoutMs }, policy, options));", "await call.wait(() => Promise.resolve());", "anonymous request not rejected"},
 		{"bad token accepted", "server/auth", "timingSafeEqual(value, token)", "timingSafeEqual(token, token)", "invalid bearer accepted"},
+		{"dropped inherited grants", sdk, "roleGrants.get(name)", "roleGrants.get('absent')", "incorrect roles for admin"},
 		{"Node ignores CASL", "server/auth", "grantsMatch(ctx.method, user)", "user.id", "missing permission accepted"},
 		{"missing permission", sdk, "$all: [...permissions]", "$exists: true", "missing permission accepted"},
 		{"missing later permission", sdk, "$all: [...permissions]", "$all: permissions.slice(0, 1)", "missing permission accepted"},
-		{"permission count only", sdk, "permissions: { $all: [...permissions] }", `["permissions." + (permissions.length - 1)]: { $exists: true }`, "missing permission accepted"},
+		// Echo repeats a required permission. Role expansion deduplicates grants,
+		// so counting raw entries rejects even a principal with all grants.
+		{"raw permission count", sdk, "permissions: { $all: [...permissions] }", `["permissions." + (permissions.length - 1)]: { $exists: true }`, "validation failure not enforced for /extra.v1.ExtraService/Echo"},
+		{"permission count only", sdk, "permissions: { $all: [...permissions] }", `["permissions." + (new Set(permissions).size - 1)]: { $exists: true }`, "missing permission accepted for /extra.v1.ExtraService/Echo"},
 		{"any nonempty role", sdk, "roles: { $in: [...roles] }", `"roles.0": { $exists: true }`, "missing role accepted"},
 		{"missing later role", sdk, "$in: [...roles]", "$in: roles.slice(0, 1)", "validation failure not enforced for /extra.v1.ExtraService/Echo"},
 		{"lost permission reason", "server/auth", `"PERMISSION_DENIED"`, `"OTHER"`, "missing permission accepted"},

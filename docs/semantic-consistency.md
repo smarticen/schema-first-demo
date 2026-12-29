@@ -42,11 +42,19 @@ sf prove --dir ../inventory-model --generated ../inventory-app --peer ../invento
 | 复核证书 | 在相应的 `prove` 命令后加 `--check ../Application.lean` | 新计算的模块与保存版本逐字节相等，并通过当前 Lean 内核检查 |
 | 复核证据包 | 同一次 `prove` 的参数加 `--check-evidence DIR` | 使用当前工具和可信项目重新采样，逐字节核对输入、原始报告、检验器源码和证明 |
 | 要求所有工作单元接线 | 加 `--require-bindings` | 目标上的本地单元全部有 RPC、已绑定工作单元或可执行流水线，未解决路由为零 |
+| 要求行为覆盖 | 加 `--require-behavior` | 所有输入 Cell（含分配给其他后端的 Cell）均声明行为图，且至少有一张图。仅作为依赖导入的服务不在此范围 |
+| 验证程序精化 | 加 `--refinement FILE` | 至少一张行为图，且每张图都有命名的 Lean 程序、逐步映射证明和所有转移的可达见证 |
+| 验证生产决策 | `--refinement FILE --decisions DIR` | [提取的函数](behavior-decisions.md)在所有建模输入上符合独立业务规则，每个可观测效果满足对应 Cell 的程序转移 |
+| 验证执行轨迹 | `verify --require-traces` 或 `prove --traces FILE` | [样本](behavior-traces.md)从初态连续运行，覆盖所有声明转移。与 `--refinement` 合用时逐条还原具体执行 |
 | 要求完整流水线 | 加 `--require-pipeline` | 至少一条可执行的本地线性链，所有本目标的 `PIPELINE` 路由均已解决。单个算子不能满足此条件 |
 
-`verify --proof-out` 与 `verify --require-pipeline` 都自动启用 `--prove`。`prove --out` 和 `prove --check` 互斥。只检查模型时无需安装应用依赖。`--descriptor-set` 输入须包含传递依赖，可重复使用 `--file-to-generate` 传入入口的导入路径并指定 `--target`。缺少入口清单时按全部文件处理。
+`verify` 的 `--proof-out`、`--evidence-out`、`--check-evidence`、`--refinement`、`--decisions`、`--require-traces`、`--require-pipeline`、`--require-behavior` 和 `--require-bindings` 都自动启用 `--prove`。`prove --out` 和 `prove --check` 互斥。只检查模型时无需安装应用依赖。`--descriptor-set` 输入须包含传递依赖，可重复使用 `--file-to-generate` 传入入口的导入路径并指定 `--target`。缺少入口清单时按全部文件处理。
 
 **只对可信应用使用 `--generated` 和 `--peer`**。探针在临时目录编译 Go，并执行项目初始化、服务器构造、生成的中间件和本地 Node 模块。探针不启动监听端口，不调用用户业务 RPC。它会在内存中调用官方插件作对照，不会把应用重新生成后当作被检对象。`--check` 只把指定文件当作字节读取，交给 Lean 的源码由当前工具重新导出。
+
+**只对可信 Lean 源码使用 `--refinement`**。框架在临时工程中编译指定的文件，按输入服务全名从独立模块检查它的证明。它不会自动读取项目目录或旧证据包中的实现。复核时需再次指定同一份实现。与 `--peer` 联用时，Lean 还要求两份行为表相等，项目只提供一份程序模型。两种语言的手写业务代码仍需分别验证。
+
+[Todo 的验证流程](../formal/lean/README.md#验证应用)适用于业务模块与生成模块分离的项目。请选择 `sf verify`，让探针在保留项目配置和绑定的临时目录中采样。发布到 `out/todo` 的模块只包含生成物。用 `sf verify --check-evidence DIR` 对照已保存的验证结果，命令会重新生成并构建项目。如需排查现有产物的手工修改，请先保存现场。
 
 ## 三条独立的数据路径
 
@@ -98,6 +106,7 @@ sf prove --dir ../inventory-model --generated ../inventory-app --peer ../invento
 | 调用图 | [Correspondence](../formal/lean/SfCore/Correspondence.lean)核对内部边、外部端点和同步秩。[Routing](../formal/lean/SfCore/Routing.lean)保留端口区分和背压类别，证明同步图无环、有限队列不超过声明容量 | 检查服务可见性、部署、显式及合成边、方向、重数、传输、局部性和事件 |
 | 多段流水线 | 按服务身份、输入输出端口、消息类型、部署单元、阶段顺序、并行度和队列证明已观察的绑定对应同一条链。已接收数量等于在途加终止数量，正常执行在停止接收后有条件排空 | 读取 Go 构造函数中的真实参数和回调位置，或对 Node `openCells` 的入口、内核、后继和输出类型取证。逐段校验消息 |
 | 单写者、分片和独立算子 | [Mailboxes](../formal/lean/SfCore/Mailboxes.lean) 检查命令、状态、分片键、工作者、容量、满队列策略和默认值。证明分片下标合法、单分片写者唯一、抽象排队和并发上界 | 查找类型化构造器和注册表中的每个工作单元。测试超载、拒绝、快照、取消、关闭及状态提交 |
+| 业务行为 | [Behavior](../formal/lean/SfCore/Behavior.lean) 证明可达状态与转移的投影集合和声明相等，具体轨迹满足行为图，终态无法继续转移 | [Todo 行为测试](../examples/todo/src/internal/behavior/behavior_test.go) 比较真实 SQLite 行、审计记录与 Protobuf 声明。测试只覆盖选取的执行，尚未证明编译后的程序与 Lean 程序等价 |
 | 运行行为 | [Trace](../formal/lean/SfCore/Trace.lean) 按请求 ID 投影，允许不同请求交错。[ActorTrace](../formal/lean/SfCore/ActorTrace.lean) 校验样本中的成功提交、失败回滚和分片隔离 | 使用真实生成的应用记录执行结果。独立的输入和期望值防止两端同错也通过 |
 
 ### 同一份业务模型分别生成 Go 和 Node
@@ -118,7 +127,7 @@ sf prove --dir ../inventory-model --generated ../inventory-app --peer ../invento
 
 ### 准入和缓存如何核对
 
-`sf prove --generated` 在进程内为每个实际注册的本地公开 RPC 单独构造调用，不执行应用的业务处理器。受保护方法先测匿名，再对每项声明的权限分别测试缺失和等量替换。替换值经 Lean 证明不属于任何声明权限或角色。存在角色要求时，还会测无角色、无关角色和每个单独角色。公开方法也必须触发一次输入校验。每次挑战使用独立策略实例，避免不同试验消耗彼此的限流额度。
+`sf prove --generated` 在进程内为每个实际注册的本地公开 RPC 单独构造调用，不执行应用的业务处理器。受保护方法先测匿名，再对每项声明的权限分别测试缺失和等量替换。移除或替换权限时，探针同时去掉会直接或间接授予该权限的候选角色。Lean 检查替换值不属于当前方法的权限、角色或应用角色名称。除无角色、无关角色和逐项满足角色要求的试验外，还对每个声明角色测试一次仅凭角色得到的有效授权。公开方法也必须触发一次输入校验。每次挑战使用独立策略实例，避免不同试验消耗彼此的限流额度。
 
 - 身份或授权被拒绝时，消息校验次数须为零。认证、权限和角色拒绝具有不同的原因。允许访问的身份发送非法消息时，校验器必须执行一次并返回 `VALIDATOR`。这组结果写入 `Application.access`，通过 `accessMatches` 和 `validationReached` 检查。把所有请求都拒绝的实现无法通过。`substitutedDenied` 和 `foreignRoleDenied` 要求同数量的错误权限与无关角色实际遭到拒绝。
 - Go 探针使用合成校验失败，Node 探针保留真实的校验错误，输入本来合法时注入失败。实际 AIP 必填校验、UUID、数值边界及自定义 CEL 规则另由 HTTP 集成用例覆盖。Go 和 Node 都只返回首个违规项。未解码的非法报文由各自的传输库处理。
@@ -151,7 +160,7 @@ sf prove --dir ../inventory-model --generated ../inventory-app --peer ../invento
 | --- | --- |
 | `task proto:check` | Buf 构建、lint、全新生成后逐项比对框架 Go 绑定及目录 |
 | `task test:formal` | 证明库、公理审计、真实三段流水线证书及六个检查器重放 |
-| `task test:models` | Todo、Wiki 的严格鉴权及模型证明 |
+| `task test:models` | 对示例进行严格鉴权、模型和精化证明。追加 `TRACES=true` 后，严格运行质量工具、验证生产决策、从应用测试采集轨迹并验证整条具体执行 |
 | `task test:framework` | CLI、七个插件、真实生成工程、篡改反例、长链与负向证明 |
 | `task test:polyglot` | 同一库存模型生成 Go 与 Node，核对两份真实应用证书，交叉调用两个服务并检查独立合法却不一致的反例 |
 | `task test:wire` | Go 与 Protobuf-ES 双向交换含极值、未知字段、嵌套映射与不同合法编码的消息，回读结果由 Lean 检查 |

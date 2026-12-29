@@ -110,7 +110,7 @@ func protoSourceConfig(root, target string) *ProjectConfig {
 		name = "app"
 	}
 	cfg := &ProjectConfig{protoOnly: true, Name: name, Target: target}
-	if target != targetTypeScript {
+	if cfg.plan().GoModule() {
 		cfg.GoModule = "example.com/" + name
 		if !dirExists(filepath.Join(root, "schema", "sql")) {
 			cfg.DB = dbNone
@@ -203,7 +203,7 @@ func initSourceModule(root string, cfg *ProjectConfig) error {
 		return err
 	}
 	plan := "kratos-layout/buf.yaml"
-	if cfg.Target == targetTypeScript {
+	if cfg.plan().NodeServer() {
 		plan = "typescript/buf.yaml"
 	}
 	raw, err := templates.FS.ReadFile(plan)

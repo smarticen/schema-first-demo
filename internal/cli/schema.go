@@ -18,6 +18,7 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 	if err := checkModelDestination(schemaDir, outDir); err != nil {
 		return err
 	}
+	plan := cfg.plan()
 	var business string
 	if rel := cfg.Codegen.BusinessDir; rel != "" {
 		business = filepath.Join(schemaDir, rel)
@@ -28,7 +29,7 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 	if err := checkProtoLayout(outDir); err != nil {
 		return err
 	}
-	if cfg.DB == dbNone && !cfg.inferredNoDB && cfg.Target != targetTypeScript && dirExists(filepath.Join(outDir, "internal", "data", "sql")) {
+	if cfg.DB == dbNone && !cfg.inferredNoDB && plan.GoModule() && dirExists(filepath.Join(outDir, "internal", "data", "sql")) {
 		return fmt.Errorf("db: none cannot reuse SQL output at %s, select a clean --out directory", outDir)
 	}
 	// Do not mix Node handlers with an existing Go application, or the
@@ -47,7 +48,7 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 		if existing.Target != cfg.Target {
 			return fmt.Errorf("output %s already targets %s, select a different --out for %s", outDir, existing.Target, cfg.Target)
 		}
-		if business != "" && cfg.Target != targetTypeScript && existing.GoModule != cfg.GoModule {
+		if business != "" && plan.GoModule() && existing.GoModule != cfg.GoModule {
 			return fmt.Errorf("output %s belongs to module %s, select a different --out for %s", outDir, existing.GoModule, cfg.GoModule)
 		}
 	}
@@ -61,7 +62,7 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 	}
 
 	schemaSQL := filepath.Join(schemaDir, "schema", "sql")
-	if cfg.Target != targetTypeScript && cfg.DB != dbNone && !serverDB(cfg.DB) && !cfg.inferredNoDB && !dirExists(schemaSQL) {
+	if plan.GoModule() && cfg.DB != dbNone && !serverDB(cfg.DB) && !cfg.inferredNoDB && !dirExists(schemaSQL) {
 		return fmt.Errorf("db: %s requires migrations in %s, use db: none for services without SQL", cfg.DB, migrationDir(schemaDir))
 	}
 	if err := syncModelInputs(schemaDir, outDir); err != nil {
@@ -81,24 +82,24 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 	}
 	// Resolving defaults needs the expanded contracts before the skeleton
 	// can be selected. Other targets prepare them once after bootstrapping.
-	resolveDefaults := cfg.Target != targetTypeScript && (cfg.protoOnly || cfg.inferredNoDB)
+	resolveDefaults := plan.GoModule() && (cfg.protoOnly || cfg.inferredNoDB)
 	if resolveDefaults {
 		if err := resolveModelDefaults(outDir, cfg); err != nil {
 			return err
 		}
 	}
-	if cfg.hasTypeScript() && !cfg.separateModule() {
+	if plan.TypeScript() && !cfg.separateModule() {
 		if err := copyWebSources(schemaDir, outDir, cfg); err != nil {
 			return err
 		}
 	}
-	if cfg.Target != targetTypeScript {
+	if plan.GoModule() {
 		if err := syncConfigProtos(schemaDir, outDir, cfg); err != nil {
 			return fmt.Errorf("sync configuration schema: %w", err)
 		}
 
 		index := filepath.Join(schemaDir, "web", "index.html")
-		if business == "" && !cfg.hasTypeScript() && fileExists(index) {
+		if business == "" && !plan.TypeScript() && fileExists(index) {
 			raw, err := os.ReadFile(index)
 			if err != nil {
 				return err
@@ -113,7 +114,7 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 		}
 
 		webDist := filepath.Join(schemaDir, filepath.FromSlash(cfg.Web.DistDir))
-		if business == "" && !cfg.hasTypeScript() && dirExists(webDist) {
+		if business == "" && !plan.TypeScript() && dirExists(webDist) {
 			if err := copyDirRecursive(webDist, filepath.Join(outDir, "internal", "server", "webdist")); err != nil {
 				return fmt.Errorf("copy %s: %w", cfg.Web.DistDir, err)
 			}
@@ -126,7 +127,7 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 			}
 		}
 	}
-	if cfg.Target != targetTypeScript && dirExists(schemaSQL) {
+	if plan.GoModule() && dirExists(schemaSQL) {
 		// Check the source before copying. An old output must not supply a
 		// missing checksum or hide a deleted migration.
 		if err := checkHistory(migrationDir(schemaDir)); err != nil {
@@ -174,7 +175,7 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 		}
 		// A standalone app no longer has schema/sql as a discriminator. Persist
 		// the inferred mode without rewriting the user's source or dropping keys.
-		if cfg.dbOverride || (cfg.DB == dbNone && cfg.Target != targetTypeScript) {
+		if cfg.dbOverride || (cfg.DB == dbNone && plan.GoModule()) {
 			raw, err = withProjectSetting(raw, "db", cfg.DB)
 			if err != nil {
 				return fmt.Errorf("materialize %s: %w", srcYAML, err)
@@ -190,7 +191,7 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 		}
 	}
 
-	if cfg.Target == targetTypeScript {
+	if plan.NodeServer() {
 		if err := installTypeScriptScaffold(outDir, projectTemplateData{Name: cfg.Name, Target: cfg.Target}, false); err != nil {
 			return err
 		}

@@ -2,9 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
+	v2 "schema-first-demo/gen/go/sf/arch/v2"
 	"schema-first-demo/internal/dbsnapshot"
 	"schema-first-demo/internal/plugin/sftopology"
 )
@@ -125,6 +128,90 @@ func architectureRows(s *richService) [][]string {
 	return rows
 }
 
+// Only use plain labels in Mermaid source. For arbitrary punctuation or a
+// graph beyond Mermaid's limits, the explorer and table still show all data.
+var diagramLabel = regexp.MustCompile(`^[\p{L}\p{N}_. -]+$`)
+
+func behaviorDiagram(model *v2.BehaviorSpec) string {
+	if len(model.Transitions) > 500 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("```mermaid\nflowchart LR\n")
+	ids := make(map[string]int, len(model.States))
+	for i, state := range model.States {
+		if !diagramLabel.MatchString(state) {
+			return ""
+		}
+		ids[state] = i
+		label := state
+		if state == model.Initial {
+			label += " · 初态"
+		}
+		if slices.Contains(model.Terminal, state) {
+			label += " · 终态"
+		}
+		fmt.Fprintf(&b, "  s%d([\"%s\"])\n", i, label)
+	}
+	// Mermaid overwrites parallel self-loops. Combine their labels (and
+	// other parallel edges) in declaration order, only in this diagram.
+	type edge struct{ from, to int }
+	var order []edge
+	events := make(map[edge][]string)
+	for _, step := range model.Transitions {
+		if !diagramLabel.MatchString(step.Event) {
+			return ""
+		}
+		key := edge{ids[step.Source], ids[step.Target]}
+		if events[key] == nil {
+			order = append(order, key)
+		}
+		events[key] = append(events[key], step.Event)
+	}
+	for _, key := range order {
+		fmt.Fprintf(&b, "  s%d -->|\"%s\"| s%d\n", key.from, strings.Join(events[key], " / "), key.to)
+	}
+	if b.Len() > 50000 {
+		return ""
+	}
+	return b.String() + "```\n\n"
+}
+
+// Keep the text export usable without JavaScript. State and event names
+// are arbitrary labels, not identifiers or Markdown fragments.
+func behaviorMarkdown(model *v2.BehaviorSpec) string {
+	label := func(s string) string {
+		s = strings.NewReplacer("\r", `\r`, "\n", `\n`).Replace(s)
+		fence := "`"
+		for strings.Contains(s, fence) {
+			fence += "`"
+		}
+		if len(fence) > 1 {
+			return fence + " " + s + " " + fence
+		}
+		return fence + s + fence
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "初态 %s", label(model.Initial))
+	if len(model.Terminal) > 0 {
+		terminal := make([]string, len(model.Terminal))
+		for i, state := range model.Terminal {
+			terminal[i] = label(state)
+		}
+		b.WriteString("　终态 " + strings.Join(terminal, "、"))
+	}
+	b.WriteString("\n\n")
+	b.WriteString(behaviorDiagram(model))
+	if len(model.Transitions) > 0 {
+		rows := make([][]string, 0, len(model.Transitions))
+		for _, step := range model.Transitions {
+			rows = append(rows, []string{label(step.Source), label(step.Event), label(step.Target)})
+		}
+		b.WriteString(mdTable([]string{"源状态", "事件", "目标状态"}, rows))
+	}
+	return b.String()
+}
+
 func serviceMarkdown(s *richService) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n", s.Name)
@@ -152,6 +239,9 @@ func serviceMarkdown(s *richService) string {
 		rows = append(rows, []string{"**消费事件**", "`" + strings.Join(s.ConsumesEvents, "`, `") + "`"})
 	}
 	b.WriteString(mdTable([]string{"属性", "值"}, rows))
+	if s.Cell != nil && s.Cell.Behavior != nil {
+		b.WriteString("\n## 行为模型\n\n" + behaviorMarkdown(s.Cell.Behavior))
+	}
 	b.WriteString("\n## RPC 方法\n\n")
 	if len(s.Methods) == 0 {
 		b.WriteString("_未定义 RPC 方法。_\n")
@@ -516,6 +606,11 @@ func (ref *reference) topologyMarkdown() string {
 		rows = append(rows, []string{"`" + n.ID + "`", n.Kind, n.DeploymentUnit, n.Domain, n.Owner, n.Summary})
 	}
 	b.WriteString(mdTable([]string{"节点", "类型", "部署单元", "域", "负责人", "说明"}, rows))
+	for _, n := range g.Nodes {
+		if n.Behavior != nil {
+			fmt.Fprintf(&b, "\n### `%s` 行为模型\n\n%s", n.ID, behaviorMarkdown(n.Behavior))
+		}
+	}
 	b.WriteString("\n## 依赖与事件\n\n")
 	rows = rows[:0]
 	for _, e := range g.Edges {
@@ -552,7 +647,7 @@ func (ref *reference) architectureMarkdown() string {
 		"<div class=\"sf-wide-canvas sf-likec4-frame\">\n" +
 		"  <iframe src=\"/likec4/index.html#/view/index\" title=\"架构拓扑 (LikeC4)\" style=\"width: 100%; height: 100%; border: 0;\" loading=\"lazy\"></iframe>\n" +
 		"</div>\n\n" +
-		"[在新窗口打开 LikeC4 架构图](/likec4/index.html#/view/index)\n"
+		"[在新窗口打开 LikeC4 架构图](/likec4/index.html#/view/index)\n" + ref.behaviorIndex()
 }
 
 func (d *richDocs) rbacMarkdown() string {

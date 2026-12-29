@@ -51,7 +51,7 @@ func addResource(projectDir, rawName, fieldsCSV string, softDelete, withMigratio
 		if dirExists(migrationDir(absDir)) && !fileExists(filepath.Join(filepath.Dir(migrationDir(absDir)), "crud-model.json")) {
 			return fmt.Errorf("existing application-owned SQL requires a manual migration")
 		}
-	} else if withMigration && (cfg.Target == targetTypeScript || cfg.DB != "sqlite") {
+	} else if withMigration && (cfg.plan().NodeServer() || cfg.DB != "sqlite") {
 		return fmt.Errorf("--with-migration requires target go or fullstack and db: sqlite (got target %s, db: %s)", cfg.Target, cfg.DB)
 	}
 	spec, err := makeResourceSpec(cfg, rawName, fieldsCSV, softDelete)
@@ -77,7 +77,7 @@ func addResource(projectDir, rawName, fieldsCSV string, softDelete, withMigratio
 	}
 	if serverStarter {
 		fmt.Println("Run sf generate to plan the new resource with Atlas. Review the migration before applying it.")
-	} else if cfg.Target == targetTypeScript {
+	} else if cfg.plan().NodeServer() {
 		fmt.Println("Run sf generate, then implement the new methods in " + filepath.ToSlash(filepath.Join(cfg.Web.Dir, "server/handlers", name+".v1."+typ+"Service.ts")))
 	} else if withMigration {
 		fmt.Printf("Review %s, then run sf migrate hash, sf migrate validate and sf verify. No SQL was executed.\n", draft.path)
@@ -100,7 +100,7 @@ func makeResourceSpec(cfg *ProjectConfig, rawName, fieldsCSV string, softDelete 
 	}
 
 	spec.Target, spec.SoftDelete = cfg.Target, softDelete
-	if cfg.Target != targetTypeScript {
+	if cfg.plan().GoModule() {
 		spec.GoPackage = cfg.GoModule + "/api/" + name + "/v1;v1"
 	}
 

@@ -79,12 +79,16 @@ func TestDescriptorProjection(t *testing.T) {
 		"remote":   {4, 3, 0, 3, 0, 0},
 		"shard":    {2, 1, 0, 0, 1, 0},
 		"pipeline": {3, 2, 0, 0, 2, 1},
+		"behavior": {1, 0, 0, 0, 0, 0},
 	}
 	for name, want := range cases {
 		t.Run(name, func(t *testing.T) {
 			p := sample(t, name)
 			if got := [6]int{p.Cells, p.Internal, p.External, p.Synchronous, p.Bounded, len(p.Pipelines)}; got != want {
 				t.Fatalf("model changed: got %v, want %v", got, want)
+			}
+			if (name == "behavior") != strings.Contains(string(p.Source), "theorem allBehaviors") {
+				t.Fatal("incorrect behavior coverage claim")
 			}
 			if name == "pipeline" && (len(p.Pipelines[0].Stages) != 3 || p.Pipelines[0].Budget != 119) {
 				t.Errorf("bad stage projection: %+v", p.Pipelines)
@@ -172,11 +176,50 @@ func TestLeanCertificates(t *testing.T) {
 		}
 	}
 	t.Run("Protobuf vocabulary", func(t *testing.T) { check(t, vocabularyCases(t), "") })
+	checkJob := func(t *testing.T, p *Proof) {
+		t.Helper()
+		traced, err := p.WithTraces(jobTraces(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		bound, err := traced.WithRefinement(jobModule(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkImport(t, bound, string(bound.Source), "")
+		testRefinementModule(t, traced, dir, run)
+	}
+	t.Run("behavior source and terminal states", func(t *testing.T) {
+		p := sample(t, "behavior")
+		if !slices.Equal(p.BehaviorServices, []string{"behavior.v1.JobService"}) {
+			t.Fatalf("expected one job contract, found %v", p.BehaviorServices)
+		}
+		checkJob(t, p)
+		t.Run("source decisions", func(t *testing.T) { testDecisionModule(t, p, dir, run) })
+		// Even a valid replacement (the event name changes) must fail
+		// when the new rows no longer describe the original source.
+		original := p.data.Behaviors
+		for _, changed := range []string{"[]", strings.Replace(original, `"attempt"`, `"other"`, 1)} {
+			p.data.Behaviors = changed
+			if err := p.render(); err != nil {
+				t.Fatal(err)
+			}
+			check(t, string(p.Source), "decide")
+		}
+	})
+	t.Run("paired job refinement", func(t *testing.T) {
+		checkJob(t, pairedJob(t))
+	})
 	models := map[string]string{}
 	for _, name := range []string{"pipeline", "remote", "feedback", "ring", "shard"} {
 		p := sample(t, name)
 		models[name] = string(p.Source)
-		checkImport(t, p, models[name], "")
+		code := models[name]
+		if name == "remote" {
+			// Exercise the cut checker in the same kernel run as the binary proof.
+			code += deploymentDrift
+		}
+		checkImport(t, p, code, "")
 	}
 	t.Run("source and emitted bindings", func(t *testing.T) {
 		p := sample(t, "pipeline")
@@ -265,6 +308,57 @@ func TestLeanCertificates(t *testing.T) {
 				t.Fatal("missing list of observed routes")
 			}
 			check(t, bad, "mismatch")
+		}
+	})
+	t.Run("role closure and runtime decisions", func(t *testing.T) {
+		fds := serviceContract()
+		f := fds.File[0]
+		f.Service = f.Service[:1]
+		f.Service[0].Method = f.Service[0].Method[:1]
+		f.Options = new(descriptorpb.FileOptions)
+		proto.SetExtension(f.Options, v2.E_FileArch, &v2.FileArchOptions{Roles: []*v2.RoleSpec{
+			{Name: "author", Inherits: []string{"viewer"}},
+			{Name: "viewer", Permissions: []string{"read"}},
+			{Name: "account", Permissions: []string{"read"}},
+		}})
+		proto.SetExtension(f.Service[0].Method[0].Options, v2.E_Port, &v2.PortOptions{
+			Policy: &v2.PolicySpec{Auth: &v2.AuthPolicySpec{Roles: []string{"viewer"}, Permissions: []string{"read"}}},
+		})
+		p, err := Generate(fds, goLang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := Evidence{Backend: fds.File, Server: operations(p.Contract)}
+		add := func(auth bool, permissions, roles []string, n, code int, reason string) {
+			e.Access = append(e.Access, semantics.AccessTrial{Service: "app.PublicService", Method: "Read",
+				Authenticated: auth, Permissions: permissions, Roles: roles, Validations: n, Code: code, Reason: reason})
+		}
+		read, other := []string{"read"}, []string{"sf_probe_other"}
+		add(false, nil, nil, 0, 16, "UNAUTHENTICATED")
+		add(true, nil, nil, 0, 7, "PERMISSION_DENIED")
+		add(true, other, nil, 0, 7, "PERMISSION_DENIED")
+		add(true, read, nil, 0, 7, "ROLE_DENIED")
+		add(true, read, other, 0, 7, "ROLE_DENIED")
+		add(true, read, []string{"viewer"}, 1, 3, "VALIDATOR")
+		add(true, nil, []string{"author"}, 1, 3, "VALIDATOR")
+		add(true, nil, []string{"viewer"}, 1, 3, "VALIDATOR")
+		add(true, nil, []string{"account"}, 0, 7, "ROLE_DENIED")
+		if err = p.Bind(e); err != nil {
+			t.Fatal(err)
+		}
+		code := string(p.Source)
+		checkImport(t, p, code, "")
+		// Alter a claimed closure, an observed outcome, then the source and
+		// all matching rows in tandem. Each must fail in the kernel.
+		for _, bad := range []string{
+			strings.Replace(code, `"viewer"],["read"]⟩`, `"viewer"],[]⟩`, 1),
+			strings.Replace(code, `["author"]⟩,⟨1,3,"VALIDATOR"⟩`, `["author"]⟩,⟨0,7,"ROLE_DENIED"⟩`, 1),
+			strings.ReplaceAll(code, `"author"`, `"editor"`),
+		} {
+			if bad == code {
+				t.Fatal("expected a role projection")
+			}
+			check(t, bad, "decide")
 		}
 	})
 	t.Run("exposure and policy", func(t *testing.T) {

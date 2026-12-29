@@ -7,6 +7,7 @@ import (
 	"path"
 	"regexp"
 
+	"schema-first-demo/internal/backend"
 	"schema-first-demo/internal/plugin/sfgo"
 
 	"golang.org/x/mod/module"
@@ -16,6 +17,7 @@ type Config struct {
 	Name, Target, GoModule, DB, TemplateDir string
 	Source                                  string
 	codegen                                 sfgo.CodegenConfig
+	plan                                    backend.Plan
 	// Project opts into local reconciliation. With no project, the plugin
 	// only returns files through CodeGeneratorResponse.
 	Project     string
@@ -29,6 +31,14 @@ type Config struct {
 var appName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 
 func (cfg *Config) defaults() error {
+	if cfg.Target == "" {
+		cfg.Target = backend.FullStack
+	}
+	plan, err := backend.Resolve(cfg.Target)
+	if err != nil {
+		return err
+	}
+	cfg.plan = plan
 	if cfg.Source != "" {
 		if err := cfg.loadSource(); err != nil {
 			return err
@@ -39,14 +49,6 @@ func (cfg *Config) defaults() error {
 			return fmt.Errorf("project must be a relative subdirectory, got %q", cfg.Project)
 		}
 		cfg.legacyFiles = make(map[string][]byte)
-	}
-	if cfg.Target == "" {
-		cfg.Target = "fullstack"
-	}
-	switch cfg.Target {
-	case "go", "fullstack", "typescript":
-	default:
-		return fmt.Errorf("unsupported target %q, expected go, fullstack or typescript", cfg.Target)
 	}
 	switch cfg.DB {
 	case "", "none", "sqlite", "postgres", "mysql":

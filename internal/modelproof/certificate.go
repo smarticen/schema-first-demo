@@ -23,6 +23,11 @@ import (
 
 // Proof contains the exact Lean module to check and the scope of its claims.
 type Proof struct {
+	BehaviorServices                                []string
+	refinement                                      *refinement
+	decisions                                       *decisionProof
+	traces                                          *traceReport
+	MissingBehaviors                                []string
 	Contract                                        *semantics.Source
 	Actors                                          []semantics.ActorDecl
 	Operators                                       []semantics.Operator
@@ -59,12 +64,14 @@ type edge struct {
 }
 
 type projection struct {
+	CompleteBehavior                          bool
+	Behaviors, Slices                         string
 	Web                                       bool
 	Raw, Roots                                string
 	ChunkProof                                *chunkProof
 	Target                                    int32
 	Descriptor, Methods, Server, SDK, Browser string
-	Access                                    string
+	Access, Grants                            string
 	Catalog                                   string
 	Uncovered                                 int
 	Unbound                                   string
@@ -171,6 +178,9 @@ func generate(fds *descriptorpb.FileDescriptorSet, snapshot []byte, lang v2.Targ
 	for i, c := range a.Cells {
 		indices[c.FullName] = i
 		data.Cells = append(data.Cells, c.FullName)
+		if c.IsInput() && c.Behavior == nil {
+			result.MissingBehaviors = append(result.MissingBehaviors, c.FullName)
+		}
 	}
 
 	calls := make([][]int, len(a.Cells))
@@ -210,6 +220,9 @@ func generate(fds *descriptorpb.FileDescriptorSet, snapshot []byte, lang v2.Targ
 	}
 	result.Contract = contract
 	data.Catalog = catalog(a, lang)
+	data.Slices = deploymentSlices(a)
+	data.Behaviors, result.BehaviorServices = behaviorRows(a, fds)
+	data.CompleteBehavior = len(result.BehaviorServices) > 0 && len(result.MissingBehaviors) == 0
 	data.Faults = list(contract.Faults(), faultDecl)
 	data.Uncovered = len(contract.Uncovered)
 	data.Target = int32(lang)

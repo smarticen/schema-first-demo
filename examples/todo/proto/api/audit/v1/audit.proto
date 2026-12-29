@@ -25,6 +25,16 @@ service AuditService {
     }]
     state: { access_mode: STATE_ACCESS_MODE_APPEND_ONLY_LOG }
     concurrency: { model: CONCURRENCY_MODEL_SINGLE_WRITER }
+    // One actor lifetime. Only events handled by the worker advance
+    // this trace. A committed create can still lose its audit delivery.
+    behavior: {
+      states: ["empty", "nonempty"]
+      initial: "empty"
+      transitions: [
+        { source: "empty" event: "todo.v1.TodoCreatedEvent" target: "nonempty" },
+        { source: "nonempty" event: "todo.v1.TodoCreatedEvent" target: "nonempty" }
+      ]
+    }
     supervision: {
       strategy: SUPERVISION_STRATEGY_ONE_FOR_ONE
       max_restarts: 5

@@ -2,11 +2,12 @@ package semantics
 
 import "slices"
 
-// ForeignGrant names a permission or role that this policy never declares.
+// ForeignGrant is absent both from the RPC and the application role table.
 // An authenticated caller with unrelated grants must still be denied.
-func (p Policy) ForeignGrant() string {
+func (p Policy) ForeignGrant(grants []Grant) string {
 	name := "sf_probe_other"
-	for slices.Contains(p.Permissions, name) || slices.Contains(p.Roles, name) {
+	for slices.Contains(p.Permissions, name) || slices.Contains(p.Roles, name) ||
+		slices.ContainsFunc(grants, func(g Grant) bool { return g.Name == name }) {
 		name += "_"
 	}
 	return name

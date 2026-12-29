@@ -37,6 +37,54 @@ task verify
 go -C src test -race ./integration/... ./internal/biz/...
 ```
 
+## 业务轨迹与 Lean 证明
+
+[集成测试](src/integration/behavior_test.go)通过生成的服务调用真实的 Wiki 业务，在临时 SQLite 库中观察写入结果。测试先让审计插入失败，再恢复审计并发布，最后对未修改的来源发起增量刷新。相同的场景名把刷新、编译和检索样本关联起来。导出只保留服务全名、稳定的场景名和控制状态变化，不包含正文、账号、数据库 ID 或时间戳。
+
+| Cell | 每条轨迹跟踪的对象 | 观测依据 |
+| --- | --- | --- |
+| [SpaceService](proto/api/space/v1/space.proto)、[MetaSchemaService](proto/api/metaschema/v1/metaschema.proto)、[WikiService](proto/api/wiki/v1/wiki.proto) | 一个空间、蓝图或页面的创建、更新、软删除 | 独立数据库连接读取提交后的字段、乐观锁版本与删除标记 |
+| [SourceService](proto/api/source/v1/source.proto) | 一个来源的创建、首次同步、增量跳过和强制同步 | 返回的同步数量、游标和持久化快照。强制同步同一内容时游标可以不变 |
+| [RefreshService](proto/api/refresh/v1/refresh.proto) | 一个任务从运行到成功或失败 | 测试库的触发器保留被最终记录覆盖的运行状态，并与回复核对 |
+| [CompilerService](proto/api/compiler/v1/compiler.proto) | 一次编译事务的提交或回滚 | 页面、发布指针和审计记录。增量刷新可以正常提交且修改页数为零 |
+| [AuditService](proto/api/audit/v1/audit.proto) | 一个空间首次和后续提交的发布审计 | 已提交的发布记录数量及其对应的任务 ID。回滚不增加记录 |
+| [RetrievalService](proto/api/retrieval/v1/retrieval.proto) | 单次成功查询命中或未命中 | 对同一关键词在回滚后、提交后分别搜索，核对结果数和摘录 |
+
+使用当前版本的 `sf` 和 Elan，在本目录运行以下命令。第一步会在生成和测试时自动采集 13 条轨迹，共 26 步，覆盖 8 个 Cell 的 22 条不同转移。同时，Lean 会核对下文列出的 8 个 Go 业务函数。第二步从源码重新构建并比对证据。仅对可信项目及证明源码运行这些命令。
+
+```sh
+work=$(mktemp -d)
+sf verify --require-behavior --require-traces --refinement proofs/Wiki.lean --decisions proofs --evidence-out "$work/verified"
+sf verify --require-behavior --require-traces --refinement proofs/Wiki.lean --decisions proofs --check-evidence "$work/verified"
+```
+
+如需单独检查测试产生的轨迹，在 `task generate` 后执行以下命令。使用可信的 [Wiki 证明源码](proofs/Wiki.lean)，`--refinement` 会执行该 Lean 文件。
+
+```sh
+work=$(mktemp -d)
+SF_BEHAVIOR_TRACES="$work/traces.json" go -C src test -count=1 -run '^TestWikiBehavior$' ./integration
+sf prove --require-behavior --traces "$work/traces.json" --refinement proofs/Wiki.lean
+```
+
+行为图只描述表中列出的观测范围。Lean 检查这些执行样本和应用提供的程序模型。它没有证明所有 Go 代码路径、并发调度或跨 Cell 的每一种交错都正确。
+
+### 从 Go 决策到 Lean 转移
+
+[绑定清单](proofs/decisions.json)为每个 Cell 指定一个纯函数、调用者和使用结果的表达式。工具读取当前构建选中的 Go 源码，检查调用位置，将受支持的函数体转成 Lean 定义。[业务规则](proofs/Rules.lean)独立描述每个结果的预期值和对应的程序转移。[一致性证明](proofs/Decisions.lean)逐个检查提取出的函数对所有受支持输入都满足规则，包括业务拒绝的请求。复核时应同时审查规则及其输入如何关联到真实业务。
+
+| Cell | Go 函数 | 所检查的决策 |
+| --- | --- | --- |
+| Space | [requiresCron](src/internal/biz/space.go) | 空日程和 `manual` 跳过 Cron 解析，其余日程必须解析 |
+| MetaSchema | [validInstancePolicy](src/internal/biz/meta_schema.go) | 默认值与空白处理后，`free` 允许空清单，`suggested` 和 `strict` 需要非空清单，其余策略拒绝 |
+| Wiki | [createPageVersion](src/internal/biz/pipeline.go) | 进入发布分支后，首次发布和记录类型创建新页面，其他页面按版本更新 |
+| Source | [skipSync](src/internal/biz/pipeline.go) | 仅当增量同步且游标相同时跳过写入 |
+| Compiler | [reusePublication](src/internal/biz/pipeline.go) | 仅当增量刷新且游标、蓝图版本都未变化时复用发布结果 |
+| Audit | [mayRecordPublication](src/internal/biz/pipeline.go) | 没有失败项才能尝试写入发布审计，事务回滚时没有可见记录 |
+| Refresh | [refreshStatus](src/internal/biz/pipeline.go) | 编译返回错误时记录失败状态，成功时记录成功状态 |
+| Retrieval | [searchLimit](src/internal/biz/actions_retrieval.go) | 请求 0 时取默认值 10，1 至 100 保持原值，其他值用 0 标记拒绝 |
+
+已执行 `task generate` 时，可单独运行 `sf prove --require-behavior --refinement proofs/Wiki.lean --decisions proofs`。修改函数名、参数或调用方式时，同步更新清单和证明。上述源码检查依赖 Go 解析及翻译器，字符串按有效 UTF-8 建模。外部解析器、数据库提交结果、检索排序等由上下文提供。Lean 的结论覆盖表中的纯函数和已建模的转移，运行测试另行核对真实调用。
+
 ## 邮件配置
 
 本地执行 `task dev`，未设置 SMTP_HOST 时，邮件进入登录页与账号菜单的本地收件箱。开发收件箱仅供单机调试，所有本机用户可查看，服务重启会清空。重置链接有效期 30 分钟，邀请有效期 24 小时。

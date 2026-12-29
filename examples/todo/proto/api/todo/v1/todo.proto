@@ -64,6 +64,25 @@ service TodoService {
       durability: { storage_ref: "db:todos" }
     }
     concurrency: { model: CONCURRENCY_MODEL_STATELESS_PARALLEL }
+    // Successful writes for one ID. The completion bit is writable at
+    // creation. An update that omits it from the mask preserves its value.
+    behavior: {
+      states: ["absent", "open", "completed", "deleted"]
+      initial: "absent"
+      terminal: ["deleted"]
+      transitions: [
+        { source: "absent" event: "CreateTodo.open" target: "open" },
+        { source: "absent" event: "CreateTodo.completed" target: "completed" },
+        { source: "open" event: "UpdateTodo.edit" target: "open" },
+        { source: "open" event: "UpdateTodo.complete" target: "completed" },
+        { source: "open" event: "UpdateTodo.reopen" target: "open" },
+        { source: "open" event: "DeleteTodo" target: "deleted" },
+        { source: "completed" event: "UpdateTodo.edit" target: "completed" },
+        { source: "completed" event: "UpdateTodo.complete" target: "completed" },
+        { source: "completed" event: "UpdateTodo.reopen" target: "open" },
+        { source: "completed" event: "DeleteTodo" target: "deleted" }
+      ]
+    }
     codegen_boundary: {
       boundary: CODEGEN_BOUNDARY_PURE_KERNEL_HOOK
       kernel_contract: "TodoUsecase"

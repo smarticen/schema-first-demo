@@ -77,12 +77,23 @@ func starter(source *semantics.Source) (*resourceContract, error) {
 // Check runs against the project's own TypeScript, Protobuf-ES and Connect
 // installations. The Node process compares a new in-memory emit to .build.
 func Check(ctx context.Context, web string, fds *descriptorpb.FileDescriptorSet, source *semantics.Source, node bool) (*Result, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
 	mode := "browser"
 	if node {
 		mode = "node"
 	}
+	return check(ctx, web, fds, source, mode)
+}
+
+// CheckBrowserSDK checks a standalone sdk.ts tree as shipped to an application.
+// The application supplies the compiler and plugins through its node_modules.
+func CheckBrowserSDK(ctx context.Context, web string, fds *descriptorpb.FileDescriptorSet, source *semantics.Source) (*Result, error) {
+	return check(ctx, web, fds, source, "sdk")
+}
+
+func check(ctx context.Context, web string, fds *descriptorpb.FileDescriptorSet, source *semantics.Source, mode string) (*Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	node := mode == "node"
 	refs, err := source.ReferencedTypes()
 	if err != nil {
 		return nil, fmt.Errorf("TypeScript wire types: %w", err)
@@ -101,9 +112,10 @@ func Check(ctx context.Context, web string, fds *descriptorpb.FileDescriptorSet,
 	}
 	input, err := json.Marshal(struct {
 		Refs    map[string]bool
+		Grants  []semantics.Grant
 		Starter *resourceContract
 		Wire    json.RawMessage
-	}{refs, crud, challenge})
+	}{refs, source.Grants, crud, challenge})
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +157,7 @@ func Check(ctx context.Context, web string, fds *descriptorpb.FileDescriptorSet,
 	}
 	// Check erased types last. Runtime wire/binding drift has more specific
 	// diagnostics and should be reported before comparing declarations.
-	if err := checkDeclarations(ctx, web, fds, got.Descriptors, got.Builtins); err != nil {
+	if err := checkDeclarations(ctx, web, fds, got.Descriptors, got.Builtins, mode); err != nil {
 		return nil, fmt.Errorf("Protobuf-ES declarations: %w", err)
 	}
 	return &got.Result, nil

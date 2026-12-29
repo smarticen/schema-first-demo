@@ -123,7 +123,8 @@ def service (units : List UnitDecl) (target : Nat) (packet : Packet) : Option Se
     unitName, ops.map Operation.name, ← (← cell.children 11).mapM portDecl,
     nonzero (← co.num 1) 1, mode, ← state.str 1, ← co.str 2, ← co.num 3, ← co.num 7,
     ← co.num 4, ← co.num 5, ← co.flag 6, (← (← cell.child 9).num 1) == 3,
-    prefer (← durable.str 3) db, ← durable.flag 1, ← durable.num 2, watched⟩
+    prefer (← durable.str 3) db, ← durable.flag 1, ← durable.num 2, watched,
+    if language == target then 0 else language⟩
   return ⟨site, ops, supervisor, sortedStrings ((deps ++ (← cell.strings 12)).filter (!store ·)),
     sortedStrings ((← old.strings 8) ++ (← cell.strings 13))⟩
 

@@ -1,6 +1,7 @@
 import Application
 
-{{define "obligations"}}open SfCore Application
+open SfCore Application
+{{define "obligations"}}
 
 -- Allow structural comparison of large literal lists across module boundaries.
 set_option maxRecDepth 4096
@@ -22,6 +23,15 @@ example : Translation.Actors descriptor actors := Application.actorsValid
 example : Translation.Mailboxes descriptor actors mailboxes := Application.mailboxesMatch
 {{end}}example : methods = {{.Methods}} := rfl
 example : Translation.Interface descriptor methods := Application.declared
+example : grants = {{.Grants}} := rfl
+example : Roles.Valid grants methods := Application.grantsValid
+example {u : Access.Principal} (a : String) :
+    a ∈ (Access.expand grants u).permissions ↔ a ∈ u.permissions ∨
+      ∃ g ∈ grants, g.source.name ∈ u.roles ∧
+        ∃ p ∈ grants, Roles.Reaches grants g p.source.name ∧ a ∈ p.source.permissions := Application.grantPermissions a
+example {u : Access.Principal} (r : String) :
+    r ∈ (Access.expand grants u).roles ↔ r ∈ u.roles ∨
+      ∃ g ∈ grants, g.source.name ∈ u.roles ∧ Roles.Reaches grants g r := Application.grantRoles r
 example : schema = {{.Schema}} := rfl
 example : schema.Valid := Application.schemaValid
 example : faults = {{.Faults}} := rfl
@@ -57,8 +67,8 @@ example (name : String) (tag : Nat) : Wire.fieldAt backendSchema name tag = Wire
 {{end}}example : server = {{.Server}} := rfl
 example : Translation.Matches descriptor methods .server server := Application.serverMatches
 example : access = {{.Access}} := rfl
-example : Access.expected server = access := Application.accessChecked
-example : Access.expected (Translation.expose .server methods) = access := Application.accessMatches
+example : Access.expected grants server = access := Application.accessChecked
+example : Access.expected grants (Translation.expose .server methods) = access := Application.accessMatches
 example {e : Translation.Endpoint} (h : e ∈ server) :
     ∃ u, (⟨e.service, e.method, u, Access.invalid⟩ : Access.Trial) ∈ access :=
   Application.validationReached h
@@ -67,12 +77,15 @@ example {e : Translation.Endpoint} (h : e ∈ server) (closed : e.policy.publicA
   Application.authBeforeValidation h closed
 example {e : Translation.Endpoint} (h : e ∈ server)
     (closed : e.policy.publicAccess = false) {a : String} (required : a ∈ e.policy.permissions) :
-    ⟨e.service, e.method, Access.substituted e.policy a, Access.permissionDenied⟩ ∈ access :=
+    ⟨e.service, e.method, Access.substituted grants e.policy a, Access.permissionDenied⟩ ∈ access :=
   Application.substitutedDenied h closed required
 example {e : Translation.Endpoint} (h : e ∈ server)
     (closed : e.policy.publicAccess = false) (roles : e.policy.roles ≠ []) :
-    ⟨e.service, e.method, Access.withRole e.policy (Access.foreignGrant e.policy), Access.roleDenied⟩ ∈ access :=
+    ⟨e.service, e.method, Access.withRole e.policy (Access.foreignGrant grants e.policy), Access.roleDenied⟩ ∈ access :=
   Application.foreignRoleDenied h closed roles
+example {e : Translation.Endpoint} (h : e ∈ server)
+    (closed : e.policy.publicAccess = false) {g : Roles.Grant} (mem : g ∈ grants) :
+    Access.trial grants e (Access.roleOnly g) ∈ access := Application.roleChecked h closed mem
 example {e : Translation.Endpoint} (h : e ∈ server) :
     e.input ∈ Wire.available backendSchema ∧ e.output ∈ Wire.available backendSchema :=
   Application.serverTyped h
@@ -114,7 +127,18 @@ example : roots = {{.Roots}} := rfl
 example : language = {{.Target}} := rfl
 example : Protobuf.Verified rawInput roots language descriptor catalog methods schema faults :=
   Application.fromProtobuf
+example :
+    Protobuf.roleDeclarations rawInput roots = some (grants.map Roles.Grant.source) := Application.grantsFromProtobuf
 example : Protobuf.Reads rawInput roots := Application.completeInput
+example : units = {{.Slices}} := rfl
+example : Deployment.Composed rawInput roots language descriptor catalog methods units := Application.composed
+example : behaviors = {{.Behaviors}} := rfl
+example : Behavior.Checked rawInput roots descriptor.services behaviors := Application.behaviorsChecked
+example : Behavior.Safe behaviors := Application.behaviorSafety
+{{if .CompleteBehavior}}example : behaviors ≠ [] ∧
+    ∀ site ∈ catalog.sites, site.owned = true → site.name ∈ behaviors.map Behavior.Spec.service :=
+  Application.allBehaviors
+{{end}}
 example : catalog = {{.Catalog}} := rfl
 example : paths = [{{range $i, $p := .Pipelines}}{{if $i}}, {{end}}declarations{{$i}}{{end}}] := rfl
 example : unbound = {{.Unbound}} := rfl

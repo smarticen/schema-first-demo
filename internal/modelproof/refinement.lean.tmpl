@@ -1,0 +1,28 @@
+import Application
+import Implementation
+
+namespace RefinementCheck
+open SfCore
+set_option maxRecDepth 4096
+
+-- The independently read table determines the entire list of obligations.
+theorem coverage : Application.behaviors.map Behavior.Spec.service =
+    [{{range $i, $name := .Services}}{{if $i}}, {{end}}"{{$name}}"{{end}}] := by decide +kernel
+{{if .Paired}}
+theorem sameContracts : Go.Application.behaviors = Node.Application.behaviors := rfl
+{{end}}
+{{range $i, $name := .Services}}
+def cell{{$i}} : Behavior.Implementation
+    (Behavior.named Application.behaviors "{{$name}}" (by decide +kernel)) :=
+  Refinements.«{{$name}}»
+
+theorem conforms{{$i}} : cell{{$i}}.Conforms :=
+  cell{{$i}}.sound (Behavior.named_valid Application.behaviorsChecked "{{$name}}" (by decide +kernel))
+{{if $.Traces}}
+theorem replayed{{$i}} : BehaviorTrace.Replayed cell{{$i}} BusinessTraces.samples :=
+  BehaviorTrace.replayed BusinessTraces.safe
+    (Behavior.named_mem Application.behaviors "{{$name}}" (by decide +kernel))
+    Replays.«{{$name}}»
+{{end}}{{end}}
+end RefinementCheck
+#audit_sfcore

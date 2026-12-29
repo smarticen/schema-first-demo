@@ -1,0 +1,17 @@
+
+-- behavior-traces.json SHA-256 {{printf "%x" .Digest}}
+namespace BusinessTraces
+open SfCore
+set_option maxRecDepth 4096
+
+def samples : List BehaviorTrace.Trace := {{.Rows}}
+{{if .Paired}}
+theorem sameBehaviors : Go.Application.behaviors = Node.Application.behaviors := rfl
+{{end}}
+theorem checked : BehaviorTrace.Checked {{if .Paired}}Go.{{end}}Application.behaviors samples :=
+  by decide +kernel
+
+theorem safe : BehaviorTrace.Safe {{if .Paired}}Go.{{end}}Application.behaviors samples :=
+  BehaviorTrace.sound {{if .Paired}}Go.{{end}}Application.behaviorsChecked checked
+end BusinessTraces
+#audit_sfcore

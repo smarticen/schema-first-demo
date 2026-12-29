@@ -10,7 +10,7 @@ const { file } = fromBinary(CodeGeneratorResponseSchema, readFileSync(0));
 const api = new API({ runExternalCode: false });
 try {
   for (const { name, content } of file) {
-    const fileName = "src/gen/" + name;
+    const fileName = process.argv[1] === "sdk" ? name : "src/gen/" + name;
     const source = readFileSync(fileName, "utf8");
     const options = { fileName, reportDiagnostics: true, compilerOptions: { removeComments: true } };
     function emit(text, types) {

@@ -35,7 +35,7 @@ theorem services : Go.Application.server = Node.Application.server :=
 
 theorem admission : Go.Application.access = Node.Application.access :=
   Go.Application.accessChecked.symm.trans
-    ((congrArg Access.expected services).trans Node.Application.accessChecked)
+    ((congrArg (Access.expected Go.Application.grants) services).trans Node.Application.accessChecked)
 
 theorem wire : Go.Application.backendSchema = Node.Application.backendSchema :=
   Go.Application.backendMatches.exactRows.symm.trans Node.Application.backendMatches.exactRows

@@ -24,13 +24,27 @@ flowchart LR
 
 [角色投影](../internal/archir/roles.go)校验 `file_arch.roles` 的继承关系，保留直接授权与继承边，并计算每个角色的有效授权。Go 使用 [Casbin](../templates/codegen/go/rbac.go.tmpl) 解析直接声明。TypeScript [SDK](../templates/codegen/web/sdk.ts.tmpl) 使用有效授权和 CASL 判定操作。角色绑定和作用域来自当前请求，具体操作的要求仍来自 `port.policy.auth`。详见[角色授权](buf.md#角色授权)。
 
-[跨端回归测试](../internal/cli/crud_models_test.go)比较相同绑定在生成的 Go 和 TypeScript 代码中的有效授权。[Casbin 测试](../internal/plugin/sfpolicy/rbac_test.go)覆盖深层与多重继承。现有 Lean 检查覆盖原有模型投影，不证明角色展开。若某个 RPC 同时要求角色和权限，而该角色又授予该权限，旧的缺权限探针仍保留角色，不能构造有效的缺权限反例。此类运行时检查可能报告不一致。
+[跨端回归测试](../internal/cli/crud_models_test.go)比较相同绑定在生成的 Go 和 TypeScript 代码中的有效授权。[Casbin 测试](../internal/plugin/sfpolicy/rbac_test.go)覆盖深层与多重继承。[Lean](../formal/lean/SfCore/Roles.lean) 从原始选项核对继承关系，证明有效角色恰好是沿父角色引用能到达的角色，有效权限来自这些角色的直接授权。缺权限探针同时移除会补回该权限的角色。每个声明角色还会在没有直接授权时单独接受测试。
 
 ## 资源页面的边界
 
 [TypeScript 插件](../internal/plugin/sftypescript/pages.go)从公开服务的状态消息识别资源，核对方法签名、字段掩码、分页和作用域，再解析跨包引用。[生成的应用入口](../templates/codegen/web/pages/app.tsx.tmpl)从同一投影创建 React Router 路由、导航和资源组件。扩展页绑定已有 RPC，登录和空间选择留给应用。映射和用法见[资源页面](buf.md#资源页面)。
 
 协议定义字段含义，应用组件决定组合方式。写入时，前端生成的掩码限制变更范围，Go 服务独立执行校验和授权。数据层还可以保存业务代码计算出的仅输出字段，例如 Wiki 摘要。
+
+## 后端计划与能力
+
+CLI 和独立应用插件从[同一目标表](../internal/backend/plan.go)选择部署的默认语言、服务端运行时、Web 产物、生成顺序及探针顺序。保留现有配置写法。
+
+| 目标 | 省略部署语言时 | 运行时 | Web |
+| --- | --- | --- | --- |
+| `go` | Go | Kratos | 无 |
+| `fullstack` | Go | Kratos | TypeScript SDK 与 Web |
+| `typescript` | TypeScript | Node | TypeScript SDK 与 Web |
+
+两条入口各自注册产物适配器。CLI 在生成 Web 后、生成 Go 前执行一次应用自定义 Buf 计划，单独生成一种产物时也只执行一次。标准 protoc 插件可独立运行。第三方插件可通过 Buf 接入，添加新的内置目标仍需在框架内注册。
+
+针对模型中使用的能力，`sf lint` 会列出[当前后端的支持情况](../internal/backend/capabilities.go)。`generated` 指有生成实现，例如本地流水线调度。`application-required` 表示需要实现处理器、持久化或其他接线。`model-only` 表示保留声明，例如可验证的行为图。`unsupported` 表示当前运行时没有对应实现。能力提示不改变原有 lint 退出状态。需要验证本地接线时，使用 `sf prove --generated <目录> --require-bindings`。
 
 ## CLI 构建过程
 

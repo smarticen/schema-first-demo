@@ -2,7 +2,8 @@ import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
 /-!
-Audit the entire imported SfCore library plus the calling module. Module
+Audit the entire imported SfCore library, the optional application
+modules and the calling module. Module
 ownership also catches private declarations and declarations outside the
 usual namespace. Transitive dependencies are resolved by Lean itself.
 -/
@@ -15,7 +16,10 @@ elab "#audit_sfcore" : command => do
   for (name, info) in env.constants do
     let owned := match env.getModuleIdxFor? name with
       | none => true
-      | some i => (`SfCore).isPrefixOf env.header.moduleNames[i]!
+      | some i =>
+        let owner := env.header.moduleNames[i]!
+        (`SfCore).isPrefixOf owner || owner == `Implementation || owner == `Rules ||
+          owner == `Decisions || owner == `Code || owner == `RuleCheck
     if !owned then continue
     audited := audited + 1
     if info.isTheorem then proofs := proofs + 1

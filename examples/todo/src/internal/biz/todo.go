@@ -28,13 +28,17 @@ func Build(d gen.Dependencies) gen.Application {
 	}
 }
 
+func shouldNotify(committed, hasBus bool) bool {
+	return committed && hasBus
+}
+
 func (app *application) CreateTodo(ctx context.Context, item *gen.Todo) (*gen.Todo, error) {
 	saved, err := app.todo.CreateTodo(ctx, normalize(item))
+	if shouldNotify(err == nil, app.events != nil) {
+		app.notifyCreated(ctx, saved)
+	}
 	if err != nil {
 		return nil, err
-	}
-	if app.events != nil {
-		app.notifyCreated(ctx, saved)
 	}
 	return saved, nil
 }
@@ -81,8 +85,12 @@ type auditLog struct{}
 
 func (auditLog) Init() uint64 { return 0 }
 
+func nextOrdinal(count uint64) uint64 {
+	return count + 1
+}
+
 func (auditLog) Handle(ctx context.Context, count uint64, event *todov1.TodoCreatedEvent) uint64 {
-	count++
+	count = nextOrdinal(count)
 	slog.InfoContext(ctx, "todo.created", "ordinal", count, "todo_id", event.Id, "created_at", event.CreatedAt.AsTime())
 	return count
 }

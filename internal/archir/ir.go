@@ -48,6 +48,7 @@ type Cell struct {
 	HasArchV2       bool
 	ResourceName    string // legacy resource name or v2 SQL state message
 	State           StateSpec
+	Behavior        *sfarchv2.BehaviorSpec
 	Concurrency     ConcurrencySpec
 	Supervision     SupervisionSpec
 	CodegenBoundary sfarchv2.CodegenBoundary

@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"schema-first-demo/internal/backend"
 	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/conformance"
 	"schema-first-demo/internal/conformance/goprobe"
 	"schema-first-demo/internal/conformance/tsprobe"
 	"schema-first-demo/internal/modelproof"
+	"schema-first-demo/internal/semantics"
 
 	"google.golang.org/protobuf/types/descriptorpb"
 )
@@ -95,57 +97,14 @@ func bindGenerated(ctx context.Context, dir, target string, p *modelproof.Proof)
 	if err = conformance.Topology(root, p.Contract); err != nil {
 		return "", err
 	}
-	e := modelproof.Evidence{Web: cfg.hasTypeScript()}
-	if cfg.Target != targetTypeScript {
-		plan, err := readGoBufPlan(root, cfg.Target)
-		if err != nil {
-			return "", err
-		}
-		opts := codegen.Options{GoOnly: true, GoModule: cfg.GoModule, GoMappings: plan.mappings, DB: cfg.DB, Connect: e.Web,
-			IncludeFile: func(name string) bool { return p.Contract.Files[name] }}
-		if e.Routes, err = conformance.GoRoutes(root, opts, fds, p.Contract); err != nil {
-			return "", err
-		}
-		if e.Workers, err = conformance.GoWorkers(root, opts, fds, p.Contract); err != nil {
-			return "", err
-		}
-		observed, err := goprobe.Check(ctx, root, cfg.GoModule, fds, p.Contract, e.Web)
-		if err != nil {
-			return "", err
-		}
-		if err = goprobe.CheckOfficial(ctx, root, fds, opts); err != nil {
-			return "", err
-		}
-		e.GoRaw, e.GoRuntime = observed.Raw, observed.Runtime
-		e.Server, e.Backend, e.BackendFaults = observed.Registered, observed.Descriptors, observed.Faults
-		e.BackendResponses, e.Access = observed.Responses, observed.Access
-	}
-	if e.Web {
-		web := filepath.Join(root, cfg.Web.Dir)
-		node := cfg.Target == targetTypeScript
-		observed, err := tsprobe.Check(ctx, web, fds, p.Contract, node)
-		if err != nil {
-			return "", err
-		}
-		e.TSRaw, e.WireRaw = observed.Raw, observed.WireRaw
-		e.SDK, e.Browser = observed.SDK, observed.Browser
-		if p.Contract.HasBrowserRoute() {
-			if node {
-				e.BackendResponses = observed.Responses
-			} else {
-				e.ClientResponses = observed.Responses
-			}
-		}
-		if node {
-			if err = conformance.NodeRuntime(web, p.Contract, len(observed.Workers) != 0); err != nil {
-				return "", err
-			}
-			e.Access = observed.Access
-			e.Routes, e.Server, e.Workers = observed.Routes, observed.Registered, observed.Workers
-			e.Backend, e.BackendFaults = observed.Descriptors, observed.Faults
-		} else {
-			e.Client, e.ClientFaults = observed.Descriptors, observed.Faults
-		}
+	probes := generatedProbes{root: root, cfg: cfg, fds: fds, contract: p.Contract}
+	plan := cfg.plan()
+	e := modelproof.Evidence{Web: plan.Web}
+	if err := plan.Observe(backend.Adapters{
+		backend.GoModule:          func() error { return probes.checkGo(ctx, &e) },
+		backend.TypeScriptPackage: func() error { return probes.checkTypeScript(ctx, &e) },
+	}); err != nil {
+		return "", err
 	}
 	if err = p.Bind(e); err != nil {
 		return "", err
@@ -156,6 +115,78 @@ func bindGenerated(ctx context.Context, dir, target string, p *modelproof.Proof)
 	}
 	return fmt.Sprintf("Checked generated %s contracts (Protobuf inputs=%d, registered RPCs=%d%s, wired pipelines=%d, typed mailboxes=%d, standalone stages=%d, error contracts=%d, access challenges=%d).",
 		cfg.Target, len(p.Contract.Files), len(e.Server), clients, len(e.Routes), len(p.Actors), len(p.Operators), len(e.BackendFaults), len(e.Access)), nil
+}
+
+// Each adapter contributes evidence about the same materialized inputs.
+type generatedProbes struct {
+	root     string
+	cfg      *ProjectConfig
+	fds      *descriptorpb.FileDescriptorSet
+	contract *semantics.Source
+}
+
+func (app generatedProbes) checkGo(ctx context.Context, e *modelproof.Evidence) error {
+	plan, err := readGoBufPlan(app.root, app.cfg.Target)
+	if err != nil {
+		return err
+	}
+	opts := codegen.Options{
+		GoOnly: true, GoModule: app.cfg.GoModule, GoMappings: plan.mappings,
+		DB: app.cfg.DB, Connect: app.cfg.plan().ConnectGo(),
+		IncludeFile: func(name string) bool { return app.contract.Files[name] },
+	}
+	if e.Routes, err = conformance.GoRoutes(app.root, opts, app.fds, app.contract); err != nil {
+		return err
+	}
+	if e.Workers, err = conformance.GoWorkers(app.root, opts, app.fds, app.contract); err != nil {
+		return err
+	}
+	observed, err := goprobe.Check(ctx, app.root, app.cfg.GoModule, app.fds, app.contract, e.Web)
+	if err != nil {
+		return err
+	}
+	if err = goprobe.CheckOfficial(ctx, app.root, app.fds, opts); err != nil {
+		return err
+	}
+	e.GoRaw, e.GoRuntime = observed.Raw, observed.Runtime
+	e.Server, e.Backend, e.BackendFaults = observed.Registered, observed.Descriptors, observed.Faults
+	e.BackendResponses, e.Access = observed.Responses, observed.Access
+	return nil
+}
+
+func (app generatedProbes) checkTypeScript(ctx context.Context, e *modelproof.Evidence) error {
+	web := filepath.Join(app.root, app.cfg.Web.Dir)
+	node := app.cfg.plan().NodeServer()
+	var observed *tsprobe.Result
+	var err error
+	if app.cfg.separateWeb() {
+		observed, err = tsprobe.CheckBrowserSDK(ctx, web, app.fds, app.contract)
+	} else {
+		observed, err = tsprobe.Check(ctx, web, app.fds, app.contract, node)
+	}
+	if err != nil {
+		return err
+	}
+	e.TSRaw, e.WireRaw = observed.Raw, observed.WireRaw
+	e.SDK, e.Browser = observed.SDK, observed.Browser
+	if app.contract.HasBrowserRoute() {
+		if node {
+			e.BackendResponses = observed.Responses
+		} else {
+			e.ClientResponses = observed.Responses
+		}
+	}
+	if node {
+		if err = conformance.NodeRuntime(web, app.contract, len(observed.Workers) != 0); err != nil {
+			return err
+		}
+		e.Access = observed.Access
+		e.Routes, e.Server, e.Workers = observed.Routes, observed.Registered, observed.Workers
+		e.Backend, e.BackendFaults = observed.Descriptors, observed.Faults
+	} else {
+		e.Client, e.ClientFaults = observed.Descriptors, observed.Faults
+	}
+	return nil
 }
 
 func checkMaterialized(p *modelproof.Proof, app *descriptorpb.FileDescriptorSet, dir string) error {

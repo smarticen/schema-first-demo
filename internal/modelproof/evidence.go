@@ -31,8 +31,16 @@ func writeProject(root string, project fs.FS, files map[string][]byte) error {
 	return nil
 }
 
-func replayFor(marker string) []byte {
-	return bytes.ReplaceAll(replay, []byte("@SF_AUDIT@"), []byte(marker))
+func replayFor(marker string, files map[string][]byte) []byte {
+	script := bytes.ReplaceAll(replay, []byte("@SF_AUDIT@"), []byte(marker))
+	// Pin the scope when exporting. Removing both refinement files must
+	// fail replay instead of silently downgrading the original claim.
+	_, traces := files["behavior-traces.json"]
+	script = bytes.ReplaceAll(script, []byte("@SF_TRACES@"), []byte(fmt.Sprint(traces)))
+	_, decisions := files["DecisionCheck.lean"]
+	script = bytes.ReplaceAll(script, []byte("@SF_DECISIONS@"), []byte(fmt.Sprint(decisions)))
+	_, required := files["RefinementCheck.lean"]
+	return bytes.ReplaceAll(script, []byte("@SF_REFINEMENT@"), []byte(fmt.Sprint(required)))
 }
 
 // MatchEvidence compares a saved run against a freshly derived project,
@@ -47,7 +55,7 @@ func (p *Proof) MatchEvidence(dir string) error {
 	if err != nil {
 		return err
 	}
-	files["replay.sh"], files["README.md"] = replayFor(marker), guide
+	files["replay.sh"], files["README.md"] = replayFor(marker, files), guide
 	if err := fs.WalkDir(project, ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
@@ -129,5 +137,5 @@ func exportEvidence(dir string, project fs.FS, files map[string][]byte, marker s
 	if err = os.WriteFile(filepath.Join(dir, "README.md"), guide, 0600); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "replay.sh"), replayFor(marker), 0700)
+	return os.WriteFile(filepath.Join(dir, "replay.sh"), replayFor(marker, files), 0700)
 }

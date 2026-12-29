@@ -26,6 +26,9 @@ var (
 // Retarget projects the same descriptor snapshot and plugin input selection
 // again. FileToGenerate is absent for all-descriptor proofs.
 func (p *Proof) Retarget(lang v2.TargetLanguage) (*Proof, error) {
+	if p.refinement != nil || p.traces != nil {
+		return nil, fmt.Errorf("retarget before attaching traces or a refinement")
+	}
 	var include func(string) bool
 	if len(p.data.Inputs) != 0 {
 		include = func(path string) bool { return p.Contract.Files[path] }
@@ -41,6 +44,9 @@ func (p *Proof) Retarget(lang v2.TargetLanguage) (*Proof, error) {
 // implement the same local roles. Mixed deployments where each target
 // deliberately hosts different services need separate application proofs.
 func Pair(first, second *Proof) (*Proof, error) {
+	if first.refinement != nil || second.refinement != nil || first.traces != nil || second.traces != nil {
+		return nil, fmt.Errorf("pair observations before attaching traces or a refinement")
+	}
 	g, n := first, second
 	if g.Contract.Target == v2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT {
 		g, n = n, g

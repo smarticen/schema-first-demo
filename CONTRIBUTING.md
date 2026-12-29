@@ -16,18 +16,35 @@
 
 ## 本地检查
 
-在仓库根目录执行与改动相关的命令。首次执行前确保 Go 二进制目录在 PATH 中。
+每次推送（包括更新已有 PR）或创建 PR 前，必须确认同一版本已在本地通过全部质量检查和测试。开发时可以先跑定向测试，例如 `go test -v ./internal/codegen -run TestStreamContracts -count=1`。最终验收时，在待推送提交的干净工作区根目录按顺序执行以下命令，并核对日志中的失败、超时和跳过项。缺少工具或服务时先补齐，修复问题或改动内容后重新全量验证。未全部通过时停止推送和创建 PR，记录阻塞原因。
+
+把 Go 二进制目录加入 `PATH`。按 [CI 配置](.github/workflows/ci.yml) 安装 golangci-lint、gitleaks、ast-grep、deadcode 和 jscpd，参见[严格质量验收](docs/ecosystem.md#严格质量验收)。启动 Docker，准备好 Atlas 和 sqlc。`SF_TEST_SERVER_SCHEMA=1` 会启用使用临时 PostgreSQL 和 MySQL 实例的测试。
 
 ```sh
-go test -v ./internal/codegen -run TestStreamContracts -count=1
-task verify:all
-git diff --check
-git diff --cached --check
+(
+  set -e
+  task doctor
+  go vet ./...
+  golangci-lint run ./...
+  SF_TEST_SERVER_SCHEMA=1 task verify:all
+  task test:models TRACES=true
+  task test:formal
+  task test:polyglot
+  task test:wire
+  task test:semantics
+  task test:capacity
+  task test:pipeline
+  git diff --check
+  git diff --cached --check
+  git diff --exit-code HEAD
+)
 ```
+
+`task doctor` 只探测工具。核对每项启用的质量检查均实际执行且通过，包括项目另行配置的检查。`task verify:all` 包含协议、框架和示例应用测试。`task test:models TRACES=true` 在生成模块和业务模块中严格执行质量检查，验证生产决策并回放轨迹。其余任务覆盖 Lean 证明、跨语言互通和流水线。对照 [CI 工作流](.github/workflows/ci.yml)和 [Taskfile](Taskfile.yml) 补齐新增检查。最后确认生成和测试没有改写已跟踪文件。
 
 检查协同编辑时先运行 `task --dir examples/wiki generate`，再运行 `go -C examples/wiki/src test -race ./integration -run TestLiveDocument`。竞态检测需要受支持的平台和 C 编译器。
 
-改动流水线时，先用 `task test:capacity` 对照 Lean 证明检验两端的准入上界和排空，再用 `task test:pipeline` 对同一份契约运行 Go 和 Node 的背压、取消与图像计算测试。再用 `PIPELINE_PASSES=0 task test:pipeline` 观察轻量任务的调度成本。比较时应保持计算并行度和工作量一致。见[负载说明](tests/pipeline/README.md)。
+改动流水线时，另用 `PIPELINE_PASSES=0 task test:pipeline` 观察轻量任务的调度成本。比较时应保持计算并行度和工作量一致。见[负载说明](tests/pipeline/README.md)。
 
 改动网页后，按[快速体验](README.md#快速体验)启动应用。Todo 检查任务的增删改和刷新，Wiki 检查注册、创建空间和空间切换。
 
@@ -40,4 +57,4 @@ git diff --cached --check
 
 ## Pull Request
 
-一个 PR 聚焦一个问题。写明预期行为、实际变化、测试结果，以及兼容性和迁移影响。界面改动请附脱敏截图或复现步骤。未执行的验证请明确标注。提交前确认你有权按本仓库的 [MIT 许可证](LICENSE) 提供这些内容。
+一个 PR 聚焦一个问题。写明预期行为、实际变化、已验证的提交、执行的命令和结果，以及兼容性和迁移影响。界面改动请附脱敏截图或复现步骤。提交前确认你有权按本仓库的 [MIT 许可证](LICENSE) 提供这些内容。

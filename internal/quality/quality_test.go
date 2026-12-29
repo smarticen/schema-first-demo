@@ -173,6 +173,47 @@ func TestFindAstGrepIgnoresShadowUtilsSG(t *testing.T) {
 	}
 }
 
+func TestAstGrepChecksSeparateModuleWithoutWritingConfigs(t *testing.T) {
+	root, bin := t.TempDir(), t.TempDir()
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(root, "go.mod"), "module example.com/domain\n")
+	check := func(want string) {
+		t.Helper()
+		report, err := Check(CheckOptions{Root: root, Env: []string{"PATH=" + bin}, StrictTools: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, step := range report.Steps {
+			if step.Tool == "ast-grep" && step.Status == want {
+				return
+			}
+		}
+		t.Fatalf("expected ast-grep %s: %+v", want, report.Steps)
+	}
+	check("fail")
+	write(filepath.Join(bin, "ast-grep"), `#!/bin/sh
+[ "$1" = "--version" ] && exit 0
+[ "$1" = "scan" ] || exit 2
+if [ -f sgconfig.yml ]; then
+  [ "$#" = 1 ]
+else
+  [ "$2" = "--inline-rules" ] && [ "$3" = '`+string(RenderASTRulesYAML())+`' ]
+fi
+`)
+	check("pass")
+	cfg := filepath.Join(root, "sgconfig.yml")
+	if fileExists(cfg) {
+		t.Fatal("quality check generated configuration in the source module")
+	}
+	write(cfg, "ruleDirs: [custom]\n")
+	check("pass")
+}
+
 func TestDepguardRulesMatchCanonicalLayerBoundaries(t *testing.T) {
 	const mod = "example.com/demo"
 	rendered := RenderGolangCILintYAML(Spec{GoModule: mod, Preset: "standard", ExcludeGenerated: true})
@@ -285,6 +326,27 @@ func TestNodeQualityDoesNotRequireGoTools(t *testing.T) {
 	}
 	if MatchesIgnore("client/server/handlers/app.ts", spec) {
 		t.Fatal("business handler excluded from quality checks")
+	}
+}
+
+func TestDeadcodeOnlyUsesTestsForLibraries(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "deadcode")
+	if err := os.WriteFile(bin, []byte(`#!/bin/sh
+case "$*" in
+  "./...") echo "deadcode: $RESULT" >&2; exit 1 ;;
+  "-test ./...") echo "unused.go:1:1: unreachable func"; exit 0 ;;
+  *) exit 2 ;;
+esac
+`), 0755); err != nil {
+		t.Fatal(err)
+	}
+	issues, err := checkDeadcode(root, Spec{}, []string{"RESULT=no main packages"}, bin)
+	if err != nil || len(issues) != 1 || issues[0].File != "unused.go" {
+		t.Fatalf("library results: %v, %v", issues, err)
+	}
+	if _, err := checkDeadcode(root, Spec{}, []string{"RESULT=packages contain errors"}, bin); err == nil {
+		t.Fatal("failed analysis must not fall back to test roots")
 	}
 }
 

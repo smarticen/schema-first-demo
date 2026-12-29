@@ -12,6 +12,29 @@ import (
 	"schema-first-demo/internal/quality"
 )
 
+// A schema-only lint materializes an unbuilt skeleton. Check its imports
+// directly and run depguard against the separately compiled business module
+// if present. In a built workspace the generated module itself is loadable.
+func checkProjectLayers(source, materialized string, cfg *ProjectConfig, env []string) error {
+	if source != materialized && cfg.Codegen.BusinessDir != "" {
+		app := filepath.Join(source, cfg.Codegen.BusinessDir)
+		if fileExists(filepath.Join(app, "go.mod")) {
+			module, err := parseGoModModule(app)
+			if err != nil {
+				return err
+			}
+			if err := checkLayerImports(materialized, cfg.GoModule); err != nil {
+				return err
+			}
+			if err := checkLayerImports(app, cfg.GoModule); err != nil {
+				return err
+			}
+			return checkLayerBoundaries(app, module, env)
+		}
+	}
+	return checkLayerBoundaries(materialized, cfg.GoModule, env)
+}
+
 // checkLayerBoundaries prefers golangci-lint's depguard linter (the ecosystem
 // standard) when the binary is available, and falls back to the built-in AST
 // checker so `sf lint` still works in minimal environments without it.
@@ -31,6 +54,10 @@ func checkLayerBoundaries(absDir, goModule string, env []string) error {
 			fmt.Printf("  golangci-lint depguard could not complete; falling back to built-in AST check\n")
 		}
 	}
+	return checkLayerImports(absDir, goModule)
+}
+
+func checkLayerImports(absDir, goModule string) error {
 	violations, err := lint.CheckLayers(absDir, goModule)
 	if err != nil {
 		return err

@@ -174,11 +174,19 @@ func TestProofFromStandaloneModel(t *testing.T) {
 		// The two inputs have different language defaults and file fingerprints.
 		terms := proof.Source[bytes.Index(proof.Source, []byte("import SfCore")):]
 		language := map[string]string{targetGo: "1", targetTypeScript: "4"}[target]
-		selector := []byte("def language : Nat := " + language + "\n")
-		if bytes.Count(terms, selector) != 1 {
-			t.Fatal("missing binary target selection")
+		// This fixture deploys all three stages together. Check the target
+		// in both the reader and its deployment slice before comparing the
+		// remaining terms, including the complete graph and its links.
+		for _, decl := range []string{
+			"def language : Nat := " + language,
+			`def units : List Deployment.Slice := [⟨"monolith",` + language + `,[0, 1, 2],[],[]⟩]`,
+		} {
+			line := []byte(decl + "\n")
+			if bytes.Count(terms, line) != 1 {
+				t.Fatalf("%s: expected exactly one declaration %q", target, decl)
+			}
+			terms = bytes.Replace(terms, line, nil, 1)
 		}
-		terms = bytes.Replace(terms, selector, nil, 1)
 		// SourceCodeInfo differs with the generated language defaults.
 		// Compare all semantic terms. Each complete source is checked
 		// separately by the kernel and by the independent reader.

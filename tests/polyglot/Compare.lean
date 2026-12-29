@@ -12,6 +12,9 @@ theorem source :
     GoApp.descriptor = NodeApp.descriptor ∧ GoApp.methods = NodeApp.methods :=
   ⟨rfl, rfl, rfl, rfl⟩
 
+theorem contracts :
+    GoApp.grants = NodeApp.grants ∧ GoApp.behaviors = NodeApp.behaviors := ⟨rfl,rfl⟩
+
 theorem execution :
     GoApp.model = NodeApp.model ∧ GoApp.catalog = NodeApp.catalog ∧
     GoApp.paths = NodeApp.paths ∧ GoApp.emittedPaths = NodeApp.emittedPaths ∧
@@ -25,7 +28,7 @@ theorem endpoints :
 -- The matrix is collected separately in the two runtimes. Derive its
 -- equality from the shared method contracts, without assuming equal logs.
 theorem admission : GoApp.access = NodeApp.access := by
-  rw [← GoApp.accessMatches, ← NodeApp.accessMatches, source.2.2.2]
+  rw [← GoApp.accessMatches, ← NodeApp.accessMatches, source.2.2.2, contracts.1]
 
 theorem wire :
     GoApp.backendSchema = NodeApp.backendSchema ∧ GoApp.clientSchema = NodeApp.backendSchema :=

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"schema-first-demo/internal/backend"
 	"schema-first-demo/internal/plugin/sfgo"
 
 	"go.yaml.in/yaml/v3"
@@ -16,7 +17,7 @@ import (
 // source is a read-only application tree. Unlike project, it never supplies
 // previous generator output, manifests or a deployment database.
 func (cfg *Config) loadSource() error {
-	if !validName(cfg.Source) || cfg.Project != "" || (cfg.Target != "go" && cfg.Target != "fullstack") {
+	if !validName(cfg.Source) || cfg.Project != "" || !cfg.plan.GoModule() {
 		return fmt.Errorf("source requires a local application directory, a Go backend and no project option")
 	}
 	raw, err := os.ReadFile(filepath.Join(cfg.Source, "sf.yaml"))
@@ -34,7 +35,7 @@ func (cfg *Config) loadSource() error {
 		return err
 	}
 	if app.Target == "" {
-		app.Target = "go"
+		app.Target = backend.Go
 	}
 	if app.Target != cfg.Target || app.GoModule == "" {
 		return fmt.Errorf("source requires a matching target and go_module in sf.yaml")
@@ -48,7 +49,7 @@ func (cfg *Config) loadSource() error {
 		}
 		cfg.moduleOnly = true
 	}
-	if cfg.Target == "fullstack" && !cfg.moduleOnly {
+	if cfg.plan.Web && !cfg.moduleOnly {
 		return fmt.Errorf("fullstack source requires codegen.business_dir")
 	}
 	cfg.Name, cfg.GoModule, cfg.DB, cfg.codegen = app.Name, app.GoModule, app.DB, app.Codegen

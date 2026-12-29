@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"schema-first-demo/internal/backend"
+
 	"go.yaml.in/yaml/v3"
 )
 
@@ -16,7 +18,8 @@ func exportWebLayout(out, target string) error {
 	if err != nil {
 		return err
 	}
-	if target == targetFullStack {
+	plan := backend.Lookup(target)
+	if plan.ConnectGo() {
 		if err := ExportTemplates(root, true); err != nil {
 			return err
 		}
@@ -31,7 +34,7 @@ func exportWebLayout(out, target string) error {
 			return err
 		}
 	}
-	if err := installWebAssets(root, "web", target == targetTypeScript); err != nil {
+	if err := installWebAssets(root, "web", plan.NodeServer()); err != nil {
 		return err
 	}
 	fmt.Printf("Exported %s layout to %s\n", target, root)
@@ -47,7 +50,7 @@ func configureLayoutTarget(root string, data projectTemplateData) error {
 		if data.Target != "" {
 			values["target"] = data.Target
 		}
-		if data.Target != targetTypeScript {
+		if backend.Lookup(data.Target).GoModule() {
 			values["go_module"] = data.GoModule
 			values["db"] = data.DB
 		} else if serverDB(data.DB) {

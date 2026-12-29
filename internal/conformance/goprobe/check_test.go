@@ -43,9 +43,12 @@ func TestPoliciesAtCompiledBoundary(t *testing.T) {
 			if tc.change != nil {
 				tc.change(&r, &w)
 			}
+			// A different package may have the same constructor and a path
+			// ending in the expected import path. It must remain unconsumed.
+			const extra = "other/api.NewBookServiceMiddleware.func1"
 			o := observation{
 				Policies:   map[string]map[string]compiledPolicy{"api.BookServicePolicies": {read: r, write: w}},
-				Middleware: []string{"api.NewBookServiceMiddleware.func1"},
+				Middleware: []string{extra, "api.NewBookServiceMiddleware.func1"},
 			}
 			p, err := o.checkPolicies("api", svc)
 			if tc.change != nil {
@@ -54,6 +57,8 @@ func TestPoliciesAtCompiledBoundary(t *testing.T) {
 				}
 			} else if err != nil || !p[write].Public || p[read].TimeoutMS != 3 {
 				t.Fatalf("%v: %v", p, err)
+			} else if len(o.Middleware) != 1 || o.Middleware[0] != extra {
+				t.Fatalf("middleware owner mismatch: remaining %v", o.Middleware)
 			}
 		})
 	}

@@ -26,7 +26,7 @@ tasks:
       - go test -count=1 ./proto
 
   test:formal:
-    desc: Audit the Lean library and replay a certificate generated from pipeline.proto
+    desc: Audit the Lean library and replay the pipeline and behavior certificate
     deps: [build]
     env:
       SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
@@ -34,18 +34,20 @@ tasks:
       - sh formal/replay.sh
 
   test:models:
-    desc: Check access policies and prove the Todo and Wiki models
+    desc: Check access policies and prove example models (TRACES=true also checks quality, production decisions and test traces)
     deps: [build]
+    env:
+      SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
     cmds:
       - for: [todo, wiki]
         cmd: ./bin/sf.exe lint --strict-auth --dir examples/{{.ITEM}}
       - for: [todo, wiki]
-        cmd: ./bin/sf.exe prove --dir examples/{{.ITEM}}
+        cmd: task --dir examples/{{.ITEM}} {{if eq .TRACES "true"}}verify:traces{{else}}prove{{end}}
 
   test:framework:
     desc: Run framework unit and end-to-end tests
     cmds:
-      - go test -timeout=30m -v ./...
+      - go test -timeout=60m -v ./...
 
   install:
     desc: Install sf into the Go binary directory

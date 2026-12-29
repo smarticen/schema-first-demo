@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 
+	"schema-first-demo/internal/backend"
+
 	"github.com/gofrs/flock"
 )
 
@@ -174,7 +176,7 @@ func (p *project) load(cfg Config) error {
 		return fmt.Errorf("invalid %s, restore the committed generation state", projectState)
 	}
 	// A regenerated source module may gain or retire its TypeScript client.
-	moduleSwitch := cfg.moduleOnly && (p.old.Target == "go" || p.old.Target == "fullstack")
+	moduleSwitch := cfg.moduleOnly && p.old.Target != "" && backend.Lookup(p.old.Target).GoModule()
 	if p.old.Target != cfg.Target && !moduleSwitch {
 		return fmt.Errorf("%s already contains target %s, choose a different project for %s", cfg.Project, p.old.Target, cfg.Target)
 	}

@@ -32,7 +32,7 @@ private def image (rpc : ByteArray) : Protobuf.Image :=
       packed (field 6 (text 1 "RouteService" ++ rpc))], []⟩]
 
 private def site : Translation.Site := ⟨"route.v1.RouteService", true, true, false, "app",
-  ["Read","Upload"], [], 1, 1, "", "", 0, 0, 0, 0, false, false, "", false, 0, false⟩
+  ["Read","Upload"], [], 1, 1, "", "", 0, 0, 0, 0, false, false, "", false, 0, false, 0⟩
 
 private def route (verb path pattern matched : String) := Json.mkObj [
   ("Method", verb), ("Path", path), ("Pattern", pattern), ("Matched", matched)]

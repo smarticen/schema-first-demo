@@ -1,6 +1,11 @@
 import SfCore.Syntax
 import SfCore.Semantics
 import SfCore.Universality
+import SfCore.Software
+import SfCore.Behavior
+import SfCore.BehaviorTrace
+import SfCore.Decision
+import SfCore.Deployment
 import SfCore.Paradigms
 import SfCore.CodegenSoundness
 import SfCore.Certificate
@@ -12,6 +17,8 @@ import SfCore.TraceExamples
 import SfCore.Correspondence
 import SfCore.Routing
 import SfCore.Interfaces
+import SfCore.Roles
+import SfCore.ProtoRoles
 import SfCore.Access
 import SfCore.Mailboxes
 import SfCore.ActorTrace

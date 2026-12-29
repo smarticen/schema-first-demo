@@ -25,9 +25,10 @@ import (
 func renderGo(root string, cfg Config, api *descriptorpb.FileDescriptorSet, inputs []string) error {
 	opts := codegen.Options{
 		GoModule: cfg.GoModule, DB: cfg.DB, TemplateDir: cfg.TemplateDir,
-		Custom:      cfg.codegen.Custom,
-		Connect:     cfg.Target == "fullstack",
-		IncludeFile: func(path string) bool { return slices.Contains(inputs, path) },
+		Custom:          cfg.codegen.Custom,
+		DefaultLanguage: cfg.plan.Language,
+		Connect:         cfg.plan.ConnectGo(),
+		IncludeFile:     func(path string) bool { return slices.Contains(inputs, path) },
 	}
 	if opts.Connect {
 		if _, err := os.Stat(filepath.Join(root, "web", "index.html")); err == nil {

@@ -34,6 +34,9 @@ structure Site where
   wal : Bool
   snapshots : Nat
   supervised : Bool
+  /-- Zero means the current backend. This keeps the local catalog comparable
+      for peer builds while retaining the actual language of each remote cell. -/
+  remoteLanguage : Nat
   deriving DecidableEq
 
 structure Catalog where

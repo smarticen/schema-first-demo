@@ -32,12 +32,8 @@ for target in go typescript; do
     go) language=1 ;;
     typescript) language=4 ;;
   esac
-  grep -Fxq "def language : Nat := $language" "$proof"
-  # Compare all semantic terms. Each original byte string was checked by Lean.
-  sed -n '/^import SfCore/,$p' "$proof" | awk '
-    /^def rawInput :/ { skip = 1 }
-    /^def roots :/ { skip = 0 }
-    !skip' | sed "/^def language : Nat := $language\$/d" > "$tmp/$target/terms"
+  awk -v language="$language" -v nodes='0, 1, 2, 3, 4, 5' \
+    -f "$here/../portable.awk" "$proof" > "$tmp/$target/terms"
   test -s "$tmp/$target/terms"
 
   export SF_TRACE_FILE="$tmp/$target.json"

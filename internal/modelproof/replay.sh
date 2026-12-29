@@ -9,6 +9,15 @@ cd "$here"
 mkdir "$tmp/SfCore"
 cp lean-toolchain lakefile.lean lake-manifest.json SfCore.lean Application.lean Obligations.lean descriptor.binpb reference.binpb entries.json "$tmp/"
 cp SfCore/*.lean "$tmp/SfCore/"
+if @SF_REFINEMENT@; then
+  cp Implementation.lean RefinementCheck.lean "$tmp/"
+fi
+if @SF_DECISIONS@; then
+  cp Rules.lean RuleCheck.lean Code.lean Decisions.lean DecisionCheck.lean business-source.json "$tmp/"
+fi
+if @SF_TRACES@; then
+  cp behavior-traces.json "$tmp/"
+fi
 for file in go.json go-runtime.txt client.json node.json client-wire.json node-wire.json; do
   if [ -f "$file" ]; then cp "$file" "$tmp/"; fi
 done
@@ -31,3 +40,17 @@ grep -Fxq '@SF_AUDIT@' audit.log || {
   echo "Missing input and probe audit" >&2
   exit 1
 }
+if @SF_REFINEMENT@; then
+  lake env lean -o .lake/build/lib/lean/Implementation.olean Implementation.lean
+  check RefinementCheck.lean
+  echo "Verified all declared behavior refinements."
+fi
+if @SF_DECISIONS@; then
+  lake env lean -o .lake/build/lib/lean/Rules.olean Rules.lean
+  check -o .lake/build/lib/lean/RuleCheck.olean RuleCheck.lean
+  check -o .lake/build/lib/lean/Code.olean Code.lean
+  lake env lean -o .lake/build/lib/lean/Decisions.olean Decisions.lean
+  check --run DecisionCheck.lean
+  grep -Fxq 'Checked business source snapshot.' audit.log || exit 1
+  echo "Verified all declared decision functions."
+fi

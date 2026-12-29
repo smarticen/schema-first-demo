@@ -46,19 +46,20 @@ type Stage struct {
 }
 
 type Node struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Kind            string `json:"kind"` // "service" | "module" | "db" | "cache" | "mq" | "ext" | "event"
-	Language        string `json:"language,omitempty"`
-	DeploymentUnit  string `json:"deployment_unit,omitempty"`
-	Domain          string `json:"domain,omitempty"`
-	Owner           string `json:"owner,omitempty"`
-	Summary         string `json:"summary,omitempty"`
-	Concurrency     string `json:"concurrency,omitempty"`
-	StateMode       string `json:"state_mode,omitempty"`
-	LocalityZone    string `json:"locality_zone,omitempty"`
-	Supervision     string `json:"supervision,omitempty"`
-	CodegenBoundary string `json:"codegen_boundary,omitempty"`
+	Behavior        *sfarchv2.BehaviorSpec `json:"behavior,omitempty"`
+	ID              string                 `json:"id"`
+	Name            string                 `json:"name"`
+	Kind            string                 `json:"kind"` // "service" | "module" | "db" | "cache" | "mq" | "ext" | "event"
+	Language        string                 `json:"language,omitempty"`
+	DeploymentUnit  string                 `json:"deployment_unit,omitempty"`
+	Domain          string                 `json:"domain,omitempty"`
+	Owner           string                 `json:"owner,omitempty"`
+	Summary         string                 `json:"summary,omitempty"`
+	Concurrency     string                 `json:"concurrency,omitempty"`
+	StateMode       string                 `json:"state_mode,omitempty"`
+	LocalityZone    string                 `json:"locality_zone,omitempty"`
+	Supervision     string                 `json:"supervision,omitempty"`
+	CodegenBoundary string                 `json:"codegen_boundary,omitempty"`
 }
 
 type Edge struct {
@@ -210,6 +211,7 @@ func generate(gen *protogen.Plugin, fallback sfarchv2.TargetLanguage, reference 
 		}
 		graph.Nodes = append(graph.Nodes, Node{
 			ID:              si.fullName,
+			Behavior:        arch.CellByFullName[n].Behavior,
 			Name:            si.shortName,
 			Kind:            kind,
 			DeploymentUnit:  si.unit,
