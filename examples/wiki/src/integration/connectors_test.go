@@ -24,7 +24,7 @@ func (s scenario) connect(kind, base, root string) *gen.Source {
 	checkCall(s.T, err)
 	s.Setenv("WIKI_CONNECTIONS", string(raw))
 	input := &gen.Source{SpaceId: s.space, SourceType: kind, Name: kind, Config: map[string]string{"connection": "tenant", "root": root}}
-	doc, err := s.work.CreateSource(s.Context(), input)
+	doc, err := s.createSource(s.Context(), input)
 	checkCall(s.T, err)
 	return doc
 }
@@ -102,7 +102,7 @@ func TestHelpMirrorLifecycle(t *testing.T) {
 		t.Fatal(snap)
 	}
 	s.pullCount(doc, 0)
-	if err = s.work.DeleteSource(ctx, uuid.MustParse(old)); err == nil {
+	if err = s.deleteSource(ctx, uuid.MustParse(old)); err == nil {
 		t.Fatal("direct child deletion")
 	}
 	status.Store(503)
@@ -128,7 +128,7 @@ func TestHelpMirrorLifecycle(t *testing.T) {
 	if p.Documents != 2 || p.Media != 1 || p.Pages != 2 || len(s.pages()) != 2 {
 		t.Fatal(p)
 	}
-	checkCall(t, s.work.DeleteSource(ctx, doc.ID))
+	checkCall(t, s.deleteSource(ctx, doc.ID))
 	if len(s.pages()) != 0 {
 		t.Fatal("pages survived root deletion")
 	}

@@ -52,7 +52,7 @@ func TestNewUnparsedSourceHoldsSpace(t *testing.T) {
 	s := example(t)
 	_, _, id := s.textQuestion()
 	q := switchRequest(id, "R2")
-	source, err := s.work.CreateSource(t.Context(), &gen.Source{SpaceId: s.space, Name: "新材料", SourceType: "markdown", Config: map[string]string{"content": "增加说明"}})
+	source, err := s.createSource(t.Context(), &gen.Source{SpaceId: s.space, Name: "新材料", SourceType: "markdown", Config: map[string]string{"content": "增加说明"}})
 	checkCall(t, err)
 	s.decision(q, "pending", "")
 	_, _, err = s.work.Sync(t.Context(), source.ID.String(), false)
@@ -145,7 +145,7 @@ func TestRangeOverlapAndWithdrawal(t *testing.T) {
 	s.decision(memberRequest(id, "main", "7.0", 1), "certain", "不支持")
 	s.decision(memberRequest(id, "maint", "6.1.8", 1), "unknown", "")
 	s.decision(memberRequest(id, "main", "6.1.5", 1), "incomplete", "")
-	checkCall(t, s.work.DeleteSource(t.Context(), no.ID))
+	checkCall(t, s.deleteSource(t.Context(), no.ID))
 	s.decision(memberRequest(id, "main", "7.0", 1), "unknown", "")
 	s.decision(memberRequest(id, "main", "6.1.8", 1), "certain", "支持")
 }
@@ -228,7 +228,7 @@ func TestDynamicWitnessNeedsOwnerAndMembership(t *testing.T) {
 		return nil
 	}
 	withdrawn := verify()
-	checkCall(t, s.work.DeleteSource(t.Context(), withdrawn.ID))
+	checkCall(t, s.deleteSource(t.Context(), withdrawn.ID))
 	other := verify()
 	if other.ID == withdrawn.ID {
 		t.Fatal("withdrawn owner observation in witness")

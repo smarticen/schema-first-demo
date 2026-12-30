@@ -68,7 +68,7 @@ func (l WebLayout) Render(emit func(string, []byte) error) error {
 			}
 		case l.View == Headless:
 			switch rel {
-			case "package.json", "package-lock.json", "tsconfig.json", "biome.json":
+			case "package.json", "tsconfig.json", "biome.json":
 			default:
 				return nil
 			}

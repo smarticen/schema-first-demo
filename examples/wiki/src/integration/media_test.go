@@ -71,7 +71,7 @@ func TestMediaRequiresCurrentGrant(t *testing.T) {
 	_, err = l.work.ShareMedia(l.ctx, grant)
 	checkCall(t, err)
 	l.checkHTTP("GET", share.Url, "", "", "", 403)
-	checkCall(t, l.work.DeleteSource(l.ctx, doc.ID))
+	checkCall(t, f.deleteSource(l.ctx, doc.ID))
 	l.checkHTTP("GET", asset.SignedUrl, "", owner, "", 403)
 }
 func checkRange(t *testing.T, req *http.Request, status int, want []byte) {

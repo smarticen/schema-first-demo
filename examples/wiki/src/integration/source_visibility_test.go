@@ -51,7 +51,7 @@ func TestSourceVisibilityDuringProviderReview(t *testing.T) {
 	if len(raw) != 3 {
 		t.Fatal("internal ownership list lost the held source", raw)
 	}
-	checkCall(t, s.work.DeleteSource(ctx, root.ID))
+	checkCall(t, s.deleteSource(ctx, root.ID))
 	raw, err = s.deps.Source.ListSources(ctx, gen.ListScope("space_id", s.space))
 	checkCall(t, err)
 	if len(raw) != 0 || len(s.pages()) != 0 {

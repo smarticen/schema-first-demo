@@ -11,34 +11,19 @@ import (
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 )
 
-func (work *Workspace) CreateMetaSchema(ctx context.Context, item *gen.MetaSchema) (*gen.MetaSchema, error) {
+func (work *Workspace) BeforeCreateMetaSchema(ctx context.Context, item *gen.MetaSchema) error {
 	if item == nil {
-		return nil, gen.ErrMetaSchemaInvalidArgument
+		return gen.ErrMetaSchemaInvalidArgument
 	}
 	item.ID, item.Version = uuid.Nil, 1
-	return work.saveDefinition(ctx, item, work.schemas.CreateMetaSchema)
+	return work.validateBlueprint(ctx, item)
 }
 
-func (work *Workspace) UpdateMetaSchema(ctx context.Context, item *gen.MetaSchema) (*gen.MetaSchema, error) {
+func (work *Workspace) BeforeUpdateMetaSchema(ctx context.Context, item *gen.MetaSchema) error {
 	if item == nil || item.ID == uuid.Nil || item.Version < 1 {
-		return nil, gen.ErrMetaSchemaInvalidArgument
+		return gen.ErrMetaSchemaInvalidArgument
 	}
-	return work.saveDefinition(ctx, item, work.schemas.UpdateMetaSchema)
-}
-
-type writeDefinition func(context.Context, *gen.MetaSchema) (*gen.MetaSchema, error)
-
-func (work *Workspace) saveDefinition(ctx context.Context, item *gen.MetaSchema, write writeDefinition) (*gen.MetaSchema, error) {
-	var saved *gen.MetaSchema
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.validateBlueprint(ctx, item); err != nil {
-			return err
-		}
-		var err error
-		saved, err = write(ctx, item)
-		return err
-	})
-	return saved, err
+	return work.validateBlueprint(ctx, item)
 }
 
 func validInstancePolicy(policy, choices string) bool {
@@ -180,13 +165,40 @@ func (e *evolution) previewTarget(proposed *blueprint, r retirement) (*blueprint
 	return proposed, nil
 }
 
-func (work *Workspace) DeleteMetaSchema(ctx context.Context, id uuid.UUID) error {
+type pendingRetirementKey struct{}
+
+type pendingRetirement struct {
+	req    *meta.RetireSchemaRequest
+	report *meta.SchemaChange
+	plan   *inboundMerge
+}
+
+func (work *Workspace) BeforeDeleteMetaSchema(ctx context.Context, id uuid.UUID) (context.Context, error) {
 	stored, err := work.schemas.GetMetaSchema(ctx, id)
 	if err != nil {
-		return err
+		return ctx, err
 	}
-	_, err = work.RetireSchema(ctx, &meta.RetireSchemaRequest{SpaceId: stored.SpaceId, Id: id.String(), Version: stored.Version, Strategy: "archive"})
-	return err
+	req := &meta.RetireSchemaRequest{SpaceId: stored.SpaceId, Id: id.String(), Version: stored.Version, Strategy: "archive"}
+	if err := work.check(ctx, req.SpaceId); err != nil {
+		return ctx, err
+	}
+	e, err := work.evolution(ctx, req.SpaceId)
+	if err != nil {
+		return ctx, err
+	}
+	report, plan, err := work.prepareRetirement(ctx, e, req)
+	if err != nil {
+		return ctx, err
+	}
+	return context.WithValue(ctx, pendingRetirementKey{}, pendingRetirement{req: req, report: report, plan: plan}), nil
+}
+
+func (work *Workspace) AfterDeleteMetaSchema(ctx context.Context, _ uuid.UUID) error {
+	pending, ok := ctx.Value(pendingRetirementKey{}).(pendingRetirement)
+	if !ok {
+		return nil
+	}
+	return work.finishRetirement(ctx, pending.req, pending.report, pending.plan)
 }
 
 func (work *Workspace) RetireSchema(ctx context.Context, req *meta.RetireSchemaRequest) (*meta.SchemaChange, error) {
@@ -214,41 +226,53 @@ func (work *Workspace) RetireSchema(ctx context.Context, req *meta.RetireSchemaR
 	})
 	return report, err
 }
-func (work *Workspace) stageRetirement(ctx context.Context, e *evolution, req *meta.RetireSchemaRequest) (*meta.SchemaChange, error) {
+func (work *Workspace) prepareRetirement(ctx context.Context, e *evolution, req *meta.RetireSchemaRequest) (*meta.SchemaChange, *inboundMerge, error) {
 	item := e.queued[req.Id]
 	if item == nil {
-		return nil, gen.ErrMetaSchemaNotFound
+		return nil, nil, gen.ErrMetaSchemaNotFound
 	}
 	if req.Version != item.Version {
-		return nil, errors.Conflict("VERSION", "蓝图已被更新，请刷新后重试")
+		return nil, nil, errors.Conflict("VERSION", "蓝图已被更新，请刷新后重试")
 	}
 	r := retirement{req.Strategy, req.TargetId}
 	report, plan, err := work.preparedPreview(ctx, e, item, r)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err = blocked(report); err != nil {
-		return report, err
+		return report, nil, err
 	}
 	if req.MergeReview != report.CoverageToken {
-		return report, invalid("请重新预览合并并确认受影响的关联、清单和属性")
+		return report, nil, invalid("请重新预览合并并确认受影响的关联、清单和属性")
+	}
+	return report, plan, nil
+}
+
+func (work *Workspace) finishRetirement(ctx context.Context, req *meta.RetireSchemaRequest, report *meta.SchemaChange, plan *inboundMerge) error {
+	if report.Strategy == "obsolete" {
+		if plan != nil {
+			return work.applyInbound(ctx, plan)
+		}
+		return nil
+	}
+	if err := work.store.Write(ctx, gen.QueryRetire, req.SpaceId, req.Id, req.Strategy, req.TargetId); err != nil {
+		return err
+	}
+	if plan != nil {
+		return work.saveInbound(ctx, plan)
+	}
+	return nil
+}
+
+func (work *Workspace) stageRetirement(ctx context.Context, e *evolution, req *meta.RetireSchemaRequest) (*meta.SchemaChange, error) {
+	report, plan, err := work.prepareRetirement(ctx, e, req)
+	if err != nil {
+		return report, err
 	}
 	if err = work.schemas.DeleteMetaSchema(ctx, uuidFrom(req.Id)); err != nil {
 		return report, err
 	}
-	if report.Strategy == "obsolete" {
-		if plan != nil {
-			err = work.applyInbound(ctx, plan)
-		}
-		return report, err
-	}
-	if err = work.store.Write(ctx, gen.QueryRetire, req.SpaceId, req.Id, r.strategy, r.target); err != nil {
-		return report, err
-	}
-	if plan != nil {
-		err = work.saveInbound(ctx, plan)
-	}
-	return report, err
+	return report, work.finishRetirement(ctx, req, report, plan)
 }
 func validateRetirement(r retirement) error {
 	if r.strategy != "archive" && r.strategy != "merge" && r.strategy != "delete" {

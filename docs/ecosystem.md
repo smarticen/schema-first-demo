@@ -31,8 +31,8 @@
 | 页面 | React 19、[React Router](https://reactrouter.com/start/declarative/routing)、Vite 8、[Tailwind CSS 4](https://tailwindcss.com/docs/installation/using-vite) | [资源页面](buf.md#资源页面)从 Proto 推导列表、表单、详情和关联选择，使用 Protovalidate 校验请求。开发时 Vite 代理同源请求，构建后由服务直接提供静态文件 |
 | 交互与样式 | [Radix UI](https://www.radix-ui.com/)、Lucide、class-variance-authority、clsx、tailwind-merge | 复用对话框、复选框和切换组。提供 [shadcn/ui 配置](https://ui.shadcn.com/docs/installation/vite)和按钮组件，按需引入更多组件 |
 | Node 接口 | `@bufbuild/protovalidate`、Connect handler 和 interceptor、`lru-cache`、`limiter` | 生成策略与注册表。保留应用自己的鉴权入口，按消息检查流输入，审计只记录元数据 |
-| 并发与数据 | `p-queue`、`@sindresorhus/fnv1a`、Piscina、`node:sqlite`、[pg](https://node-postgres.com/features/pooling)、[mysql2](https://sidorares.github.io/node-mysql2/docs/examples/connections/create-pool) | PostgreSQL 和 MySQL 按需安装驱动，全部资源共用连接池。进程内队列和 UTF-8 分片。Todo 和 CRUD 资源以有界队列把 SQLite 操作移出事件循环。并行计算示例用 Piscina 共享预分配的帧缓冲区，见[流水线测试](../tests/pipeline/README.md) |
-| 工具链 | npm workspaces、TypeScript strict、Biome、Node Test Runner、Playwright、axe-core、Autocannon | 应用依赖固定在 [package-lock.json](../templates/typescript/package-lock.json)。浏览器与负载工具隔离在框架测试中 |
+| 并发与数据 | `p-queue`、`@sindresorhus/fnv1a`、Piscina、`node:sqlite`、[pg](https://node-postgres.com/features/pooling)、[mysql2](https://sidorares.github.io/node-mysql2/docs/examples/connections/create-pool) | PostgreSQL 和 MySQL 按需安装驱动，全部资源共用连接池。进程内队列和 UTF-8 分片。Todo 和 CRUD 资源以有界队列把 SQLite 操作移出事件循环。并行计算可使用 Piscina 共享预分配的帧缓冲区 |
+| 工具链 | npm workspaces、TypeScript strict、Biome、Node Test Runner、Playwright、axe-core、Autocannon | 应用依赖在各自根目录通过 `package-lock.json` 锁定（版本参考 [package.json](../templates/typescript/package.json)）。浏览器与负载工具隔离在框架测试中 |
 
 ## 插件与模板
 
@@ -56,7 +56,7 @@
 ## 验收与回退
 
 - `sf lint` 使用 `buf lint` 和拓扑检查。Go 分层约束优先通过 depguard 执行，在工具缺失或包无法加载时回退 Go AST。两者读取同一份 [LayerBoundaries](../internal/lint/) 规则。
-- `sf quality check` 显示工具缺失或失败。缺少 golangci-lint 或 gitleaks 时可运行内置复杂度或密钥检查。`sf verify --strict-tools` 将本次检查所需的缺失工具视为失败。Node 独立项目跳过 Go 专用检查。
+- `sf quality check` 调用外部 `golangci-lint`、`gitleaks`、`ast-grep`、`deadcode` 和 `jscpd`，显示工具缺失或失败（不提供内置复杂度或密钥扫描回退）。`sf verify --strict-tools` 将本次检查所需的缺失工具视为失败。Node 独立项目跳过 Go 专用检查。
 - 运行时的本地缓存、幂等、邮箱和限流受单进程限制。多个实例需要按业务语义选择共享存储、网关或消息系统。`sf docs build` 通过 Astro Starlight、Mermaid 和 LikeC4 生成独立文档。
 
 ### 严格质量验收

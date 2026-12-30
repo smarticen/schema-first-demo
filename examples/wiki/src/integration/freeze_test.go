@@ -163,7 +163,7 @@ func TestWithdrawalAfterFreezeNeverPublishes(t *testing.T) {
 	typ.Title = "下一版"
 	s.schema(typ)
 	g.during(s, "failed", func() {
-		checkCall(t, s.work.DeleteSource(t.Context(), doc.ID))
+		checkCall(t, s.deleteSource(t.Context(), doc.ID))
 		if _, err := s.work.Read(t.Context(), s.space, doc.ID.String(), ""); err == nil {
 			t.Fatal("source survived loss")
 		}

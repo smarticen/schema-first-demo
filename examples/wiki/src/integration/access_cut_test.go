@@ -18,7 +18,7 @@ func TestOwnerGrantsAndReceipts(t *testing.T) {
 	const alice, bob, carol = "alice@example.org", "bob@example.org", "carol@example.org"
 	member := func(email string) context.Context { return biz.WithUser(t.Context(), biz.Account{Email: email}) }
 	a, b, c := member(alice), member(bob), member(carol)
-	team, err := work.CreateSpace(a, &gen.Space{Name: "团队空间", Slug: "team"})
+	team, err := f.createSpace(a, &gen.Space{Name: "团队空间", Slug: "team"})
 	checkCall(t, err)
 	id := team.ID.String()
 	invite, token, err := work.Invite(a, id, bob, "owner")
@@ -144,7 +144,7 @@ func TestDirectoryCannotCrossCuts(t *testing.T) {
 	if _, err = s.work.BrowseDirectory(s.Context(), ask); err == nil {
 		t.Fatal("cursor reused after publication")
 	}
-	checkCall(t, s.work.DeleteSource(s.Context(), a.ID))
+	checkCall(t, s.deleteSource(s.Context(), a.ID))
 	if s.generation() != initial+1 {
 		t.Fatal("withdrawal counted as publication")
 	}
@@ -293,7 +293,7 @@ func TestSingleReadAndWholeInventoryAgree(t *testing.T) {
 	ctx := t.Context()
 	compare := func(stage string, count int) map[string]*gen.WikiPage {
 		t.Helper()
-		pages, err := s.work.ListWikiPages(ctx, gen.ListScope("space_id", s.space))
+		pages, err := s.listWikiPages(ctx, gen.ListScope("space_id", s.space))
 		checkCall(t, err)
 		if len(pages) != count {
 			t.Fatalf("%s: got %d pages, want %d", stage, len(pages), count)
@@ -301,7 +301,7 @@ func TestSingleReadAndWholeInventoryAgree(t *testing.T) {
 		index := map[string]*gen.WikiPage{}
 		for _, want := range pages {
 			index[want.Title] = want
-			got, err := s.work.GetWikiPage(ctx, want.ID)
+			got, err := s.getWikiPage(ctx, want.ID)
 			checkCall(t, err)
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("%s: individual page diverged from full inventory: %v vs %v", stage, got, want)
@@ -322,7 +322,7 @@ func TestSingleReadAndWholeInventoryAgree(t *testing.T) {
 	if pending["说明"] == nil || pending["说明"].ID != other.ID {
 		t.Fatal("unaffected page missing during replacement", pending)
 	}
-	link, err := s.work.GetWikiPage(ctx, old.ID)
+	link, err := s.getWikiPage(ctx, old.ID)
 	checkCall(t, err)
 	if link.ID != old.ID || link.Quality != "pending" || link.Title == old.Title ||
 		link.MarkdownBody != "" || link.Summary != "" || len(link.SourceRefs) != 0 ||

@@ -1,0 +1,43 @@
+# {{.Table.Name}}
+
+> 数据表文档，由迁移回放后的 schema 自动生成。
+
+{{- if .Table.Type}}
+类型：`{{.Table.Type}}`
+
+{{- end}}
+## 列
+
+{{mdTable .ColHeaders .ColRows}}
+{{- if .Table.Indexes}}
+
+## 索引
+
+{{range .Table.Indexes}}### `{{.Name}}`
+
+```sql
+{{trim .Def}}
+```
+
+{{end}}
+{{- end}}
+{{- if .Table.Constraints}}
+
+## 约束
+
+{{range .Table.Constraints}}### `{{.Name}}`
+
+```sql
+{{trim .Def}}
+```
+
+{{end}}
+{{- end}}
+{{- if .Relations}}
+
+## 关系
+
+{{- range .Relations}}
+- `{{.Table}}({{join .Columns ", "}})` → `{{.ParentTable}}({{join .ParentColumns ", "}})`
+{{- end}}
+{{- end}}

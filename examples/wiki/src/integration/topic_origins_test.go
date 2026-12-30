@@ -46,7 +46,7 @@ func TestTopicOriginsRecoverWithdrawnRegistration(t *testing.T) {
 	raw := s.source("初次", "旧原件", schema, map[string]string{"event_id": "business:id"})
 	s.refresh("succeeded")
 	initial := s.pages()[0]
-	checkCall(t, s.work.DeleteSource(t.Context(), raw.ID))
+	checkCall(t, s.deleteSource(t.Context(), raw.ID))
 	if len(s.pages()) != 0 {
 		t.Fatal("withdrawn page still visible")
 	}
@@ -80,7 +80,7 @@ func TestTopicOriginsAliasCollapseBlockedBeforeSave(t *testing.T) {
 		t.Fatal("no explicit collision impact", change)
 	}
 	schema.InstanceList = "甲|乙"
-	if _, err := s.work.UpdateMetaSchema(t.Context(), schema); err == nil {
+	if _, err := s.updateMetaSchema(t.Context(), schema); err == nil {
 		t.Fatal("two published topics folded")
 	}
 	if len(s.inspect().Pending) != 0 || s.read(a.PageKey).TopicId != a.TopicId || s.read(b.PageKey).TopicId != b.TopicId {
@@ -111,7 +111,7 @@ func TestTopicOriginsAliasSwapCannotRetargetAnIncomingAssociation(t *testing.T) 
 		t.Fatal("incoming alias drift was not visible", change)
 	}
 	products.InstanceList = swap
-	if _, err := s.work.UpdateMetaSchema(t.Context(), products); err == nil {
+	if _, err := s.updateMetaSchema(t.Context(), products); err == nil {
 		t.Fatal("unchanged source was redirected to another product")
 	}
 	origin.Config["owner"] = before.TopicId
@@ -131,7 +131,7 @@ func TestTopicOriginsAliasCannotClaimWithdrawnSubject(t *testing.T) {
 	raw := s.source("乙", "乙的原稿", schema, nil)
 	s.refresh("succeeded")
 	id := s.read("objects/乙.md").TopicId
-	checkCall(t, s.work.DeleteSource(t.Context(), raw.ID))
+	checkCall(t, s.deleteSource(t.Context(), raw.ID))
 	if len(s.pages()) != 1 {
 		t.Fatal("the withdrawn subject is still visible")
 	}
@@ -266,7 +266,7 @@ func TestTopicOriginsFactFilterDoesNotFallBackToAnotherTitle(t *testing.T) {
 	s.decision(q, "certain", "支持")
 	q.Subject = first.TopicId
 	s.decision(q, "incomplete", "")
-	checkCall(t, s.work.DeleteSource(t.Context(), old.ID))
+	checkCall(t, s.deleteSource(t.Context(), old.ID))
 	s.decision(q, "incomplete", "")
 	q.Subject = own
 	s.decision(q, "certain", "支持")

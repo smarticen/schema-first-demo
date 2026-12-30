@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -33,6 +32,7 @@ func TestBehaviorDocs(t *testing.T) {
 		Cell: &archir.Cell{HasArchV2: true},
 	}
 	ref := &reference{
+		C4:   "specification {}",
 		Docs: &richDocs{Services: []*richService{svc, plain}},
 		Graph: &sftopology.Graph{Nodes: []sftopology.Node{
 			{ID: svc.FullName, Name: svc.Name, Kind: "service", Behavior: model},
@@ -40,23 +40,13 @@ func TestBehaviorDocs(t *testing.T) {
 		}},
 	}
 	site := docSite{Name: "Inspection", Reference: ref}
-	raw, err := json.Marshal(model)
-	if err != nil {
-		t.Fatal(err)
+	if !strings.Contains(serviceMarkdown(svc), "## 行为模型") || !strings.Contains(serviceMarkdown(svc), `id="behavior"`) {
+		t.Error("service markdown missing behavior section or anchor")
 	}
-	page := ref.serviceMDX(svc, "services/gate")
-	for _, want := range []string{"BehaviorExplorer.astro", "<BehaviorExplorer ", "model={" + string(raw) + "}"} {
-		if !strings.Contains(page, want) {
-			t.Errorf("service page missing %q", want)
-		}
+	if strings.Contains(serviceMarkdown(plain), "## 行为模型") {
+		t.Error("unexpected behavior section for a service without behavior")
 	}
-	if strings.Contains(page, "</script>") {
-		t.Error("unescaped event in MDX")
-	}
-	if strings.Contains(ref.serviceMDX(plain, "services/scale"), "BehaviorExplorer") {
-		t.Error("unexpected explorer for a service without behavior")
-	}
-	topology := ref.architectureMDX("architecture/topology")
+	topology := ref.architectureMarkdown()
 	if !strings.Contains(topology, "/services/gate/#behavior") || strings.Contains(topology, "/services/scale/#behavior") {
 		t.Error("architecture must link to behavior only for services that declare it")
 	}
@@ -74,9 +64,9 @@ func TestBehaviorDocs(t *testing.T) {
 	pub := site.publicCopyForTest()
 	public := renderExportMarkdown(pub, true)
 	for _, p := range pub.Reference.pagesForSite(pub) {
-		public += p.Markdown + p.MDX
+		public += p.Markdown
 	}
-	for _, term := range []string{"inspecting", "verdict", "#behavior", "BehaviorExplorer"} {
+	for _, term := range []string{"inspecting", "verdict", "#behavior"} {
 		if strings.Contains(public, term) {
 			t.Errorf("public docs leaked %q", term)
 		}

@@ -1,35 +1,12 @@
 package service
 
-import (
-	"context"
+import "context"
 
-	"{{.GoModule}}/internal/biz"
-	"github.com/google/uuid"
-)
-
-// Generated repository tests pass nil to exercise the usecase directly.
-func selectAction[Input, Result any](
-	fallback func(context.Context, Input) (Result, error),
-	app biz.{{.Bindings.Application}},
-	action func(biz.{{.Bindings.Application}}, context.Context, Input) (Result, error),
-) func(context.Context, Input) (Result, error) {
-	if app == nil {
-		return fallback
+func inResourceTx(ctx context.Context, uc any, fn func(context.Context) error) error {
+	if tx, ok := uc.(interface {
+		InTx(context.Context, func(context.Context) error) error
+	}); ok {
+		return tx.InTx(ctx, fn)
 	}
-	return func(ctx context.Context, input Input) (Result, error) {
-		return action(app, ctx, input)
-	}
-}
-
-func selectDelete(
-	fallback func(context.Context, uuid.UUID) error,
-	app biz.{{.Bindings.Application}},
-	action func(biz.{{.Bindings.Application}}, context.Context, uuid.UUID) error,
-) func(context.Context, uuid.UUID) error {
-	if app == nil {
-		return fallback
-	}
-	return func(ctx context.Context, id uuid.UUID) error {
-		return action(app, ctx, id)
-	}
+	return fn(ctx)
 }

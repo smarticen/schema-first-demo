@@ -140,7 +140,7 @@ func installRPCWeb(root string, cfg *ProjectConfig) error {
 func ensureWebDeps(web string, node bool, env []string) error {
 	manifest := filepath.Join(web, "package.json")
 	if !fileExists(manifest) {
-		files := []string{"package-lock.json", "tsconfig.json", "biome.json"}
+		files := []string{"tsconfig.json", "biome.json"}
 		if node {
 			files = append(files, "server/package.json")
 		}
@@ -151,7 +151,11 @@ func ensureWebDeps(web string, node bool, env []string) error {
 		}
 	}
 	digest := sha256.New()
-	manifests := []string{"package.json", "package-lock.json"}
+	hasLockfile := fileExists(filepath.Join(web, "package-lock.json"))
+	manifests := []string{"package.json"}
+	if hasLockfile {
+		manifests = append(manifests, "package-lock.json")
+	}
 	if fileExists(filepath.Join(web, "server", "package.json")) {
 		manifests = append(manifests, "server/package.json")
 	}
@@ -175,7 +179,11 @@ func ensureWebDeps(web string, node bool, env []string) error {
 	if bytes.Equal(previous, digest.Sum(nil)) && fileExists(filepath.Join(web, esPlugin)) {
 		return nil
 	}
-	if err := runCmd(web, env, "npm", "ci", "--include=dev", "--ignore-scripts", "--no-fund", "--no-audit"); err != nil {
+	installCmd := "install"
+	if hasLockfile {
+		installCmd = "ci"
+	}
+	if err := runCmd(web, env, "npm", installCmd, "--include=dev", "--ignore-scripts", "--no-fund", "--no-audit"); err != nil {
 		return err
 	}
 	if !fileExists(filepath.Join(web, esPlugin)) {

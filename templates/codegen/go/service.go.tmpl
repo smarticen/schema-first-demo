@@ -70,10 +70,42 @@ func (s *{{.Service.GoName}}) {{.Service.CreateMethod.GoName}}(ctx context.Conte
 	req = proto.CloneOf(req)
 	fieldbehavior.ClearFields(req, annotations.FieldBehavior_OUTPUT_ONLY)
 {{- end}}
-	item, err := {{if .Project.Bindings.OverridesMethod (printf "Create%s" .Service.Resource)}}selectAction(s.uc.Create{{.Service.Resource}},s.app,biz.{{.Project.Bindings.Application}}.Create{{.Service.Resource}}){{else}}s.uc.Create{{.Service.Resource}}{{end}}(ctx, convert{{.Service.Resource}}({{if .Service.CreateInField}}req.Get{{.Service.CreateInField}}(){{else}}req{{end}}))
+{{- $beforeCreate := .Project.Bindings.HasHook (printf "BeforeCreate%s" .Service.Resource) -}}
+{{- $afterCreate := .Project.Bindings.HasHook (printf "AfterCreate%s" .Service.Resource) -}}
+{{- if or $beforeCreate $afterCreate}}
+	in := convert{{.Service.Resource}}({{if .Service.CreateInField}}req.Get{{.Service.CreateInField}}(){{else}}req{{end}})
+	var item *biz.{{.Service.Resource}}
+	err := inResourceTx(ctx, s.uc, func(ctx context.Context) error {
+{{- if $beforeCreate}}
+		if s.app != nil {
+			if err := s.app.BeforeCreate{{.Service.Resource}}(ctx, in); err != nil {
+				return err
+			}
+		}
+{{- end}}
+		var err error
+		item, err = s.uc.Create{{.Service.Resource}}(ctx, in)
+		if err != nil {
+			return err
+		}
+{{- if $afterCreate}}
+		if s.app != nil {
+			if err := s.app.AfterCreate{{.Service.Resource}}(ctx, item); err != nil {
+				return err
+			}
+		}
+{{- end}}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
+{{- else}}
+	item, err := s.uc.Create{{.Service.Resource}}(ctx, convert{{.Service.Resource}}({{if .Service.CreateInField}}req.Get{{.Service.CreateInField}}(){{else}}req{{end}}))
+	if err != nil {
+		return nil, err
+	}
+{{- end}}
 	return convert{{.Service.Resource}}Reply(item), nil
 }
 
@@ -82,7 +114,37 @@ func (s *{{.Service.GoName}}) {{.Service.GetMethod.GoName}}(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
-	item, err := {{if .Project.Bindings.OverridesMethod (printf "Get%s" .Service.Resource)}}selectAction(s.uc.Get{{.Service.Resource}},s.app,biz.{{.Project.Bindings.Application}}.Get{{.Service.Resource}}){{else}}s.uc.Get{{.Service.Resource}}{{end}}(ctx, id)
+{{- $beforeGet := .Project.Bindings.HasHook (printf "BeforeGet%s" .Service.Resource) -}}
+{{- $afterGet := .Project.Bindings.HasHook (printf "AfterGet%s" .Service.Resource) -}}
+{{- if or $beforeGet $afterGet}}
+	var item *biz.{{.Service.Resource}}
+	err = inResourceTx(ctx, s.uc, func(ctx context.Context) error {
+{{- if $beforeGet}}
+		if s.app != nil {
+			var err error
+			ctx, err = s.app.BeforeGet{{.Service.Resource}}(ctx, id)
+			if err != nil {
+				return err
+			}
+		}
+{{- end}}
+		var err error
+		item, err = s.uc.Get{{.Service.Resource}}(ctx, id)
+		if err != nil {
+			return err
+		}
+{{- if $afterGet}}
+		if s.app != nil {
+			if err := s.app.AfterGet{{.Service.Resource}}(ctx, item); err != nil {
+				return err
+			}
+		}
+{{- end}}
+		return nil
+	})
+{{- else}}
+	item, err := s.uc.Get{{.Service.Resource}}(ctx, id)
+{{- end}}
 	if err != nil {
 		return nil, err
 	}
@@ -102,12 +164,40 @@ func (s *{{.Service.GoName}}) {{.Service.ListMethod.GoName}}(ctx context.Context
 		opts = append(opts, biz.ListScope({{quote .Service.ScopeColumn}}, scope))
 	}
 {{- end}}
-{{- if .Project.Bindings.OverridesMethod (printf "List%s" .Service.ResourcePlural)}}
-	list := s.uc.List{{.Service.ResourcePlural}}
-	if s.app != nil {
-		list = s.app.List{{.Service.ResourcePlural}}
-	}
-	items, err := list(ctx, opts...)
+{{- $beforeList := .Project.Bindings.HasHook (printf "BeforeList%s" .Service.ResourcePlural) -}}
+{{- $afterList := .Project.Bindings.HasHook (printf "AfterList%s" .Service.ResourcePlural) -}}
+{{- if or $beforeList $afterList}}
+	var items []*biz.{{.Service.Resource}}
+	err = inResourceTx(ctx, s.uc, func(ctx context.Context) error {
+		callOpts := opts
+{{- if $beforeList}}
+		if s.app != nil {
+			listOpts := biz.ListOptions{Limit: default{{.Service.Resource}}PageSize}
+			for _, opt := range opts {
+				opt(&listOpts)
+			}
+			var err error
+			ctx, err = s.app.BeforeList{{.Service.ResourcePlural}}(ctx, &listOpts)
+			if err != nil {
+				return err
+			}
+			callOpts = []biz.ListOption{func(o *biz.ListOptions) { *o = listOpts }}
+		}
+{{- end}}
+		var err error
+		items, err = s.uc.List{{.Service.ResourcePlural}}(ctx, callOpts...)
+		if err != nil {
+			return err
+		}
+{{- if $afterList}}
+		if s.app != nil {
+			if err := s.app.AfterList{{.Service.ResourcePlural}}(ctx, items); err != nil {
+				return err
+			}
+		}
+{{- end}}
+		return nil
+	})
 {{- else}}
 	items, err := s.uc.List{{.Service.ResourcePlural}}(ctx, opts...)
 {{- end}}
@@ -120,6 +210,8 @@ func (s *{{.Service.GoName}}) {{.Service.ListMethod.GoName}}(ctx context.Context
 }
 
 func (s *{{.Service.GoName}}) {{.Service.UpdateMethod.GoName}}(ctx context.Context, req *{{.Service.PkgAlias}}.{{.Service.UpdateMethod.InputGoName}}) (*{{.Service.PkgAlias}}.{{.Service.UpdateMethod.OutputGoName}}, error) {
+{{- $beforeUpdate := .Project.Bindings.HasHook (printf "BeforeUpdate%s" .Service.Resource) -}}
+{{- $afterUpdate := .Project.Bindings.HasHook (printf "AfterUpdate%s" .Service.Resource) -}}
 {{- if .Service.HasUpdateMask}}
 	in := {{if .Service.UpdateInField}}req.Get{{.Service.UpdateInField}}(){{else}}req{{end}}
 	mask, err := {{.Service.Slug}}Fields.updateMask(in, req.GetUpdateMask(), biz.Err{{.Service.Resource}}InvalidArgument)
@@ -151,8 +243,33 @@ func (s *{{.Service.GoName}}) {{.Service.UpdateMethod.GoName}}(ctx context.Conte
 			current.{{.Service.VersionFieldModel.GoName}} = v
 		}
 {{- end}}
-		item, err = {{if .Project.Bindings.OverridesMethod (printf "Update%s" .Service.Resource)}}selectAction(s.uc.Update{{.Service.Resource}},s.app,biz.{{.Project.Bindings.Application}}.Update{{.Service.Resource}}){{else}}s.uc.Update{{.Service.Resource}}{{end}}(ctx, convert{{.Service.Resource}}(current))
+{{- if or $beforeUpdate $afterUpdate}}
+		next := convert{{.Service.Resource}}(current)
+{{- if $beforeUpdate}}
+		if s.app != nil {
+			if err := s.app.BeforeUpdate{{.Service.Resource}}(ctx, next); err != nil {
+				return err
+			}
+		}
+{{- end}}
+		item, err = s.uc.Update{{.Service.Resource}}(ctx, next)
+{{- if $afterUpdate}}
+		if err != nil {
+			return err
+		}
+		if s.app != nil {
+			if err := s.app.AfterUpdate{{.Service.Resource}}(ctx, item); err != nil {
+				return err
+			}
+		}
+		return nil
+{{- else}}
 		return err
+{{- end}}
+{{- else}}
+		item, err = s.uc.Update{{.Service.Resource}}(ctx, convert{{.Service.Resource}}(current))
+		return err
+{{- end}}
 	}
 {{- if or (eq .Dialect "sqlite") (eq (index .Service.Meta "sf.starter") "crud")}}
 	// The generated repository reuses the transaction for the read and override.
@@ -164,10 +281,41 @@ func (s *{{.Service.GoName}}) {{.Service.UpdateMethod.GoName}}(ctx context.Conte
 		err = apply(ctx)
 	}
 {{- else}}
+{{- if or $beforeUpdate $afterUpdate}}
+	err = inResourceTx(ctx, s.uc, apply)
+{{- else}}
 	err = apply(ctx)
 {{- end}}
+{{- end}}
 {{- else}}
-	item, err := {{if .Project.Bindings.OverridesMethod (printf "Update%s" .Service.Resource)}}selectAction(s.uc.Update{{.Service.Resource}},s.app,biz.{{.Project.Bindings.Application}}.Update{{.Service.Resource}}){{else}}s.uc.Update{{.Service.Resource}}{{end}}(ctx, convert{{.Service.Resource}}({{if .Service.UpdateInField}}req.Get{{.Service.UpdateInField}}(){{else}}req{{end}}))
+{{- if or $beforeUpdate $afterUpdate}}
+	in := convert{{.Service.Resource}}({{if .Service.UpdateInField}}req.Get{{.Service.UpdateInField}}(){{else}}req{{end}})
+	var item *biz.{{.Service.Resource}}
+	err := inResourceTx(ctx, s.uc, func(ctx context.Context) error {
+{{- if $beforeUpdate}}
+		if s.app != nil {
+			if err := s.app.BeforeUpdate{{.Service.Resource}}(ctx, in); err != nil {
+				return err
+			}
+		}
+{{- end}}
+		var err error
+		item, err = s.uc.Update{{.Service.Resource}}(ctx, in)
+		if err != nil {
+			return err
+		}
+{{- if $afterUpdate}}
+		if s.app != nil {
+			if err := s.app.AfterUpdate{{.Service.Resource}}(ctx, item); err != nil {
+				return err
+			}
+		}
+{{- end}}
+		return nil
+	})
+{{- else}}
+	item, err := s.uc.Update{{.Service.Resource}}(ctx, convert{{.Service.Resource}}({{if .Service.UpdateInField}}req.Get{{.Service.UpdateInField}}(){{else}}req{{end}}))
+{{- end}}
 {{- end}}
 	if err != nil {
 		return nil, err
@@ -180,9 +328,39 @@ func (s *{{.Service.GoName}}) {{.Service.DeleteMethod.GoName}}(ctx context.Conte
 	if err != nil {
 		return nil, err
 	}
-	if err := {{if .Project.Bindings.OverridesMethod (printf "Delete%s" .Service.Resource)}}selectDelete(s.uc.Delete{{.Service.Resource}},s.app,biz.{{.Project.Bindings.Application}}.Delete{{.Service.Resource}}){{else}}s.uc.Delete{{.Service.Resource}}{{end}}(ctx, id); err != nil {
+{{- $beforeDelete := .Project.Bindings.HasHook (printf "BeforeDelete%s" .Service.Resource) -}}
+{{- $afterDelete := .Project.Bindings.HasHook (printf "AfterDelete%s" .Service.Resource) -}}
+{{- if or $beforeDelete $afterDelete}}
+	err = inResourceTx(ctx, s.uc, func(ctx context.Context) error {
+{{- if $beforeDelete}}
+		if s.app != nil {
+			var err error
+			ctx, err = s.app.BeforeDelete{{.Service.Resource}}(ctx, id)
+			if err != nil {
+				return err
+			}
+		}
+{{- end}}
+		if err := s.uc.Delete{{.Service.Resource}}(ctx, id); err != nil {
+			return err
+		}
+{{- if $afterDelete}}
+		if s.app != nil {
+			if err := s.app.AfterDelete{{.Service.Resource}}(ctx, id); err != nil {
+				return err
+			}
+		}
+{{- end}}
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
+{{- else}}
+	if err := s.uc.Delete{{.Service.Resource}}(ctx, id); err != nil {
+		return nil, err
+	}
+{{- end}}
 	return &emptypb.Empty{}, nil
 }
 {{range .Service.Methods}}

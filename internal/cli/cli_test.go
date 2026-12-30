@@ -790,7 +790,10 @@ func TestQualityCheckDetectsInjectedDefects(t *testing.T) {
 	// otherwise trigger a type-check failure unrelated to the fixture.
 	mustRunSF(t, projDir, sfBin, "generate")
 
-	// 1. Inject >80-line function -> must fail via golangci-lint or the zero-dependency fallback
+	// 1. Inject >80-line function -> must fail via golangci-lint (funlen)
+	if _, err := exec.LookPath("golangci-lint"); err != nil {
+		t.Skip("requires golangci-lint")
+	}
 	var sb strings.Builder
 	sb.WriteString("package biz\n\nfunc TooLong(x int) int {\n")
 	for i := 0; i < 85; i++ {
@@ -802,20 +805,22 @@ func TestQualityCheckDetectsInjectedDefects(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := runBin(projDir, sfBin, "quality", "check", "--full")
-	if err == nil || (!strings.Contains(out, "funlen") && !strings.Contains(out, "[FAIL] go-complexity")) {
+	if err == nil || !strings.Contains(out, "funlen") {
 		t.Fatalf("expected complexity failure, err=%v\n%s", err, out)
 	}
 
-	// 2. Inject fake GitHub token -> must fail via gitleaks or the zero-dependency fallback
-	// Deliberately synthetic. Repeating a single character does not
-	// exercise scanners which use an entropy threshold.
-	secret := "ghp_" + strings.Repeat("aoB1CJ2diF3H", 3)
-	secretSrc := "package biz\n\nconst SyntheticToken = \"" + secret + "\"\n"
-	if err := os.WriteFile(badFile, []byte(secretSrc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out, err = runBin(projDir, sfBin, "quality", "check", "--full")
-	if err == nil || (!strings.Contains(out, "[FAIL] gitleaks") && !strings.Contains(out, "[FAIL] builtin-secrets")) {
-		t.Fatalf("expected secret-scan failure, err=%v\n%s", err, out)
+	// 2. Inject fake GitHub token -> must fail via gitleaks when installed
+	if _, err := exec.LookPath("gitleaks"); err == nil {
+		// Deliberately synthetic. Repeating a single character does not
+		// exercise scanners which use an entropy threshold.
+		secret := "ghp_" + strings.Repeat("aoB1CJ2diF3H", 3)
+		secretSrc := "package biz\n\nconst SyntheticToken = \"" + secret + "\"\n"
+		if err := os.WriteFile(badFile, []byte(secretSrc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err = runBin(projDir, sfBin, "quality", "check", "--full")
+		if err == nil || !strings.Contains(out, "[FAIL] gitleaks") {
+			t.Fatalf("expected secret-scan failure, err=%v\n%s", err, out)
+		}
 	}
 }

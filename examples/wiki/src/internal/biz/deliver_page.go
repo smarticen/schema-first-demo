@@ -12,70 +12,74 @@ import (
 
 // Internal compiler calls use the stored representation via work.pages.
 // All public transports use the same transient, evidence-checked projection.
-func (work *Workspace) GetWikiPage(ctx context.Context, id uuid.UUID) (*gen.WikiPage, error) {
-	var out *gen.WikiPage
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		item, err := work.pages.GetWikiPage(ctx, id)
-		if err != nil {
-			return err
-		}
-		if err = work.check(ctx, item.SpaceId); err != nil {
-			return err
-		}
-		changes, err := deliveryChanges(ctx, work.store, item.SpaceId)
-		if err != nil {
-			return err
-		}
-		if changes[item.PageKey].denied {
-			return gen.ErrWikiPageNotFound
-		}
-		if changes[item.PageKey].hidden {
-			out = pendingPage(item)
-			return nil
-		}
-		c, err := pageCandidate(item)
-		if err != nil {
-			return err
-		}
-		w, err := work.pageWorld(ctx, c)
-		if err != nil {
-			return err
-		}
-		out, err = w.projectPage(c, changes)
-		return err
-	})
-	if err != nil {
-		return nil, err
+func (work *Workspace) AfterGetWikiPage(ctx context.Context, item *gen.WikiPage) error {
+	if item == nil {
+		return gen.ErrWikiPageNotFound
 	}
-	return out, nil
+	if err := work.check(ctx, item.SpaceId); err != nil {
+		return err
+	}
+	changes, err := deliveryChanges(ctx, work.store, item.SpaceId)
+	if err != nil {
+		return err
+	}
+	if changes[item.PageKey].denied {
+		return gen.ErrWikiPageNotFound
+	}
+	if changes[item.PageKey].hidden {
+		*item = *pendingPage(item)
+		return nil
+	}
+	c, err := pageCandidate(item)
+	if err != nil {
+		return err
+	}
+	w, err := work.pageWorld(ctx, c)
+	if err != nil {
+		return err
+	}
+	out, err := w.projectPage(c, changes)
+	if err != nil {
+		return err
+	}
+	*item = *out
+	return nil
 }
 
-func (work *Workspace) ListWikiPages(ctx context.Context, opts ...gen.ListOption) ([]*gen.WikiPage, error) {
-	var options gen.ListOptions
-	for _, apply := range opts {
-		apply(&options)
-	}
-	space := options.ScopeValue
-	if options.ScopeField != "space_id" || space == "" {
+func (work *Workspace) readWikiPage(ctx context.Context, id uuid.UUID) (*gen.WikiPage, error) {
+	var item *gen.WikiPage
+	err := work.store.InTx(ctx, func(ctx context.Context) error {
+		var err error
+		item, err = work.pages.GetWikiPage(ctx, id)
+		if err != nil {
+			return err
+		}
+		return work.AfterGetWikiPage(ctx, item)
+	})
+	return item, err
+}
+
+func (work *Workspace) BeforeListWikiPages(ctx context.Context, opts *gen.ListOptions) (context.Context, error) {
+	if opts == nil || opts.ScopeField != "space_id" || opts.ScopeValue == "" {
 		return nil, gen.ErrWikiPageInvalidArgument
 	}
-	var out []*gen.WikiPage
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.check(ctx, space); err != nil {
-			return err
-		}
-		// Apply the visibility predicate before ordering and pagination.
-		pages, err := work.pages.ListWikiPages(gen.WithVisibleWikiPages(ctx, space), opts...)
-		if err != nil || len(pages) == 0 {
-			return err
-		}
-		out, err = work.deliverPages(ctx, space, pages)
-		return err
-	})
-	if err != nil {
+	if err := work.check(ctx, opts.ScopeValue); err != nil {
 		return nil, err
 	}
-	return out, nil
+	// Apply the visibility predicate before ordering and pagination.
+	return gen.WithVisibleWikiPages(ctx, opts.ScopeValue), nil
+}
+
+func (work *Workspace) AfterListWikiPages(ctx context.Context, pages []*gen.WikiPage) error {
+	if len(pages) == 0 {
+		return nil
+	}
+	out, err := work.deliverPages(ctx, gen.VisibleWikiPages(ctx), pages)
+	if err != nil {
+		return err
+	}
+	copy(pages, out)
+	return nil
 }
 
 func (work *Workspace) deliverPages(ctx context.Context, space string, pages []*gen.WikiPage) ([]*gen.WikiPage, error) {

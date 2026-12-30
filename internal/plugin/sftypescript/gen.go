@@ -12,7 +12,6 @@ import (
 	sfarchv2 "schema-first-demo/gen/go/sf/arch/v2"
 	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/plugin"
-	"schema-first-demo/internal/semantics"
 	"schema-first-demo/internal/sfopts"
 
 	"google.golang.org/protobuf/compiler/protogen"
@@ -55,12 +54,49 @@ type model struct {
 	Sharded                            bool
 }
 
-func methodPolicy(m protoreflect.MethodDescriptor, hasCache bool) semantics.Policy {
+// Policy uses the time units of the source schema, independent of Go
+// time.Duration and the JavaScript timers serving a particular request.
+type Policy struct {
+	Public                bool     `json:"public"`
+	Permissions           []string `json:"permissions"`
+	Roles                 []string `json:"roles"`
+	ScopeField            string   `json:"scopeField"`
+	TimeoutMS             uint32   `json:"timeoutMs"`
+	Idempotent            bool     `json:"idempotent"`
+	RateLimit             uint32   `json:"requestsPerMinute"`
+	RateScope             string   `json:"rateScope"`
+	AuditLog              bool     `json:"auditLog"`
+	CacheTtlSeconds       uint32   `json:"cacheTtlSeconds"`
+	CacheKeyFields        []string `json:"cacheKeyFields"`
+	InvalidatesCache      bool     `json:"invalidatesCache"`
+	Transaction           string   `json:"transaction,omitempty"`
+	RetryMaxAttempts      uint32   `json:"retryMaxAttempts,omitempty"`
+	RetryInitialBackoffMS uint32   `json:"retryInitialBackoffMs,omitempty"`
+	RetryMaxBackoffMS     uint32   `json:"retryMaxBackoffMs,omitempty"`
+	CompensationMethod    string   `json:"compensationMethod,omitempty"`
+}
+
+// Fault identifies a top-level application enum value and its portable
+// error contract. Reason preserves Protobuf's first-name rule for aliases.
+type Fault struct {
+	Enum       string `json:"enum"`
+	Name       string `json:"name"`
+	Reason     string `json:"reason"`
+	Number     int32  `json:"number"`
+	Status     uint32 `json:"status"`
+	GRPCCode   uint32 `json:"grpcCode"`
+	Message    string `json:"message"`
+	I18nKey    string `json:"i18nKey"`
+	Retryable  bool   `json:"retryable"`
+	FaultClass int32  `json:"faultClass"`
+}
+
+func methodPolicy(m protoreflect.MethodDescriptor, hasCache bool) Policy {
 	opts, _ := sfopts.EffectiveMethodOptions(m)
 	port, _ := sfopts.GetPortOptions(m)
 	retry := port.GetPolicy().GetRetry()
 	auth, rate := opts.GetAuth(), opts.GetRateLimit()
-	return semantics.Policy{
+	return Policy{
 		Public: auth == nil || auth.Public, Permissions: append([]string{}, auth.GetPermissions()...),
 		Roles: append([]string{}, auth.GetRoles()...), ScopeField: auth.GetScopeField(),
 		InvalidatesCache: sfopts.InvalidatesCache(hasCache, m, opts),
@@ -110,8 +146,8 @@ func (plan *Plan) RenderWithStubs(overrideDir string, inline func(string, []byte
 	symbols := make(exports)
 	starters := make(map[string]*resourceModel, len(specs))
 
-	policies := make(map[string]semantics.Policy)
-	faults := []semantics.Fault{}
+	policies := make(map[string]Policy)
+	faults := []Fault{}
 	for _, f := range gen.Files {
 		if option := sfopts.FieldBehavior(f.Desc); option != nil {
 			data.FieldBehavior = true
@@ -130,7 +166,7 @@ func (plan *Plan) RenderWithStubs(overrideDir string, inline func(string, []byte
 					continue
 				}
 				value := e.Desc.Values().ByNumber(v.Desc.Number())
-				faults = append(faults, semantics.Fault{
+				faults = append(faults, Fault{
 					Enum: string(e.Desc.FullName()), Name: string(v.Desc.Name()), Reason: string(value.Name()),
 					Number: int32(v.Desc.Number()), Status: reason.HTTPStatus, GRPCCode: reason.GRPCCode,
 					Message: reason.Message, I18nKey: reason.I18nKey, Retryable: reason.Retryable, FaultClass: reason.FaultClass,

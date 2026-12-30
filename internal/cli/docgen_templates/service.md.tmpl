@@ -1,0 +1,68 @@
+# {{.Service.Name}}
+
+> 由 `sf docs` 从 `{{.Service.Source}}` 自动生成。**请勿手工编辑。**
+
+## 概览
+
+{{mdTable .OverviewHeaders .OverviewRows}}
+{{- if .Behavior}}
+
+<a id="behavior"></a>
+
+## 行为模型
+
+{{behaviorMarkdown .Behavior}}
+{{- end}}
+
+## RPC 方法
+
+{{- if not .Service.Methods}}
+_未定义 RPC 方法。_
+{{- else}}
+{{range .Methods}}
+### `{{.Method.Name}}`
+{{if .Method.Comment}}
+{{.Method.Comment}}
+{{end}}
+- **gRPC**：`/{{$.Service.FullName}}/{{.Method.Name}}`
+{{- if .Method.HTTPPath}}
+- **HTTP**：`{{.Method.HTTPMethod}} {{.Method.HTTPPath}}`
+{{- end}}
+- **请求**：`{{.Method.Input}}` → **响应**：`{{.Method.Output}}`
+- **鉴权**：{{authLabel .Method}}
+{{- if gt .Method.CacheTTL 0}}
+- **缓存**：{{.Method.CacheTTL}}s（key：{{join .Method.CacheKeys ", "}}）
+{{- end}}
+{{- if gt .Method.RateLimit 0}}
+- **限流**：{{.Method.RateLimit}} 次/分钟（{{.Method.RateScope}}）
+{{- end}}
+{{- if .Method.Idempotent}}
+- **幂等**：是
+{{- end}}
+{{- if .Method.AuditLog}}
+- **审计日志**：是
+{{- end}}
+{{- if gt .Method.TimeoutMS 0}}
+- **超时**：{{.Method.TimeoutMS}} ms
+{{- end}}
+{{- if .Method.Transaction}}
+- **事务**：{{.Method.Transaction}}
+{{- end}}
+{{- if .Method.EmitsEvents}}
+- **发出事件**：`{{join .Method.EmitsEvents "`, `"}}`
+{{- end}}
+{{- if .MetaText}}
+- **自定义元数据**：{{.MetaText}}
+{{- end}}
+
+#### 请求字段
+
+{{fieldTable .Method.Request}}
+{{- if and .Method.Response (ne .Method.Output "google.protobuf.Empty")}}
+
+#### 响应字段
+
+{{fieldTable .Method.Response}}
+{{- end}}
+{{end}}
+{{- end}}

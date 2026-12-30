@@ -41,7 +41,7 @@ func TestBlueprintFrozenMergeSurvivesUndoAndSecondMerge(t *testing.T) {
 	if !obsolete {
 		t.Fatal("late draft did not require adjustment")
 	}
-	if _, err := s.work.CreateSource(t.Context(), &gen.Source{SpaceId: s.space, Name: "借用旧类型", SourceType: "markdown", Config: map[string]string{"schema_id": a.ID.String(), "content": "新原稿"}}); err == nil {
+	if _, err := s.createSource(t.Context(), &gen.Source{SpaceId: s.space, Name: "借用旧类型", SourceType: "markdown", Config: map[string]string{"schema_id": a.ID.String(), "content": "新原稿"}}); err == nil {
 		t.Fatal("stale target accepted a new source under a retired identifier")
 	}
 	if err := s.retire(a, "archive", ""); err == nil || !strings.Contains(err.Error(), "过期目标") {
@@ -62,7 +62,7 @@ func TestBlueprintFrozenMergeSurvivesUndoAndSecondMerge(t *testing.T) {
 	}
 	different := *raw
 	different.Config = map[string]string{"content": "借用原稿的旧标识", "@targets": `[{"key":"new_slot","schema_id":"` + a.ID.String() + `"}]`}
-	if _, err = s.work.UpdateSource(t.Context(), &different); err == nil {
+	if _, err = s.updateSource(t.Context(), &different); err == nil {
 		t.Fatal("a newly added source slot reused the old type")
 	}
 	raw.Config["content"] = "补充周末凭证"

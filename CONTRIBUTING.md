@@ -4,7 +4,7 @@
 
 ## 搭建环境
 
-按 [README](README.md#快速体验) 安装依赖。维护脚手架时，框架测试还会调用 pnpm、`protoc` 和 [Elan](https://github.com/leanprover/elan)。[形式化工程](formal/lean/README.md)固定 Lean 4.37.1。运行流式测试需要 `protoc-gen-go`、`protoc-gen-go-grpc` 和 `protoc-gen-go-http`。缺少相关程序时，流式测试会跳过，请查看详细输出。
+按 [README](README.md#快速体验) 安装依赖。维护脚手架时，框架检查还会调用 pnpm 和 `protoc`。运行流式测试需要 `protoc-gen-go`、`protoc-gen-go-grpc` 和 `protoc-gen-go-http`。缺少相关程序时，流式测试会跳过，请查看详细输出。
 
 从最新的 `main` 创建主题分支。先写出可复现问题的最小契约或失败测试，再提交修复。涉及生成行为的改动请阅读[架构和生成边界](docs/architecture.md)。
 
@@ -12,7 +12,7 @@
 
 框架的协议源和测试契约都在 [proto](proto/)，框架生成的 Go 绑定位于 [gen/go](gen/go/)。示例是独立应用，使用各自的 `proto/`。修改框架协议后运行 `task proto:generate`，再用 `task proto:check` 检查 Buf 和生成结果。禁止手改 `*.pb.go`。
 
-改动图结构、输入选择、并发或投影时，加入一个会被拒绝的反例和一个可执行的正例。`task test:formal` 重放框架证明，`task test:models` 单独运行框架的模型、语义与证明生成测试。这些用例使用框架自己的测试契约。明确写出 Lean 的前提与独立工程测试覆盖的部分。
+改动图结构、输入选择、并发或投影时，加入一个会被拒绝的反例和一个可执行的正例。框架契约和插件测试通过 `task check:framework` 或 `task test:framework` 运行。
 
 ## 本地检查
 
@@ -38,8 +38,6 @@ git diff --exit-code HEAD
 | 变更范围 | 专项检查 |
 | --- | --- |
 | 数据库生成与迁移 | 准备 Docker、Atlas 和 sqlc，运行 `SF_TEST_SERVER_SCHEMA=1 task test:framework`，在临时 PostgreSQL 和 MySQL 实例回放 |
-| 框架模型与跨语言一致性 | 框架维护者运行 `task test:models`、`task test:formal`、`task test:polyglot`、`task test:wire`、`task test:semantics` |
-| 流水线与容量 | `task test:capacity` 和 `task test:pipeline`，可用 `PIPELINE_PASSES=0 task test:pipeline` 检查调度成本 |
 | Wiki 协同与交互 | 在 `examples/wiki` 中运行 `task test:browser`，或在生成后运行 `go -C src test -race ./integration -run TestLiveDocument` |
 
 ## 提交前

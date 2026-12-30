@@ -7,12 +7,15 @@
 package sftopology
 
 import (
+	"bytes"
+	"embed"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"net/url"
 	"sort"
 	"strings"
+	"text/template"
 
 	sfarchv2 "schema-first-demo/gen/go/sf/arch/v2"
 	"schema-first-demo/internal/archir"
@@ -21,6 +24,11 @@ import (
 	"google.golang.org/protobuf/compiler/protogen"
 	"google.golang.org/protobuf/types/pluginpb"
 )
+
+//go:embed topology.mmd.tmpl topology.c4.tmpl
+var topologyTemplatesFS embed.FS
+
+var topologyTemplates = template.Must(template.ParseFS(topologyTemplatesFS, "topology.mmd.tmpl", "topology.c4.tmpl"))
 
 // Graph is the JSON schema emitted to topology.json.
 type Graph struct {
@@ -331,55 +339,116 @@ func generate(gen *protogen.Plugin, fallback sfarchv2.TargetLanguage, reference 
 	gj := gen.NewGeneratedFile("topology.json", "")
 	gj.P(string(jsonBytes))
 
-	// 2. topology.mmd
-	gm := gen.NewGeneratedFile("topology.mmd", "")
-	gm.P("flowchart LR")
+	// 2. topology.mmd & 3. topology.c4 (LikeC4)
 	var unitNames []string
 	for u := range units {
 		unitNames = append(unitNames, u)
 	}
 	sort.Strings(unitNames)
 	ids := diagramIDs(unitNames, graph.Nodes)
-	for _, u := range unitNames {
-		gm.P(fmt.Sprintf("  subgraph %s[%q]", ids.units[u], u))
-		for _, si := range units[u] {
-			if si.internal {
-				label := si.shortName + " (internal)"
-				if si.stage != "" {
-					label = si.shortName + " (" + si.stage + ")"
-				}
-				gm.P(fmt.Sprintf("    %s[%q]", ids.nodes[si.fullName], label))
-			} else {
-				gm.P(fmt.Sprintf("    %s([%q])", ids.nodes[si.fullName], si.shortName))
-			}
-		}
-		gm.P("  end")
+	data := buildDiagramData(unitNames, svcNames, svcMap, units, storeIDs, graph, ids)
+
+	var mmdBuf bytes.Buffer
+	if err := topologyTemplates.ExecuteTemplate(&mmdBuf, "topology.mmd.tmpl", data); err != nil {
+		return err
 	}
-	for _, id := range storeIDs {
-		gm.P(fmt.Sprintf("  %s[(%q)]", ids.nodes[id], id))
-	}
-	for _, ev := range graph.Events {
-		gm.P(fmt.Sprintf("  %s((%q))", ids.nodes[ev], shortName(ev)))
-	}
-	for _, e := range graph.Edges {
-		switch e.Kind {
-		case "emits":
-			gm.P(fmt.Sprintf("  %s -. emits .-> %s", ids.nodes[e.From], ids.nodes[e.To]))
-		case "consumes":
-			gm.P(fmt.Sprintf("  %s -. consumes .-> %s", ids.nodes[e.From], ids.nodes[e.To]))
-		default:
-			gm.P(fmt.Sprintf("  %s -->|%s| %s", ids.nodes[e.From], e.Label, ids.nodes[e.To]))
-		}
+	gm := gen.NewGeneratedFile("topology.mmd", "")
+	if _, err := gm.Write(mmdBuf.Bytes()); err != nil {
+		return err
 	}
 
-	// 3. topology.c4 (LikeC4)
-	gc := gen.NewGeneratedFile("topology.c4", "")
-	writeLikeC4Model(gc, svcNames, svcMap, units, storeIDs, graph, ids)
+	if len(unitNames) > 0 {
+		var c4Buf bytes.Buffer
+		if err := topologyTemplates.ExecuteTemplate(&c4Buf, "topology.c4.tmpl", data); err != nil {
+			return err
+		}
+		gc := gen.NewGeneratedFile("topology.c4", "")
+		gc.P(c4Buf.String())
+	}
 
 	return nil
 }
 
-// writeLikeC4Model emits a nested LikeC4 model:
+type diagramData struct {
+	HasPublic  bool
+	Units      []unitView
+	Stores     []storeView
+	Events     []eventView
+	Edges      []mermaidEdgeView
+	PublicRefs []string
+	C4Edges    []c4EdgeView
+}
+
+type unitView struct {
+	ID       string
+	Name     string
+	C4Name   string
+	Services []serviceView
+	Stores   []storeView
+	Events   []eventView
+}
+
+type serviceView struct {
+	ID           string
+	Internal     bool
+	Kind         string
+	MermaidLabel string
+	C4Name       string
+	C4Summary    string
+	C4Tech       string
+	DocSlug      string
+}
+
+type storeView struct {
+	ID        string
+	Name      string
+	C4Name    string
+	C4Kind    string
+	TableSlug string
+}
+
+type eventView struct {
+	ID          string
+	ShortName   string
+	C4Name      string
+	C4ShortName string
+}
+
+type mermaidEdgeView struct {
+	FromID string
+	ToID   string
+	Kind   string
+	Label  string
+}
+
+type c4EdgeView struct {
+	From  string
+	To    string
+	Label string
+}
+
+func formatLanguage(raw string) string {
+	lang := strings.TrimPrefix(raw, "TARGET_LANGUAGE_")
+	switch lang {
+	case "GO":
+		return "Go"
+	case "TYPESCRIPT":
+		return "TypeScript"
+	case "RUST":
+		return "Rust"
+	case "JAVA":
+		return "Java"
+	case "PYTHON":
+		return "Python"
+	case "CPP":
+		return "C++"
+	default:
+		return lang
+	}
+}
+
+// buildDiagramData prepares the shared view model for Mermaid and nested LikeC4
+// templates:
 //
 //	System Context (index view)
 //	  └─ deployment unit
@@ -389,21 +458,33 @@ func generate(gen *protogen.Plugin, fallback sfarchv2.TargetLanguage, reference 
 //
 // Every unit gets its own scoped view, so the diagram is layered and
 // clickable without a hand-written .c4 file.
-func writeLikeC4Model(gc *protogen.GeneratedFile, svcNames []string, svcMap map[string]*svcInfo, units map[string][]*svcInfo, storeIDs []string, graph Graph, ids diagramNames) {
-	var unitNames []string
-	for u := range units {
-		unitNames = append(unitNames, u)
+func buildDiagramData(unitNames, svcNames []string, svcMap map[string]*svcInfo, units map[string][]*svcInfo, storeIDs []string, graph Graph, ids diagramNames) diagramData {
+	var data diagramData
+	defaultUnit := ""
+	if len(unitNames) > 0 {
+		defaultUnit = unitNames[0]
 	}
-	sort.Strings(unitNames)
-	if len(unitNames) == 0 {
-		return
-	}
-	defaultUnit := unitNames[0]
 	nodeUnit := map[string]string{}
 	for _, n := range svcNames {
 		nodeUnit[n] = svcMap[n].unit
+		if !svcMap[n].internal {
+			data.HasPublic = true
+		}
 	}
+	unitStores := map[string][]storeView{}
 	for _, id := range storeIDs {
+		kind, _ := storeKind(id)
+		sv := storeView{
+			ID:     ids.nodes[id],
+			Name:   id,
+			C4Name: c4Text(id),
+			C4Kind: c4Text(kind),
+		}
+		if strings.HasPrefix(id, "db:") {
+			sv.TableSlug = url.PathEscape(strings.TrimPrefix(id, "db:"))
+		}
+		data.Stores = append(data.Stores, sv)
+
 		owner := ""
 		for _, n := range svcNames {
 			for _, dep := range svcMap[n].dependsOn {
@@ -420,6 +501,7 @@ func writeLikeC4Model(gc *protogen.GeneratedFile, svcNames []string, svcMap map[
 			owner = defaultUnit
 		}
 		nodeUnit[id] = owner
+		unitStores[owner] = append(unitStores[owner], sv)
 	}
 	eventOwner := func(ev string) string {
 		for _, n := range svcNames {
@@ -438,77 +520,43 @@ func writeLikeC4Model(gc *protogen.GeneratedFile, svcNames []string, svcMap map[
 		}
 		return defaultUnit
 	}
-	unitStores := map[string][]string{}
-	for _, id := range storeIDs {
-		u := nodeUnit[id]
-		unitStores[u] = append(unitStores[u], id)
-	}
-	unitEvents := map[string][]string{}
+	unitEvents := map[string][]eventView{}
 	for _, ev := range graph.Events {
+		sn := shortName(ev)
+		evView := eventView{
+			ID:          ids.nodes[ev],
+			ShortName:   sn,
+			C4Name:      c4Text(ev),
+			C4ShortName: c4Text(sn),
+		}
+		data.Events = append(data.Events, evView)
 		u := eventOwner(ev)
 		nodeUnit[ev] = u
-		unitEvents[u] = append(unitEvents[u], ev)
-	}
-	ref := func(id string) (string, bool) {
-		if si, ok := svcMap[id]; ok {
-			return ids.units[si.unit] + "." + ids.nodes[id], true
-		}
-		if u, ok := nodeUnit[id]; ok {
-			return ids.units[u] + "." + ids.nodes[id], true
-		}
-		return "", false
-	}
-
-	var b strings.Builder
-	b.WriteString("// Code generated by `sf _plugin topology`. DO NOT EDIT.\n")
-	b.WriteString("// Layered LikeC4 architecture generated from Protobuf contracts.\n\n")
-	b.WriteString("specification {\n")
-	b.WriteString("  element actor { style { shape person color slate } }\n")
-	b.WriteString("  element deploymentUnit { style { shape rectangle color slate } }\n")
-	b.WriteString("  element service { style { shape rectangle color primary } }\n")
-	b.WriteString("  element module { style { shape rectangle color indigo } }\n")
-	b.WriteString("  element store { style { shape cylinder color amber } }\n")
-	b.WriteString("  element event { style { shape queue color green } }\n")
-	b.WriteString("}\n\n")
-	b.WriteString("model {\n")
-	hasPublic := false
-	for _, n := range svcNames {
-		if !svcMap[n].internal {
-			hasPublic = true
-			break
-		}
-	}
-	if hasPublic {
-		b.WriteString("  client = actor 'Client (HTTP / gRPC)' {\n")
-		b.WriteString("    description '外部调用方（Web / API / gRPC 客户端）'\n")
-		b.WriteString("  }\n\n")
+		unitEvents[u] = append(unitEvents[u], evView)
 	}
 	for _, u := range unitNames {
-		fmt.Fprintf(&b, "  %s = deploymentUnit '%s' {\n", ids.units[u], c4Text(u))
-		fmt.Fprintf(&b, "    description '部署单元 %s'\n", c4Text(u))
 		services := append([]*svcInfo(nil), units[u]...)
 		sort.Slice(services, func(i, j int) bool { return services[i].fullName < services[j].fullName })
+		uv := unitView{
+			ID:     ids.units[u],
+			Name:   u,
+			C4Name: c4Text(u),
+			Stores: unitStores[u],
+			Events: unitEvents[u],
+		}
 		for _, si := range services {
 			kind := "service"
-			language := strings.TrimPrefix(si.language, "TARGET_LANGUAGE_")
-			switch language {
-			case "GO":
-				language = "Go"
-			case "TYPESCRIPT":
-				language = "TypeScript"
-			case "RUST":
-				language = "Rust"
-			case "JAVA":
-				language = "Java"
-			case "PYTHON":
-				language = "Python"
-			case "CPP":
-				language = "C++"
-			}
-			tech := language + " service"
+			lang := formatLanguage(si.language)
+			tech := lang + " service"
+			mermaidLabel := si.shortName
 			if si.internal {
 				kind = "module"
-				tech = language + " internal module"
+				tech = lang + " internal module"
+				if si.stage != "" {
+					mermaidLabel = si.shortName + " (" + si.stage + ")"
+				} else {
+					mermaidLabel = si.shortName + " (internal)"
+				}
 			}
 			if si.stage != "" {
 				tech += " | " + si.stage
@@ -519,46 +567,46 @@ func writeLikeC4Model(gc *protogen.GeneratedFile, svcNames []string, svcMap map[
 			if si.owner != "" {
 				tech += " | owner: " + si.owner
 			}
-			fmt.Fprintf(&b, "    %s = %s '%s' {\n", ids.nodes[si.fullName], kind, c4Text(si.shortName))
-			if si.summary != "" {
-				fmt.Fprintf(&b, "      description '%s'\n", c4Text(si.summary))
-			}
-			fmt.Fprintf(&b, "      technology '%s'\n", c4Text(tech))
-			if slug := serviceDocSlug(si.shortName); slug != "" {
-				fmt.Fprintf(&b, "      link /services/%s/ '服务文档'\n", slug)
-			}
-			b.WriteString("    }\n")
+			uv.Services = append(uv.Services, serviceView{
+				ID:           ids.nodes[si.fullName],
+				Internal:     si.internal,
+				Kind:         kind,
+				MermaidLabel: mermaidLabel,
+				C4Name:       c4Text(si.shortName),
+				C4Summary:    c4Text(si.summary),
+				C4Tech:       c4Text(tech),
+				DocSlug:      serviceDocSlug(si.shortName),
+			})
 		}
-		for _, id := range unitStores[u] {
-			kind, _ := storeKind(id)
-			fmt.Fprintf(&b, "    %s = store '%s' {\n", ids.nodes[id], c4Text(id))
-			fmt.Fprintf(&b, "      description '数据存储引用 %s'\n", c4Text(id))
-			fmt.Fprintf(&b, "      technology '%s store'\n", c4Text(kind))
-			if strings.HasPrefix(id, "db:") {
-				fmt.Fprintf(&b, "      link /database/%s/ '表结构文档'\n", url.PathEscape(strings.TrimPrefix(id, "db:")))
-			}
-			b.WriteString("    }\n")
-		}
-		for _, ev := range unitEvents[u] {
-			fmt.Fprintf(&b, "    %s = event '%s' {\n", ids.nodes[ev], c4Text(shortName(ev)))
-			fmt.Fprintf(&b, "      description '领域事件 %s'\n", c4Text(ev))
-			b.WriteString("    }\n")
-		}
-		b.WriteString("  }\n\n")
+		data.Units = append(data.Units, uv)
 	}
-	if hasPublic {
+
+	ref := func(id string) (string, bool) {
+		if si, ok := svcMap[id]; ok {
+			return ids.units[si.unit] + "." + ids.nodes[id], true
+		}
+		if u, ok := nodeUnit[id]; ok {
+			return ids.units[u] + "." + ids.nodes[id], true
+		}
+		return "", false
+	}
+	if data.HasPublic {
 		for _, n := range svcNames {
 			if svcMap[n].internal {
 				continue
 			}
-			to, ok := ref(n)
-			if !ok {
-				continue
+			if to, ok := ref(n); ok {
+				data.PublicRefs = append(data.PublicRefs, to)
 			}
-			fmt.Fprintf(&b, "  client -> %s 'HTTP / gRPC'\n", to)
 		}
 	}
 	for _, e := range graph.Edges {
+		data.Edges = append(data.Edges, mermaidEdgeView{
+			FromID: ids.nodes[e.From],
+			ToID:   ids.nodes[e.To],
+			Kind:   e.Kind,
+			Label:  e.Label,
+		})
 		from, okFrom := ref(e.From)
 		to, okTo := ref(e.To)
 		if !okFrom || !okTo {
@@ -568,24 +616,13 @@ func writeLikeC4Model(gc *protogen.GeneratedFile, svcNames []string, svcMap map[
 		if label == "" {
 			label = c4Text(e.Kind)
 		}
-		fmt.Fprintf(&b, "  %s -> %s '%s'\n", from, to, label)
+		data.C4Edges = append(data.C4Edges, c4EdgeView{
+			From:  from,
+			To:    to,
+			Label: label,
+		})
 	}
-	b.WriteString("}\n\n")
-	b.WriteString("views {\n")
-	b.WriteString("  view index {\n")
-	b.WriteString("    title 'System Context'\n")
-	b.WriteString("    description '系统上下文：部署单元总览（由 sf.v1 选项生成）'\n")
-	b.WriteString("    include *\n")
-	b.WriteString("  }\n")
-	for _, u := range unitNames {
-		fmt.Fprintf(&b, "  view %s of %s {\n", ids.units[u], ids.units[u])
-		fmt.Fprintf(&b, "    title '%s 内部拓扑'\n", c4Text(u))
-		fmt.Fprintf(&b, "    description '部署单元 %s 内服务、模块、存储与事件依赖'\n", c4Text(u))
-		b.WriteString("    include *\n")
-		b.WriteString("  }\n")
-	}
-	b.WriteString("}\n")
-	gc.P(b.String())
+	return data
 }
 
 func c4Text(s string) string {

@@ -86,51 +86,6 @@ func (s docSite) publicCopyForTest() docSite {
 	return cp
 }
 
-func TestMdxEscapeTextAndExamples(t *testing.T) {
-	raw := "> 引用说明\n路径 /v1/spaces/{space_id} 支持 map<string, int> 和中文，但 `{keep_brace}` 与 <keep> 应保留:\n```sh\ncurl http://x/{id} <out>\n```\n结尾 {ok}"
-	got := mdxEscapeText(raw)
-	for _, want := range []string{
-		"> 引用说明\n",
-		"&#123;space_id&#125;",
-		"map&lt;string, int&gt;",
-		"`{keep_brace}`",
-		"curl http://x/{id} <out>",
-		"结尾 &#123;ok&#125;",
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("mdxEscapeText missing %q in:\n%s", want, got)
-		}
-	}
-	if !strings.Contains(got, "&lt;keep&gt;") {
-		t.Errorf("expected prose <keep> to be escaped in:\n%s", got)
-	}
-
-	m := richMethod{
-		Name:       "CreateSpace",
-		HTTPMethod: "POST",
-		HTTPPath:   "/v1/spaces/{space_id}",
-		Request: []richField{
-			{Name: "space_id", Type: "string"},
-			{Name: "slug", Type: "string"},
-			{Name: "email", Type: "string"},
-			{Name: "version", Type: "int64"},
-		},
-	}
-	curl := buildCurlExample(m)
-	for _, want := range []string{`curl -X POST "http://127.0.0.1:8000/v1/spaces/demo_01"`, `Authorization: Bearer <token>`, `"slug": "engineering"`, `"email": "dev@example.com"`} {
-		if !strings.Contains(curl, want) {
-			t.Errorf("buildCurlExample missing %q:\n%s", want, curl)
-		}
-	}
-	if strings.Contains(curl, `"space_id"`) {
-		t.Errorf("path param should be omitted from JSON body:\n%s", curl)
-	}
-	grpc := buildGrpcurlExample("space.v1.SpaceService", m)
-	if !strings.Contains(grpc, "grpcurl -plaintext") || !strings.Contains(grpc, "space.v1.SpaceService/CreateSpace") {
-		t.Errorf("unexpected grpcurl output:\n%s", grpc)
-	}
-}
-
 func TestWriteStarlightProjectArtifactsAndPublicIsolation(t *testing.T) {
 	baseSite := docSite{
 		Name:     "Space Wiki",
@@ -167,16 +122,14 @@ func TestWriteStarlightProjectArtifactsAndPublicIsolation(t *testing.T) {
 	}
 	for _, rel := range []string{
 		"astro.config.mjs",
-		"pnpm-lock.yaml",
 		"src/content.config.ts",
-		"src/components/overrides/Header.astro",
 		"src/data/site-meta.json",
 		"public/llms.txt",
 		"public/llms-full.txt",
 		"public/raw/services/space.md",
 		"public/raw/ai-context/space.md",
-		"src/content/docs/services/space.mdx",
-		"src/content/docs/index.mdx",
+		"src/content/docs/services/space.md",
+		"src/content/docs/index.md",
 	} {
 		if _, err := os.Stat(filepath.Join(fullDir, filepath.FromSlash(rel))); err != nil {
 			t.Errorf("missing expected generated file %s: %v", rel, err)
@@ -206,7 +159,7 @@ func TestWriteStarlightProjectArtifactsAndPublicIsolation(t *testing.T) {
 			t.Errorf("incorrect site metadata or sidebar in %s", dir)
 		}
 	}
-	for _, rel := range []string{"src/data/site-meta.json", "public/llms.txt", "public/llms-full.txt", "src/content/docs/index.mdx"} {
+	for _, rel := range []string{"src/data/site-meta.json", "public/llms.txt", "public/llms-full.txt", "src/content/docs/index.md"} {
 		raw, err := os.ReadFile(filepath.Join(pubDir, filepath.FromSlash(rel)))
 		if err != nil {
 			t.Fatalf("read public %s: %v", rel, err)
@@ -235,11 +188,11 @@ func TestDocsServe(t *testing.T) {
 func TestStarlightIndexWithoutAPI(t *testing.T) {
 	pages := []docPage{{Title: "Guide", Slug: "guide"}}
 	index := string(renderStarlightIndex(docSite{Name: "Manual"}, pages, false, false, false))
-	if !strings.Contains(index, `"href":"/guide/"`) || strings.Contains(index, "/api/") {
+	if !strings.Contains(index, "(/guide/)") || strings.Contains(index, "/api/") {
 		t.Errorf("expected a link to the standalone guide: %s", index)
 	}
 	empty := string(renderStarlightIndex(docSite{Name: "Manual"}, nil, false, false, false))
-	if strings.Contains(empty, "<HomeGrid") {
-		t.Error("an empty site must not pass null items to HomeGrid")
+	if strings.Contains(empty, "## 文档导航") {
+		t.Error("an empty site must not emit an empty navigation section")
 	}
 }

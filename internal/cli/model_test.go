@@ -101,7 +101,7 @@ func TestPipelineDocsSeparateExecutionAndDependencies(t *testing.T) {
 		}}},
 	}
 	ref := &reference{Graph: g}
-	for _, doc := range []string{ref.topologyMarkdown(), ref.architectureMDX("architecture")} {
+	for _, doc := range []string{ref.topologyMarkdown(), ref.architectureMarkdown()} {
 		if !strings.Contains(doc, "本地流水线") || strings.Contains(doc, "服务依赖顺序") {
 			t.Fatalf("invented ordering for non-RPC cells: %s", doc)
 		}

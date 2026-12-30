@@ -15,7 +15,7 @@ func TestGovernanceConnectorClearAndRecovery(t *testing.T) {
 	var remote revisionFixture
 	root := remote.connect(s)
 	s.pullCount(root, 2)
-	peer, err := s.work.CreateSource(ctx, &gen.Source{SpaceId: s.space, SourceType: root.SourceType, Name: "另一个连接", Config: maps.Clone(root.Config)})
+	peer, err := s.createSource(ctx, &gen.Source{SpaceId: s.space, SourceType: root.SourceType, Name: "另一个连接", Config: maps.Clone(root.Config)})
 	checkCall(t, err)
 	_, err = s.db.ExecContext(ctx, `INSERT INTO connector_issues(parent_id,external_id,detail) VALUES(?,'removed-101','同名原件')`, peer.ID.String())
 	checkCall(t, err)
@@ -35,7 +35,7 @@ func TestGovernanceConnectorClearAndRecovery(t *testing.T) {
 	if left := s.findings("document_error"); len(left) != 1 || left[0].SourceId != peer.ID.String() {
 		t.Fatal("cleared an unrelated source or retained a recovered one", left)
 	}
-	checkCall(t, s.work.DeleteSource(ctx, peer.ID))
+	checkCall(t, s.deleteSource(ctx, peer.ID))
 	if left := s.findings("document_error"); len(left) > 0 {
 		t.Fatal("did not clear the last failed document", left)
 	}

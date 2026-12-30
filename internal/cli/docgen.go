@@ -1,16 +1,44 @@
 package cli
 
 import (
+	"bytes"
+	"embed"
 	"fmt"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
+	"text/template"
 
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
 	"schema-first-demo/internal/dbsnapshot"
 	"schema-first-demo/internal/plugin/sftopology"
 )
+
+//go:embed docgen_templates/*.md.tmpl
+var docTemplatesFS embed.FS
+
+var docTemplates = template.Must(template.New("").Funcs(template.FuncMap{
+	"mdTable":             mdTable,
+	"fieldTable":          fieldTable,
+	"authLabel":           authLabel,
+	"codeList":            codeList,
+	"yesNo":               yesNo,
+	"behaviorMarkdown":    behaviorMarkdown,
+	"sanitizeMermaidType": sanitizeMermaidType,
+	"sanitizeSeqActor":    sanitizeSeqActor,
+	"join":                strings.Join,
+	"trim":                strings.TrimSpace,
+	"add1":                func(i int) int { return i + 1 },
+}).ParseFS(docTemplatesFS, "docgen_templates/*.md.tmpl"))
+
+func renderDocTemplate(name string, data any) string {
+	var b bytes.Buffer
+	if err := docTemplates.ExecuteTemplate(&b, name, data); err != nil {
+		panic(fmt.Sprintf("render doc template %s: %v", name, err))
+	}
+	return b.String()
+}
 
 // The CLI owns site formatting. The topology plugin owns contract projection.
 type richDocs sftopology.Reference
@@ -213,10 +241,6 @@ func behaviorMarkdown(model *v2.BehaviorSpec) string {
 }
 
 func serviceMarkdown(s *richService) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n\n", s.Name)
-	fmt.Fprintf(&b, "> 由 `sf docs` 从 `%s` 自动生成。**请勿手工编辑。**\n\n", s.Source)
-	b.WriteString("## 概览\n\n")
 	rows := [][]string{
 		{"**全名**", "`" + s.FullName + "`"},
 		{"**域**", s.Domain},
@@ -238,93 +262,43 @@ func serviceMarkdown(s *richService) string {
 	if len(s.ConsumesEvents) > 0 {
 		rows = append(rows, []string{"**消费事件**", "`" + strings.Join(s.ConsumesEvents, "`, `") + "`"})
 	}
-	b.WriteString(mdTable([]string{"属性", "值"}, rows))
-	if s.Cell != nil && s.Cell.Behavior != nil {
-		b.WriteString("\n## 行为模型\n\n" + behaviorMarkdown(s.Cell.Behavior))
+	type methodView struct {
+		Method   richMethod
+		MetaText string
 	}
-	b.WriteString("\n## RPC 方法\n\n")
-	if len(s.Methods) == 0 {
-		b.WriteString("_未定义 RPC 方法。_\n")
-		return b.String()
-	}
+	methods := make([]methodView, 0, len(s.Methods))
 	for _, m := range s.Methods {
-		fmt.Fprintf(&b, "### `%s`\n\n", m.Name)
-		if m.Comment != "" {
-			b.WriteString(m.Comment + "\n\n")
-		}
-		fmt.Fprintf(&b, "- **gRPC**：`/%s/%s`\n", s.FullName, m.Name)
-		if m.HTTPPath != "" {
-			fmt.Fprintf(&b, "- **HTTP**：`%s %s`\n", m.HTTPMethod, m.HTTPPath)
-		}
-		fmt.Fprintf(&b, "- **请求**：`%s` → **响应**：`%s`\n", m.Input, m.Output)
-		fmt.Fprintf(&b, "- **鉴权**：%s\n", authLabel(m))
-		if m.CacheTTL > 0 {
-			fmt.Fprintf(&b, "- **缓存**：%ds（key：%s）\n", m.CacheTTL, strings.Join(m.CacheKeys, ", "))
-		}
-		if m.RateLimit > 0 {
-			fmt.Fprintf(&b, "- **限流**：%d 次/分钟（%s）\n", m.RateLimit, m.RateScope)
-		}
-		if m.Idempotent {
-			b.WriteString("- **幂等**：是\n")
-		}
-		if m.AuditLog {
-			b.WriteString("- **审计日志**：是\n")
-		}
-		if m.TimeoutMS > 0 {
-			fmt.Fprintf(&b, "- **超时**：%d ms\n", m.TimeoutMS)
-		}
-		if m.Transaction != "" {
-			fmt.Fprintf(&b, "- **事务**：%s\n", m.Transaction)
-		}
-		if len(m.EmitsEvents) > 0 {
-			fmt.Fprintf(&b, "- **发出事件**：`%s`\n", strings.Join(m.EmitsEvents, "`, `"))
-		}
+		var metaText string
 		if len(m.Meta) > 0 {
-			keys := make([]string, 0, len(m.Meta))
-			for k := range m.Meta {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
+			keys := sortedKeys(m.Meta)
 			parts := make([]string, 0, len(keys))
 			for _, k := range keys {
 				parts = append(parts, fmt.Sprintf("`%s=%s`", k, m.Meta[k]))
 			}
-			fmt.Fprintf(&b, "- **自定义元数据**：%s\n", strings.Join(parts, ", "))
+			metaText = strings.Join(parts, ", ")
 		}
-		b.WriteString("\n#### 请求字段\n\n")
-		b.WriteString(fieldTable(m.Request))
-		if len(m.Response) > 0 && m.Output != "google.protobuf.Empty" {
-			b.WriteString("\n#### 响应字段\n\n")
-			b.WriteString(fieldTable(m.Response))
-		}
-		b.WriteString("\n")
+		methods = append(methods, methodView{Method: m, MetaText: metaText})
 	}
-	return b.String()
+	var behavior *v2.BehaviorSpec
+	if s.Cell != nil {
+		behavior = s.Cell.Behavior
+	}
+	return renderDocTemplate("service.md.tmpl", struct {
+		Service         *richService
+		OverviewHeaders []string
+		OverviewRows    [][]string
+		Behavior        *v2.BehaviorSpec
+		Methods         []methodView
+	}{
+		Service:         s,
+		OverviewHeaders: []string{"属性", "值"},
+		OverviewRows:    rows,
+		Behavior:        behavior,
+		Methods:         methods,
+	})
 }
 
 func aiContextMarkdown(s *richService) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# AI Context Pack: %s\n\n", s.FullName)
-	b.WriteString("> 由 `sf docs` 根据 Protobuf、服务策略与拓扑自动生成。编辑业务代码前先把本页交给编码助手。\n\n")
-	b.WriteString("## 职责\n\n")
-	fmt.Fprintf(&b, "- **服务**：`%s`\n- **域**：%s\n- **负责人**：%s\n- **部署单元**：%s\n", s.FullName, s.Domain, s.Owner, s.DeploymentUnit)
-	for _, row := range architectureRows(s) {
-		fmt.Fprintf(&b, "- %s %s\n", row[0], row[1])
-	}
-	if s.Summary != "" {
-		fmt.Fprintf(&b, "- **说明**：%s\n", s.Summary)
-	}
-	if len(s.DependsOn) > 0 {
-		fmt.Fprintf(&b, "- **允许依赖**：`%s`\n", strings.Join(s.DependsOn, "`, `"))
-	}
-	if len(s.ConsumesEvents) > 0 {
-		fmt.Fprintf(&b, "- **消费事件**：`%s`\n", strings.Join(s.ConsumesEvents, "`, `"))
-	}
-	b.WriteString("\n## 可编辑范围\n\n")
-	fmt.Fprintf(&b, "- 业务实现：`internal/biz/%s.go`、`internal/service/%s.go`、`internal/data/%s.go`\n", s.Slug, s.Slug, s.Slug)
-	b.WriteString("- 只读生成物：`api/**`、`internal/data/db/**`、`*_gen.go`、`*.pb.go`\n")
-	b.WriteString("- 验证命令：`sf verify`\n\n")
-	b.WriteString("## RPC 契约\n\n")
 	rows := make([][]string, 0, len(s.Methods))
 	for _, m := range s.Methods {
 		route := "—"
@@ -337,31 +311,17 @@ func aiContextMarkdown(s *richService) string {
 		}
 		rows = append(rows, []string{"`" + m.Name + "`", route, "`" + m.Input + "`", "`" + m.Output + "`", authLabel(m), emits})
 	}
-	b.WriteString(mdTable([]string{"方法", "HTTP", "请求", "响应", "鉴权", "发出事件"}, rows))
-	b.WriteString("\n## 实现提示\n\n")
-	for _, m := range s.Methods {
-		fmt.Fprintf(&b, "### `%s`\n\n", m.Name)
-		if m.Comment != "" {
-			b.WriteString("- 说明：" + m.Comment + "\n")
-		}
-		if len(m.EmitsEvents) > 0 {
-			fmt.Fprintf(&b, "- 必须发出事件：`%s`\n", strings.Join(m.EmitsEvents, "`, `"))
-		}
-		if len(s.DependsOn) > 0 {
-			fmt.Fprintf(&b, "- 允许依赖：`%s`\n", strings.Join(s.DependsOn, "`, `"))
-		}
-		if m.Idempotent {
-			b.WriteString("- 该 RPC 已声明幂等，生成层负责重放保护。\n")
-		}
-		b.WriteString("\n")
-	}
-	b.WriteString("## 可复用生成物与质量约束（不要重复实现）\n\n")
-	b.WriteString("- 鉴权与 RBAC / Scope 权限检查、限流、缓存、幂等、超时与审计日志（`*_policy.pb.go`）\n")
-	b.WriteString("- PII 脱敏与结构化日志（`Redact*`）\n")
-	b.WriteString("- 错误映射与 HTTP / gRPC 传输注册（`*_errors.pb.go`、`internal/server/register_gen.go`）\n")
-	b.WriteString("- 事务管理（`biz.Transaction`）、进程内事件总线（`biz.EventBus`）与自定义扩展钩子（`server.ServerOptions`）\n")
-	b.WriteString("- 修改前先检查已有辅助函数。开发中可运行 `sf quality check --staged`。交付前运行 `sf verify` 并修复所有报错\n")
-	return b.String()
+	return renderDocTemplate("ai_context.md.tmpl", struct {
+		Service         *richService
+		ArchRows        [][]string
+		ContractHeaders []string
+		ContractRows    [][]string
+	}{
+		Service:         s,
+		ArchRows:        architectureRows(s),
+		ContractHeaders: []string{"方法", "HTTP", "请求", "响应", "鉴权", "发出事件"},
+		ContractRows:    rows,
+	})
 }
 
 func anyMap(v any) map[string]any {
@@ -592,48 +552,51 @@ func (ref *reference) dependencyOrder() []string {
 }
 
 func (ref *reference) topologyMarkdown() string {
-	var b strings.Builder
-	b.WriteString("# 服务拓扑\n\n")
-	b.WriteString("> 来自服务依赖、显式通道和事件声明。\n\n")
 	g := ref.Graph
-	if g == nil || (len(g.Nodes) == 0 && len(g.Edges) == 0) {
-		b.WriteString("_未定义服务依赖或事件。_\n")
-		return b.String()
-	}
-	b.WriteString("## 节点\n\n")
-	rows := make([][]string, 0, len(g.Nodes))
-	for _, n := range g.Nodes {
-		rows = append(rows, []string{"`" + n.ID + "`", n.Kind, n.DeploymentUnit, n.Domain, n.Owner, n.Summary})
-	}
-	b.WriteString(mdTable([]string{"节点", "类型", "部署单元", "域", "负责人", "说明"}, rows))
-	for _, n := range g.Nodes {
-		if n.Behavior != nil {
-			fmt.Fprintf(&b, "\n### `%s` 行为模型\n\n%s", n.ID, behaviorMarkdown(n.Behavior))
+	empty := g == nil || (len(g.Nodes) == 0 && len(g.Edges) == 0)
+	var nodeRows, edgeRows [][]string
+	var behaviorNodes []sftopology.Node
+	var order, events []string
+	var pipelineTables string
+	if !empty {
+		nodeRows = make([][]string, 0, len(g.Nodes))
+		for _, n := range g.Nodes {
+			nodeRows = append(nodeRows, []string{"`" + n.ID + "`", n.Kind, n.DeploymentUnit, n.Domain, n.Owner, n.Summary})
+			if n.Behavior != nil {
+				behaviorNodes = append(behaviorNodes, n)
+			}
 		}
-	}
-	b.WriteString("\n## 依赖与事件\n\n")
-	rows = rows[:0]
-	for _, e := range g.Edges {
-		rows = append(rows, []string{"`" + e.From + "`", e.Kind + " → " + e.Label, "`" + e.To + "`"})
-	}
-	b.WriteString(mdTable([]string{"起点", "关系", "终点"}, rows))
-	b.WriteString(ref.pipelineTables("##", mdTable))
-	if order := ref.dependencyOrder(); len(order) > 0 {
-		b.WriteString("\n## 服务依赖顺序\n\n")
-		fmt.Fprintf(&b, "`%s`\n", strings.Join(order, "` → `"))
-	}
-	if len(g.Events) > 0 {
-		b.WriteString("\n## 事件\n\n")
-		for _, e := range g.Events {
-			fmt.Fprintf(&b, "- `%s`\n", e)
+		edgeRows = make([][]string, 0, len(g.Edges))
+		for _, e := range g.Edges {
+			edgeRows = append(edgeRows, []string{"`" + e.From + "`", e.Kind + " → " + e.Label, "`" + e.To + "`"})
 		}
+		pipelineTables = ref.pipelineTables("##", mdTable)
+		order = ref.dependencyOrder()
+		events = g.Events
 	}
-	if ref.Mermaid != "" {
-		b.WriteString("\n## Mermaid\n\n```mermaid\n")
-		b.WriteString(strings.TrimSpace(ref.Mermaid))
-		b.WriteString("\n```\n")
-	}
-	return b.String()
+	return renderDocTemplate("topology.md.tmpl", struct {
+		Empty          bool
+		NodeHeaders    []string
+		NodeRows       [][]string
+		BehaviorNodes  []sftopology.Node
+		EdgeHeaders    []string
+		EdgeRows       [][]string
+		PipelineTables string
+		Order          []string
+		Events         []string
+		Mermaid        string
+	}{
+		Empty:          empty,
+		NodeHeaders:    []string{"节点", "类型", "部署单元", "域", "负责人", "说明"},
+		NodeRows:       nodeRows,
+		BehaviorNodes:  behaviorNodes,
+		EdgeHeaders:    []string{"起点", "关系", "终点"},
+		EdgeRows:       edgeRows,
+		PipelineTables: pipelineTables,
+		Order:          order,
+		Events:         events,
+		Mermaid:        ref.Mermaid,
+	})
 }
 
 // architectureMarkdown renders the generated LikeC4 model in the docs site.
@@ -648,6 +611,28 @@ func (ref *reference) architectureMarkdown() string {
 		"  <iframe src=\"/likec4/index.html#/view/index\" title=\"架构拓扑 (LikeC4)\" style=\"width: 100%; height: 100%; border: 0;\" loading=\"lazy\"></iframe>\n" +
 		"</div>\n\n" +
 		"[在新窗口打开 LikeC4 架构图](/likec4/index.html#/view/index)\n" + ref.behaviorIndex()
+}
+
+func (ref *reference) behaviorIndex() string {
+	if ref.Public || ref.Docs == nil {
+		return ""
+	}
+	var rows [][]string
+	for _, svc := range ref.Docs.Services {
+		if svc.Cell == nil || svc.Cell.Behavior == nil {
+			continue
+		}
+		model := svc.Cell.Behavior
+		rows = append(rows, []string{
+			fmt.Sprintf("[`%s`](/services/%s/#behavior)", svc.FullName, svc.Slug),
+			fmt.Sprint(len(model.States)), fmt.Sprint(len(model.Transitions)),
+		})
+	}
+	if len(rows) == 0 {
+		return ""
+	}
+	return "\n## Cell 行为模型\n\n选择一个服务，从初态开始演练契约允许的状态变化。\n\n" +
+		mdTable([]string{"服务", "状态数", "迁移数"}, rows)
 }
 
 func (d *richDocs) rbacMarkdown() string {
@@ -679,36 +664,48 @@ func yesNo(v bool) string {
 	return "否"
 }
 
-func (d *richDocs) errorMarkdown() string {
+func catalogMarkdown(title, lead, empty string, headers []string, rows [][]string) string {
 	var b strings.Builder
-	b.WriteString("# 错误目录\n\n")
-	b.WriteString("> 自动提取自 `(errors.code)` / `(sf.arch.v2.error_contract)` 枚举值，Go 与 HTTP 错误映射共用这份目录。\n\n")
-	if len(d.Errors) == 0 {
-		b.WriteString("_未声明错误原因。_\n")
+	fmt.Fprintf(&b, "# %s\n\n", title)
+	if lead != "" {
+		fmt.Fprintf(&b, "> %s\n\n", lead)
+	}
+	if len(rows) == 0 {
+		if empty != "" {
+			fmt.Fprintf(&b, "_%s_\n", empty)
+		}
 		return b.String()
 	}
+	b.WriteString(mdTable(headers, rows))
+	return b.String()
+}
+
+func (d *richDocs) errorMarkdown() string {
 	rows := make([][]string, 0, len(d.Errors))
 	for _, e := range d.Errors {
 		rows = append(rows, []string{"`" + e.Code + "`", fmt.Sprint(e.HTTPStatus), yesNo(e.Retryable), e.Message, "`" + e.I18nKey + "`"})
 	}
-	b.WriteString(mdTable([]string{"错误码", "HTTP", "可重试", "默认消息", "i18n Key"}, rows))
-	return b.String()
+	return catalogMarkdown(
+		"错误目录",
+		"自动提取自 `(errors.code)` / `(sf.arch.v2.error_contract)` 枚举值，Go 与 HTTP 错误映射共用这份目录。",
+		"未声明错误原因。",
+		[]string{"错误码", "HTTP", "可重试", "默认消息", "i18n Key"},
+		rows,
+	)
 }
 
 func (d *richDocs) eventMarkdown() string {
-	var b strings.Builder
-	b.WriteString("# 领域事件目录\n\n")
-	b.WriteString("> 自动提取自 `(sf.arch.v2.port).emits_events` 与 `(sf.arch.v2.cell).consumes_events`。\n\n")
-	if len(d.Events) == 0 {
-		b.WriteString("_未声明领域事件。_\n")
-		return b.String()
-	}
 	rows := make([][]string, 0, len(d.Events))
 	for _, e := range d.Events {
 		rows = append(rows, []string{"`" + e.Name + "`", codeList(e.Producers), codeList(e.Consumers)})
 	}
-	b.WriteString(mdTable([]string{"事件", "生产者", "消费者"}, rows))
-	return b.String()
+	return catalogMarkdown(
+		"领域事件目录",
+		"自动提取自 `(sf.arch.v2.port).emits_events` 与 `(sf.arch.v2.cell).consumes_events`。",
+		"未声明领域事件。",
+		[]string{"事件", "生产者", "消费者"},
+		rows,
+	)
 }
 
 func codeList(list []string) string {
@@ -723,35 +720,31 @@ func codeList(list []string) string {
 }
 
 func (d *richDocs) configMarkdown() string {
-	var b strings.Builder
-	b.WriteString("# 配置参考\n\n")
-	b.WriteString("> 自动提取自 `conf/conf.proto` 的字段。\n\n")
-	if len(d.Config) == 0 {
-		b.WriteString("_未定义配置项。_\n")
-		return b.String()
-	}
 	rows := make([][]string, 0, len(d.Config))
 	for _, c := range d.Config {
 		rows = append(rows, []string{"`" + c.Key + "`", "`" + c.Type + "`", c.Comment})
 	}
-	b.WriteString(mdTable([]string{"配置键", "类型", "说明"}, rows))
-	return b.String()
+	return catalogMarkdown(
+		"配置参考",
+		"自动提取自 `conf/conf.proto` 的字段。",
+		"未定义配置项。",
+		[]string{"配置键", "类型", "说明"},
+		rows,
+	)
 }
 
 func (d *richDocs) piiMarkdown() string {
-	var b strings.Builder
-	b.WriteString("# PII 数据治理清单\n\n")
-	b.WriteString("> 标记 `(sf.arch.v2.field_contract).pii = true` 的字段会在生成的策略层自动脱敏。\n\n")
-	if len(d.PII) == 0 {
-		b.WriteString("_未声明 PII 字段。_\n")
-		return b.String()
-	}
 	rows := make([][]string, 0, len(d.PII))
 	for _, p := range d.PII {
 		rows = append(rows, []string{"`" + p.Field + "`", "`" + p.Type + "`", p.Protection})
 	}
-	b.WriteString(mdTable([]string{"Proto 字段", "类型", "保护方式"}, rows))
-	return b.String()
+	return catalogMarkdown(
+		"PII 数据治理清单",
+		"标记 `(sf.arch.v2.field_contract).pii = true` 的字段会在生成的策略层自动脱敏。",
+		"未声明 PII 字段。",
+		[]string{"Proto 字段", "类型", "保护方式"},
+		rows,
+	)
 }
 
 func (ref *reference) databaseMarkdown(tableLink func(string) string) string {
@@ -782,13 +775,6 @@ func (ref *reference) databaseMarkdown(tableLink func(string) string) string {
 }
 
 func tableMarkdown(t dbsnapshot.Table, relations []dbsnapshot.Relation) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n\n", t.Name)
-	fmt.Fprintf(&b, "> 数据表文档，由迁移回放后的 schema 自动生成。\n\n")
-	if t.Type != "" {
-		fmt.Fprintf(&b, "类型：`%s`\n\n", t.Type)
-	}
-	b.WriteString("## 列\n\n")
 	rows := make([][]string, 0, len(t.Columns))
 	for _, c := range t.Columns {
 		def := "—"
@@ -797,40 +783,29 @@ func tableMarkdown(t dbsnapshot.Table, relations []dbsnapshot.Relation) string {
 		}
 		rows = append(rows, []string{"`" + c.Name + "`", "`" + c.Type + "`", yesNo(c.Nullable), def})
 	}
-	b.WriteString(mdTable([]string{"列名", "类型", "可空", "默认值"}, rows))
-	if len(t.Indexes) > 0 {
-		b.WriteString("\n## 索引\n\n")
-		for _, idx := range t.Indexes {
-			fmt.Fprintf(&b, "### `%s`\n\n```sql\n%s\n```\n\n", idx.Name, strings.TrimSpace(idx.Def))
-		}
-	}
-	if len(t.Constraints) > 0 {
-		b.WriteString("\n## 约束\n\n")
-		for _, c := range t.Constraints {
-			fmt.Fprintf(&b, "### `%s`\n\n```sql\n%s\n```\n\n", c.Name, strings.TrimSpace(c.Def))
-		}
-	}
-	if len(relations) > 0 {
-		b.WriteString("\n## 关系\n\n")
-		for _, r := range relations {
-			fmt.Fprintf(&b, "- `%s(%s)` → `%s(%s)`\n", r.Table, strings.Join(r.Columns, ", "), r.ParentTable, strings.Join(r.ParentColumns, ", "))
-		}
-	}
-	return b.String()
+	return renderDocTemplate("table.md.tmpl", struct {
+		Table      dbsnapshot.Table
+		ColHeaders []string
+		ColRows    [][]string
+		Relations  []dbsnapshot.Relation
+	}{
+		Table:      t,
+		ColHeaders: []string{"列名", "类型", "可空", "默认值"},
+		ColRows:    rows,
+		Relations:  relations,
+	})
 }
 
 func (d *richDocs) aiIndexMarkdown() string {
-	var b strings.Builder
-	b.WriteString("# AI 上下文索引\n\n")
-	b.WriteString("> 将对应服务的上下文包交给编码助手，再开始修改业务实现。\n\n")
-	if len(d.Services) == 0 {
-		b.WriteString("_未定义服务。_\n")
-		return b.String()
-	}
 	rows := make([][]string, 0, len(d.Services))
 	for _, s := range d.Services {
 		rows = append(rows, []string{"`" + s.FullName + "`", s.Domain, s.DeploymentUnit, s.Summary})
 	}
-	b.WriteString(mdTable([]string{"服务", "域", "部署单元", "说明"}, rows))
-	return b.String()
+	return catalogMarkdown(
+		"AI 上下文索引",
+		"将对应服务的上下文包交给编码助手，再开始修改业务实现。",
+		"未定义服务。",
+		[]string{"服务", "域", "部署单元", "说明"},
+		rows,
+	)
 }

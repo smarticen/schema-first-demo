@@ -8,6 +8,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -298,4 +299,52 @@ func CheckJSCPD(root string, env []string, spec Spec) ([]Issue, error) {
 		})
 	}
 	return issues, nil
+}
+
+func collectFiles(root string, spec Spec, onlyFiles []string, match func(rel string) bool) ([]string, error) {
+	if len(onlyFiles) > 0 {
+		var out []string
+		for _, f := range onlyFiles {
+			rel := filepath.ToSlash(strings.TrimPrefix(f, "./"))
+			if filepath.IsAbs(f) {
+				if r, err := filepath.Rel(root, f); err == nil {
+					rel = filepath.ToSlash(r)
+				}
+			}
+			if MatchesIgnore(rel, spec) || !match(rel) {
+				continue
+			}
+			if st, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err == nil && !st.IsDir() {
+				out = append(out, rel)
+			}
+		}
+		return out, nil
+	}
+	var out []string
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		relSlash := filepath.ToSlash(rel)
+		if d.IsDir() {
+			name := d.Name()
+			if name == ".git" || name == "node_modules" || name == "vendor" {
+				return fs.SkipDir
+			}
+			if spec.ExcludeGenerated && (relSlash == ".sf" || relSlash == "out" || relSlash == "bin" || relSlash == "internal/data/db" || relSlash == "internal/data/sql/snapshot" || relSlash == "web/dist" || relSlash == "web/src/gen") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if MatchesIgnore(relSlash, spec) || !match(relSlash) {
+			return nil
+		}
+		out = append(out, relSlash)
+		return nil
+	})
+	return out, err
 }

@@ -250,20 +250,14 @@ func Check(opts CheckOptions) (*Report, error) {
 	if !spec.TypeScriptOnly {
 		if ts := tools["golangci-lint"]; !ts.Available {
 			recordMissing(rep, ts, opts.StrictTools)
-			runBuiltin("go-complexity", rep, func() ([]Issue, error) {
-				return CheckGoComplexity(opts.Root, spec, files)
-			})
 		} else if dirExists(filepath.Join(opts.Root, "internal")) || fileExists(filepath.Join(opts.Root, "go.mod")) {
 			runGolangCI(rep, opts, spec, mode, hasHead, ts)
 		}
 	}
 
-	// 2. gitleaks, with the built-in pattern scan only when gitleaks is unavailable.
+	// 2. gitleaks
 	if ts := tools["gitleaks"]; !ts.Available {
 		recordMissing(rep, ts, opts.StrictTools)
-		runBuiltin("builtin-secrets", rep, func() ([]Issue, error) {
-			return CheckSecrets(opts.Root, spec, files)
-		})
 	} else {
 		var args []string
 		if mode == "staged" && isGit {

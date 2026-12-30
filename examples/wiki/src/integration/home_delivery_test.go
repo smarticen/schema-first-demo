@@ -27,7 +27,7 @@ func (s scenario) heldLists(token string) func(bool) {
 	h, p := s.accountRequest(token, home), s.accountRequest(token, page)
 	summary, err := s.work.MySpaces(h, &space.MySpacesRequest{})
 	checkCall(s.T, err)
-	rows, err := s.work.ListSpaces(p, gen.ListLimit(10))
+	rows, err := s.listSpaces(p, 10)
 	checkCall(s.T, err)
 	if len(summary.Spaces) == 0 || len(rows) == 0 {
 		s.Fatal("test did not capture an authorized space")
@@ -94,12 +94,12 @@ func TestHomeReadCannotIncludeAnInterveningMembership(t *testing.T) {
 	ctx, token, _ := s.editorSession()
 	h := s.accountRequest(token, &pb.MySpacesRequest{})
 	p := s.accountRequest(token, &pb.ListSpacesRequest{})
-	_, err := s.work.CreateSpace(ctx, &gen.Space{Name: "新分组", Slug: "later-home"})
+	_, err := s.createSpace(ctx, &gen.Space{Name: "新分组", Slug: "later-home"})
 	checkCall(t, err)
 	if _, err := s.work.MySpaces(h, &space.MySpacesRequest{}); err == nil {
 		t.Fatal("a space added after admission reached the original overview")
 	}
-	if _, err := s.work.ListSpaces(p, gen.ListLimit(10)); err == nil {
+	if _, err := s.listSpaces(p, 10); err == nil {
 		t.Fatal("a space added after admission reached the original page")
 	}
 	s.heldLists(token)(true)
@@ -108,7 +108,7 @@ func TestHomeReadCannotIncludeAnInterveningMembership(t *testing.T) {
 func (s scenario) inviteTeam() (context.Context, string) {
 	s.Helper()
 	owner := biz.WithUser(s.Context(), biz.Account{Email: "team-owner@example.org"})
-	team, err := s.work.CreateSpace(owner, &gen.Space{Name: "受邀空间", Slug: "by-invitation"})
+	team, err := s.createSpace(owner, &gen.Space{Name: "受邀空间", Slug: "by-invitation"})
 	checkCall(s.T, err)
 	return owner, team.ID.String()
 }
@@ -206,10 +206,10 @@ func TestHomeStaleOwnerCannotAmendSpace(t *testing.T) {
 		t.Fatal("an old request removed an owner after regrant")
 	}
 	original.Name = "旧请求改名"
-	if _, err := s.work.UpdateSpace(update, original); err == nil {
+	if _, err := s.updateSpace(update, original); err == nil {
 		t.Fatal("an old request changed the space after regrant")
 	}
-	if s.work.DeleteSpace(remove, original.ID) == nil {
+	if s.deleteSpace(remove, original.ID) == nil {
 		t.Fatal("an old request deleted the space after regrant")
 	}
 }

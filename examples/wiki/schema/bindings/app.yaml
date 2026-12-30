@@ -1,5 +1,5 @@
 application: Application
-overrides: [CreateSpace, UpdateSpace, DeleteSpace, ListSpaces, CreateMetaSchema, UpdateMetaSchema, DeleteMetaSchema, CreateSource, GetSource, ListSources, UpdateSource, DeleteSource, CreateWikiPage, GetWikiPage, ListWikiPages, UpdateWikiPage]
+hooks: [BeforeCreateSpace, AfterCreateSpace, BeforeUpdateSpace, BeforeDeleteSpace, BeforeListSpaces, AfterListSpaces, BeforeCreateMetaSchema, BeforeUpdateMetaSchema, BeforeDeleteMetaSchema, AfterDeleteMetaSchema, BeforeCreateSource, AfterGetSource, BeforeListSources, BeforeUpdateSource, BeforeDeleteSource, AfterDeleteSource, BeforeCreateWikiPage, AfterGetWikiPage, BeforeListWikiPages, AfterListWikiPages, BeforeUpdateWikiPage]
 scopes: {Space: VisibleSpaces, Source: VisibleSources, WikiPage: VisibleWikiPages}
 middleware: Authenticate
 response_guard: CheckDelivery
@@ -10,7 +10,7 @@ downloads: /downloads
 download_auth: AuthorizeDownload
 download_guard: CheckDownload
 http_handlers: {Collaboration: /live/}
-routes: [RegisterWikiMCPHTTPEndpoint]
+routes: [RegisterMCPHTTPEndpoint]
 queries:
   DatabaseFile: "SELECT file FROM pragma_database_list WHERE name='main'"
   VisibleSources: "id NOT IN (SELECT source_id FROM access_suspended_documents WHERE space_id=?)"

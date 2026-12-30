@@ -104,6 +104,32 @@ func RenderTemplate(overrideDir, name string, data any) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// RenderPreset renders a built-in template preset ("mcp" or "agent-skill"),
+// returning its output file name and formatted contents.
+func RenderPreset(preset string, model *ProjectModel) (outName string, body []byte, err error) {
+	var tmplName string
+	var formatGo bool
+	switch preset {
+	case "mcp":
+		tmplName, outName, formatGo = "mcp_tools.go.tmpl", "mcp_tools_gen.go", true
+	case "agent-skill":
+		tmplName, outName = "agent_skill.md.tmpl", "SKILL.md"
+	default:
+		return "", nil, fmt.Errorf("unknown template preset %q (supported: mcp, agent-skill)", preset)
+	}
+	body, err = RenderTemplate("", tmplName, model)
+	if err != nil {
+		return "", nil, err
+	}
+	if formatGo {
+		body, err = format.Source(body)
+		if err != nil {
+			return "", nil, fmt.Errorf("format %s: %w", outName, err)
+		}
+	}
+	return outName, body, nil
+}
+
 // RenderCustomDir writes the same files that the standalone template plugin
 // emits, rooted at outDir. A template cannot escape through a nested symlink.
 func RenderCustomDir(templateDir, outDir string, model *ProjectModel) error {

@@ -32,9 +32,9 @@ func (s scenario) schema(item *gen.MetaSchema) *gen.MetaSchema {
 	item.SpaceId = s.space
 	var err error
 	if item.ID.String() == "00000000-0000-0000-0000-000000000000" {
-		item, err = s.work.CreateMetaSchema(s.Context(), item)
+		item, err = s.createMetaSchema(s.Context(), item)
 	} else {
-		item, err = s.work.UpdateMetaSchema(s.Context(), item)
+		item, err = s.updateMetaSchema(s.Context(), item)
 	}
 	checkCall(s.T, err)
 	return item
@@ -167,7 +167,7 @@ func TestDependencyValidationAndAliases(t *testing.T) {
 	}
 	bad := *product
 	bad.Properties = json.RawMessage(`[]`)
-	if _, err := s.work.UpdateMetaSchema(t.Context(), &bad); err == nil || !strings.Contains(err.Error(), "动态") {
+	if _, err := s.updateMetaSchema(t.Context(), &bad); err == nil || !strings.Contains(err.Error(), "动态") {
 		t.Fatal("removed dependent field", err)
 	}
 	current := s.read("guides/查询.md")

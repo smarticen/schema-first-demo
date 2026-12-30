@@ -59,18 +59,16 @@ func teamSpace(ctx context.Context, db gen.Statements, id string) error {
 	}
 	return nil
 }
-func (work *Workspace) DeleteSpace(ctx context.Context, id uuid.UUID) error {
-	return work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.recheck(ctx, id.String()); err != nil {
-			return err
-		}
-		if err := teamSpace(ctx, work.store, id.String()); err != nil {
-			return err
-		}
-		role, err := work.Role(ctx, id.String())
-		if err != nil || role != "owner" {
-			return Denied()
-		}
-		return work.spaces.DeleteSpace(ctx, id)
-	})
+func (work *Workspace) BeforeDeleteSpace(ctx context.Context, id uuid.UUID) (context.Context, error) {
+	if err := work.recheck(ctx, id.String()); err != nil {
+		return ctx, err
+	}
+	if err := teamSpace(ctx, work.store, id.String()); err != nil {
+		return ctx, err
+	}
+	role, err := work.Role(ctx, id.String())
+	if err != nil || role != "owner" {
+		return ctx, Denied()
+	}
+	return ctx, nil
 }

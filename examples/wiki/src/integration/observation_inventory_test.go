@@ -56,10 +56,10 @@ func TestIncompleteObservationCannotResolveConflict(t *testing.T) {
 	move(cursor)
 	s.decision(query, "conflict", "")
 
-	checkCall(t, s.work.DeleteSource(ctx, rival.ID))
+	checkCall(t, s.deleteSource(ctx, rival.ID))
 	query.SourceId = independent.ID.String()
 	s.decision(query, "certain", "开")
-	checkCall(t, s.work.DeleteSource(ctx, independent.ID))
+	checkCall(t, s.deleteSource(ctx, independent.ID))
 	query.SourceId = ""
 	witness := s.decision(query, "certain", "开")
 	if len(witness.Evidence) != 1 || !strings.HasPrefix(witness.Evidence[0], original.ID.String()+"@") {

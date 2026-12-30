@@ -1,15 +1,12 @@
 package cli
 
 import (
-	"bytes"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"schema-first-demo/internal/modelproof"
 )
 
 func TestApplicationSourceLayout(t *testing.T) {
@@ -136,107 +133,6 @@ import "shared/v1/price.proto";`, 1)
 	}
 	if fileExists(filepath.Join(app, "buf.yaml")) || dirExists(filepath.Join(app, ".sf")) {
 		t.Fatal("altered model while linting")
-	}
-}
-
-func TestProofFromStandaloneModel(t *testing.T) {
-	if testing.Short() {
-		t.Skip("requires Lean and Buf")
-	}
-	for _, tool := range []string{"buf", "lake"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skip("requires " + tool)
-		}
-	}
-	root := t.TempDir()
-	var first []byte
-	for _, target := range []string{targetGo, targetTypeScript} {
-		dir := filepath.Join(root, target)
-		if err := NewWithOptions(NewOptions{TargetDir: dir, Name: "compute", Target: target, SchemaOnly: true}); err != nil {
-			t.Fatal(err)
-		}
-		add := newAddPipelineCmd()
-		add.SetArgs([]string{"--dir", dir, "frames", "--stages", "decode:2,gray:4,collect:1", "--capacity", "32"})
-		if err := add.Execute(); err != nil {
-			t.Fatal(err)
-		}
-		snapshot, lang, err := proofSnapshot(dir, "", "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		proof, err := modelproof.GenerateForSnapshot(snapshot.set, snapshot.bytes, lang, apiInputs(dir))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(proof.Pipelines) != 1 || proof.Pipelines[0].Budget != 103 {
-			t.Fatalf("unexpected proof scope %+v", proof.Pipelines)
-		}
-		// The two inputs have different language defaults and file fingerprints.
-		terms := proof.Source[bytes.Index(proof.Source, []byte("import SfCore")):]
-		language := map[string]string{targetGo: "1", targetTypeScript: "4"}[target]
-		// This fixture deploys all three stages together. Check the target
-		// in both the reader and its deployment slice before comparing the
-		// remaining terms, including the complete graph and its links.
-		for _, decl := range []string{
-			"def language : Nat := " + language,
-			`def units : List Deployment.Slice := [⟨"monolith",` + language + `,[0, 1, 2],[],[]⟩]`,
-		} {
-			line := []byte(decl + "\n")
-			if bytes.Count(terms, line) != 1 {
-				t.Fatalf("%s: expected exactly one declaration %q", target, decl)
-			}
-			terms = bytes.Replace(terms, line, nil, 1)
-		}
-		// SourceCodeInfo differs with the generated language defaults.
-		// Compare all semantic terms. Each complete source is checked
-		// separately by the kernel and by the independent reader.
-		start := bytes.Index(terms, []byte("def rawInput :"))
-		end := bytes.Index(terms, []byte("def roots :"))
-		if start < 0 || end <= start {
-			t.Fatal("missing snapshot or file selection")
-		}
-		terms = bytes.Join([][]byte{terms[:start], terms[end:]}, nil)
-		if first == nil {
-			first = terms
-		} else if !bytes.Equal(first, terms) {
-			t.Fatal("backends disagree about the same graph")
-		}
-		if target == targetTypeScript {
-			out := filepath.Join(root, "Application.lean")
-			cmd := newProveCmd()
-			archive := filepath.Join(root, "archive")
-			cmd.SetArgs([]string{"--dir", dir, "--require-pipeline", "--out", out, "--evidence-out", archive})
-			if err := cmd.Execute(); err != nil {
-				t.Fatal(err)
-			}
-			if fixtureContent(t, filepath.Join(archive, "Application.lean")) != fixtureContent(t, out) ||
-				!strings.Contains(fixtureContent(t, filepath.Join(archive, "Obligations.lean")), "Checked original Protobuf bytes and 0 raw probe report(s).") {
-				t.Fatal("incorrect standalone evidence")
-			}
-			for _, name := range []string{"go.json", "node.json", "client.json", ".lake"} {
-				if _, err := os.Stat(filepath.Join(archive, name)); !os.IsNotExist(err) {
-					t.Fatalf("unexpected exported %s", name)
-				}
-			}
-			if fixtureContent(t, out) != string(proof.Source) {
-				t.Fatal("published terms differ from checked terms")
-			}
-		}
-		files, err := os.ReadDir(dir)
-		if err != nil || len(files) != 2 {
-			t.Fatalf("source model polluted: %v %v", files, err)
-		}
-		cfg, err := LoadConfig(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := materializeSchemaDir(dir, filepath.Join(dir, "proto", "tmp"), cfg); err == nil {
-			t.Fatal("output would overwrite sources")
-		}
-	}
-	handwritten := putFixture(t, root, "Manual.lean", "theorem keep : True := trivial\n")
-	if err := saveProof(handwritten, first); err == nil || !strings.Contains(fixtureContent(t, handwritten), "theorem keep") {
-		t.Fatal("replaced a user proof")
 	}
 }
 

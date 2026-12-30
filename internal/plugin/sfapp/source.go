@@ -61,7 +61,13 @@ func (cfg *Config) loadSource() error {
 		cfg.TemplateDir = filepath.Join(cfg.Source, dir)
 	}
 	for _, ct := range cfg.codegen.Custom {
-		if !validName(ct.TemplateDir) || !validName(ct.Out) {
+		if !validName(ct.Out) {
+			return fmt.Errorf("invalid custom template path for %q", ct.Name)
+		}
+		if (ct.TemplateDir == "") == (ct.Preset == "") {
+			return fmt.Errorf("custom template %q requires exactly one of template_dir or preset", ct.Name)
+		}
+		if ct.TemplateDir != "" && !validName(ct.TemplateDir) {
 			return fmt.Errorf("invalid custom template path for %q", ct.Name)
 		}
 	}
@@ -101,6 +107,9 @@ func (cfg Config) stageSource(root string) error {
 		}
 	}
 	for _, ct := range cfg.codegen.Custom {
+		if ct.TemplateDir == "" {
+			continue
+		}
 		if err := copySourceTree(tree, ct.TemplateDir, root, ct.TemplateDir); err != nil {
 			return err
 		}

@@ -27,44 +27,31 @@ func (work *Workspace) sourceForRead(ctx context.Context, id uuid.UUID) (*gen.So
 	if err != nil {
 		return nil, err
 	}
-	if err = work.check(ctx, item.SpaceId); err != nil {
-		return nil, err
-	}
-	if err = work.checkSourceAccess(ctx, item.SpaceId, item.ID.String()); err != nil {
+	if err = work.AfterGetSource(ctx, item); err != nil {
 		return nil, err
 	}
 	return item, nil
 }
 
-func (work *Workspace) GetSource(ctx context.Context, id uuid.UUID) (*gen.Source, error) {
-	var item *gen.Source
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		var err error
-		item, err = work.sourceForRead(ctx, id)
+func (work *Workspace) AfterGetSource(ctx context.Context, item *gen.Source) error {
+	if item == nil {
+		return gen.ErrSourceNotFound
+	}
+	if err := work.check(ctx, item.SpaceId); err != nil {
 		return err
-	})
-	return item, err
+	}
+	return work.checkSourceAccess(ctx, item.SpaceId, item.ID.String())
 }
 
 // Set the generated SQL scope only on this external read. It runs before
 // filtering, ordering and pagination. Internal import, retry and withdrawal
 // still need the complete set, including suspended identities.
-func (work *Workspace) ListSources(ctx context.Context, opts ...gen.ListOption) ([]*gen.Source, error) {
-	var options gen.ListOptions
-	for _, option := range opts {
-		option(&options)
-	}
-	if options.ScopeField != "space_id" || options.ScopeValue == "" {
+func (work *Workspace) BeforeListSources(ctx context.Context, opts *gen.ListOptions) (context.Context, error) {
+	if opts == nil || opts.ScopeField != "space_id" || opts.ScopeValue == "" {
 		return nil, gen.ErrSourceInvalidArgument
 	}
-	var items []*gen.Source
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.check(ctx, options.ScopeValue); err != nil {
-			return err
-		}
-		var err error
-		items, err = work.sources.ListSources(gen.WithVisibleSources(ctx, options.ScopeValue), opts...)
-		return err
-	})
-	return items, err
+	if err := work.check(ctx, opts.ScopeValue); err != nil {
+		return nil, err
+	}
+	return gen.WithVisibleSources(ctx, opts.ScopeValue), nil
 }

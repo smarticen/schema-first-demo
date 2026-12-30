@@ -12,7 +12,7 @@ import (
 type Edge struct{ From, To, Kind string }
 
 func (work *Workspace) Graph(ctx context.Context, id string) (string, []Edge, error) {
-	page, err := work.GetWikiPage(ctx, uuidFrom(id))
+	page, err := work.readWikiPage(ctx, uuidFrom(id))
 	if err != nil {
 		return "", nil, err
 	}

@@ -431,24 +431,24 @@ func TestGenerateJSONOptionalScopeVersionTxEventsAndMeta(t *testing.T) {
 	fldOpts := wrapFieldOpt(appendMapEntry(10, "ui", "chips"))
 
 	tsFile := &descriptorpb.FileDescriptorProto{
-		Name:    proto.String("google/protobuf/timestamp.proto"),
-		Package: proto.String("google.protobuf"),
-		Syntax:  proto.String("proto3"),
-		Options: &descriptorpb.FileOptions{GoPackage: proto.String("google.golang.org/protobuf/types/known/timestamppb")},
+		Name:        proto.String("google/protobuf/timestamp.proto"),
+		Package:     proto.String("google.protobuf"),
+		Syntax:      proto.String("proto3"),
+		Options:     &descriptorpb.FileOptions{GoPackage: proto.String("google.golang.org/protobuf/types/known/timestamppb")},
 		MessageType: []*descriptorpb.DescriptorProto{{Name: proto.String("Timestamp")}},
 	}
 	emptyFile := &descriptorpb.FileDescriptorProto{
-		Name:    proto.String("google/protobuf/empty.proto"),
-		Package: proto.String("google.protobuf"),
-		Syntax:  proto.String("proto3"),
-		Options: &descriptorpb.FileOptions{GoPackage: proto.String("google.golang.org/protobuf/types/known/emptypb")},
+		Name:        proto.String("google/protobuf/empty.proto"),
+		Package:     proto.String("google.protobuf"),
+		Syntax:      proto.String("proto3"),
+		Options:     &descriptorpb.FileOptions{GoPackage: proto.String("google.golang.org/protobuf/types/known/emptypb")},
 		MessageType: []*descriptorpb.DescriptorProto{{Name: proto.String("Empty")}},
 	}
 	fmFile := &descriptorpb.FileDescriptorProto{
-		Name:    proto.String("google/protobuf/field_mask.proto"),
-		Package: proto.String("google.protobuf"),
-		Syntax:  proto.String("proto3"),
-		Options: &descriptorpb.FileOptions{GoPackage: proto.String("google.golang.org/protobuf/types/known/fieldmaskpb")},
+		Name:        proto.String("google/protobuf/field_mask.proto"),
+		Package:     proto.String("google.protobuf"),
+		Syntax:      proto.String("proto3"),
+		Options:     &descriptorpb.FileOptions{GoPackage: proto.String("google.golang.org/protobuf/types/known/fieldmaskpb")},
 		MessageType: []*descriptorpb.DescriptorProto{{Name: proto.String("FieldMask")}},
 	}
 	docFile := &descriptorpb.FileDescriptorProto{

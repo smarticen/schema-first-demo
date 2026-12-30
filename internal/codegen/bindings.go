@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -15,7 +16,7 @@ import (
 
 type Bindings struct {
 	Application   string
-	Overrides     []string
+	Hooks         []string
 	Scopes        map[string]string
 	Middleware    string
 	ResponseGuard string `yaml:"response_guard"`
@@ -33,16 +34,11 @@ type Bindings struct {
 	port          []byte
 }
 
-func (config *Bindings) OverridesMethod(name string) bool {
+func (config *Bindings) HasHook(name string) bool {
 	if config == nil {
 		return false
 	}
-	for _, method := range config.Overrides {
-		if method == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(config.Hooks, name)
 }
 func (model *ProjectModel) readBindings(root string) error {
 	path := filepath.Join(root, "schema", "bindings", "app.yaml")

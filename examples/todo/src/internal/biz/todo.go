@@ -14,7 +14,6 @@ import (
 )
 
 type application struct {
-	todo   gen.TodoActions
 	events *gen.EventBus
 	token  string
 	local  bool
@@ -23,37 +22,30 @@ type application struct {
 // Build connects the handwritten actions to the generated use case and event bus.
 func Build(d gen.Dependencies) gen.Application {
 	return &application{
-		todo: d.Todo, events: d.Events,
-		token: os.Getenv("SF_TODO_TOKEN"), local: os.Getenv("SF_DEV_LOCAL") == "1",
+		events: d.Events,
+		token:  os.Getenv("SF_TODO_TOKEN"), local: os.Getenv("SF_DEV_LOCAL") == "1",
 	}
 }
 
-func shouldNotify(committed, hasBus bool) bool {
-	return committed && hasBus
+func (app *application) BeforeCreateTodo(_ context.Context, item *gen.Todo) error {
+	if item != nil {
+		item.Title = strings.TrimSpace(item.Title)
+	}
+	return nil
 }
 
-func (app *application) CreateTodo(ctx context.Context, item *gen.Todo) (*gen.Todo, error) {
-	saved, err := app.todo.CreateTodo(ctx, normalize(item))
-	if shouldNotify(err == nil, app.events != nil) {
+func (app *application) AfterCreateTodo(ctx context.Context, saved *gen.Todo) error {
+	if app.events != nil && saved != nil {
 		app.notifyCreated(ctx, saved)
 	}
-	if err != nil {
-		return nil, err
-	}
-	return saved, nil
+	return nil
 }
 
-func (app *application) UpdateTodo(ctx context.Context, item *gen.Todo) (*gen.Todo, error) {
-	return app.todo.UpdateTodo(ctx, normalize(item))
-}
-
-func normalize(item *gen.Todo) *gen.Todo {
-	if item == nil {
-		return nil
+func (app *application) BeforeUpdateTodo(_ context.Context, item *gen.Todo) error {
+	if item != nil {
+		item.Title = strings.TrimSpace(item.Title)
 	}
-	normalized := *item
-	normalized.Title = strings.TrimSpace(item.Title)
-	return &normalized
+	return nil
 }
 
 var todoCreated = string(proto.MessageName((*todov1.TodoCreatedEvent)(nil)))

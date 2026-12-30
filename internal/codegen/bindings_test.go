@@ -22,7 +22,7 @@ downloads: /documents
 download_auth: CheckDocument
 download_guard: CheckPart
 http_handlers: {Events: /events/}
-overrides: [CreateArticle, GetArticle, ListArticles, UpdateArticle, DeleteArticle]
+hooks: [BeforeCreateArticle, AfterGetArticle, BeforeListArticles, BeforeUpdateArticle, BeforeDeleteArticle]
 queries:
   Count: SELECT count(*) FROM articles
 `
@@ -57,18 +57,18 @@ queries:
 	check("internal/biz/provider_gen.go", "wire.Bind(new(ArticleActions), new(*ArticleUsecase))")
 	const port = "internal/biz/application_gen.go"
 	check(port, "type Catalog interface", "Events() http.Handler", `const EventsPrefix = "/events/"`,
-		"CreateArticle(context.Context, *Article) (*Article, error)",
-		"GetArticle(context.Context, uuid.UUID) (*Article, error)",
-		"ListArticles(context.Context, ...ListOption) ([]*Article, error)",
-		"UpdateArticle(context.Context, *Article) (*Article, error)",
-		"DeleteArticle(context.Context, uuid.UUID) error",
+		"BeforeCreateArticle(context.Context, *Article) error",
+		"AfterGetArticle(context.Context, *Article) error",
+		"BeforeListArticles(context.Context, *ListOptions) (context.Context, error)",
+		"BeforeUpdateArticle(context.Context, *Article) error",
+		"BeforeDeleteArticle(context.Context, uuid.UUID) (context.Context, error)",
 		"CheckPart(context.Context, url.Values) error",
 		"CheckDocument(context.Context, url.Values, string, string) (context.Context, error)",
 		"Preview(context.Context, *article.GetArticleRequest) (*article.Article, error)",
 		"Principal(context.Context) (string, []string, []string, []string, error)")
-	handlers := check("internal/service/article.go", "app biz.Catalog", "biz.Catalog.CreateArticle", "biz.Catalog.GetArticle", "s.app.ListArticles", "biz.Catalog.UpdateArticle", "biz.Catalog.DeleteArticle", "tx.WithArticleUpdate(ctx, apply)")
-	if strings.Contains(handlers, "*biz.Catalog") || strings.Contains(handlers, "s.app == nil") {
-		test.Fatal("service must depend on the application interface and protect updates with overrides")
+	handlers := check("internal/service/article.go", "app biz.Catalog", "inResourceTx", "s.app.BeforeCreateArticle", "s.app.AfterGetArticle", "s.app.BeforeListArticles", "s.app.BeforeUpdateArticle", "s.app.BeforeDeleteArticle", "tx.WithArticleUpdate(ctx, apply)")
+	if strings.Contains(handlers, "*biz.Catalog") || strings.Contains(handlers, "selectAction") || strings.Contains(handlers, "selectDelete") {
+		test.Fatal("service must depend on the application interface and use hooks instead of overrides")
 	}
 	hooks := check("internal/server/hooks.go", "work.CheckPart(ctx, query)", "writer = &checkedDownload", "func (d *checkedDownload) Write(", "srv.HandlePrefix(biz.EventsPrefix, work.Events())", "work biz.Catalog", "work.Principal(ctx)", "errors.Forbidden")
 	if guard, read := strings.Index(hooks, "work.CheckDocument("), strings.Index(hooks, "work.Download(ctx,"); guard < 0 || guard >= read || !strings.Contains(hooks, `request.Header.Get("Authorization")`) {
@@ -159,9 +159,7 @@ func TestInvalidApplicationBindings(t *testing.T) {
 		"application: Catalog\ndownloads: /files\ndownload_auth: Download":                      "duplicate application method",
 		"application: Catalog\nprincipal: principal":                                            "invalid application method",
 		"application: Catalog\nprincipal: Authorize\nmiddleware: Authorize":                     "duplicate application method",
-		"application: Catalog\noverrides: [Unknown]":                                            "unknown CRUD override",
-		"application: Catalog\noverrides: [GetArticle, GetArticle]":                             "duplicate CRUD override",
-		"application: Catalog\noverrides: [GetArticle]\nprincipal: GetArticle":                  "duplicate application method",
+		"application: Catalog\noverrides: [GetArticle]":                                         "field overrides not found",
 	} {
 		root := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(root, "schema/bindings"), 0755); err != nil {

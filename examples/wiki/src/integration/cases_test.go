@@ -106,7 +106,7 @@ func TestFolderBoundAgent(t *testing.T) {
 }
 
 func TestSpacesAndPendingInvitations(t *testing.T) {
-	l, _, owner, editor := newLiveTest(t)
+	l, store, owner, editor := newLiveTest(t)
 	member := func(token string) biz.Account {
 		actor, err := l.work.Session(l.ctx, token)
 		checkCall(t, err)
@@ -119,7 +119,7 @@ func TestSpacesAndPendingInvitations(t *testing.T) {
 	if len(home.Spaces) != 1 || !home.Spaces[0].Personal || home.Spaces[0].Members != 2 {
 		t.Fatal(home)
 	}
-	if err = l.work.DeleteSpace(ctx, uuid.MustParse(l.space)); err == nil {
+	if err = store.deleteSpace(ctx, uuid.MustParse(l.space)); err == nil {
 		t.Fatal("personal space deleted")
 	}
 	if err = l.work.Manage(ctx, l.space, "transfer", biz.Member{Email: member(editor).Email}); err == nil {
