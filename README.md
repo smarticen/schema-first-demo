@@ -39,9 +39,9 @@ task --dir examples/wiki generate
 
 在应用目录定义契约和数据结构，运行 `task generate` 生成服务与客户端，再编写业务逻辑和测试。只改页面或业务逻辑时可以直接使用 `task dev` 和相关测试。
 
-应用完成后在相应目录运行一次 `task verify`。它从当前输入生成服务和客户端，检查前后端、运行测试和严格质量工具，并编译服务。以 Wiki 为例，仓库根目录的等价命令是 `task --dir examples/wiki verify`。需要复核页面交互时，使用示例自己的浏览器测试。
+在仓库根目录运行 `task verify:all`，脚手架与示例并行检查，共用十分钟上限。只检查两个示例用 `task verify`，单个应用用 `task --dir examples/wiki verify` 或 `task --dir examples/todo verify`。工具与范围见[本地检查](CONTRIBUTING.md#本地检查)。
 
-仓库根目录的 `task verify` 依次验收 Todo 和 Wiki。`task verify:all` 还会检查脚手架本身。只有[框架维护流程](CONTRIBUTING.md#本地检查)使用 Lean 核对软件建模、跨语言实现和独立重放。开发、运行和交付应用均无需安装 Lean。
+`task verify:ci` 在 CI 中为每个示例执行一次完整生成、严格质量检查、应用测试和编译。数据库实例回放、框架证明与全浏览器回归有独立入口。开发和交付应用无需 Lean。
 
 ## 开发自己的应用
 

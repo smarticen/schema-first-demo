@@ -27,7 +27,8 @@ gRPC 监听 9000。按 Ctrl+C 停止服务。
 | --- | --- |
 | `task lint` | 检查契约、迁移和分层 |
 | `task generate` | 重新生成 Go 模块与 TypeScript SDK |
-| `task verify` | 完成生成、前后端构建、测试和严格质量检查 |
+| `task verify` | 检查契约、前端类型和构建、业务与生成模块单元测试 |
+| `task verify:ci` | 完整生成、前后端构建、应用测试和严格质量检查 |
 | `task build` | 重建代码和页面，将 Todo 服务编译到 `bin/` |
 | `task docs:build` | 独立生成文档并编译到 `out/todo-docs/` |
 | `task docs:open` | 构建文档服务并在默认浏览器打开 http://127.0.0.1:8081/ |

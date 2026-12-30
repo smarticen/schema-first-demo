@@ -206,7 +206,8 @@ service DocReplicaService {
 		}
 	}
 	server := filepath.Join(t.TempDir(), "srv")
-	if out, err := runBin(projDir, "go", "build", "-race", "-o", server, "./cmd/server"); err != nil {
+	// Generated fixtures have no repository. Ignore VCS metadata in a parent of TMPDIR.
+	if out, err := runBin(projDir, "go", "build", "-buildvcs=false", "-race", "-o", server, "./cmd/server"); err != nil {
 		t.Fatalf("go build ./cmd/server failed: %v\n%s", err, out)
 	}
 	if runtime.GOOS != "windows" {

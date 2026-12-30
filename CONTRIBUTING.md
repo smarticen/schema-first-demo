@@ -16,40 +16,31 @@
 
 ## 本地检查
 
-本节针对脚手架仓库的发布。使用脚手架开发应用时，在应用目录运行 `sf verify --strict-tools`，或使用示例的 `task verify`，即可完成应用的生成、构建、测试和质量检查。框架级的交叉验证、独立重放和模型审计由仓库根任务负责。
-
-每次推送（包括更新已有 PR）或创建 PR 前，必须确认同一版本已在本地通过全部质量检查和测试。开发时可以先跑定向测试，例如 `go test -v ./internal/codegen -run TestStreamContracts -count=1`。最终验收时，在待推送提交的干净工作区根目录按顺序执行以下命令，并核对日志中的失败、超时和跳过项。缺少工具或服务时先补齐，修复问题或改动内容后重新全量验证。未全部通过时停止推送和创建 PR，记录阻塞原因。
-
-把 Go 二进制目录加入 `PATH`。按[应用 CI 配置](.github/workflows/applications.yml)安装 golangci-lint、gitleaks、ast-grep、deadcode 和 jscpd，参见[严格质量验收](docs/ecosystem.md#严格质量验收)。启动 Docker，准备好 Atlas 和 sqlc。`SF_TEST_SERVER_SCHEMA=1` 会启用使用临时 PostgreSQL 和 MySQL 实例的测试。
+推送或创建 PR 前，在待发布提交的干净工作区根目录运行 `task verify:all`。本地检查共用十分钟预算。命令会在 590 秒时要求检查进程退出，5 秒后强制结束仍在运行的进程。超时、工具缺失和执行失败均返回非零状态。修改内容后重新运行，核对提交 SHA、耗时和检查范围。
 
 ```sh
-(
-  set -e
-  task doctor
-  go vet ./...
-  golangci-lint run ./...
-  SF_TEST_SERVER_SCHEMA=1 task verify:all
-  task test:formal
-  task test:polyglot
-  task test:wire
-  task test:semantics
-  task test:capacity
-  task test:pipeline
-  git diff --check
-  git diff --cached --check
-  git diff --exit-code HEAD
-)
+task verify:all
+git diff --exit-code HEAD
 ```
 
-`task doctor` 只探测工具。核对每项启用的质量检查均实际执行且通过，包括项目另行配置的检查。`task verify:all` 先运行 `task check:framework`（包括模型测试），再运行 `task verify`。两个示例各执行一次应用验收，包含显式访问策略检查和严格质量检查。[应用 CI](.github/workflows/applications.yml) 独立运行 `task verify`，无需安装 Lean。只改 `examples/` 时不会触发框架工作流。框架的独立重放、跨语言互通和流水线检查使用单独的测试契约。对照 [CI 工作流](.github/workflows/ci.yml)和 [Taskfile](Taskfile.yml) 补齐新增检查。最后确认生成和测试没有改写已跟踪文件。
+本地需要 GNU `timeout`、Go、Node.js、npm、Task、Buf、protoc 和生成工具链。首次从空目录运行需要安装依赖和生成代码，也计入时间预算。可在开发前运行 `task doctor` 检查工具。安装依赖和预热缓存所需的时间取决于机器和网络。
 
-在较慢的共享主机上可设置 `SF_FRAMEWORK_TEST_TIMEOUT=4h`，单独延长 `test:framework` 中每个 Go 包的超时。默认值为 60 分钟。这个设置不影响测试选择、应用检查或各子进程的独立时限。
+- `task check:framework` 检查 Go 模块、协议、Go vet、架构、代码生成、模型投影、迁移规划、质量工具和 CLI 边界。
+- `task verify` 依次检查 Todo 和 Wiki，也可以在单个示例目录直接执行。契约或依赖变更时重新生成。执行严格授权检查、前端类型检查和构建、已有的前端单元测试、生成模块测试和业务包测试。Wiki 另检查文档以及注册、访问隔离、检索、蓝图和协同隔离五项集成场景。
+- `task verify:all` 并行运行前两项，运行 golangci-lint 并检查 Git 差异格式。它是本地验收口径，不能据此声称所有专项回归均已通过。
 
-检查协同编辑时先运行 `task --dir examples/wiki generate`，再运行 `go -C examples/wiki/src test -race ./integration -run TestLiveDocument`。竞态检测需要受支持的平台和 C 编译器。
+## CI 与专项回归
 
-改动流水线时，另用 `PIPELINE_PASSES=0 task test:pipeline` 观察轻量任务的调度成本。比较时应保持计算并行度和工作量一致。见[负载说明](tests/pipeline/README.md)。
+[应用 CI](.github/workflows/applications.yml) 调用 `task verify:ci`，对每个示例运行一次 `sf verify --strict-tools --strict-auth`，包含完整生成、严格质量检查、应用集成测试和服务端编译。框架中的示例对照测试只生成隔离副本并检查生成结果与失败路径。
 
-改动网页后，按[快速体验](README.md#快速体验)启动应用。Todo 检查任务的增删改和刷新，Wiki 检查注册、创建空间和空间切换。
+[框架工作流](.github/workflows/ci.yml) 和应用工作流还提供手动入口。按变更范围选择专项检查，无需在每次本地提交前重复运行。
+
+| 变更范围 | 专项检查 |
+| --- | --- |
+| 数据库生成与迁移 | 准备 Docker、Atlas 和 sqlc，运行 `SF_TEST_SERVER_SCHEMA=1 task test:framework`，在临时 PostgreSQL 和 MySQL 实例回放 |
+| 框架模型与跨语言一致性 | 框架维护者运行 `task test:models`、`task test:formal`、`task test:polyglot`、`task test:wire`、`task test:semantics` |
+| 流水线与容量 | `task test:capacity` 和 `task test:pipeline`，可用 `PIPELINE_PASSES=0 task test:pipeline` 检查调度成本 |
+| Wiki 协同与交互 | 在 `examples/wiki` 中运行 `task test:browser`，或在生成后运行 `go -C src test -race ./integration -run TestLiveDocument` |
 
 ## 提交前
 

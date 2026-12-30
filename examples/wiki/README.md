@@ -10,7 +10,7 @@
 
 - **启动应用**。在本目录运行 `task dev`，打开[应用](http://localhost:8000/)。Go 同端口提供页面和 API，开发前端时可另开终端运行 `npm run dev` 使用热更新。
 - **修改服务契约**。运行 `task generate`，按 [Buf 生成计划](buf.gen.yaml)重建 Go 模块和 TypeScript SDK。手写业务与测试保留在 `src/`。
-- **完成变更**。运行一次 `task verify`，完成生成、前后端构建、测试和严格质量检查。涉及交互或协作时，另运行 `task test:browser`，用临时数据库检查浏览器行为。
+- **本地检查**。运行 `task verify` 检查契约、类型、前端构建和单元测试，上限十分钟。`task verify:ci` 执行全量生成、严格质量工具和集成测试。手动运行 `task test:browser` 可在临时数据库检查浏览器交互。
 
 `task dev` 为含文件解析的请求预留 90 秒。独立部署可设置 `KRATOS_HTTP_TIMEOUT` 和 `KRATOS_GRPC_TIMEOUT`，未配置时默认 5 秒。
 

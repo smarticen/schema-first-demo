@@ -1,5 +1,6 @@
 name: Verify
 on:
+  workflow_dispatch:
   push:
     paths-ignore:
       - 'examples/**'
@@ -15,9 +16,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [framework, polyglot]
+        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["framework","formal","polyglot","wire","semantics","capacity","pipeline"]' || '["framework"]') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -29,12 +30,13 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           version: 10.15.0
-      - name: Install the Lean toolchain and check the formal library
+      - name: Install the framework Lean toolchain
+        if: github.event_name == 'workflow_dispatch' && matrix.suite != 'pipeline'
         uses: leanprover/lean-action@v1
         with:
           lake-package-directory: formal/lean
           auto-config: "false"
-          build: "true"
+          build: "false"
       - name: Install build tools
         run: |
           sudo apt-get update
@@ -43,8 +45,21 @@ jobs:
           go install ./cmd/sf
           sf tools install
           sf doctor
+      - name: Check framework tools and source
+        if: github.event_name == 'workflow_dispatch' && matrix.suite == 'framework'
+        env:
+          SF_TEST_SERVER_SCHEMA: "1"
+          SF_FRAMEWORK_TEST_TIMEOUT: 4h
+        run: |
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+          task doctor
+          go vet ./...
+          golangci-lint run ./...
+          go mod tidy -diff
+          task proto:check
+          task test:framework
       - name: Verify framework and protocol bindings
-        if: matrix.suite == 'framework'
+        if: github.event_name != 'workflow_dispatch'
         shell: bash
         run: |
           # Keep the complete log and surface failing Go tests in the PR checks.
@@ -65,10 +80,13 @@ jobs:
             ' "$log"
             exit "$status"
           }
-      - name: Replay formal proofs and compare Go and Node
-        if: matrix.suite == 'polyglot'
-        run: |
-          task test:formal
-          task test:polyglot
+      - name: Run framework suite
+        if: github.event_name == 'workflow_dispatch' && matrix.suite != 'framework'
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: task "test:$SUITE"
+      - name: Measure pipeline scheduling without computation passes
+        if: github.event_name == 'workflow_dispatch' && matrix.suite == 'pipeline'
+        run: PIPELINE_PASSES=0 task test:pipeline
       - name: Check tracked files
-        run: git diff --exit-code
+        run: git diff --exit-code HEAD

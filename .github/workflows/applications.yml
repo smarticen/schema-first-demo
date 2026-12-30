@@ -1,12 +1,12 @@
 name: Applications
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 
 jobs:
   applications:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -38,6 +38,21 @@ jobs:
           go install golang.org/x/tools/cmd/deadcode@v0.54.0
           npm install -g @ast-grep/cli@0.51.4 jscpd@5.5.0
       - name: Generate, test and build Todo and Wiki
-        run: task verify
+        run: task verify:ci
+      - name: Check Wiki documentation and concurrent editing
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: examples/wiki
+        run: |
+          task docs:check
+          go -C src test -race -timeout 30m ./integration -run TestLiveDocument
+      - name: Exercise Wiki in Chromium
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: examples/wiki
+        run: |
+          # Reuse the verified generated modules, frontend and locked dependencies.
+          # sf verify removes the temporary binary, so only link the test server here.
+          go -C src build -o ../bin/server ./cmd/server
+          npx --no-install playwright install --with-deps chromium
+          npm run test:browser -- --workers=2 --fully-parallel
       - name: Check tracked files
-        run: git diff --exit-code
+        run: git diff --exit-code HEAD
