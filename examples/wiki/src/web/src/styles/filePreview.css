@@ -1,0 +1,63 @@
+.sheet-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sheet-tools .input {
+  width: auto;
+  min-width: 0;
+  flex: 1 1 9rem;
+}
+.file-preview .sheet table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.file-preview .sheet :is(td, th) {
+  border-width: 0 1px 1px 0;
+}
+.file-preview .sheet th {
+  position: sticky;
+  background: var(--bg-hover);
+  text-align: center;
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.file-preview .sheet thead th {
+  top: 0;
+  z-index: 2;
+}
+.file-preview .sheet th:first-child {
+  left: 0;
+  min-width: 42px;
+  z-index: 1;
+}
+.file-preview .sheet thead th:first-child {
+  z-index: 3;
+}
+.preview-page {
+  min-width: 0;
+  margin: 0;
+}
+.preview-page figcaption {
+  margin-bottom: 8px;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+.preview-paper {
+  max-height: 65vh;
+  overflow: auto;
+  background: var(--bg-hover);
+  border-radius: 5px;
+}
+.preview-paper img {
+  display: block;
+  max-width: 100%;
+  max-height: 65vh;
+  margin-inline: auto;
+}
+.preview-paper.enlarged img {
+  max-width: none;
+  max-height: none;
+}

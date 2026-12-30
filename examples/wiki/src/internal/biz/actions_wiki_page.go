@@ -10,7 +10,7 @@ func (work *Workspace) GetPageGraph(ctx context.Context, req *wikipagev1.GetPage
 	key, edges, err := work.Graph(ctx, req.Id)
 	reply := &wikipagev1.GetPageGraphResponse{PageKey: key}
 	for _, edge := range edges {
-		reply.Edges = append(reply.Edges, &wikipagev1.PageEdge{FromPageKey: edge.From, ToPageKey: edge.To, Relation: "link"})
+		reply.Edges = append(reply.Edges, &wikipagev1.PageEdge{FromPageKey: edge.From, ToPageKey: edge.To, Relation: edge.Kind})
 	}
 	return reply, err
 }

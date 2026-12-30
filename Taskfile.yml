@@ -34,20 +34,14 @@ tasks:
       - sh formal/replay.sh
 
   test:models:
-    desc: Check access policies and prove example models (TRACES=true also checks quality, production decisions and test traces)
-    deps: [build]
-    env:
-      SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
+    desc: Test framework model semantics and proof generation against framework fixtures
     cmds:
-      - for: [todo, wiki]
-        cmd: ./bin/sf.exe lint --strict-auth --dir examples/{{.ITEM}}
-      - for: [todo, wiki]
-        cmd: task --dir examples/{{.ITEM}} {{if eq .TRACES "true"}}verify:traces{{else}}prove{{end}}
+      - go test -timeout={{.SF_FRAMEWORK_TEST_TIMEOUT | default "60m" | shellQuote}} -v ./internal/archir/... ./internal/semantics/... ./internal/modelproof/...
 
   test:framework:
     desc: Run framework unit and end-to-end tests
     cmds:
-      - go test -timeout=60m -v ./...
+      - go test -timeout={{.SF_FRAMEWORK_TEST_TIMEOUT | default "60m" | shellQuote}} -v ./...
 
   install:
     desc: Install sf into the Go binary directory
@@ -94,19 +88,39 @@ tasks:
     cmds:
       - sh tests/pipeline/run.sh {{.CLI_ARGS}}
 
-  verify:
-    desc: Generate, test and build Todo and Wiki with the current sf
+  verify:ci:
+    desc: Generate, test and build Todo and Wiki with strict quality checks
     deps: [build]
     env:
       SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
     cmds:
       - for: [todo, wiki]
-        cmd: task --dir examples/{{.ITEM}} verify
+        cmd: task --dir examples/{{.ITEM}} verify:ci
+
+  verify:
+    desc: Check the example applications locally
+    cmds:
+      - timeout -k 5s 590s sh -ec 'task --dir examples/todo verify && task --dir examples/wiki verify'
+
+  check:framework:
+    desc: Check framework contracts and unit tests without external servers or Lean
+    cmds:
+      - |
+        timeout -k 5s 590s sh -ec '
+          go mod tidy -diff
+          task proto:check
+          go vet ./...
+          go test -skip "^(TestLeanCertificates|TestServerSchemaAtlas|TestMySQLRenameReferenceReplay|TestPostgresRenameReferenceReplay|TestServerTableRenameReplay)$" ./internal/archir/... ./internal/backend/... ./internal/codegen/... ./internal/dbsnapshot/... ./internal/lint/... ./internal/migration/... ./internal/modelproof/... ./internal/quality/... ./internal/semantics/... ./internal/sfopts/...
+          go test ./internal/cli -run "^(TestExamplesDoNotRequireFrameworkProofs|TestExampleRPCGuard|TestVerifyRejectsProofFlags|TestApplicationQualityDoesNotEnableProofs|TestProveMaintenanceCommand|TestRequireBehavior|TestRefinementFlags|TestDecisionInputs|TestTraceFlags)$"
+        '
 
   verify:all:
-    desc: Check the framework, protocol bindings and both applications
+    desc: Run the local framework and application checks under one ten-minute deadline
     cmds:
-      - go mod tidy -diff
-      - task: proto:check
-      - task: test:framework
-      - task: verify
+      - |
+        timeout -k 5s 590s sh -ec '
+          task --parallel check:framework verify
+          golangci-lint run ./...
+          git diff --check
+          git diff --cached --check
+        '

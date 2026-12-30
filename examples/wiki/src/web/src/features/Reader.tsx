@@ -1,259 +1,562 @@
-import { useMutation } from "@connectrpc/connect-query";
-import { WikiPageList } from "@gen/pages/WikiPage";
+import { useMemo, useState } from "react";
+import { Link } from "react-router";
+import { useMutation, useQuery } from "@connectrpc/connect-query";
 import {
-  createWikiPage,
-  deleteWikiPage,
-  updateWikiPage,
-  spaceGraph,
-} from "@gen/wiki/v1/wiki-WikiService_connectquery";
-import { createSource } from "@gen/source/v1/source-SourceService_connectquery";
-import { searchKnowledge } from "@gen/retrieval/v1/retrieval-RetrievalService_connectquery";
-import type { Root, RootContent } from "hast";
-import { message, type WorkspaceProps } from "../app/workspace";
-import { ConfirmDelete } from "../components/ConfirmDelete";
+  ChevronRight,
+  CircleAlert,
+  FileText,
+  ListChecks,
+  Quote,
+} from "lucide-react";
+import { Popover } from "radix-ui";
 import Markdown from "react-markdown";
-import gfm from "remark-gfm";
-import { searchInput, stamp } from "../data/api";
-import { FileText, ArrowUpRight, Search } from "lucide-react";
-function citations() {
-  return (tree: Root) => {
-    tree.children = tree.children.flatMap<RootContent>((node) => {
-      const offset = node.position?.start.offset;
-      if (offset === undefined) return [node];
-      return [
-        node,
-        {
-          type: "element",
-          tagName: "cite",
-          properties: { dataParagraphStart: offset },
-          children: [],
-        },
-      ];
-    });
-  };
-}
-export function Reader({
-  info,
-  page,
-  open,
-  edit,
-  go,
-  refresh,
-  notify,
-}: WorkspaceProps & { page: NonNullable<WorkspaceProps["page"]> }) {
-  const remove = useMutation(deleteWikiPage, {
-    onError: (error) => notify(message(error)),
-    onSuccess() {
-      go("overview");
-      refresh();
-    },
-  });
+import remarkGfm from "remark-gfm";
+import "../styles/liveTable.css";
+import { pageLink } from "@gen/pages/App";
+import {
+  browseDirectory,
+  reviewEntry,
+} from "@gen/wiki/v1/wiki-WikiService_connectquery";
+import type {
+  KnowledgeEntry,
+  WikiPage,
+  LibraryItem,
+} from "@gen/wiki/v1/wiki_pb";
+import type { MetaSchema } from "@gen/metaschema/v1/metaschema_pb";
+import { message, type WorkspaceProps } from "../app/workspace";
+import { stamp } from "../data/api";
+import { Asset } from "./Raw";
+import {
+  markdownHeadings,
+  ReaderSections,
+  SectionHeading,
+} from "./ReaderSections";
+import { OriginalLink, editableOriginals, originalFor } from "./OriginalLink";
+import { usePageTitles } from "../data/pageTitles";
+import { ownerCaption } from "../data/orderDraft";
+import { mediaEvidence } from "../data/mediaEvidence";
+import { Decision } from "./FactDecision";
+import { isSourceBlock } from "../data/facts";
+import { attributeValues } from "../data/attributeValues";
+import { scopeText } from "../data/scopeText";
+import { AttributeDisplay, Quality } from "./Directory";
+
+type Reading = WorkspaceProps & { page: WikiPage };
+type Resolved = Reading & { titles: ReturnType<typeof usePageTitles> };
+import { trustedIllustration as illustrations } from "../data/liveIllustration";
+export function RichText({
+  text,
+  spaceId,
+  entryId = "",
+}: {
+  text: string;
+  spaceId: string;
+  entryId?: string;
+}) {
+  const headings = useMemo(() => markdownHeadings(entryId), [entryId]);
+  // Resolve internal links in this space. Only the seeded illustrations are
+  // static. Embedded evidence is rendered separately through the media API.
+  const body = text.replace(
+    /\[\[wiki:([^|\]\n]+)\|([^\]\n]+)\]\]/g,
+    (_, key: string, label: string) =>
+      "[" +
+      label.replace(/[[\\]/g, "\\$&") +
+      "]( #page-" +
+      encodeURIComponent(key) +
+      " )",
+  );
   return (
-    <article className="page-container">
-      <h1 className="doc-title">{page.title}</h1>
-      <div className="doc-meta-line">
-        <span className="tag">
-          {info.schemas.find((schema) => schema.id === page.typeId)?.title ||
-            "Wiki"}
-        </span>
-        更新于 {stamp(page.updatedAt)}
-        {info.can(updateWikiPage) && (
-          <button onClick={() => edit("WikiPage", page.id)}>编辑</button>
-        )}
-        {info.can(deleteWikiPage) && (
-          <ConfirmDelete
-            name={page.title}
-            disabled={remove.isPending}
-            onDelete={() => remove.mutate({ id: page.id })}
-          />
-        )}
-      </div>
-      <section className="doc-section markdown">
-        <Markdown
-          remarkPlugins={[gfm]}
-          rehypePlugins={[citations]}
-          components={{
-            cite: ({ node, children }) => {
-              const offset = node?.properties.dataParagraphStart;
-              if (typeof offset !== "number") return <cite>{children}</cite>;
-              const index =
-                page.markdownBody
-                  .slice(0, offset)
-                  .trimStart()
-                  .split(/\n[ \t]*\n(?:[ \t]*\n)*/).length - 1;
-              const ref = page.sourceRefs[index];
-              return ref ? (
-                <button
-                  className="paragraph-ref"
-                  onClick={() => open({ kind: "来源", docs: [ref] })}
-                >
-                  原文{ref.includes("#p") && " · " + ref.split("#p")[1]}
-                </button>
-              ) : null;
-            },
-            a: ({ href, children }) => {
-              const original = page.sourceRefs[0]?.split("@")[0];
-              if (href === "#original" && original)
-                return (
-                  <button
-                    className="wikilink"
-                    onClick={() => go("library", original)}
-                  >
-                    {children}
-                  </button>
-                );
-              const entry = info.pages.find((item) => item.pageKey === href);
-              return entry ? (
-                <button
-                  className="wikilink"
-                  onClick={() => go("WikiPage", entry.id)}
+    <Markdown
+      remarkPlugins={[remarkGfm]}
+      components={{
+        ...headings,
+        p: ({ node, children }) => {
+          const child =
+            node?.children.length === 1 ? node.children[0] : undefined;
+          const photo =
+            child?.type === "element" && child.tagName === "img"
+              ? child.properties
+              : undefined;
+          const caption =
+            typeof photo?.src === "string" &&
+            illustrations.test(photo.src) &&
+            typeof photo.alt === "string"
+              ? photo.alt
+              : "";
+          return (
+            <p>
+              {children}
+              {caption && (
+                <span className="illustration-label" aria-hidden="true">
+                  {caption}
+                </span>
+              )}
+            </p>
+          );
+        },
+        img: ({ src, alt }) =>
+          typeof src === "string" && illustrations.test(src) ? (
+            <img className="illustration" src={src} alt={alt || ""} />
+          ) : (
+            <>{alt}</>
+          ),
+        a: ({ href, children }) => {
+          if (href?.startsWith("#page-")) {
+            try {
+              return (
+                <Link
+                  className="internal-link"
+                  to={pageLink(
+                    "WikiPage",
+                    decodeURIComponent(href.slice(6)),
+                    spaceId,
+                  )}
                 >
                   {children}
-                </button>
-              ) : (
-                <a href={href}>{children}</a>
+                </Link>
               );
-            },
-          }}
-        >
-          {page.markdownBody || page.summary || ""}
-        </Markdown>
-      </section>
-    </article>
+            } catch {
+              return <>{children}</>;
+            }
+          }
+          return href && /^(?:https?:|mailto:)/i.test(href) ? (
+            <a href={href} target="_blank" rel="noreferrer">
+              {children}
+            </a>
+          ) : (
+            <>{children}</>
+          );
+        },
+        table: ({ children }) => (
+          <div className="sheet rich-table">
+            <table>{children}</table>
+          </div>
+        ),
+      }}
+    >
+      {body}
+    </Markdown>
   );
 }
-export function Overview({
-  groups,
-  info,
-  go,
-  selected,
+
+function Review({
+  entry,
   page,
-  edit,
-}: WorkspaceProps) {
-  const group = groups.find((item) => item.id === selected);
+  info,
+  refresh,
+  notify,
+}: Reading & { entry: KnowledgeEntry }) {
+  const [show, set] = useState(false);
+  const review = useMutation(reviewEntry, {
+    onSuccess() {
+      set(false);
+      notify("反馈已保存");
+      refresh();
+    },
+    onError: (e) => notify(message(e)),
+  });
   return (
-    <article className="wide-container">
-      <div className="bar">
-        <h1 className="doc-title">{group?.name || "Wiki 总览"}</h1>
-        {page && info.can(spaceGraph) && (
-          <button className="btn btn-outline" onClick={() => go("graph")}>
-            关系图
-          </button>
-        )}
-      </div>
-      {!page && !info.can(createWikiPage) ? (
-        <div className="empty-box">暂无页面</div>
-      ) : !page ? (
-        <div className="empty-box">
-          <h2>
-            「{info.spaces.find((item) => item.id === info.id)?.name}」已创建
-          </h2>
-          <div className="bar">
-            <button
-              className="btn btn-primary"
-              onClick={() => edit("WikiPage")}
+    <Popover.Root open={show} onOpenChange={set}>
+      <Popover.Trigger
+        className="icon-btn review"
+        title="反馈原文问题"
+        aria-label="反馈原文问题"
+      >
+        <ListChecks size={15} />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          className="popup review-form"
+          sideOffset={6}
+          collisionPadding={12}
+        >
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const form = new FormData(e.currentTarget);
+              review.mutate({
+                spaceId: info.id,
+                pageKey: page.pageKey,
+                pageVersion: page.version,
+                entryId: entry.id,
+                decision: String(form.get("decision")),
+                reason: String(form.get("reason")),
+              });
+            }}
+          >
+            <strong>反馈原文问题</strong>
+            <select
+              className="input"
+              name="decision"
+              aria-label="反馈类型"
+              defaultValue=""
+              required
             >
-              新建页面
+              <option value="" disabled>
+                选择反馈
+              </option>
+              <option value="questioned">标记疑问</option>
+              <option value="clear">清除疑问</option>
+            </select>
+            <textarea
+              className="input"
+              name="reason"
+              aria-label="疑问或处理说明"
+              placeholder="写下需核对的地方或处理结果"
+              required
+              maxLength={1000}
+            />
+            <button className="btn btn-primary" disabled={review.isPending}>
+              提交反馈
             </button>
-            {info.can(createSource) && (
+          </form>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+function relationTitle({ titles }: Resolved, key: string) {
+  return ownerCaption(titles.get(key), titles.values());
+}
+function PageProperties({
+  schema,
+  props,
+  original,
+}: {
+  original?: LibraryItem;
+  schema?: MetaSchema;
+  props: Resolved;
+}) {
+  const { page, open, space } = props;
+  return (
+    <div className="page-metadata" role="group" aria-label="页面属性">
+      {schema && (
+        <button onClick={() => props.go("overview", schema.schemaKey)}>
+          {schema.title}
+        </button>
+      )}
+      <OriginalLink doc={original} spaceId={space.id} />
+      {schema?.properties.map((f) => {
+        const value = page.attributes[f.key];
+        if (!value) return null;
+        const proof = page.attributeFacts
+          .filter((a) => a.key === f.key)
+          .flatMap((a) => a.evidence);
+        return (
+          <span key={f.key}>
+            {f.label}　
+            {f.valueType === "relation" ? (
+              attributeValues(value).map((key) =>
+                props.titles.get(key)?.schemaId === f.targetType ? (
+                  <Link
+                    key={key}
+                    className="internal-link"
+                    to={pageLink("WikiPage", key, space.id)}
+                  >
+                    {relationTitle(props, key)}
+                  </Link>
+                ) : (
+                  <span key={key}>对象待核对</span>
+                ),
+              )
+            ) : (
+              <AttributeDisplay raw={value} info={props.info} />
+            )}
+            {!!proof.length && (
               <button
-                className="btn btn-outline"
-                onClick={() => edit("Source")}
+                title="核对属性出处"
+                aria-label={f.label + "的来源"}
+                onClick={() => open({ kind: "来源", docs: proof })}
               >
-                添加数据源
+                <Quote size={12} />
               </button>
             )}
-          </div>
-        </div>
-      ) : (
-        (group ? [group] : groups).map((item) => (
-          <section className="doc-section" key={item.id}>
-            <h2>
-              {item.name} · {item.items.length}
-            </h2>
-            <WikiPageList
-              items={item.items}
-              className="list-none p-0"
-              itemClassName="block"
-              renderItem={(entry) => (
-                <button
-                  className="line"
-                  onClick={() => go("WikiPage", entry.id)}
-                >
-                  <FileText size={15} />
-                  {entry.title}
-                  <ArrowUpRight size={15} className="ml-auto shrink-0" />
-                </button>
-              )}
-            />
-          </section>
-        ))
-      )}
-    </article>
-  );
-}
-export function Ask({ info, space, go, notify }: WorkspaceProps) {
-  const search = useMutation(searchKnowledge, {
-    onError: (error) => notify(message(error)),
-  });
-  const hits = search.data?.hits;
-  return (
-    <section className="page-container">
-      <h1 className="doc-title">搜索或提问</h1>
-      <form
-        className="ask-box flex-wrap"
-        onSubmit={async (event) => {
-          event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          try {
-            search.mutate(await searchInput(space.id, form));
-          } catch (error) {
-            notify(message(error));
-          }
-        }}
-      >
-        <input
-          className="ask-input"
-          autoFocus
-          name="query"
-          placeholder="搜索当前空间…"
-        />
-        <div className="flex min-w-0 flex-wrap items-center gap-3 max-sm:w-full">
-          <input
-            name="version"
-            className="input max-w-32"
-            placeholder="资料版本"
-          />
-          <input
-            type="file"
-            aria-label="搜索图片"
-            className="w-36 max-w-full"
-            name="image"
-            accept="image/png,image/jpeg,image/gif"
-          />
-          <button className="btn btn-primary" disabled={search.isPending}>
-            <Search size={14} />
-            搜索
-          </button>
-        </div>
-      </form>
-      {hits?.map((hit) => {
-        const page = info.pages.find((item) => item.pageKey === hit.pageKey);
-        return (
-          <button
-            className="line"
-            key={hit.pageKey}
-            disabled={!page}
-            onClick={() => page && go("WikiPage", page.id)}
-          >
-            {hit.title}
-            <small className="muted truncate">
-              {hit.snippet || hit.anchor}
-            </small>
-          </button>
+          </span>
         );
       })}
-      {hits?.length === 0 && <p>没有匹配的页面</p>}
+      <span>更新于 {stamp(page.updatedAt)}</span>
+    </div>
+  );
+}
+
+export function Statement({
+  entry,
+  schema,
+  props,
+  citations,
+  original,
+  preview,
+}: {
+  preview?: { rule: string; index: number };
+  original?: LibraryItem;
+  entry: KnowledgeEntry;
+  schema?: MetaSchema;
+  props: Resolved;
+  citations: Map<string, number>;
+}) {
+  const { info, open, notify, page } = props;
+  const fields =
+    schema?.properties.filter(
+      (p) => p.applicability && p.valueType !== "relation",
+    ) || [];
+  const mode = preview?.rule ?? entry.rule;
+  const step = preview
+    ? mode === "procedure"
+      ? preview.index + 1
+      : 0
+    : entry.stepNo;
+  const supported =
+    !preview &&
+    info.can(reviewEntry) &&
+    !page.archived &&
+    page.quality === "current" &&
+    entry.quality !== "conflict";
+  const scope = entry.scopes
+    .map((row) =>
+      [
+        row.subject && relationTitle(props, row.subject),
+        ...fields.map((p) => p.label + " " + scopeText(p, row)),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    )
+    .filter(Boolean);
+  const rules = Array.from(
+    new Set(entry.scopes.flatMap((row) => row.contextEvidence)),
+  );
+  return (
+    <section className="statement" id={"statement-" + entry.id}>
+      {step > 0 ? (
+        <span className="step">{step}.</span>
+      ) : mode === "items" ? (
+        <span className="step">•</span>
+      ) : null}
+      <div className="statement-content">
+        {scope.length > 0 && (
+          <div className="scopes">
+            {scope.map((text, i) => (
+              <span key={i}>{text}</span>
+            ))}
+          </div>
+        )}
+        {rules.length > 0 && (
+          <button
+            className="plain-action muted"
+            onClick={() => open({ kind: "来源", docs: rules })}
+          >
+            <Quote size={12} />
+            适用条件的依据
+          </button>
+        )}
+        <div className="prose">
+          {isSourceBlock(entry.text) ? (
+            <button
+              className="plain-action muted"
+              onClick={() => open({ kind: "来源", docs: entry.evidence })}
+            >
+              <FileText size={15} /> 查看结构化声明原文
+            </button>
+          ) : (
+            <RichText text={entry.text} spaceId={info.id} entryId={entry.id} />
+          )}
+          <sup className="refs">
+            {entry.evidence.map((ref) => (
+              <button
+                key={ref}
+                onClick={() => open({ kind: "来源", docs: [ref] })}
+                aria-label={"打开引用 " + citations.get(ref)}
+              >
+                [{citations.get(ref)}]
+              </button>
+            ))}
+          </sup>
+          <OriginalLink doc={original} spaceId={info.id} />
+          {supported && <Review {...props} entry={entry} />}
+        </div>
+        {entry.facts.map((decision, i) => (
+          <Decision key={i} {...{ decision, info, open }} />
+        ))}
+        {entry.mediaRefs.map((item) => {
+          const evidence = mediaEvidence(item, entry.evidence);
+          return evidence ? (
+            <Asset
+              key={item}
+              {...{ item, info, notify }}
+              onSource={() => open({ kind: "来源", docs: [evidence] })}
+            />
+          ) : null;
+        })}
+        {(entry.quality !== "quoted" || entry.reviewNote) && (
+          <div className="bar statement-note">
+            <Quality status={entry.quality} />
+            <span>{entry.reviewNote}</span>
+          </div>
+        )}
+        {(entry.support.length > 1 ||
+          entry.support.some((g) => g.required.length > 1)) && (
+          <details className="proofs">
+            <summary>{entry.support.length} 组原文依据</summary>
+            {entry.support.map((g, i) => (
+              <button
+                className="plain-action"
+                key={i}
+                onClick={() => open({ kind: "来源", docs: g.required })}
+              >
+                第 {i + 1} 组 · 需同时满足 {g.required.length} 处引用
+              </button>
+            ))}
+          </details>
+        )}
+      </div>
     </section>
+  );
+}
+function Referencing({
+  spaceId,
+  target,
+  outgoing = false,
+}: {
+  spaceId: string;
+  target: string;
+  outgoing?: boolean;
+}) {
+  const { data, error } = useQuery(
+    browseDirectory,
+    {
+      spaceId,
+      groupLinks: true,
+      linkedTo: outgoing ? "" : target,
+      linkedFrom: outgoing ? target : "",
+    },
+    { gcTime: 0, retry: false, refetchInterval: 30_000 },
+  );
+  if (error || !data?.total) return null;
+  const link = (outgoing ? "from:" : "") + target;
+  return (
+    <section aria-label={outgoing ? "相关页面" : "反向引用"}>
+      <h2>{outgoing ? "相关页面" : "反向引用"}</h2>
+      {data.groups.map((group) => (
+        <div className="incoming" key={group.schemaId}>
+          <h3>
+            {group.title} <small>{group.count}</small>
+          </h3>
+          {group.recent.map((p) => (
+            <Link
+              key={p.id}
+              className="tree-link"
+              to={pageLink("WikiPage", p.pageKey, spaceId)}
+            >
+              <FileText size={15} />
+              {ownerCaption(p, group.recent)}
+            </Link>
+          ))}
+          <Link
+            className="plain-action secondary"
+            to={pageLink("overview", group.schemaKey + "|" + link, spaceId)}
+          >
+            查看全部 <ChevronRight size={14} />
+          </Link>
+        </div>
+      ))}
+    </section>
+  );
+}
+export function Reader(input: Reading) {
+  const { page, info, open } = input;
+  const schema = info.governance.published.find((s) => s.id === page.schemaId);
+  const keys = [
+    ...(schema?.properties ?? []).flatMap((field) =>
+      field.valueType === "relation"
+        ? attributeValues(page.attributes[field.key])
+        : [],
+    ),
+    ...page.entries.flatMap((entry) => entry.scopes.map((row) => row.subject)),
+  ];
+  const titles = usePageTitles(info.id, keys);
+  const props = { ...input, titles };
+  const citations = new Map(
+    Array.from(new Set(page.sourceRefs)).map((v, i) => [v, i + 1]),
+  );
+  const originals = editableOriginals(info);
+  const original = !page.archived
+    ? originalFor(originals, page.sourceRefs)
+    : undefined;
+  // A page assembled from several documents links each editable original
+  // next to its first unambiguous quotation, never once per paragraph.
+  const statementLinks = new Map<string, LibraryItem>();
+  if (!page.archived && !original && originals.size) {
+    for (const entry of page.entries) {
+      const doc = originalFor(originals, entry.evidence);
+      if (doc) {
+        statementLinks.set(entry.id, doc);
+        originals.delete(doc.id + "@" + doc.version);
+      }
+    }
+  }
+  const issues = info.governance.issues.filter(
+    (issue) => issue.pageKey === page.pageKey,
+  );
+  return (
+    <article className="reading">
+      <h1 className="doc-title">{page.title}</h1>
+      <PageProperties {...{ schema, props, original }} />
+      {page.quality === "current" &&
+        page.entries.some((e) => e.quality === "quoted") && (
+          <p className="muted text-sm">
+            原文摘录保留了出处和适用条件。确定答案会单独标注。
+          </p>
+        )}
+      {page.archived && <div className="notice">此页已归档，不参与检索。</div>}
+      {page.quality === "pending" && (
+        <div className="notice">来源已更新，下次刷新前请先核对原文。</div>
+      )}
+      {page.quality === "conflict" && (
+        <div className="notice">
+          <CircleAlert size={17} />
+          来源存在冲突，暂不作为确定结论。
+        </div>
+      )}
+      {issues.map((issue, i) => (
+        <div key={i} className="notice">
+          {issue.detail}
+          {!!issue.evidence.length && (
+            <button
+              className="text-link"
+              onClick={() => open({ kind: "来源", docs: issue.evidence })}
+            >
+              查看依据
+            </button>
+          )}
+        </div>
+      ))}
+      <ReaderSections page={page} notify={input.notify}>
+        {page.entries.map((entry, i) => (
+          <div key={entry.id}>
+            {entry.sectionTitle &&
+              page.entries[i - 1]?.blockKey !== entry.blockKey && (
+                <SectionHeading entryId={entry.id}>
+                  {entry.sectionTitle}
+                </SectionHeading>
+              )}
+            <Statement
+              original={statementLinks.get(entry.id)}
+              {...{ entry, schema, props, citations }}
+            />
+          </div>
+        ))}
+        {!page.entries.length && (
+          <div className="prose">
+            <RichText text={page.markdownBody} spaceId={info.id} />
+          </div>
+        )}
+      </ReaderSections>
+      {!page.archived && (
+        <footer className="backlinks">
+          <Referencing spaceId={info.id} target={page.pageKey} outgoing />
+          <Referencing spaceId={info.id} target={page.pageKey} />
+        </footer>
+      )}
+    </article>
   );
 }

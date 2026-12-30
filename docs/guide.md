@@ -118,7 +118,9 @@ sf generate -d ../my-app --target fullstack --db postgres -o "$app"
 
 ## 检查模型
 
-`sf lint` 检查契约、依赖、拓扑和分层。使用 `sf verify` 做生成、测试和编译。需要单独复核模型时执行 `sf prove`，验证范围见[语义一致性](semantic-consistency.md)。并发单元和数据流水线见 [Pipeline](pipeline.md)。
+`sf lint` 检查契约、依赖、拓扑和分层。使用 `sf verify` 做生成、测试和编译。框架维护者单独复核模型时执行 `sf prove`，验证范围见[语义一致性](semantic-consistency.md)。并发单元和数据流水线见 [Pipeline](pipeline.md)。
+
+核对已生成的浏览器或 Node 客户端时，TypeScript 探针默认有两分钟完成编译、消息交换和声明对照。大型项目在共享构建机上可用 `SF_TS_PROBE_TIMEOUT=10m` 为此次运行指定正时长。传入的上层截止时间仍然有效。超时、声明不一致和无效配置都会使检查失败。
 
 ## 应用自己的 protoc 插件
 
@@ -247,6 +249,28 @@ message CreateTodoRequest {
 
 Map 使用对应的 Go 键值类型。Oneof 每个分支用指针表示，全部为 nil 表示未选择，同时设置多个分支会返回错误。CRUD 持久化时，每个 Oneof 组使用与组名同名的 JSON 文本列，非字符串键值组合的 Map 使用对应字段的 JSON 文本列。请同步更新 SQL 迁移。
 
+### 应用身份与交付复核
+
+应用绑定可以在同一服务中接入现有 HTTP 或 WebSocket 协议。下面使用文档目录举例。未声明的钩子不会添加到应用接口。
+
+```yaml
+application: Catalog
+middleware: Access
+response_guard: CheckResult
+principal: Principal
+cookie: sid
+http_handlers: {Events: /events/}
+downloads: /documents
+download_auth: AuthorizeDownload
+download_guard: CheckPart
+```
+
+- `Access(ctx, message, cookie, authorization)` 返回带身份的上下文。`Principal(ctx)` 将该身份提供给生成的策略中间件。`CheckResult(ctx, message)` 在一元调用成功后用同一请求消息复核。并发改变了可见性时可以返回错误，客户端按最新状态重试。流式协议需要在各自的发送边界单独复核。
+- `Events() http.Handler` 通过生成的 `biz.EventsPrefix` 注册。前缀必须以斜线开头和结尾，且与其他绑定、`/rpc/`、`/v1/` 不重叠。自定义处理器自行检查授权、来源和消息格式。适用于采用社区协议的独立长连接。
+- `AuthorizeDownload(ctx, query, cookie, authorization)` 在读取内容前返回本次授权的上下文。`Download(ctx, query)` 返回文件、名称、媒体类型和错误。配置 `CheckPart(ctx, query) error` 后，生成的处理器在发送响应头与每段至多 32 KiB 的内容前复核原授权。支持 GET、HEAD 和 Range。响应头发出前拒绝返回 403，之后的失败则截断传输。客户端应检查响应完整性，已经发送的字节无法收回。
+
+SQLite 的 DDL 快照保留虚拟表和触发器。SQLite 自行创建的影子表不会重复写入 DDL 或业务字典，因此使用 FTS5 的项目可以回放同一份快照。
+
 ## 可选的独立文档服务
 
 运行 `sf docs export --dir ../compute --out ../compute.md` 获取单文件 Markdown。导出依赖 Buf 和 `protoc-gen-openapi`，无需安装文档站的前端依赖。私有文档同时列出端口、状态和 RPC 使用的 Protobuf 消息，流水线可在服务拓扑中查看每段的输入、输出、队列上限和并行度。`--public` 只提供公开视图，发布前仍应审查接口、注释和错误信息。
@@ -288,4 +312,6 @@ PostgreSQL 与 MySQL 的 `sf verify` 通过 Atlas 在 Docker 中回放迁移。�
 
 ## 验证本仓库
 
-运行 `task verify` 验证 Todo 和 Wiki。运行 `task verify:all` 还会检查依赖、协议绑定和框架测试。详见[维护说明](HANDOFF.md)。
+只改一个应用时，在该应用目录运行一次 `task verify`。任务会生成代码，运行前后端测试、[严格质量检查](ecosystem.md#严格质量验收)和构建。若同时修改了两个应用，在仓库根目录执行 `task verify` 即可依次验收 Todo 和 Wiki。应用验收不需要安装 Lean 或编写轨迹采集器。
+
+维护框架模型时，`task test:models` 检查模型解析、语义和证书。`task test:formal` 使用框架的作业和流水线契约独立重放证明。详见[维护说明](HANDOFF.md#框架模型与证明)。

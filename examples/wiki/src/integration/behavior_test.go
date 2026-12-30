@@ -2,41 +2,82 @@ package integration
 
 import (
 	"context"
-	"encoding/json"
-	"os"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
+	auditv1 "example.com/wiki/api/audit/v1"
+	compilerv1 "example.com/wiki/api/compiler/v1"
 	schema "example.com/wiki/api/metaschema/v1"
 	refresh "example.com/wiki/api/refresh/v1"
 	retrieval "example.com/wiki/api/retrieval/v1"
+	arch "example.com/wiki/api/sf/arch/v2"
 	source "example.com/wiki/api/source/v1"
 	space "example.com/wiki/api/space/v1"
 	wiki "example.com/wiki/api/wiki/v1"
 	"example.com/wiki/app/internal/biz"
 	"example.com/wiki/internal/service"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
 
-// IDs describe repeatable test scenarios. Database IDs and user data stay
-// local to the fixture. The observations never read the behavior options.
 type businessStep struct {
-	Source string `json:"source"`
-	Event  string `json:"event"`
-	Target string `json:"target"`
+	source, event, target string
 }
 
 type businessTrace struct {
-	Service string         `json:"service"`
-	ID      string         `json:"id"`
-	Steps   []businessStep `json:"steps"`
-	state   string
+	steps []businessStep
+	state string
 }
 
 func (r *businessTrace) observe(event, target string) {
-	r.Steps = append(r.Steps, businessStep{r.state, event, target})
+	r.steps = append(r.steps, businessStep{r.state, event, target})
 	r.state = target
+}
+
+// Compare the declared state machine with independently observed writes and
+// responses. Each scenario starts fresh, while coverage spans all scenarios.
+func checkBehavior(t *testing.T, svc protoreflect.ServiceDescriptor, terminal []string, runs ...businessTrace) {
+	t.Helper()
+	if svc == nil || !proto.HasExtension(svc.Options(), arch.E_Cell) {
+		t.Fatal("missing service or cell declaration")
+	}
+	spec := proto.GetExtension(svc.Options(), arch.E_Cell).(*arch.CellOptions).GetBehavior()
+	if spec == nil || !slices.Equal(spec.Terminal, terminal) {
+		t.Fatalf("%s: expected behavior with terminal states %v, got %v", svc.FullName(), terminal, spec)
+	}
+	observed := make(map[businessStep]bool)
+	states := make(map[string]bool)
+	for _, run := range runs {
+		if len(run.steps) == 0 || run.steps[0].source != spec.Initial {
+			t.Fatalf("%s: expected initial state %q, got %v", svc.FullName(), spec.Initial, run.steps)
+		}
+		if len(terminal) > 0 && !slices.Contains(terminal, run.state) {
+			t.Fatalf("%s: incomplete scenario %v", svc.FullName(), run.steps)
+		}
+		for _, step := range run.steps {
+			observed[step] = true
+			states[step.source], states[step.target] = true, true
+		}
+	}
+	for _, edge := range spec.Transitions {
+		step := businessStep{edge.Source, edge.Event, edge.Target}
+		if !observed[step] {
+			t.Errorf("%s: duplicate or unobserved transition %+v", svc.FullName(), step)
+		}
+		delete(observed, step)
+	}
+	for _, state := range spec.States {
+		if !states[state] {
+			t.Errorf("%s: duplicate or unobserved state %q", svc.FullName(), state)
+		}
+		delete(states, state)
+	}
+	if len(observed)+len(states) != 0 {
+		t.Errorf("%s: undeclared transitions %v or states %v", svc.FullName(), observed, states)
+	}
 }
 
 func checkCall(t *testing.T, err error) {
@@ -71,7 +112,7 @@ func TestWikiBehavior(t *testing.T) {
 	checkCall(t, err)
 	id := item.Id
 	const readSpace = "SELECT status,version,name FROM spaces WHERE id=?"
-	tr := businessTrace{Service: "space.v1.SpaceService", ID: "guide", state: "absent"}
+	tr := businessTrace{state: "absent"}
 	tr.row(t, f, readSpace, id, "CreateSpace", "Guide", 1, false)
 	_, err = spaces.UpdateSpace(ctx, &space.UpdateSpaceRequest{
 		Space:      &space.Space{Id: id, Version: item.Version, Name: "Field Guide"},
@@ -83,17 +124,16 @@ func TestWikiBehavior(t *testing.T) {
 	blueprint := traceBlueprint(t, ctx, f, id)
 	manuscript, ref := traceSync(t, ctx, f, id)
 	page := tracePage(t, ctx, f, id, ref)
-	runs := tracePublication(t, ctx, f, id)
+	tracePublication(t, ctx, f, id)
 
 	_, err = spaces.DeleteSpace(ctx, &space.DeleteSpaceRequest{Id: id})
 	checkCall(t, err)
 	tr.row(t, f, readSpace, id, "DeleteSpace", "Field Guide", 2, true)
-	if path := os.Getenv("SF_BEHAVIOR_TRACES"); path != "" {
-		traces := append([]businessTrace{tr, blueprint, manuscript, page}, runs...)
-		raw, err := json.Marshal(traces)
-		checkCall(t, err)
-		checkCall(t, os.WriteFile(path, raw, 0600))
-	}
+	deleted := []string{"deleted"}
+	checkBehavior(t, space.File_space_v1_space_proto.Services().ByName("SpaceService"), deleted, tr)
+	checkBehavior(t, schema.File_metaschema_v1_metaschema_proto.Services().ByName("MetaSchemaService"), deleted, blueprint)
+	checkBehavior(t, source.File_source_v1_source_proto.Services().ByName("SourceService"), nil, manuscript)
+	checkBehavior(t, wiki.File_wiki_v1_wiki_proto.Services().ByName("WikiService"), deleted, page)
 }
 
 func traceBlueprint(t *testing.T, ctx context.Context, f *fixture, spaceID string) businessTrace {
@@ -104,7 +144,7 @@ func traceBlueprint(t *testing.T, ctx context.Context, f *fixture, spaceID strin
 	})
 	checkCall(t, err)
 	const query = "SELECT status,version,title FROM meta_schemas WHERE id=?"
-	tr := businessTrace{Service: "metaschema.v1.MetaSchemaService", ID: "plants", state: "absent"}
+	tr := businessTrace{state: "absent"}
 	tr.row(t, f, query, item.Id, "CreateMetaSchema", "Plants", 1, false)
 	_, err = svc.UpdateMetaSchema(ctx, &schema.UpdateMetaSchemaRequest{
 		MetaSchema: &schema.MetaSchema{Id: item.Id, Version: item.Version, Title: "Trees"},
@@ -125,7 +165,7 @@ func traceSync(t *testing.T, ctx context.Context, f *fixture, spaceID string) (b
 		Source: &source.Source{SpaceId: spaceID, Name: "Notes", Config: map[string]string{"content": "Oak\n\nPine"}},
 	})
 	checkCall(t, err)
-	tr := businessTrace{Service: "source.v1.SourceService", ID: "notes", state: "absent"}
+	tr := businessTrace{state: "absent"}
 	const query = "SELECT sync_cursor FROM sources WHERE id=?"
 	var cursor string
 	checkCall(t, f.db.QueryRowContext(ctx, query, item.Id).Scan(&cursor))
@@ -163,7 +203,7 @@ func tracePage(t *testing.T, ctx context.Context, f *fixture, spaceID, ref strin
 	})
 	checkCall(t, err)
 	const query = "SELECT status,version,markdown_body FROM wiki_pages WHERE id=?"
-	tr := businessTrace{Service: "wiki.v1.WikiService", ID: "trees", state: "absent"}
+	tr := businessTrace{state: "absent"}
 	tr.row(t, f, query, page.Id, "CreateWikiPage", "Oak", 1, false)
 	updated, err := svc.UpdateWikiPage(ctx, &wiki.UpdateWikiPageRequest{
 		WikiPage:   &wiki.WikiPage{Id: page.Id, Version: page.Version, MarkdownBody: "Pine"},
@@ -182,7 +222,7 @@ func tracePage(t *testing.T, ctx context.Context, f *fixture, spaceID, ref strin
 
 // Refresh replaces each running row with its final record. A trigger in the
 // isolated fixture retains the actual committed sequence without polling.
-func tracePublication(t *testing.T, ctx context.Context, f *fixture, spaceID string) []businessTrace {
+func tracePublication(t *testing.T, ctx context.Context, f *fixture, spaceID string) {
 	t.Helper()
 	checkCall(t, f.exec(ctx, `
         CREATE TABLE observed_runs(run_id TEXT, state TEXT);
@@ -195,21 +235,38 @@ func tracePublication(t *testing.T, ctx context.Context, f *fixture, spaceID str
 	// The generated handlers delegate these custom RPCs to Workspace.
 	refresher := service.NewRefreshService(nil, f.work)
 	search := service.NewRetrievalService(nil, f.work)
-	var traces []businessTrace
-	audit := businessTrace{Service: "audit.v1.AuditService", ID: "guide", state: "empty"}
-	for _, name := range []string{"offline", "publish", "unchanged"} {
+	var runs, compilations, queries []businessTrace
+	audit := businessTrace{state: "empty"}
+	for _, name := range []string{"offline", "publish", "unchanged", "partial"} {
 		if name == "publish" {
 			checkCall(t, f.exec(ctx, "DROP TRIGGER offline"))
 		}
+		if name == "partial" {
+			remote := tenant(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) })
+			scenario{t, f, spaceID}.connect("help", remote.URL, "/")
+		}
+		before := scenario{t, f, spaceID}.generation()
 		reply, err := refresher.TriggerRefresh(ctx, &refresh.TriggerRefreshRequest{SpaceId: spaceID})
 		checkCall(t, err)
 		run, compiler, pages := traceCompilation(t, ctx, f, spaceID, name, reply, &audit)
-		traces = append(traces, run, compiler)
-		if name != "unchanged" {
-			traces = append(traces, traceSearch(t, ctx, search, spaceID, name, pages))
+		runs = append(runs, run)
+		after := scenario{t, f, spaceID}.generation()
+		if name == "unchanged" {
+			if after != before || len(compiler.steps) != 0 {
+				t.Fatal("no-op refresh published a new generation")
+			}
+			continue
 		}
+		if name == "offline" && after != before || name != "offline" && after != before+1 {
+			t.Fatal("unexpected publication generation", name, before, after)
+		}
+		compilations = append(compilations, compiler)
+		queries = append(queries, traceSearch(t, ctx, search, spaceID, pages))
 	}
-	return append(traces, audit)
+	checkBehavior(t, refresh.File_refresh_v1_refresh_proto.Services().ByName("RefreshService"), []string{"succeeded", "partial", "failed"}, runs...)
+	checkBehavior(t, compilerv1.File_compiler_v1_compiler_proto.Services().ByName("CompilerService"), []string{"published", "rolledBack"}, compilations...)
+	checkBehavior(t, retrieval.File_retrieval_v1_retrieval_proto.Services().ByName("RetrievalService"), []string{"hit", "miss"}, queries...)
+	checkBehavior(t, auditv1.File_audit_v1_audit_proto.Services().ByName("AuditService"), nil, audit)
 }
 
 // Match the refresh state sequence to the committed page, pointer and audit rows.
@@ -217,7 +274,7 @@ func traceCompilation(t *testing.T, ctx context.Context, f *fixture, spaceID, na
 	reply *refresh.TriggerRefreshResponse, audit *businessTrace,
 ) (businessTrace, businessTrace, int) {
 	t.Helper()
-	run := businessTrace{Service: "refresh.v1.RefreshService", ID: name, state: "pending"}
+	run := businessTrace{state: "pending"}
 	var records, finish string
 	checkCall(t, f.db.QueryRowContext(ctx, `SELECT group_concat(state, ',' ORDER BY rowid)
             FROM observed_runs WHERE run_id=?`, reply.RunId).Scan(&records))
@@ -239,7 +296,15 @@ func traceCompilation(t *testing.T, ctx context.Context, f *fixture, spaceID, na
             (SELECT count(*) FROM publications),
             count(*), count(*) FILTER(WHERE target_id=?)
             FROM audit_log WHERE action='publish' AND space_id=?`, spaceID, reply.RunId, spaceID).Scan(&pages, &pointers, &entries, &matches))
-	compiler := businessTrace{Service: "compiler.v1.CompilerService", ID: name, state: "pending"}
+	compiler := businessTrace{state: "pending"}
+	if name == "unchanged" {
+		// The skipped compilation is not a committed publish or an audit event.
+		if finish != "succeeded" || changed != 0 || pages != 1 || pointers != 1 || entries != len(audit.steps) || matches != 0 {
+			t.Fatal("empty refresh wrote a publication", reply, entries, matches)
+		}
+		run.observe("finish.success", finish)
+		return run, compiler, pages
+	}
 	switch finish {
 	case "failed":
 		if name != "offline" || !strings.Contains(reason, "audit offline") || changed != 0 || pages != 0 || pointers != 0 || entries != 0 {
@@ -247,12 +312,19 @@ func traceCompilation(t *testing.T, ctx context.Context, f *fixture, spaceID, na
 		}
 		run.observe("finish.failure", finish)
 		compiler.observe("CompileSpace.rollback", "rolledBack")
-	case "succeeded":
-		if name == "offline" || pages != 1 || pointers != 1 || matches != 1 || entries != len(audit.Steps)+1 ||
-			(name == "publish" && changed != 1) || (name == "unchanged" && changed != 0) {
+	case "succeeded", "partial":
+		if name == "offline" || pages != 1 || pointers != 1 || matches != 1 || entries != len(audit.steps)+1 ||
+			(name == "publish" && changed != 1) {
 			t.Fatalf("unexpected publish: changed=%d, pages=%d, pointers=%d, records=%d", changed, pages, pointers, entries)
 		}
-		run.observe("finish.success", finish)
+		if finish == "partial" {
+			if name != "partial" || changed != 0 || reason == "" {
+				t.Fatal("inconsistent partial refresh", reply, reason)
+			}
+			run.observe("finish.partial", finish)
+		} else {
+			run.observe("finish.success", finish)
+		}
 		compiler.observe("CompileSpace.commit", "published")
 		audit.observe("RecordAudit.publish", "nonempty")
 	default:
@@ -261,14 +333,14 @@ func traceCompilation(t *testing.T, ctx context.Context, f *fixture, spaceID, na
 	return run, compiler, pages
 }
 
-func traceSearch(t *testing.T, ctx context.Context, search *service.RetrievalService, spaceID, name string, pages int) businessTrace {
+func traceSearch(t *testing.T, ctx context.Context, search *service.RetrievalService, spaceID string, pages int) businessTrace {
 	t.Helper()
 	results, err := search.SearchKnowledge(ctx, &retrieval.SearchKnowledgeRequest{SpaceId: spaceID, Query: "Pine"})
 	checkCall(t, err)
 	if len(results.Hits) != pages {
 		t.Fatalf("search returned %d results for %d pages", len(results.Hits), pages)
 	}
-	query := businessTrace{Service: "retrieval.v1.RetrievalService", ID: name, state: "pending"}
+	query := businessTrace{state: "pending"}
 	if len(results.Hits) == 0 {
 		query.observe("SearchKnowledge.empty", "miss")
 	} else {

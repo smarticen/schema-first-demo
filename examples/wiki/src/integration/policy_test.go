@@ -89,7 +89,7 @@ func TestHTTPScopedMemberAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	const save = `{"item":{"kind":"doc","title":"Meeting notes"}}`
-	const sync = `{"peer":{"client":"browser"},"mutation":"edit","payload":"AQ=="}`
+	const sync = `{"peer":{"client":"browser"},"mutation":"edit","payload":"AAA="}`
 	const manage = `{"email":"b@example.org","action":"role","role":"viewer"}`
 	base := "/v1/spaces/" + l.space
 	foreign := "/v1/spaces/" + other
@@ -148,6 +148,10 @@ func TestPolicyIdentityAndSpaceIsolation(t *testing.T) {
 	l.checkHTTP("GET", list+l.space, "", "", token, 200)
 	l.checkHTTP("GET", list+other, "", "", token, 403)
 	l.checkHTTP("DELETE", "/v1/wiki-pages/"+page, "", "", token, 403)
+	for _, session := range []string{editor, owner} {
+		l.checkHTTP("DELETE", "/v1/wiki-pages/"+page, "", session, "", 403)
+		l.checkHTTP("PUT", "/v1/wiki-pages/"+page+"?update_mask=title", fmt.Sprintf(`{"id":%q,"space_id":%q,"title":"Overwritten"}`, page, l.space), session, "", 403)
+	}
 	if _, err = store.db.ExecContext(l.ctx, "DELETE FROM members WHERE space_id=? AND email='b@example.org'", l.space); err != nil {
 		t.Fatal(err)
 	}

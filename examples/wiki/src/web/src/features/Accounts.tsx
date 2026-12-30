@@ -29,6 +29,8 @@ import {
   registerAccount,
   resetPassword,
 } from "@gen/space/v1/space-SpaceService_connectquery";
+import { sessionChangeKey } from "../data/api";
+import { clearDrafts } from "../data/drafts";
 import { message, type WorkspaceProps } from "../app/workspace";
 
 const roles: Record<string, string> = {
@@ -125,8 +127,15 @@ export function Gate({ children }: { children: (user: Account) => ReactNode }) {
   );
   useEffect(() => {
     const expire = () => changeAccount();
+    const switched = (event: StorageEvent) => {
+      if (event.key === sessionChangeKey) expire();
+    };
     window.addEventListener("expired", expire);
-    return () => window.removeEventListener("expired", expire);
+    window.addEventListener("storage", switched);
+    return () => {
+      window.removeEventListener("expired", expire);
+      window.removeEventListener("storage", switched);
+    };
   }, [changeAccount]);
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
@@ -184,7 +193,7 @@ export function Gate({ children }: { children: (user: Account) => ReactNode }) {
   return (
     <main className="sign-in">
       <div className="panel stack">
-        <strong>Space Wiki</strong>
+        <strong>Ares Wiki</strong>
         <h1>{labels[page]}</h1>
         {params.has("invite") && <small>请使用受邀邮箱登录或注册</small>}
         <form key={page} className="stack" onSubmit={submit}>
@@ -259,7 +268,8 @@ export function Gate({ children }: { children: (user: Account) => ReactNode }) {
 function useLogout() {
   const cache = useQueryClient();
   return useMutation(logoutAccount, {
-    onSuccess: () => {
+    onSuccess: async () => {
+      await clearDrafts().catch(() => undefined);
       cache.clear();
       localStorage.removeItem("spaceWikiID");
       if (params.has("invite")) location.reload();
@@ -348,7 +358,8 @@ export function ChangeSecret() {
   const cache = useQueryClient();
   const update = useMutation(changePassword, {
     gcTime: 0,
-    onSuccess: () => {
+    onSuccess: async () => {
+      await clearDrafts().catch(() => undefined);
       cache.clear();
       location.reload();
     },
@@ -430,8 +441,7 @@ export function Members({
           can =
             manage &&
             member.email !== user.email &&
-            member.role !== "owner" &&
-            (owner || member.role !== "admin");
+            (owner || (pending && member.role === "viewer"));
         return (
           <div key={member.invitationId || member.email} className="line">
             <strong>{pending ? "待接受" : member.name}</strong>
@@ -448,9 +458,7 @@ export function Members({
                   }
                 >
                   {Object.entries(roles)
-                    .filter(
-                      ([key]) => key !== "owner" && (owner || key !== "admin"),
-                    )
+
                     .map(([key, name]) => (
                       <option key={key} value={key}>
                         {name}
@@ -460,7 +468,7 @@ export function Members({
               ) : (
                 roles[member.role]
               )}
-              {owner && can && !pending && (
+              {owner && can && !pending && member.role !== "owner" && (
                 <button
                   disabled={update.isPending}
                   onClick={() => review({ member, action: "transfer" })}

@@ -46,7 +46,10 @@ func TestSignupHandbook(test *testing.T) {
 	}
 	var count int
 	err := store.db.QueryRowContext(ctx, `SELECT count(DISTINCT item.id) FROM wiki_pages page
-JOIN library_items item ON page.space_id=item.space_id AND json_extract(page.source_refs,'$[0]')LIKE item.id||'@initial#p%' AND json_array_length(page.source_refs)=12
+JOIN library_items item ON page.space_id=item.space_id AND json_extract(page.source_refs,'$[0]')LIKE item.id||'@initial#p%' AND json_array_length(page.source_refs)=CASE WHEN page.page_key='water/3' THEN 11 ELSE 12 END
+AND json_array_length(page.entries)=json_array_length(page.source_refs) AND page.schema_id<>''
+JOIN publications pub ON pub.page_id=page.id AND pub.source_id=item.id AND pub.cursor='initial'
+JOIN search_chunks idx ON idx.space_id=page.space_id AND idx.channel='wiki' AND idx.subject=page.page_key
 JOIN library_updates u ON u.item_id=item.id AND length(u.payload)>0
 JOIN source_versions v ON v.source_id=item.id AND length(v.content)>0
 WHERE instr(page.markdown_body,'(/field/')>0 AND instr(page.markdown_body,'|---|')>0 AND instr(page.markdown_body,'(#original)')>0`).Scan(&count)

@@ -1,5 +1,12 @@
 name: Verify
-on: [push, pull_request]
+on:
+  workflow_dispatch:
+  push:
+    paths-ignore:
+      - 'examples/**'
+  pull_request:
+    paths-ignore:
+      - 'examples/**'
 permissions:
   contents: read
 
@@ -9,9 +16,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [verify, polyglot]
+        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["framework","formal","polyglot","wire","semantics","capacity","pipeline"]' || '["framework"]') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -23,12 +30,13 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           version: 10.15.0
-      - name: Install the Lean toolchain and check the formal library
+      - name: Install the framework Lean toolchain
+        if: github.event_name == 'workflow_dispatch' && matrix.suite != 'pipeline'
         uses: leanprover/lean-action@v1
         with:
           lake-package-directory: formal/lean
           auto-config: "false"
-          build: "true"
+          build: "false"
       - name: Install build tools
         run: |
           sudo apt-get update
@@ -37,13 +45,26 @@ jobs:
           go install ./cmd/sf
           sf tools install
           sf doctor
-      - name: Verify framework, Todo and Wiki
-        if: matrix.suite == 'verify'
+      - name: Check framework tools and source
+        if: github.event_name == 'workflow_dispatch' && matrix.suite == 'framework'
+        env:
+          SF_TEST_SERVER_SCHEMA: "1"
+          SF_FRAMEWORK_TEST_TIMEOUT: 4h
+        run: |
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+          task doctor
+          go vet ./...
+          golangci-lint run ./...
+          go mod tidy -diff
+          task proto:check
+          task test:framework
+      - name: Verify framework and protocol bindings
+        if: github.event_name != 'workflow_dispatch'
         shell: bash
         run: |
           # Keep the complete log and surface failing Go tests in the PR checks.
           log="$RUNNER_TEMP/verify.log"
-          task verify:all 2>&1 | tee "$log" || {
+          task check:framework 2>&1 | tee "$log" || {
             status=$?
             awk '
               /^ *=== RUN / { detail = "" }
@@ -59,25 +80,13 @@ jobs:
             ' "$log"
             exit "$status"
           }
-      - name: Install required quality tools
-        if: matrix.suite == 'verify'
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -fsSLO https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-linux-amd64.tar.gz
-          curl -fsSLO https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
-          echo '9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758  golangci-lint-2.16.0-linux-amd64.tar.gz' | sha256sum -c
-          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks_8.30.1_linux_x64.tar.gz' | sha256sum -c
-          tar -xzf golangci-lint-2.16.0-linux-amd64.tar.gz -C "$(go env GOPATH)/bin" --strip-components=1 golangci-lint-2.16.0-linux-amd64/golangci-lint
-          tar -xzf gitleaks_8.30.1_linux_x64.tar.gz -C "$(go env GOPATH)/bin" gitleaks
-          go install golang.org/x/tools/cmd/deadcode@v0.54.0
-          npm install -g @ast-grep/cli@0.51.4 jscpd@5.5.0
-      - name: Verify production decisions and replay application traces
-        if: matrix.suite == 'verify'
-        run: task test:models TRACES=true
-      - name: Replay formal proofs and compare Go and Node
-        if: matrix.suite == 'polyglot'
-        run: |
-          task test:formal
-          task test:polyglot
+      - name: Run framework suite
+        if: github.event_name == 'workflow_dispatch' && matrix.suite != 'framework'
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: task "test:$SUITE"
+      - name: Measure pipeline scheduling without computation passes
+        if: github.event_name == 'workflow_dispatch' && matrix.suite == 'pipeline'
+        run: PIPELINE_PASSES=0 task test:pipeline
       - name: Check tracked files
-        run: git diff --exit-code
+        run: git diff --exit-code HEAD

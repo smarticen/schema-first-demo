@@ -666,9 +666,14 @@ func (p *LocalPipeline[In, Out]) Shutdown(ctx context.Context) error {
 // large batches to keep the number of outstanding responses bounded.
 type PipelineStage[In, Out any] struct {
 	*LocalPipeline[In, Out]
-	out     chan pipelineResult[Out]
-	pending chan struct{}
+	out         chan pipelineResult[Out]
+	pending     chan struct{}
+	parallelism int
 }
+
+// Parallelism is the effective number of stage workers. A scheduler can
+// bound concurrent calls without duplicating the declared worker count.
+func (p *PipelineStage[In, Out]) Parallelism() int { return p.parallelism }
 
 // NewPipelineStage preserves early cancellation for legacy pure functions.
 // Use NewContextPipelineStage for kernels that borrow mutable input buffers.
@@ -682,11 +687,12 @@ func NewContextPipelineStage[In, Out any](bufferSize, parallelism int, fn func(c
 	if bufferSize <= 0 {
 		bufferSize = 64
 	}
+	workers := max(1, parallelism)
 	out := make(chan pipelineResult[Out], bufferSize)
 	p := newLocalPipeline(bufferSize, func(in pipelineLink[In, Out], done func()) {
-		in.finish(max(1, parallelism), fn, func() { close(out); done() })
+		in.finish(workers, fn, func() { close(out); done() })
 	})
-	return &PipelineStage[In, Out]{LocalPipeline: p, out: out, pending: make(chan struct{}, bufferSize)}
+	return &PipelineStage[In, Out]{LocalPipeline: p, out: out, pending: make(chan struct{}, bufferSize), parallelism: workers}
 }
 
 // Submit reserves space for the response so shutdown can drain abandoned

@@ -42,6 +42,7 @@ func serviceChunks(a *archir.Architecture, s *semantics.Source, packets []string
 		sites[c.FullName] = site(c, s.Target)
 	}
 	expected := make([]string, 0, len(packets))
+	work := make([]int, 0, len(packets))
 	for _, f := range s.Descriptors.File {
 		for _, rpc := range f.GetService() {
 			name := strings.TrimPrefix(f.GetPackage()+"."+rpc.GetName(), ".")
@@ -52,6 +53,7 @@ func serviceChunks(a *archir.Architecture, s *semantics.Source, packets []string
 			}
 			packets[i] = fmt.Sprintf("⟨%s,%t,%s⟩", literal(f.GetPackage()), s.Files[f.GetName()], packets[i])
 			expected = append(expected, serviceWitness(cell, sites[name]))
+			work = append(work, max(1, len(rpc.Method)))
 		}
 	}
 	if len(expected) != len(packets) {
@@ -59,9 +61,16 @@ func serviceChunks(a *archir.Architecture, s *semantics.Source, packets []string
 	}
 	proof := &chunkProof{Units: unitRows(s)}
 	rows := func(xs []string) string { return "[" + strings.Join(xs, ",\n  ") + "]" }
-	for i := 0; i < len(packets); i += servicesPerChunk {
-		stop := min(i+servicesPerChunk, len(packets))
+	// A few services with many methods can be more expensive than a
+	// large catalog of empty services. Keep each service indivisible.
+	for i := 0; i < len(packets); {
+		stop, load := i+1, work[i]
+		for stop < len(packets) && load+work[stop] <= servicesPerChunk {
+			load += work[stop]
+			stop++
+		}
 		proof.Chunks = append(proof.Chunks, serviceChunk{rows(packets[i:stop]), rows(expected[i:stop])})
+		i = stop
 	}
 	proof.Decoded = fmt.Sprintf("readBlock%d", len(proof.Chunks)-1)
 	for i := len(proof.Chunks) - 2; i >= 0; i-- {

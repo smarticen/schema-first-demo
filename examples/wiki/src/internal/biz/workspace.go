@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"example.com/wiki/app/internal/realtime"
 	"fmt"
 	"net/mail"
 	"strings"
@@ -17,11 +18,20 @@ import (
 )
 
 type Run struct {
-	ID, Space, Phase, State, Reason string
-	Changed, Failed                 int32
-	Started, Finished               time.Time
+	ID, Space, Phase, State, Reason          string
+	Changed, Failed, Withdrawn, Publications int32
+	Sources                                  []SourceProgress
+	Started, Finished                        time.Time
 }
-type Snapshot struct{ ID, Cursor, Content, Origin, Product, Asset string }
+type Snapshot struct {
+	Route                                     string
+	Selection                                 []string
+	Media                                     []mediaObject
+	Locations                                 []string
+	Space, ID, Cursor, Content, Origin, Asset string
+	Name, SourceType, Latest                  string
+	Attributes                                map[string]string
+}
 type Publication struct {
 	ID, Cursor, Schema     string
 	Version, SchemaVersion int64
@@ -29,7 +39,7 @@ type Publication struct {
 type Store interface {
 	AccountStore
 	LibraryStore
-	gen.Transaction
+	gen.Statements
 	Invite(context.Context, string, string, string, string, string) error
 	Accept(context.Context, string) (string, string, error)
 	Issue(context.Context, string, string, string, string, string) error
@@ -45,6 +55,7 @@ type Store interface {
 	Failures(context.Context, string) (string, []string, error)
 }
 type Workspace struct {
+	indexer      *indexWorker
 	store        Store
 	spaces       gen.SpaceActions
 	sources      gen.SourceActions
@@ -53,21 +64,25 @@ type Workspace struct {
 	auditWriter  *gen.ActorRuntime[struct{}, auditRequest]
 	compilations *gen.PipelineStage[refreshJob, refreshResult]
 	mu           sync.Mutex
-	active       map[string]string
-	live         liveRooms
+	active       map[string]*refreshLease
+	live         *realtime.Handler
+	pulling      sync.Map
 }
 
 // Build wires only the application-specific behavior. Standard operations
 // continue to use the generated use cases and transaction-aware repositories.
 func Build(d gen.Dependencies) gen.Application {
-	return &Workspace{
-		store:   NewState(d.Statements),
+	work := &Workspace{
+
 		spaces:  d.Space,
 		sources: d.Source,
 		pages:   d.WikiPage,
 		schemas: d.MetaSchema,
-		active:  make(map[string]string),
+		active:  make(map[string]*refreshLease),
 	}
+	work.store = &State{Statements: d.Statements, afterChange: work.invalidateCopies}
+	work.live = realtime.New(gen.CollaborationPrefix, gen.SessionCookieName, work.store)
+	return work
 }
 
 func invalid(message string) error { return errors.BadRequest("INVALID_INPUT", message) }
@@ -77,8 +92,10 @@ func (work *Workspace) check(ctx context.Context, space string) error {
 	if err != nil {
 		return gen.ErrSpaceInvalidArgument
 	}
-	_, err = work.spaces.GetSpace(ctx, id)
-	return err
+	if _, err = work.spaces.GetSpace(ctx, id); err != nil {
+		return err
+	}
+	return work.recheck(ctx, space)
 }
 func (work *Workspace) Invite(ctx context.Context, space, email, role string) (string, string, error) {
 	if err := work.check(ctx, space); err != nil {
@@ -89,10 +106,16 @@ func (work *Workspace) Invite(ctx context.Context, space, email, role string) (s
 		return "", "", invalid("请填写有效邮箱并选择成员角色")
 	}
 	id, token := uuid.NewString(), rand.Text()
-	return id, token, work.store.Invite(ctx, id, space, strings.ToLower(address.Address), role, digest(token))
+	err = work.store.InTx(ctx, func(ctx context.Context) error {
+		if err := work.recheck(ctx, space); err != nil {
+			return err
+		}
+		return work.store.Invite(ctx, id, space, strings.ToLower(address.Address), role, digest(token))
+	})
+	return id, token, err
 }
 func (work *Workspace) Accept(ctx context.Context, token string) (string, string, error) {
-	return work.store.Accept(ctx, digest(strings.TrimSpace(token)))
+	return work.acceptDigest(ctx, digest(strings.TrimSpace(token)))
 }
 func (work *Workspace) Issue(ctx context.Context, space, label string, scopes []string) (string, string, error) {
 	if err := work.check(ctx, space); err != nil {
@@ -107,7 +130,16 @@ func (work *Workspace) Issue(ctx context.Context, space, label string, scopes []
 		}
 	}
 	id, token := uuid.NewString(), "wiki_"+rand.Text()
-	return id, token, work.store.Issue(ctx, id, space, label, strings.Join(scopes, ","), digest(token))
+	err := work.store.InTx(ctx, func(ctx context.Context) error {
+		if err := work.checkRequestPermission(ctx, space, "space:token"); err != nil {
+			return err
+		}
+		return work.store.Issue(ctx, id, space, label, strings.Join(scopes, ","), digest(token))
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return id, token, nil
 }
 func (work *Workspace) Authorize(ctx context.Context, token, space, scope string) error {
 	return work.store.Authorize(ctx, digest(token), space, scope)

@@ -15,6 +15,7 @@ import { updateSpaceInput } from "@gen/pages/Space";
 import { updateWikiPageInput } from "@gen/pages/WikiPage";
 import {
   listLibrary,
+  documentStatus,
   saveLibraryItem,
   updateWikiPage,
 } from "@gen/wiki/v1/wiki-WikiService_connectquery";
@@ -23,7 +24,13 @@ import test, { type TestContext } from "node:test";
 import { createConnectRouter, Code, ConnectError } from "@connectrpc/connect";
 import { createFetchHandler } from "@connectrpc/connect/protocol";
 import { can, registerServices, type ServiceHandlers } from "@gen/sdk";
-import { transport, api, load, stamp } from "../src/data/api";
+import {
+  transport,
+  api,
+  load,
+  stamp,
+  requireCurrentAccount,
+} from "../src/data/api";
 import { initial } from "../src/data/collaboration";
 
 // Exercise the real browser transport, generated service bindings and Connect codec.
@@ -127,7 +134,8 @@ test("roles inherit grants without bypassing explicit RPC restrictions", () => {
   const viewer = { ...actor, roles: ["viewer"] };
   const agent = { ...actor, permissions: ["wiki:read"] };
   assert.ok(can(deleteSpace, owner));
-  assert.ok(can(updateWikiPage, owner, "a"));
+  assert.ok(!can(updateWikiPage, owner, "a"));
+  assert.ok(can(saveLibraryItem, owner, "a"));
   assert.ok(can(listLibrary, owner, "a"));
   assert.ok(can(listLibrary, viewer, "a"));
   assert.ok(!can(listLibrary, agent, "a"));
@@ -148,14 +156,27 @@ test("workspace follows page tokens and does not load restricted sources for vie
     },
     "wiki.v1.WikiService": {
       listLibrary: () => ({}),
-      listWikiPages({ spaceId, pageToken }) {
+      browseDirectory({ spaceId, includeRecent, nodeType }) {
         assert.equal(spaceId, "second");
-        return pageToken === ""
-          ? { wikiPages: [{ id: "p1", pageKey: "a/1" }], nextPageToken: "next" }
-          : { wikiPages: [{ id: "p2", pageKey: "a/2" }] };
+        assert.equal(nodeType, "");
+        assert.equal(includeRecent, true);
+        return {
+          total: 10000,
+          groups: [
+            {
+              schemaId: "t",
+              count: 10000,
+              recent: [
+                { id: "p1", pageKey: "a/1", schemaId: "t" },
+                { id: "p2", pageKey: "a/2", schemaId: "t" },
+              ],
+            },
+          ],
+        };
       },
     },
     "metaschema.v1.MetaSchemaService": {
+      inspectGovernance: () => ({}),
       listMetaSchemas: () => ({ metaSchemas: [{ id: "t", schemaKey: "a" }] }),
     },
     "refresh.v1.RefreshService": {
@@ -172,6 +193,7 @@ test("workspace follows page tokens and does not load restricted sources for vie
     "second",
   );
   assert.ok(workspace.pages);
+  assert.equal(workspace.directory.total, 10000);
   assert.deepEqual(
     workspace.pages.map((p) => [p.id, p.typeId]),
     [
@@ -200,7 +222,7 @@ test("workspace grants require both the active membership and the RPC policy", a
       },
     },
     "wiki.v1.WikiService": {
-      listWikiPages: () => ({}),
+      browseDirectory: () => ({}),
       listLibrary: () => ({}),
     },
     "source.v1.SourceService": {
@@ -209,7 +231,10 @@ test("workspace grants require both the active membership and the RPC policy", a
         return {};
       },
     },
-    "metaschema.v1.MetaSchemaService": { listMetaSchemas: () => ({}) },
+    "metaschema.v1.MetaSchemaService": {
+      listMetaSchemas: () => ({}),
+      inspectGovernance: () => ({}),
+    },
     "refresh.v1.RefreshService": { listRefreshRuns: () => ({}) },
   });
   const account = create(AccountSchema, { email: "user@example.test" });
@@ -218,7 +243,7 @@ test("workspace grants require both the active membership and the RPC policy", a
   const unknown = await load(account, "outside");
   assert.equal(unknown.id, undefined);
   assert.equal(rosterCalls, 0);
-  const a = await load(account, "a");
+  const a = await load(account, "a", undefined, "Source");
   const b = await load(account, "b");
   assert.ok(a.principal && b.principal);
   assert.equal(rosterCalls, 2);
@@ -226,7 +251,10 @@ test("workspace grants require both the active membership and the RPC policy", a
   assert.ok(!can(deleteSpace, a.principal));
   assert.ok(can(listSources, a.principal, "a"));
   assert.ok(!can(listSources, b.principal, "b"));
-  assert.ok(can(updateWikiPage, a.principal, "a"));
+  assert.ok(!can(updateWikiPage, a.principal, "a"));
+  assert.ok(can(saveLibraryItem, a.principal, "a"));
+  assert.ok(!can(saveLibraryItem, a.principal, "b"));
+  assert.ok(!can(saveLibraryItem, b.principal, "b"));
   assert.ok(!can(updateWikiPage, a.principal, "b"));
   assert.ok(!can(updateWikiPage, b.principal, "b"));
   assert.ok(can(createSpace, b.principal));
@@ -264,42 +292,30 @@ test("Yjs bytes and the local mailbox header reach the generated RPCs", async (t
   );
 });
 
-test("library publication uses generated source and wiki versions", async (t) => {
-  const version = 9007199254740993n;
+test("document discovery returns y-websocket location and a durable snapshot", async (t) => {
+  const persisted = Uint8Array.of(0, 0);
   serve(t, {
-    "source.v1.SourceService": {
-      updateSource({ source, updateMask }) {
-        assert.ok(source);
-        assert.deepEqual(updateMask?.paths, ["name", "config"]);
-        assert.equal(source.config.document_id, "doc");
-        return source;
-      },
-      syncSource({ id }) {
-        assert.equal(id, "source");
-        return { syncCursor: "cursor" };
-      },
-    },
     "wiki.v1.WikiService": {
-      listWikiPages({ spaceId, filter }) {
-        assert.equal(spaceId, "s");
-        assert.equal(filter, 'page_key = "library/doc"');
-        return { wikiPages: [{ id: "page", pageKey: "library/doc", version }] };
-      },
-      updateWikiPage({ wikiPage, updateMask }) {
-        assert.ok(wikiPage);
-        assert.deepEqual(updateMask?.paths, [
-          "title",
-          "markdown_body",
-          "source_refs",
-        ]);
-        assert.deepEqual(wikiPage.sourceRefs, ["source@cursor"]);
-        assert.equal(wikiPage.version, version);
-        return wikiPage;
+      documentStatus({ spaceId, id }) {
+        assert.deepEqual([spaceId, id], ["s", "doc"]);
+        return {
+          room: "s.doc",
+          serverPath: "/live",
+          persisted,
+          sequence: 9007199254740993n,
+          role: "viewer",
+        };
       },
     },
   });
-  const page = await api.publish("s", "doc", "A page", "Content", "source");
-  assert.equal(page.id, "page");
+  const ready = await callUnaryMethod(transport, documentStatus, {
+    spaceId: "s",
+    id: "doc",
+  });
+  assert.equal(ready.room, "s.doc");
+  assert.equal(ready.sequence, 9007199254740993n);
+  assert.deepEqual(ready.persisted, persisted);
+  assert(!("publish" in api));
 });
 
 test("the SDK applies idempotency only where the proto requests it", async (t) => {
@@ -325,7 +341,7 @@ test("the SDK applies idempotency only where the proto requests it", async (t) =
   await callUnaryMethod(transport, currentAccount, {});
 });
 
-test("only unauthenticated RPCs expire the session", async (t) => {
+function countExpiry(t: TestContext) {
   const events = new EventTarget();
   Object.assign(globalThis, { window: events });
   t.after(() => {
@@ -333,6 +349,31 @@ test("only unauthenticated RPCs expire the session", async (t) => {
   });
   let expired = 0;
   events.addEventListener("expired", () => expired++);
+  return () => expired;
+}
+
+test("reconnecting a stale tab checks the login, even for identical display names", async (t) => {
+  const expired = countExpiry(t);
+  let email = "alice@example.org";
+  serve(t, {
+    "space.v1.SpaceService": {
+      currentAccount() {
+        return { account: { name: "记录员", email } };
+      },
+    },
+  });
+  await requireCurrentAccount(email);
+  assert.equal(expired(), 0);
+  email = "bob@example.org";
+  await assert.rejects(
+    requireCurrentAccount("alice@example.org"),
+    (error) => ConnectError.from(error).code === Code.Unauthenticated,
+  );
+  assert.equal(expired(), 1);
+});
+
+test("only unauthenticated RPCs expire the session", async (t) => {
+  const expired = countExpiry(t);
   let code = Code.PermissionDenied;
   serve(t, {
     "space.v1.SpaceService": {
@@ -342,8 +383,47 @@ test("only unauthenticated RPCs expire the session", async (t) => {
     },
   });
   await assert.rejects(callUnaryMethod(transport, currentAccount, {}));
-  assert.equal(expired, 0);
+  assert.equal(expired(), 0);
   code = Code.Unauthenticated;
   await assert.rejects(callUnaryMethod(transport, currentAccount, {}));
-  assert.equal(expired, 1);
+  assert.equal(expired(), 1);
+});
+
+test("opening a graph fetches a compact sidebar without crawling a 10,000 page directory", async (t) => {
+  let calls = 0;
+  serve(t, {
+    "space.v1.SpaceService": {
+      listSpaces: () => ({ spaces: [{ id: "library" }] }),
+      listMembers: () => ({ role: "viewer" }),
+    },
+    "wiki.v1.WikiService": {
+      browseDirectory({ spaceId, cursor, nodeType, includeRecent }) {
+        calls++;
+        assert.equal(spaceId, "library");
+        assert.equal(cursor, "");
+        assert.equal(nodeType, "");
+        assert.equal(includeRecent, true);
+        return {
+          total: 10000,
+          groups: [
+            { schemaId: "guide", count: 10000, recent: [{ id: "latest" }] },
+          ],
+        };
+      },
+    },
+    "refresh.v1.RefreshService": { listRefreshRuns: () => ({}) },
+  });
+  const actor = create(AccountSchema, {
+    email: "reader@example.test",
+    role: "account",
+  });
+  const graph = await load(actor, "library", undefined, "graph");
+  assert.equal(calls, 1);
+  assert.equal(graph.directory?.total, 10000);
+  assert.deepEqual(
+    graph.pages?.map((page) => page.id),
+    ["latest"],
+  );
+  assert.deepEqual(graph.libraryDocs, []);
+  assert.deepEqual(graph.schemas, []);
 });

@@ -15,6 +15,7 @@ import (
 	kerrors "schema-first-demo/gen/go/errors"
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
 	v1 "schema-first-demo/gen/go/sf/v1"
+	"schema-first-demo/internal/archir"
 	"schema-first-demo/internal/semantics"
 
 	"google.golang.org/protobuf/proto"
@@ -219,7 +220,9 @@ func TestLeanCertificates(t *testing.T) {
 			// Exercise the cut checker in the same kernel run as the binary proof.
 			code += deploymentDrift
 		}
-		checkImport(t, p, code, "")
+		t.Run("model "+name, func(t *testing.T) {
+			checkImport(t, p, code, "")
+		})
 	}
 	t.Run("source and emitted bindings", func(t *testing.T) {
 		p := sample(t, "pipeline")
@@ -817,6 +820,48 @@ func TestLeanCertificates(t *testing.T) {
 		}
 		check(t, code[:i]+code[j:], "")
 		check(t, code, "decide failed for raw Protobuf")
+	})
+	t.Run("reused file read", func(t *testing.T) {
+		set := serviceContract()
+		f := set.File[0]
+		f.SourceCodeInfo = &descriptorpb.SourceCodeInfo{Location: []*descriptorpb.SourceCodeInfo_Location{
+			{Path: []int32{5, 0, 2, 0}, Span: []int32{1, 1, 20}, LeadingComments: proto.String("keep this record")},
+			{Path: []int32{6, 0}, Span: []int32{2, 0, 20}, LeadingComments: proto.String("a service comment")},
+		}}
+		p, err := Generate(set, goLang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.data.FileHints = fileWitnesses(p.snapshot, map[string]bool{f.GetName(): true})
+		if p.data.FileHints == "" {
+			t.Fatal("no file witness")
+		}
+		if err = p.render(); err != nil {
+			t.Fatal(err)
+		}
+		checkImport(t, p, string(p.Source), "")
+		packets, err := servicePackets(p.snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := archir.BuildForInputs(set, goLang, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.data.ChunkProof = serviceChunks(a, p.Contract, packets)
+		if p.data.ChunkProof == nil {
+			t.Fatal("missing service packet witness")
+		}
+		if err = p.render(); err != nil {
+			t.Fatal(err)
+		}
+		checkImport(t, p, string(p.Source), "")
+		// Changing just the ownership bit invalidates the entire hint.
+		mutated := strings.Replace(p.data.FileHints, "true,", "false,", 1)
+		if mutated == p.data.FileHints {
+			t.Fatal("missing root bit")
+		}
+		check(t, strings.Replace(string(p.Source), p.data.FileHints, mutated, 1), "decide failed for raw Protobuf file contents")
 	})
 	t.Run("multi-block service decoding", func(t *testing.T) {
 		set := serviceContract()

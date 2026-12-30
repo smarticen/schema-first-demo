@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package metaschema.v1;
+
+import "metaschema/v1/metaschema.proto";
+
+option go_package = "example.com/wiki/api/metaschema/v1;metaschemav1";
+
+// One complete question at one point. Keep the pairs until duplicate detection.
+message FactSelector {
+  string topic_id = 1;
+  string question_id = 2;
+  string owner_id = 3;
+  Point primary = 4;
+  repeated Dimension axes = 5;
+}
+
+// A complete group of joint evidence, never a partial group.
+message FactAlternative {
+  string value = 1;
+  repeated string evidence = 2;
+}
+
+// Filled at delivery only. Only status "certain" carries a single answer.
+message FactDecision {
+  FactSelector key = 1;
+  string status = 2;
+  string value = 3;
+  repeated string evidence = 4;
+  repeated FactAlternative alternatives = 5;
+  string question_label = 6;
+  string topic_title = 7;
+  string owner_title = 8;
+  string reason = 9;
+  string member_label = 10;
+  string branch_label = 11;
+  // Immutable statement of the question. Labels are for navigation only.
+  string question_meaning = 12;
+}

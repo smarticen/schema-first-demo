@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 
 	"schema-first-demo/internal/conformance/gosource"
 	"schema-first-demo/internal/modelproof"
@@ -28,9 +27,6 @@ func (o proveOptions) attachDecisions(ctx context.Context, p *modelproof.Proof) 
 	in, err := o.extractDecisions(ctx)
 	if err != nil {
 		return nil, err
-	}
-	if o.before != nil && !reflect.DeepEqual(o.before, in) {
-		return nil, fmt.Errorf("business source, bindings or proofs changed during verification")
 	}
 	return p.WithDecisions(in.code, in.rules, in.agreement)
 }

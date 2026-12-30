@@ -128,8 +128,8 @@ service MainService { rpc Read(shared.v1.Row) returns (shared.v1.Row); }
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A mismatch must stop the shared --generated / --peer / verify --prove
-	// path before it reads topology or executes any application code.
+	// Both --generated and --peer must reject mismatches before reading
+	// topology or executing any application code.
 	t.Run("excluded extra local service", func(t *testing.T) {
 		dir := project(t, targetTypeScript)
 		putFixture(t, dir, "proto/api/hidden/v1/extra.proto", `syntax = "proto3"; package hidden.v1;

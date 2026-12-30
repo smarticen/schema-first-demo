@@ -20,13 +20,22 @@
 
 ## 验收
 
-在根目录执行 `task verify`，生成、测试和编译两个应用。运行命令见[快速体验](../README.md#快速体验)。各应用的 `task generate` 从应用根目录安装 npm 依赖，默认调用 [Buf 和插件](buf.md#从源码重建-todo-和-wiki)生成 Go 模块和 TypeScript SDK，再执行类型检查和 Vite 构建。`task dev` 还会迁移开发库并启动服务。
+在应用目录执行一次 `task verify`，完成生成、前后端检查、测试、[严格质量验收](ecosystem.md#严格质量验收)和编译。在仓库根目录执行同名任务会依次验证 Todo 和 Wiki。两种入口都不运行 Lean，也不要求应用导出轨迹。
+
+开发时按需执行 `task generate`。它从应用根目录安装 npm 依赖，默认调用 [Buf 和插件](buf.md#从源码重建-todo-和-wiki)生成 Go 模块和 TypeScript SDK，再执行类型检查和 Vite 构建。`task dev` 还会迁移开发库并启动服务。运行命令见[快速体验](../README.md#快速体验)。
 
 - Todo 验证任务增删改查和审计事件。[清单页面](../examples/todo/src/web/src/TodoList.tsx)使用生成的消息、校验选项和分页查询，[鉴权入口](../examples/todo/src/internal/biz/principal.go)负责本机开发身份。
-- Wiki 验证注册、空间权限、文档与协作。[阅读与搜索页面](../examples/wiki/src/web/src/features/Reader.tsx)、[数据访问](../examples/wiki/src/web/src/data/api.ts)和[协作](../examples/wiki/src/web/src/data/collaboration.ts)使用严格 TypeScript。`npm --prefix examples/wiki test` 运行前端测试。
+- Wiki 验证注册、空间权限、文档与协作。[阅读](../examples/wiki/src/web/src/features/Reader.tsx)、[搜索](../examples/wiki/src/web/src/features/Search.tsx)、[数据访问](../examples/wiki/src/web/src/data/api.ts)和[协作](../examples/wiki/src/web/src/data/collaboration.ts)使用严格 TypeScript。`npm --prefix examples/wiki test` 运行前端测试。
 
 两个应用都使用 React TSX、Tailwind CSS 和 Radix UI。[CLI 集成测试](../internal/cli/cli_test.go)在临时副本中保持字段编号不变，重命名 `Todo.completed` 和 `SearchHit.snippet`。验收要求 TypeScript 在引用旧字段的页面上报错，并保留上次通过验收的生成结果。
 
 插件将 Go 模块、`web/` 下的 Protobuf-ES 类型、Connect-Query 方法及 `pages/*.tsx`、配置和报告写到 `out/<应用名>/`，禁止手改。迁移历史在 `schema/sql/migrations/`。应用从 `src/cmd/server/main.go` 调用 `bootstrap.Run(biz.Build, web.Files())` 嵌入 `src/web/dist/`，在 `src/` 运行 Go 测试。`task build` 将服务编译到 `bin/`，开发库默认在 `data/<应用名>.db`。验收首次启动时用源码的临时副本，排除 `bin/`、`out/`、`data/`、`node_modules/` 和 `src/web/dist/`。
 
-协议改动后执行 `task proto:generate` 和 `task proto:check`。框架测试使用 `task test:framework`。修改模型语义时另行执行 `task test:models` 和 `task test:formal`，见[验证范围](semantic-consistency.md)。证明工具不参与应用启动。
+## 框架模型与证明
+
+修改模型语义时，先在仓库根目录用框架自带的契约验证规则和反例。
+
+- `task test:models` 执行 `go test -v ./internal/archir/... ./internal/semantics/... ./internal/modelproof/...`，检查描述符、中间模型和证书。默认超时为 60 分钟，可用 `SF_FRAMEWORK_TEST_TIMEOUT` 调整。安装 Buf 和 Lean 工具链后，可在 `TestLeanCertificates` 中核对[作业程序](../formal/lean/tests/Job.lean)、轨迹与[决策函数](../internal/modelproof/decisions_test.go)的正反例。
+- `task test:formal` 使用[流水线](../proto/testdata/pipeline/v1/pipeline.proto)和[作业](../proto/testdata/behavior/v1/behavior.proto)生成证书，审计公理依赖并[独立重放](../formal/lean/README.md#复现)。
+
+协议改动后执行 `task proto:generate` 和 `task proto:check`。框架测试使用 `task test:framework`。更多检查见[验证范围](semantic-consistency.md#复现和定位故障)。

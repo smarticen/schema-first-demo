@@ -171,7 +171,8 @@ func IntrospectConn(name string, conn *sql.DB) (*Schema, error) {
 		Desc:   "Auto-generated database dictionary and ER diagram from migration replay",
 		Driver: Driver{Name: "sqlite", DatabaseVersion: "modernc.org/sqlite"},
 	}
-	rows, err := conn.Query(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' AND name <> 'atlas_schema_revisions' ORDER BY name`)
+	rows, err := conn.Query(`SELECT name FROM pragma_table_list WHERE schema = 'main' AND type IN ('table','virtual')
+ AND name NOT GLOB 'sqlite_*' AND name <> 'atlas_schema_revisions' ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -184,6 +185,9 @@ func IntrospectConn(name string, conn *sql.DB) (*Schema, error) {
 			return nil, err
 		}
 		tableNames = append(tableNames, n)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 
 	for _, tblName := range tableNames {
@@ -282,11 +286,13 @@ func IntrospectConn(name string, conn *sql.DB) (*Schema, error) {
 	return sc, nil
 }
 
-// SQLiteDDL exports persisted definitions only. SQLite owns implicit indexes,
+// SQLiteDDL exports persisted definitions only. SQLite owns implicit indexes
+// and virtual table shadow tables (recreated by CREATE VIRTUAL TABLE),
 // and the Atlas revision ledger belongs to the migration tool.
 func SQLiteDDL(conn *sql.DB) ([]byte, error) {
 	rows, err := conn.Query(`SELECT sql FROM sqlite_schema
  WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*' AND tbl_name <> 'atlas_schema_revisions'
+ AND tbl_name NOT IN (SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'shadow')
  ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 ELSE 3 END, rowid`)
 	if err != nil {
 		return nil, err

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"example.com/wiki/app/internal/biz"
+	"example.com/wiki/app/internal/document"
 )
 
 func TestDocumentIsolationAndReplay(test *testing.T) {
@@ -13,10 +14,10 @@ func TestDocumentIsolationAndReplay(test *testing.T) {
 		test.Fatal(err)
 	}
 	doc := biz.LibraryItem{ID: "doc", Title: "doc", Kind: "doc"}
-	if err := store.SaveItem(ctx, "a", doc, false, []byte{1}); err != nil {
+	if err := store.SaveItem(ctx, "a", doc, false, document.New().Append("初稿")); err != nil {
 		test.Fatal(err)
 	}
-	request := biz.Mutation{ID: doc.ID, Space: "b", Key: "edit", Payload: []byte{2}, Peer: biz.Presence{Client: "first"}}
+	request := biz.Mutation{ID: doc.ID, Space: "b", Key: "edit", Payload: document.New().Append("补充"), Peer: biz.Presence{Client: "first"}}
 	if _, err := store.Sync(ctx, request); err == nil {
 		test.Fatal("cross-space access")
 	}

@@ -3,6 +3,10 @@ package server
 import (
 {{- if .Bindings.Downloads}}
 	"bytes"
+{{- if .Bindings.DownloadGuard}}
+    "io"
+{{- end}}
+    "mime"
 	"time"
 {{- end}}
 	"context"
@@ -72,28 +76,101 @@ func NewServerOptions(logger *slog.Logger, work biz.{{.Bindings.Application}}) *
 		ExtraServers: []transport.Server{&scheduler{work: work, engine: cron.New(), logger: logger}},
 {{- end}}
 		ExtraHTTPRoutes: func(srv *http.Server) {
+{{- range $name, $prefix := .Bindings.HTTPHandlers}}
+            srv.HandlePrefix(biz.{{$name}}Prefix, work.{{$name}}())
+{{- end}}
 {{- range .Bindings.Routes}}
 			{{.}}(srv)
 {{- end}}
 {{- if .Bindings.Downloads}}
 			srv.HandleFunc({{quote .Bindings.Downloads}}, func(writer stdhttp.ResponseWriter, request *stdhttp.Request) {
-				body, name, mime, err := work.Download(request.Context(), request.URL.Query())
-				if err != nil {
-					stdhttp.Error(writer, err.Error(), stdhttp.StatusForbidden)
-					return
-				}
 				writer.Header().Set("Cache-Control", "private, no-store")
 				writer.Header().Set("X-Content-Type-Options", "nosniff")
-				writer.Header().Set("Content-Type", mime)
-				if name != "" {
-					writer.Header().Set("Content-Disposition", "attachment; filename="+name)
+				if request.Method != stdhttp.MethodGet && request.Method != stdhttp.MethodHead {
+					writer.Header().Set("Allow", "GET, HEAD")
+					stdhttp.Error(writer, "Method not allowed", stdhttp.StatusMethodNotAllowed)
+					return
 				}
-				stdhttp.ServeContent(writer, request, name, time.Time{}, bytes.NewReader(body))
+				ctx := request.Context()
+                query := request.URL.Query()
+{{- if .Bindings.DownloadAuth}}
+				var token string
+{{- if .Bindings.Cookie}}
+				if cookie, err := request.Cookie({{quote .Bindings.Cookie}}); err == nil {
+					token = cookie.Value
+				}
+{{- end}}
+				ctx, err := work.{{.Bindings.DownloadAuth}}(ctx, query, token, request.Header.Get("Authorization"))
+				if err != nil || ctx == nil {
+					stdhttp.Error(writer, "Forbidden", stdhttp.StatusForbidden)
+					return
+				}
+{{- end}}
+				body, name, contentType, err := work.Download(ctx, query)
+				if err != nil {
+					stdhttp.Error(writer, "Forbidden", stdhttp.StatusForbidden)
+					return
+				}
+				writer.Header().Set("Content-Type", contentType)
+				if name != "" {
+					writer.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename":name}))
+				}
+{{- if .Bindings.DownloadGuard}}
+                writer = &checkedDownload{ResponseWriter: writer, check: func() error {
+                    return work.{{.Bindings.DownloadGuard}}(ctx, query)
+                }}
+{{- end}}
+                stdhttp.ServeContent(writer, request, name, time.Time{}, bytes.NewReader(body))
 			})
 {{- end}}
 		},
 	}
 }
+{{if .Bindings.DownloadGuard}}
+// Check the original permission at the HTTP boundary, including range
+// responses. Do not expose ReaderFrom or let a large Write skip checks.
+type checkedDownload struct {
+    stdhttp.ResponseWriter
+    check func() error
+    stopped error
+}
+
+func (d *checkedDownload) WriteHeader(status int) {
+    if d.stopped != nil {
+        return
+    }
+    if d.stopped = d.check(); d.stopped != nil {
+        for _, name := range []string{"Content-Type", "Content-Length", "Content-Disposition", "Content-Range", "Accept-Ranges"} {
+            d.Header().Del(name)
+        }
+        status = stdhttp.StatusForbidden
+    }
+    d.ResponseWriter.WriteHeader(status)
+}
+
+func (d *checkedDownload) Write(p []byte) (int, error) {
+    var sent int
+    for len(p) > 0 {
+        if d.stopped == nil {
+            d.stopped = d.check()
+        }
+        if d.stopped != nil {
+            return sent, d.stopped
+        }
+        size := min(len(p), 32<<10)
+        n, err := d.ResponseWriter.Write(p[:size])
+        sent += n
+        if err != nil {
+            return sent, err
+        }
+        if n != size {
+            return sent, io.ErrShortWrite
+        }
+        p = p[n:]
+    }
+    return sent, nil
+}
+{{end}}
 {{if .Bindings.Middleware}}
 func access(app biz.{{.Bindings.Application}}) middleware.Middleware {
 	return func(next middleware.Handler) middleware.Handler {
@@ -140,7 +217,18 @@ func access(app biz.{{.Bindings.Application}}) middleware.Middleware {
 			if err != nil {
 				return nil, err
 			}
+{{- if .Bindings.ResponseGuard}}
+			reply, err := next(ctx, input)
+			if err != nil {
+				return nil, err
+			}
+			if err = app.{{.Bindings.ResponseGuard}}(ctx, msg.ProtoReflect()); err != nil {
+				return nil, err
+			}
+			return reply, nil
+{{- else}}
 			return next(ctx, input)
+{{- end}}
 		}
 	}
 }

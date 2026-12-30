@@ -41,7 +41,27 @@ type project struct {
 	keepBackup bool
 }
 
-func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+// Include the algorithm in the serialized content identifier. Bare entropy
+// next to API-related filenames is otherwise ambiguous to secret scanners.
+const digestPrefix = "sha256:"
+
+func digest(b []byte) string { return digestPrefix + fmt.Sprintf("%x", sha256.Sum256(b)) }
+
+// Earlier v1 manifests stored only the hex portion. Normalize once for both
+// publication and recovery of the previous API's field numbers.
+func (s *projectStateFile) decode(raw []byte) error {
+	if err := json.Unmarshal(raw, s); err != nil || s.Version != 1 || len(s.Files) == 0 {
+		return fmt.Errorf("invalid %s", projectState)
+	}
+	for name, stored := range s.Files {
+		hash := strings.TrimPrefix(stored, digestPrefix)
+		if b, err := hex.DecodeString(hash); err != nil || len(b) != sha256.Size {
+			return fmt.Errorf("invalid file entry in %s: %q", projectState, name)
+		}
+		s.Files[name] = digestPrefix + hash
+	}
+	return nil
+}
 
 // Never traverse a symlink to reach an input, a write, or a deletion. Even
 // symlinks within the project could alias a user's unrelated file.
@@ -172,8 +192,8 @@ func (p *project) load(cfg Config) error {
 		return nil
 	}
 	p.state = raw
-	if err := json.Unmarshal(raw, &p.old); err != nil || p.old.Version != 1 || len(p.old.Files) == 0 {
-		return fmt.Errorf("invalid %s, restore the committed generation state", projectState)
+	if err := p.old.decode(raw); err != nil {
+		return fmt.Errorf("%w, restore the committed generation state", err)
 	}
 	// A regenerated source module may gain or retire its TypeScript client.
 	moduleSwitch := cfg.moduleOnly && p.old.Target != "" && backend.Lookup(p.old.Target).GoModule()
@@ -181,7 +201,7 @@ func (p *project) load(cfg Config) error {
 		return fmt.Errorf("%s already contains target %s, choose a different project for %s", cfg.Project, p.old.Target, cfg.Target)
 	}
 	for name, hash := range p.old.Files {
-		if b, err := hex.DecodeString(hash); !ownedPath(name) || cfg.moduleOnly && !moduleFile(name) || err != nil || len(b) != sha256.Size {
+		if !ownedPath(name) || cfg.moduleOnly && !moduleFile(name) {
 			return fmt.Errorf("invalid file entry in %s: %q", projectState, name)
 		}
 		// The planner must see the exact model and immutable migration

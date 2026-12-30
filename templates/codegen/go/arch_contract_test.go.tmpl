@@ -208,7 +208,8 @@ func TestArchRingConcurrentShutdown(t *testing.T) {
 func TestArchPipelineFlow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	stage := NewPipelineStage(4, 1, func(v int) int { return v * 2 })
+	stage := NewPipelineStage(4, 0, func(v int) int { return v * 2 })
+	if got := stage.Parallelism(); got != 1 { t.Fatalf("minimum parallelism: %d", got) }
 	for i := 1; i <= 4; i++ {
 		if err := stage.Submit(ctx, i); err != nil { t.Fatal(err) }
 	}
@@ -228,6 +229,7 @@ func TestArchPipelineConcurrentRequests(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	stage := NewPipelineStage(4, 4, func(v int) int { return v * v })
+	if got := stage.Parallelism(); got != 4 { t.Fatalf("configured parallelism: %d", got) }
 	rt := NewArchRuntime()
 	rt.Add(stage)
 	started := make(chan error, 1)

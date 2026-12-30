@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
-	"strings"
 
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 
@@ -36,14 +34,7 @@ func (data *State) Credentials(ctx context.Context, email string) (Account, stri
 	return user, hash, err
 }
 func (data *State) StartSession(ctx context.Context, email, digest string) error {
-	return data.InTx(ctx, func(ctx context.Context) error {
-		if email == strings.ToLower(strings.TrimSpace(os.Getenv("WIKI_LEGACY_OWNER"))) {
-			if err := data.Write(ctx, gen.QueryStmtStartSession, email); err != nil {
-				return err
-			}
-		}
-		return data.Write(ctx, gen.QueryStmtStartSession2, digest, email)
-	})
+	return data.Write(ctx, gen.QueryStmtStartSession, digest, email)
 }
 func (data *State) Session(ctx context.Context, digest string) (Account, error) {
 	var user Account
@@ -128,39 +119,54 @@ func (data *State) Manage(ctx context.Context, space, actor, action string, memb
 			return Denied()
 		}
 		if action == "cancel" {
-			return data.modifyOne(ctx, gen.QueryStmtManage2, space, member.Invitation)
+			return data.modifyOne(ctx, gen.QueryStmtManage2, space, member.Invitation, role, actor)
 		}
-		if member.Email == actor {
+		if role != "owner" || member.Email == actor {
 			return Denied()
 		}
-		return data.amend(ctx, space, actor, role, action, member)
+		return data.amend(ctx, space, actor, action, member)
 	})
 }
-func (data *State) amend(ctx context.Context, space, actor, role, action string, member Member) error {
+func (data *State) mayDemote(ctx context.Context, space, email string) error {
+	var personal bool
+	var owners int64
+	if err := data.One(ctx, gen.QueryPersonalOwner, space, email).Scan(&personal); err != nil {
+		return err
+	}
+	if err := data.One(ctx, gen.QueryOwnerCount, space).Scan(&owners); err != nil {
+		return err
+	}
+	if personal || owners <= 1 {
+		return invalid("须保留个人空间本人及至少一位创建者")
+	}
+	return nil
+}
+
+func (data *State) amend(ctx context.Context, space, actor, action string, member Member) error {
 	target, err := data.Role(ctx, space, member.Email)
-	if err != nil || target == "owner" || exceedsRole(role, target, member.Role) {
-		return Denied()
+	if err != nil {
+		return err
+	}
+	if target == "owner" {
+		if err = data.mayDemote(ctx, space, member.Email); err != nil {
+			return err
+		}
 	}
 	switch action {
 	case "remove":
 		return data.modifyOne(ctx, gen.QueryStmtAmend, space, member.Email)
 	case "transfer":
-		if role != "owner" {
-			return Denied()
-		}
-		if err := data.modifyOne(ctx, gen.QueryStmtAmend2, space, actor); err != nil {
+		if err := teamSpace(ctx, data, space); err != nil {
 			return err
 		}
-		member.Role = "owner"
-	case "role":
-		if !ValidRole(member.Role) {
-			return Denied()
+		if err := data.modifyOne(ctx, gen.QueryStmtAmend3, "owner", space, member.Email); err != nil {
+			return err
 		}
-	default:
-		return Denied()
+		return data.modifyOne(ctx, gen.QueryStmtAmend2, space, actor)
+	case "role":
+		if ValidRole(member.Role) {
+			return data.modifyOne(ctx, gen.QueryStmtAmend3, member.Role, space, member.Email)
+		}
 	}
-	return data.modifyOne(ctx, gen.QueryStmtAmend3, member.Role, space, member.Email)
-}
-func exceedsRole(role, target, next string) bool {
-	return role == "admin" && (target == "admin" || next == "admin")
+	return Denied()
 }

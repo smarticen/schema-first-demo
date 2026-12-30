@@ -5,3 +5,4 @@
 /src/.sf/
 /src/web/dist/
 /node_modules/
+/var/cache/fontconfig/

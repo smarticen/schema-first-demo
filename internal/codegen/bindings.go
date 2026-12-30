@@ -6,25 +6,31 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 type Bindings struct {
-	Application string
-	Overrides   []string
-	Scopes      map[string]string
-	Middleware  string
-	Principal   string
-	Cookie      string
-	Schedule    string
-	Routes      []string
-	Downloads   string
-	Local       string
-	Header      string
-	Queries     map[string]string
-	port        []byte
+	Application   string
+	Overrides     []string
+	Scopes        map[string]string
+	Middleware    string
+	ResponseGuard string `yaml:"response_guard"`
+	Principal     string
+	Cookie        string
+	Schedule      string
+	Routes        []string
+	HTTPHandlers  map[string]string `yaml:"http_handlers"`
+	Downloads     string
+	DownloadAuth  string `yaml:"download_auth"`
+	DownloadGuard string `yaml:"download_guard"`
+	Local         string
+	Header        string
+	Queries       map[string]string
+	port          []byte
 }
 
 func (config *Bindings) OverridesMethod(name string) bool {
@@ -58,6 +64,18 @@ func (model *ProjectModel) readBindings(root string) error {
 	}
 	if binding.Cookie != "" && binding.Middleware == "" {
 		return fmt.Errorf("bindings.cookie requires bindings.middleware")
+	}
+	if binding.ResponseGuard != "" && binding.Middleware == "" {
+		return fmt.Errorf("bindings.response_guard requires bindings.middleware")
+	}
+	if binding.DownloadAuth != "" && binding.Downloads == "" {
+		return fmt.Errorf("bindings.download_auth requires bindings.downloads")
+	}
+	if binding.DownloadGuard != "" && binding.DownloadAuth == "" {
+		return fmt.Errorf("bindings.download_guard requires bindings.download_auth")
+	}
+	if err = validateHTTPHandlers(binding); err != nil {
+		return err
 	}
 	binding.port, err = model.applicationPort(binding)
 	if err != nil {
@@ -166,4 +184,29 @@ func writeOwnedGo(path string, raw []byte) error {
 		return fmt.Errorf("refusing to replace hand-written file %s", path)
 	}
 	return writeFormattedGo(path, raw)
+}
+
+// HTTPHandlers mount existing protocol handlers (for example an event feed).
+// Only static, disjoint subtrees are legal. The handler owns its authorization.
+var handlerPrefix = regexp.MustCompile(`^/(?:[A-Za-z0-9_-]+/)+$`)
+
+func validateHTTPHandlers(b *Bindings) error {
+	used := []string{"/rpc/", "/v1/"}
+	for _, path := range []string{b.Downloads, b.Local} {
+		if path != "" {
+			used = append(used, strings.TrimRight(path, "/")+"/")
+		}
+	}
+	for name, prefix := range b.HTTPHandlers {
+		if !handlerPrefix.MatchString(prefix) {
+			return fmt.Errorf("invalid HTTP handler prefix %q for %s", prefix, name)
+		}
+		for _, prior := range used {
+			if strings.HasPrefix(prefix, prior) || strings.HasPrefix(prior, prefix) {
+				return fmt.Errorf("overlapping HTTP handlers %q and %q", prior, prefix)
+			}
+		}
+		used = append(used, prefix)
+	}
+	return nil
 }

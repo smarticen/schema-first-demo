@@ -51,60 +51,111 @@ func (data *State) welcome(ctx context.Context, email string) error {
 	if err := data.Write(ctx, gen.QueryStmtWelcome2, space, email); err != nil {
 		return err
 	}
-	return data.starterPages(ctx, space, now)
+	if err := data.Write(ctx, gen.QueryPersonalSpace, email, space); err != nil {
+		return err
+	}
+	if err := data.starterPages(ctx, space, now); err != nil {
+		return err
+	}
+	return data.compileHandbook(ctx, space, now)
 }
 func (data *State) starterPages(ctx context.Context, space, now string) error {
 	for key, title := range map[string]string{"sky": "天空观察", "plants": "植物物候", "birds": "鸟类观察", "water": "溪流与湿地", "notes": "野外笔记"} {
-		if err := data.Write(ctx, gen.QueryStmtStarterPages, uuid.NewString(), space, key, title, `[{"key":"owner","label":"观察者","value_type":"string"}]`, `[{"key":"intro","title":"现场观察","rule":"summary"},{"key":"steps","title":"记录与比较","rule":"procedure"}]`, now, now); err != nil {
+		if err := data.Write(ctx, gen.QueryStmtStarterPages, uuid.NewString(), space, key, title, `[{"key":"owner","label":"观察者","value_type":"text"}]`, `[{"key":"intro","title":"现场观察","rule":"summary","required":true},{"key":"steps","title":"记录与比较","rule":"procedure"},{"key":"see","title":"延伸阅读","rule":"items"}]`, now, now); err != nil {
 			return err
 		}
 	}
 	if err := data.Write(ctx, gen.QueryStmtStarterPages2, space, space); err != nil {
 		return err
 	}
-	var entries []fieldEntry
-	if err := json.Unmarshal(handbook, &entries); err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if err := data.insertEntry(ctx, space, now, entry); err != nil {
-			return err
-		}
-	}
-	return nil
+	return data.Write(ctx, gen.QueryPublishDefinitions, space)
 }
 
 //go:embed handbook.json
 var handbook []byte
 
 type fieldEntry struct {
-	Key, Title, Body, Raw string
-	Initial               []byte
+	Key, Title string
+	Initial    []byte
 }
 
-func (data *State) insertEntry(ctx context.Context, space, now string, entry fieldEntry) error {
-	sourceID := uuid.NewString()
-	item := LibraryItem{ID: sourceID, Title: entry.Title + " · 观察原稿", Kind: "doc", Author: "自然观察小组"}
-	if err := data.SaveItem(ctx, space, item, false, entry.Initial); err != nil {
-		return err
-	}
-	config, err := json.Marshal(map[string]string{"content": entry.Raw, "version": "1", "url": "/#space=" + space + "&doc=" + sourceID})
+// Bootstrapping uses the normal compiler. Only the original Yjs documents,
+// the template and their stable public addresses are provided.
+func (data *State) compileHandbook(ctx context.Context, space, now string) error {
+	defs, err := publishedDefinitions(ctx, data, space)
 	if err != nil {
 		return err
 	}
-	if err = data.Write(ctx, gen.QueryStmtInsertEntry, sourceID, space, item.Title, "reference", string(config), "initial", now, now); err != nil {
+	p := planFor(space, &evolution{queued: defs, published: defs})
+	var entries []fieldEntry
+	if err = json.Unmarshal(handbook, &entries); err != nil {
 		return err
 	}
-	if err = data.Save(ctx, Snapshot{ID: sourceID, Cursor: "initial", Content: entry.Raw, Origin: "/#space=" + space + "&doc=" + sourceID, Product: "1"}); err != nil {
+	for _, e := range entries {
+		key, _, _ := strings.Cut(e.Key, "/")
+		t := defs[defs.typeID(key)]
+		snap, err := data.seedDocument(ctx, space, now, e, t)
+		if err != nil {
+			return err
+		}
+		id, _, _ := p.identify(t, snap)
+		p.byIdentity[id] = e.Key
+		p.frozen[snap.ID] = snap
+		if err = p.group(t, inputDocument{snap: snap}); err != nil {
+			return err
+		}
+	}
+	p.build()
+	if p.first != nil {
+		return p.first
+	}
+	if err = p.persistTopics(ctx, data); err != nil {
 		return err
 	}
-	anchors, err := Cite(entry.Body, Snapshot{ID: sourceID, Cursor: "initial", Content: entry.Raw})
+	for _, c := range p.current {
+		if err = data.seedProjection(ctx, c, now); err != nil {
+			return err
+		}
+	}
+	return p.schema.persistNames(ctx, data, space)
+}
+
+func (data *State) seedDocument(ctx context.Context, space, now string, e fieldEntry, t *blueprint) (Snapshot, error) {
+	id := uuid.NewString()
+	item := LibraryItem{ID: id, Title: e.Title + " · 观察原稿", Kind: "doc", Author: "自然观察小组", creator: "system/starter"}
+	if err := data.SaveItem(ctx, space, item, false, nil); err != nil {
+		return Snapshot{}, err
+	}
+	if err := data.Write(ctx, gen.QueryStmtSaveEntry3, id, "initial", e.Initial); err != nil {
+		return Snapshot{}, err
+	}
+	lines, _, err := data.checkpoint(ctx, id)
 	if err != nil {
+		return Snapshot{}, err
+	}
+	if err = data.Write(ctx, gen.QueryCompleteBody, bodyDigest(item.Title, lines), id, space); err != nil {
+		return Snapshot{}, err
+	}
+	attrs := map[string]string{"schema_id": t.Id, "topic": e.Title}
+	config := string(definitionJSON(attrs))
+	snap := nativeSnapshot(space, id, item.Title, documentText(lines, attrs), attrs)
+	snap.Cursor = "initial"
+	if err = data.Write(ctx, gen.QueryStmtInsertEntry, id, space, item.Title, snap.SourceType, config, snap.Cursor, now, now); err != nil {
+		return Snapshot{}, err
+	}
+	return snap, data.Save(ctx, snap)
+}
+func (data *State) seedProjection(ctx context.Context, c *candidate, now string) error {
+	page := c.page
+	id := uuid.NewString()
+	if err := data.Write(ctx, gen.QueryStmtInsertEntry2, id, page.SpaceId, page.PageKey, page.Title, page.Summary, page.MarkdownBody, string(definitionJSON(page.SourceRefs)), now, now); err != nil {
 		return err
 	}
-	refs, err := json.Marshal(anchors)
-	if err != nil {
+	if err := data.Write(ctx, gen.QueryInitializePage, page.SchemaId, page.IdentityKey, string(page.Entries), page.TopicId, id); err != nil {
 		return err
 	}
-	return data.Write(ctx, gen.QueryStmtInsertEntry2, uuid.NewString(), space, entry.Key, entry.Title, strings.SplitN(entry.Body, "\n", 2)[0], entry.Body, string(refs), now, now)
+	if err := indexPage(ctx, data, page, c.entries, c.schema); err != nil {
+		return err
+	}
+	return data.Publish(ctx, c.documents[0].snap.ID, Publication{ID: id, Schema: c.schema.Id, SchemaVersion: c.schema.Version, Version: 1, Cursor: "initial"})
 }

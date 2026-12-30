@@ -1,0 +1,144 @@
+package biz
+
+import (
+	"context"
+	"errors"
+	"maps"
+
+	"github.com/google/uuid"
+
+	"example.com/wiki/app/internal/connector"
+	gen "example.com/wiki/internal/biz"
+	source "example.com/wiki/internal/biz/contracts/source"
+)
+
+func (r *importRun) owned(ctx context.Context, item *source.ConnectorItem) (*gen.Source, error) {
+	doc, err := r.work.sources.GetSource(ctx, uuidFrom(item.SourceId))
+	if err != nil || doc.SpaceId != r.root.SpaceId || doc.Config["@parent"] != r.id {
+		return nil, gen.ErrSourceNotFound
+	}
+	return doc, nil
+}
+
+// Some providers include a body even when they claim the revision
+// is unchanged. An already received original outranks that shortcut.
+func (r *importRun) conflicts(item connector.Item) bool {
+	old := r.docs[item.Key]
+	return item.Body != nil && old != nil && item.Revision == old.Version &&
+		digest(string(item.Body)) != r.originals[item.Key]
+}
+
+func (r *importRun) quarantine(ctx context.Context, key string) error {
+	// An empty revision holds the document even when its claimed version
+	// equals the previous cursor. Keep its previous immutable file intact.
+	return r.problem(ctx, connector.Item{Key: key, Issue: errRevisionConflict})
+}
+
+func (r *importRun) take(ctx context.Context, item connector.Item) error {
+	if _, seen := r.seen[item.Key]; seen || item.Key == "" {
+		return connector.ErrIncomplete
+	}
+	if r.conflicts(item) {
+		r.seen[item.Key] = item.Revision
+		return r.quarantine(ctx, item.Key)
+	}
+	if item.Unchanged {
+		if r.docs[item.Key] == nil {
+			return connector.ErrIncomplete
+		}
+		r.seen[item.Key] = r.docs[item.Key].Version
+		return nil
+	}
+	r.seen[item.Key] = item.Revision
+	if err := r.changed(ctx, item); err != nil {
+		return err
+	}
+	if item.Issue != nil {
+		return r.problem(ctx, item)
+	}
+	s := Snapshot{ID: uuid.NewString(), Space: r.root.SpaceId, SourceType: r.root.SourceType, Name: item.Title, Origin: item.Origin}
+	if old := r.docs[item.Key]; old != nil {
+		s.ID = old.SourceId
+	}
+	f, err := prepareOriginal(s, item.Filename, item.Body, item.Parsed)
+	if err != nil {
+		item.Issue = &connector.ParseError{Cause: err}
+		return r.problem(ctx, item)
+	}
+	err = r.transaction(ctx, func(ctx context.Context) error {
+		return r.save(ctx, item, f)
+	})
+	if errors.Is(err, errRevisionConflict) {
+		return r.quarantine(ctx, item.Key)
+	}
+	if err == nil {
+		r.originals[item.Key] = f.SHA
+	}
+	return err
+}
+
+func (r *importRun) problem(ctx context.Context, item connector.Item) error {
+	return r.transaction(ctx, func(ctx context.Context) error {
+		if err := r.retainOriginal(ctx, item); err != nil {
+			if !errors.Is(err, errRevisionConflict) {
+				return err
+			}
+			item = connector.Item{Key: item.Key, Issue: errRevisionConflict}
+		}
+		return r.recordProblem(ctx, item)
+	})
+}
+
+func (r *importRun) recordProblem(ctx context.Context, item connector.Item) error {
+	if errors.Is(item.Issue, connector.ErrLost) {
+		if old := r.docs[item.Key]; old != nil {
+			doc, err := r.owned(ctx, old)
+			if err != nil {
+				return err
+			}
+			if err = r.work.withdraw(ctx, doc); err != nil {
+				return err
+			}
+			r.count++
+		}
+		delete(r.seen, item.Key)
+		delete(r.docs, item.Key)
+		return r.resolve(ctx, item.Key)
+	}
+	if err := r.hold(ctx, item.Key, item.Revision, "有未处理的原件"); err != nil {
+		return err
+	}
+	r.problems[item.Key] = true
+	return r.work.store.Write(ctx, gen.QueryParentIssue, r.id, item.Key, encodeProblem(item.Issue))
+}
+
+func (r *importRun) save(ctx context.Context, item connector.Item, f original) error {
+	if err := r.checkRevision(ctx, item, f); err != nil {
+		return err
+	}
+	previous := ""
+	config := map[string]string{"@parent": r.id}
+	if old := r.docs[item.Key]; old != nil {
+		doc, err := r.owned(ctx, old)
+		if err != nil {
+			return err
+		}
+		previous, config = doc.SyncCursor, doc.Config
+	}
+	maps.Copy(f.Attributes, config)
+	f.Attributes["@container"] = item.Container
+	f.Attributes["@external"] = item.Key
+	f.Attributes["@revision"] = item.Revision
+	saved, err := r.work.saveOriginal(ctx, f, config, previous)
+	if err != nil {
+		return err
+	}
+	if err = r.work.store.Write(ctx, gen.QueryRegisterMirror, r.id, item.Key, f.ID, item.Revision, item.Container, item.Kind); err != nil {
+		return err
+	}
+	r.docs[item.Key] = &source.ConnectorItem{ExternalId: item.Key, SourceId: f.ID, Version: item.Revision, Container: item.Container, Kind: item.Kind, State: "active"}
+	if saved != previous {
+		r.count++
+	}
+	return r.resolve(ctx, item.Key)
+}

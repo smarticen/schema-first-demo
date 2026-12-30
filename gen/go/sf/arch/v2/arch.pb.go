@@ -962,7 +962,7 @@ type TypeContractOptions struct {
 	AlgebraKind TypeAlgebraKind        `protobuf:"varint,1,opt,name=algebra_kind,json=algebraKind,proto3,enum=sf.arch.v2.TypeAlgebraKind" json:"algebra_kind,omitempty"`
 	CrdtJoin    CrdtJoinSemantics      `protobuf:"varint,2,opt,name=crdt_join,json=crdtJoin,proto3,enum=sf.arch.v2.CrdtJoinSemantics" json:"crdt_join,omitempty"`
 	Layout      MemoryLayoutHint       `protobuf:"varint,3,opt,name=layout,proto3,enum=sf.arch.v2.MemoryLayoutHint" json:"layout,omitempty"`
-	// Optional formal invariant summary (e.g. CEL or Lean theorem reference).
+	// Optional invariant descriptions for this type.
 	Invariants []string `protobuf:"bytes,4,rep,name=invariants,proto3" json:"invariants,omitempty"`
 	// Arbitrary key-value metadata passed to language-specific generators.
 	Meta map[string]string `protobuf:"bytes,5,rep,name=meta,proto3" json:"meta,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`

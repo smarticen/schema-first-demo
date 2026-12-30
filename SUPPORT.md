@@ -9,6 +9,6 @@
 | macOS 构建提示缺少标准 C 头文件 | 检查 `xcode-select -p` 和 `xcrun --show-sdk-path`，确认本机开发工具与 SDK 可用 |
 | 8000 或 9000 端口被占用 | 先停止另一个正在运行的示例 |
 | 直接打开文档 HTML 没有样式 | 用示例里的文档服务预览，参阅[文档构建](docs/guide.md#可选的独立文档服务) |
-| Wiki 无法实时同步 | 确认已登录同一空间，代理允许 `/live` 的 WebSocket 升级，检查成员角色 |
+| Wiki 无法实时同步 | 确认已登录同一空间，代理允许 `/live/` 下标准 y-websocket 连接升级，透传 Host、Origin 和登录 Cookie，再检查成员角色和 DocumentStatus 响应 |
 
 仍无法解决时，请在 [Issues](https://github.com/smarticen/schema-first-demo/issues) 搜索相同症状，再提供最小复现、版本和脱敏日志。安全相关问题请参阅 [SECURITY.md](SECURITY.md)。

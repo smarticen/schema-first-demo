@@ -3,6 +3,7 @@ package biz
 import (
 	"context"
 
+	gen "example.com/wiki/internal/biz"
 	spacev1 "example.com/wiki/internal/biz/contracts/space"
 )
 
@@ -18,10 +19,19 @@ func (work *Workspace) InviteMember(ctx context.Context, req *spacev1.InviteMemb
 	return &spacev1.InviteMemberResponse{InvitationId: id}, nil
 }
 func (work *Workspace) AcceptInvitation(ctx context.Context, req *spacev1.AcceptInvitationRequest) (*spacev1.AcceptInvitationResponse, error) {
-	space, role, err := work.Accept(ctx, req.Token)
+	key := digest(req.Token)
+	if req.InvitationId != "" {
+		if req.Token != "" {
+			return nil, invalid("请选择一种入邀方式")
+		}
+		if err := work.store.One(ctx, gen.QueryInvitationDigest, User(ctx).Email, req.InvitationId).Scan(&key); err != nil {
+			return nil, invalid("邀请已使用或失效")
+		}
+	}
+	space, role, err := work.acceptDigest(ctx, key)
 	return &spacev1.AcceptInvitationResponse{SpaceId: space, Role: role}, err
 }
 func (work *Workspace) IssueAgentToken(ctx context.Context, req *spacev1.IssueAgentTokenRequest) (*spacev1.IssueAgentTokenResponse, error) {
-	id, token, err := work.Issue(ctx, req.SpaceId, req.Label, req.Scopes)
+	id, token, err := work.issueGrant(ctx, req)
 	return &spacev1.IssueAgentTokenResponse{TokenId: id, TokenPreview: token[:min(10, len(token))], Token: token}, err
 }

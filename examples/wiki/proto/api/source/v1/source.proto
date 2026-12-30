@@ -122,6 +122,27 @@ service SourceService {
       emits_events: ["events.v1.SourceSyncedEvent"]
     };
   }
+  // Annotate a saved original without changing its body or copying its bytes.
+  rpc ClassifyDocument(ClassifyDocumentRequest) returns (ClassifyDocumentResponse) {
+    option (google.api.http) = {post: "/v1/spaces/{space_id}/sources/{source_id}/classification" body: "*"};
+    option (sf.arch.v2.port) = {policy: {auth: {permissions: ["schema:write"] scope_field: "space_id"} audit_log: true}};
+  }
+  rpc DescribeConnector(DescribeConnectorRequest) returns (DescribeConnectorResponse) {
+    option (google.api.http) = {get: "/v1/spaces/{space_id}/connectors/{source_id}"};
+    option (sf.arch.v2.port) = {policy: {auth: {permissions: ["source:read"] scope_field: "space_id"}}};
+  }
+  rpc PreviewWithdrawal(PreviewWithdrawalRequest) returns (PreviewWithdrawalResponse) {
+    option (google.api.http) = {get: "/v1/spaces/{space_id}/sources/{source_id}/withdrawal"};
+    option (sf.arch.v2.port) = {policy: {auth: {permissions: ["source:write"] scope_field: "space_id"}}};
+  }
+}
+message PreviewWithdrawalRequest { string space_id = 1; string source_id = 2; }
+message PreviewWithdrawalResponse {
+  int32 documents = 1;
+  int32 pages = 2;
+  int32 media = 3;
+  int32 entries = 4;
+  repeated string affected_titles = 5;
 }
 
 enum SourceStatus {
@@ -206,4 +227,46 @@ message SyncSourceRequest {
 message SyncSourceResponse {
   string sync_cursor = 1;
   int32 synced_count = 2;
+}
+
+message Classification {
+  string schema_id = 1;
+  string topic = 2;
+  string event_id = 3;
+  map<string,string> values = 4;
+  map<string,string> comparisons = 5;
+  repeated ContextRow conditions = 6;
+  repeated string anchors = 7;
+  string key = 8;
+  // Optional shared predicate per paragraph, compared across this space.
+  map<string,string> assertion_keys = 9;
+}
+message ContextRow {
+  string anchor = 1;
+  string subject = 2;
+  map<string,string> values = 3;
+  repeated string unrestricted = 4;
+  repeated string unknown = 5;
+}
+message ClassifyDocumentRequest {
+  string space_id = 1;
+  string source_id = 2;
+  string base_version = 3;
+  repeated Classification targets = 4;
+}
+message ClassifyDocumentResponse { string version = 1; }
+
+message DescribeConnectorRequest { string space_id = 1; string source_id = 2; }
+message ConnectorItem {
+  string external_id = 1;
+  string source_id = 2;
+  string version = 3;
+  string container = 4;
+  string kind = 5;
+  string state = 6;
+}
+message ConnectorProblem { string external_id = 1; string reason = 2; string updated = 3; }
+message DescribeConnectorResponse {
+  repeated ConnectorItem items = 1;
+  repeated ConnectorProblem issues = 2;
 }

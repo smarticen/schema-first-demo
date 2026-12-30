@@ -61,21 +61,3 @@ func (work *Workspace) CitePage(ctx context.Context, page *gen.WikiPage) error {
 	page.Summary = strings.SplitN(page.MarkdownBody, "\n", 2)[0]
 	return nil
 }
-func (work *Workspace) CheckSourceRemoval(ctx context.Context, id string) error {
-	source, err := work.sources.GetSource(ctx, uuidFrom(id))
-	if err != nil {
-		return err
-	}
-	pages, err := work.pages.ListWikiPages(ctx, gen.ListScope("space_id", source.SpaceId), gen.ListLimit(100000))
-	if err != nil {
-		return err
-	}
-	for _, page := range pages {
-		for _, ref := range page.SourceRefs {
-			if strings.HasPrefix(ref, id+"@") {
-				return invalid("原稿仍被引用：" + page.Title)
-			}
-		}
-	}
-	return nil
-}

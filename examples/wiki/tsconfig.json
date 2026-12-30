@@ -22,6 +22,8 @@
     "src/web/src/**/*.tsx",
     "src/web/test/**/*.ts",
     "src/web/test/**/*.tsx",
-    "src/web/vite.config.ts"
+    "src/web/vite.config.ts",
+    "src/web/e2e/*.ts",
+    "playwright.config.ts"
   ]
 }

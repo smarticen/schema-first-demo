@@ -30,6 +30,8 @@ option (sf.arch.v2.file_arch) = {
         "schema:write", "refresh:trigger"
       ]
     },
+    // A process-only capability. Membership and read tokens never grant this role.
+    { name: "compiler" permissions: ["wiki:publish"] },
     { name: "owner" inherits: ["admin"] permissions: ["space:delete"] }
   ]
 };
@@ -203,7 +205,12 @@ service SpaceService {
     };
   }
 
-  // IssueAgentToken issues a read-only scoped token for external agents.
+  rpc MySpaces(MySpacesRequest) returns (MySpacesResponse) {
+    option (google.api.http) = {get: "/v1/me/spaces"};
+    option (sf.arch.v2.port) = {policy: {auth: {permissions: ["space:read"]}}};
+  }
+
+  // Default read grants. Write grants require an explicit Library folder.
   rpc IssueAgentToken (IssueAgentTokenRequest) returns (IssueAgentTokenResponse) {
     option (google.api.http) = {
       post: "/v1/spaces/{space_id}/agent-tokens"
@@ -216,7 +223,26 @@ service SpaceService {
       }
     };
   }
+  rpc ListAgentTokens(ListAgentTokensRequest) returns (ListAgentTokensResponse) {
+    option (google.api.http) = {get: "/v1/spaces/{space_id}/agent-tokens"};
+    option (sf.arch.v2.port) = {policy: {auth: {permissions: ["space:token"] scope_field: "space_id"}}};
+  }
+  rpc RevokeAgentToken(RevokeAgentTokenRequest) returns (RevokeAgentTokenResponse) {
+    option (google.api.http) = {delete: "/v1/spaces/{space_id}/agent-tokens/{token_id}"};
+    option (sf.arch.v2.port) = {policy: {auth: {permissions: ["space:token"] scope_field: "space_id"} audit_log: true}};
+  }
 }
+message ListAgentTokensRequest { string space_id = 1; }
+message AgentToken {
+  string id = 1;
+  string label = 2;
+  repeated string scopes = 3;
+  int64 expires = 4;
+  string folder_id = 5;
+}
+message ListAgentTokensResponse { repeated AgentToken tokens = 1; }
+message RevokeAgentTokenRequest { string space_id = 1; string token_id = 2; }
+message RevokeAgentTokenResponse {}
 
 enum SpaceStatus {
   SPACE_STATUS_UNSPECIFIED = 0;
@@ -304,6 +330,7 @@ message InviteMemberResponse {
 
 message AcceptInvitationRequest {
   string token = 1;
+  string invitation_id = 2;
 }
 
 message AcceptInvitationResponse {
@@ -315,6 +342,7 @@ message IssueAgentTokenRequest {
   string space_id = 1;
   string label = 2;
   repeated string scopes = 3;
+  string folder_id = 4;
 }
 
 message IssueAgentTokenResponse {
@@ -365,4 +393,26 @@ message DevLetter {
   string to = 1;
   string subject = 2;
   string link = 3;
+}
+
+message MySpacesRequest {}
+message SpaceSummary {
+  string id = 1;
+  string name = 2;
+  string role = 3;
+  int32 members = 4;
+  string updated = 5;
+  bool personal = 6;
+  string description = 7;
+}
+message SpaceInvitation {
+  string id = 1;
+  string name = 2;
+  string invited_by = 3;
+  string role = 4;
+  int64 expires = 5;
+}
+message MySpacesResponse {
+  repeated SpaceSummary spaces = 1;
+  repeated SpaceInvitation invitations = 2;
 }

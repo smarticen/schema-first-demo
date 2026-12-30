@@ -44,25 +44,34 @@ tasks:
     vars: *sf
     desc: 检查契约、迁移与分层
     cmds:
-      - '{{.SF_CMD}} lint'
-
-  prove:
-    vars: *sf
-    desc: 用 Lean 验证所有行为契约及程序精化
-    cmds:
-      - '{{.SF_CMD}} prove --require-behavior --refinement proofs/Todo.lean'
-
-  verify:traces:
-    vars: *sf
-    desc: 运行严格质量检查，用 Lean 验证业务决策与测试轨迹
-    cmds:
-      - '{{.SF_CMD}} verify --strict-tools --require-behavior --require-traces --refinement proofs/Todo.lean --decisions proofs'
+      - '{{.SF_CMD}} lint --strict-auth'
 
   verify:
+    desc: 本地检查契约、前端与业务单元测试，超时失败
+    cmds:
+      - |
+        timeout -k 5s 590s sh -ec '
+          stamp=out/todo/.sf/app.json
+          if [ ! -f "$stamp" ] || [ ! -x node_modules/.bin/tsc ] ||
+             [ ! -f node_modules/.package-lock.json ] ||
+             [ package.json -nt node_modules/.package-lock.json ] ||
+             [ package-lock.json -nt node_modules/.package-lock.json ] ||
+             [ -n "$(find proto schema sf.yaml buf.app.yaml buf.gen.yaml -type f -newer "$stamp" -print -quit)" ]; then
+            task generate
+          else
+            npm run check
+            npm run build
+          fi
+          task lint
+          go -C out/todo test ./...
+          go -C src test ./cmd/... ./internal/...
+        '
+
+  verify:ci:
     vars: *sf
     desc: 在应用目录完成生成、检查、测试和编译
     cmds:
-      - '{{.SF_CMD}} verify --out out/todo'
+      - '{{.SF_CMD}} verify --strict-tools --strict-auth --out out/todo'
 
   build:
     desc: 编译 Todo 服务到 bin/

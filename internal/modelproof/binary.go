@@ -9,12 +9,14 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
+const numeralBytes = 2048
+
 // The complete byte tape is independent of wireFields, decoded messages,
 // and the application IR. Bound numeral sizes so the Lean elaborator and
 // independent export checkers do not need to parse a single huge literal.
 func binarySnapshot(b []byte) string {
 	var parts []string
-	for part := range slices.Chunk(b, 2048) {
+	for part := range slices.Chunk(b, numeralBytes) {
 		parts = append(parts, binaryField(part))
 	}
 	return "Protobuf.Bytes.join [" + strings.Join(parts, ",\n  ") + "]"

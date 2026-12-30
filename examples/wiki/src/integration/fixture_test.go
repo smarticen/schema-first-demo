@@ -3,7 +3,9 @@ package integration
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"example.com/wiki/app/internal/biz"
@@ -23,17 +25,46 @@ func (store *fixture) exec(ctx context.Context, query string) error {
 	_, err := store.db.ExecContext(ctx, query)
 	return err
 }
-func newTestData(test *testing.T) *fixture {
+
+// Every scenario owns a real database with separate connections. Keep only
+// the empty migrated bytes, so all scenarios exercise identical FTS triggers,
+// foreign keys and indexes without replaying every migration 60+ times.
+var baseline struct {
+	sync.Once
+	schema []byte
+	err    error
+}
+
+func migrateFixture(path string) ([]byte, error) {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	_, err = db.Exec("BEGIN;\n" + data.SchemaSQL + "\nCOMMIT;")
+	closeErr := db.Close()
+	if err != nil {
+		return nil, err
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	return os.ReadFile(path)
+}
+func newTestData(test testing.TB) *fixture {
 	test.Helper()
 	path := filepath.Join(test.TempDir(), "test.db")
+	baseline.Do(func() { baseline.schema, baseline.err = migrateFixture(filepath.Join(test.TempDir(), "schema.db")) })
+	if baseline.err != nil {
+		test.Fatal(baseline.err)
+	}
+	if err := os.WriteFile(path, baseline.schema, 0600); err != nil {
+		test.Fatal(err)
+	}
 	conn, err := sql.Open("sqlite", path)
 	if err != nil {
 		test.Fatal(err)
 	}
 	test.Cleanup(func() { _ = conn.Close() })
-	if _, err = conn.Exec(data.SchemaSQL); err != nil {
-		test.Fatal(err)
-	}
 	port, cleanup, err := data.NewData(&conf.Data{Database: &conf.Data_Database{Driver: "sqlite", Source: path}})
 	if err != nil {
 		test.Fatal(err)

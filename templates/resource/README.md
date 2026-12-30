@@ -4,7 +4,6 @@ This app uses Protobuf, Connect Node, React, Vite, Tailwind CSS and TanStack Que
 
 ```sh
 sf doctor
-sf verify
 sf dev
 ```
 
@@ -16,7 +15,7 @@ Open [the app](http://127.0.0.1:8000/). For hot reload, run `npm --prefix web ru
 - Run `sf generate` after changing Protobuf sources. `web/src/gen/` and `web/server/gen/` are regenerated. Migrate existing databases separately before changing the storage shape.
 - Edit the React UI under `web/src/`. Extend service handlers under `web/server/handlers/`. Use `google.api.resource_reference` for a local ID relation. Define an association message with two required references and `type_contract.crud.unique_together` for a many-to-many relationship.
 - Keep the request examples in `web/test/server.resource.test.mjs` valid for your domain constraints. The SQLite tests exercise numeric limits separately.
-- Run `sf verify`. Keep the workspace manifests and `web/package-lock.json` in sync. Serve a production build from `web/` with `node .build/server/main.js` after providing persistent storage, TLS and authentication.
+- Before delivery, run `sf verify --strict-tools` once to generate, test, check and build the application. Keep the workspace manifests and `web/package-lock.json` in sync. Serve a production build from `web/` with `node .build/server/main.js` after providing persistent storage, TLS and authentication.
 
 ## PostgreSQL and MySQL
 

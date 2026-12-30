@@ -151,8 +151,15 @@ func (r *{{lowerFirst .Service.Resource}}Repo) List{{.Service.ResourcePlural}}(c
 {{- end}}
 {{- if .Service.ScopeField}}
 	if options.ScopeValue != "" {
+{{- if and (eq .Dialect "postgres") .Service.HasSoftDelete .Project.Bindings (index .Project.Bindings.Scopes .Service.Resource)}}
+		// The optional visibility predicate may already have bound $1.
+		scope := aipSQLBuilder{dialect: r.data.dialect, args: baseArgs}
+		baseWhere = append(baseWhere, {{quote (printf "%s = " .Service.ScopeColumn)}}+scope.bind(options.ScopeValue))
+		baseArgs = scope.args
+{{- else}}
 		baseWhere = append(baseWhere, {{quote (printf "%s = %s" .Service.ScopeColumn (sqlPlaceholder .Dialect 1))}})
 		baseArgs = append(baseArgs, options.ScopeValue)
+{{- end}}
 	}
 {{- end}}
 	query, args, err := buildAIPListQuery(

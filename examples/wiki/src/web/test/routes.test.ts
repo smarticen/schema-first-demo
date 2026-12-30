@@ -33,7 +33,12 @@ function render(path: string, principal: Principal | null) {
           },
         },
         extensions: [
-          { name: "sync", title: "同步", method: triggerRefresh, element: "任务" },
+          {
+            name: "sync",
+            title: "同步",
+            method: triggerRefresh,
+            element: "任务",
+          },
         ],
       }),
     ),
@@ -51,6 +56,8 @@ test("navigation and deep links apply the same generated policy before mounting 
     ["/WikiPage", null],
     ["/WikiPage/new", viewer],
     ["/WikiPage/p/edit", viewer],
+    ["/WikiPage/p/edit", editor],
+    ["/WikiPage/p/edit", { ...editor, roles: ["owner"] }],
     ["/WikiPage/p/edit", { ...editor, roles: ["unknown"] }],
     ["/WikiPage/p/edit?scope=other", editor],
     ["/WikiPage/p", { ...editor, scopes: ["other"] }],
@@ -60,7 +67,7 @@ test("navigation and deep links apply the same generated policy before mounting 
     assert.equal(denied.renders, 0, path);
     assert.match(denied.result, /无访问权限/);
   }
-  assert.match(render("/WikiPage/p/edit", editor).result, /edit\/p\/team/);
+  assert.match(render("/WikiPage/p", editor).result, /detail\/p\/team/);
   assert.match(render("/WikiPage/p/edit/more", editor).result, /页面不存在/);
   assert.match(
     render("/sync", {

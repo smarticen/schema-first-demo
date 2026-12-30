@@ -10,9 +10,13 @@ import (
 	gen "example.com/wiki/internal/biz"
 )
 
-func newPublisher(test *testing.T) *fixture {
+func newPublisher(test testing.TB) *fixture {
 	test.Helper()
-	store := newTestData(test)
+	return withPublisher(test, newTestData(test))
+}
+
+func withPublisher(test testing.TB, store *fixture) *fixture {
+	test.Helper()
 	runtime := gen.NewArchRuntime(store.work)
 	exited := make(chan error, 1)
 	go func() { exited <- runtime.Start(context.Background()) }()
@@ -73,8 +77,8 @@ func TestRefreshAndRetry(test *testing.T) {
 	}
 }
 
-// An audit failure must roll back snapshots, page writes and the cursor in the
-// very same transaction, even though a separate actor performs the INSERT.
+// An audit failure rolls back the whole Wiki transaction, even though a
+// separate actor performs the INSERT. A synced raw version survives it.
 func TestAuditFailureRollsBackPublication(t *testing.T) {
 	app := newPublisher(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -100,8 +104,19 @@ func TestAuditFailureRollsBackPublication(t *testing.T) {
 		t.Fatal(pages, err)
 	}
 	persisted, err := app.deps.Source.GetSource(ctx, source.ID)
-	if err != nil || persisted.SyncCursor != "" {
-		t.Fatal(persisted, err)
+	if err != nil || persisted.SyncCursor == "" {
+		t.Fatal("raw channel was rolled back", persisted, err)
+	}
+	snap, err := app.Read(ctx, id, source.ID.String(), persisted.SyncCursor)
+	if err != nil || snap.Content != "One" {
+		t.Fatal("raw snapshot lost", err)
+	}
+	var changes int
+	checkCall(t, app.db.QueryRowContext(ctx, `SELECT
+        (SELECT count(*) FROM publications)+(SELECT count(*) FROM entry_evidence)+
+        (SELECT count(*) FROM page_links)+(SELECT count(*) FROM page_changes)`).Scan(&changes))
+	if changes != 0 {
+		t.Fatal("partial Wiki transaction", changes)
 	}
 	if err = app.exec(ctx, "DROP TRIGGER reject_publish"); err != nil {
 		t.Fatal(err)
@@ -139,9 +154,21 @@ func TestConcurrentSpacesReceiveTheirOwnPublication(t *testing.T) {
 		})
 	}
 	wg.Wait()
+	// Accepted jobs outlive the submitter. Inspect the committed publication
+	// independently, even when the admission deadline expired during execution.
+	auditCtx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
 	var count int
-	err := app.db.QueryRowContext(ctx, "SELECT count(DISTINCT space_id) FROM audit_log WHERE action='publish'").Scan(&count)
+	err := app.db.QueryRowContext(auditCtx, "SELECT count(DISTINCT space_id) FROM audit_log WHERE action='publish'").Scan(&count)
 	if err != nil || count != len(spaces) {
 		t.Fatal(count, err)
+	}
+	// An audit event alone does not prove that the terminal receipt was
+	// persisted or that the next job can acquire the space.
+	err = app.db.QueryRowContext(auditCtx, `SELECT count(DISTINCT r.space_id)
+		FROM refresh_runs r JOIN publication_fences f ON f.space_id = r.space_id
+		WHERE r.state = 'succeeded' AND r.publication_count = 1 AND f.active_run = ''`).Scan(&count)
+	if err != nil || count != len(spaces) {
+		t.Fatal("missing completed receipts or unreleased fences", count, err)
 	}
 }

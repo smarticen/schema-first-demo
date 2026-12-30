@@ -6,11 +6,12 @@ This application uses Kratos v3, Protobuf, Protovalidate and Google Wire{{if ne 
 
 ```sh
 sf doctor
-sf verify
 sf dev
 ```
 
-The local HTTP and gRPC endpoints default to `127.0.0.1:8000` and `127.0.0.1:9000`. Use `KRATOS_HTTP_ADDR` and `KRATOS_GRPC_ADDR` to change them.{{if eq .Target "fullstack"}} Open [the app](http://127.0.0.1:8000/). Run `npm --prefix web run dev` in another terminal for UI hot reload.{{end}}
+The local HTTP and gRPC endpoints default to `127.0.0.1:8000` and `127.0.0.1:9000`. Use `KRATOS_HTTP_ADDR` and `KRATOS_GRPC_ADDR` to change them. Both request timeouts default to five seconds. Set `KRATOS_HTTP_TIMEOUT` and `KRATOS_GRPC_TIMEOUT` to durations such as `30s` for longer operations.{{if eq .Target "fullstack"}} Open [the app](http://127.0.0.1:8000/). Run `npm --prefix web run dev` in another terminal for UI hot reload.{{end}}
+
+Before delivery, run `sf verify --strict-tools` once. It generates the application, runs the configured checks and tests, and builds the project.
 
 Edit resource messages in `proto/model/` or handwritten API contracts in `proto/api/` and run `sf generate`. Generated API files are rebuilt from the resource messages. Keep application logic in `internal/biz/`. Use `sf.arch.v2` for service policies and topology, `buf.validate` for constraints and `internal/server/hooks.go` for authentication and custom routes.{{if .Resources}} The starter grants the local developer only each registered CRUD service’s `<domain>:read` and `<domain>:write` permissions. Use `SF_API_TOKEN` for bearer-token access. Set `SF_DEV_LOCAL=0` outside local development and replace the sample identity before deployment.{{else}} Implement RPC stubs in `internal/service/`. An unimplemented method returns `Unimplemented`.{{end}}
 {{if ne .DB "none"}}

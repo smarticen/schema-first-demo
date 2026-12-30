@@ -1,7 +1,0 @@
-{
-  "package": "internal/biz",
-  "bindings": [
-    {"service":"todo.v1.TodoService", "function":"shouldNotify", "caller":"application.CreateTodo", "use":"shouldNotify(err == nil, app.events != nil)"},
-    {"service":"audit.v1.AuditService", "function":"nextOrdinal", "caller":"auditLog.Handle", "use":"count = nextOrdinal(count)"}
-  ]
-}

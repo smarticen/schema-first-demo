@@ -1,18 +1,24 @@
 application: Application
-overrides: [CreateSpace, UpdateSpace, CreateMetaSchema, UpdateMetaSchema, DeleteMetaSchema, DeleteSource, CreateWikiPage, UpdateWikiPage]
-scopes: {Space: VisibleSpaces}
+overrides: [CreateSpace, UpdateSpace, DeleteSpace, ListSpaces, CreateMetaSchema, UpdateMetaSchema, DeleteMetaSchema, CreateSource, GetSource, ListSources, UpdateSource, DeleteSource, CreateWikiPage, GetWikiPage, ListWikiPages, UpdateWikiPage]
+scopes: {Space: VisibleSpaces, Source: VisibleSources, WikiPage: VisibleWikiPages}
 middleware: Authenticate
+response_guard: CheckDelivery
 principal: Principal
 cookie: wiki_session
 schedule: "* * * * *"
 downloads: /downloads
+download_auth: AuthorizeDownload
+download_guard: CheckDownload
+http_handlers: {Collaboration: /live/}
 routes: [RegisterWikiMCPHTTPEndpoint]
 queries:
+  DatabaseFile: "SELECT file FROM pragma_database_list WHERE name='main'"
+  VisibleSources: "id NOT IN (SELECT source_id FROM access_suspended_documents WHERE space_id=?)"
+  VisibleWikiPages: "id NOT IN (SELECT id FROM access_suspended_pages WHERE space_id=?)"
   VisibleSpaces: "id IN (SELECT space_id FROM members WHERE email=?)"
   StmtRegister: "INSERT OR IGNORE INTO accounts(email,name,verifier) VALUES(?,?,?)"
   StmtCredentials: "SELECT email,name,verifier FROM accounts WHERE email=?"
-  StmtStartSession: "INSERT INTO members(space_id,email,role) SELECT id,?,'owner' FROM spaces WHERE status=1 AND NOT EXISTS(SELECT 1 FROM members WHERE space_id=spaces.id AND role='owner') ON CONFLICT(space_id,email) DO UPDATE SET role='owner'"
-  StmtStartSession2: "INSERT INTO sessions VALUES(?,?,unixepoch()+604800)"
+  StmtStartSession: "INSERT INTO sessions VALUES(?,?,unixepoch()+604800)"
   StmtSession: "SELECT a.email,a.name FROM accounts a JOIN sessions s ON a.email=s.email WHERE s.digest=? AND s.expires>unixepoch()"
   StmtEndSession: "DELETE FROM sessions WHERE digest=? OR expires<=unixepoch()"
   StmtReplaceSecret: "UPDATE accounts SET verifier=? WHERE email=? AND verifier=?"
@@ -25,25 +31,51 @@ queries:
   StmtScope4: "SELECT space_id FROM refresh_runs WHERE id=?"
   StmtRoster: "SELECT m.email,coalesce(a.name,''),m.role,'' FROM members m LEFT JOIN accounts a ON a.email=m.email WHERE m.space_id=? UNION ALL SELECT email,'',role,id FROM invitations WHERE space_id=? AND accepted=0 AND expires>unixepoch()"
   StmtManage: "INSERT INTO members VALUES(?,?,'owner')"
-  StmtManage2: "UPDATE invitations SET accepted=1 WHERE space_id=? AND id=? AND accepted=0"
+  StmtManage2: "UPDATE invitations SET accepted=1 WHERE space_id=? AND id=? AND accepted=0 AND (?='owner' OR (invited_by=? AND role='viewer'))"
   StmtAmend: "DELETE FROM members WHERE space_id=? AND email=?"
   StmtAmend2: "UPDATE members SET role='admin' WHERE space_id=? AND email=?"
   StmtAmend3: "UPDATE members SET role=? WHERE space_id=? AND email=?"
   StmtLog: "INSERT INTO audit_log(space_id,actor,action,target_id) VALUES(?,?,?,?)"
   StmtInvite: "UPDATE invitations SET accepted=1 WHERE space_id=? AND email=?"
-  StmtInvite2: "INSERT INTO invitations(id,space_id,email,role,digest,expires) VALUES(?,?,?,?,?,?)"
-  StmtAccept: "UPDATE invitations SET accepted=1 WHERE digest=? AND email=? AND accepted=0 AND expires>unixepoch() AND space_id IN (SELECT id FROM spaces WHERE status=1) RETURNING space_id,role,email"
+  StmtInvite2: "INSERT INTO invitations(id,space_id,email,role,digest,expires,invited_by) VALUES(?,?,?,?,?,?,?)"
+  StmtAccept: "UPDATE invitations SET accepted=1 WHERE digest=? AND email=? AND accepted=0 AND expires>unixepoch() AND space_id IN (SELECT id FROM spaces WHERE status=1) AND EXISTS (SELECT 1 FROM members m WHERE m.space_id=invitations.space_id AND m.email=invitations.invited_by AND (m.role='owner' OR (m.role='admin' AND invitations.role='viewer'))) RETURNING space_id,role,email"
   StmtAccept2: "INSERT INTO members VALUES(?,?,?) ON CONFLICT(space_id,email) DO NOTHING"
   StmtIssue: "INSERT INTO agent_tokens VALUES(?,?,?,?,?,?)"
   StmtAuthorize: "SELECT t.id FROM agent_tokens t JOIN spaces s ON s.id=t.space_id WHERE s.status=1 AND t.digest=? AND s.id=? AND instr(','||t.scopes||',',','||?||',')>0 AND t.expires>unixepoch()"
-  StmtSave: "INSERT INTO source_versions VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING"
+  StmtSave: "INSERT INTO source_versions VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING"
   StmtRead: "SELECT v.* FROM source_versions v JOIN sources s ON v.source_id=s.id JOIN spaces p ON p.id=s.space_id WHERE p.status=1 AND s.status=1 AND s.space_id=? AND s.id=? AND v.cursor=coalesce(nullif(?,''),s.sync_cursor)"
   StmtPublished: "SELECT page_id,cursor,page_version,schema_id,schema_version FROM publications WHERE source_id=?"
   StmtPublish: "INSERT OR REPLACE INTO publications VALUES(?,?,?,?,?,?)"
   StmtUses: "SELECT page_key FROM wiki_pages w JOIN publications p ON w.id=p.page_id WHERE w.status=1 AND p.schema_id=?"
-  StmtRecord: "INSERT OR REPLACE INTO refresh_runs VALUES(?,?,?,?,?,?,?,?,?)"
+  StmtStartRun: |
+    INSERT INTO refresh_runs(id,space_id,phase,state,started_at) VALUES(?,?,?,?,?)
+  StmtRecord: |
+    INSERT OR REPLACE INTO refresh_runs
+        (id,space_id,phase,state,changed_count,failed_count,error_summary,started_at,finished_at,
+         withdrawn_count,publication_count,source_results)
+    SELECT id,space_id,?,?,changed_count,?,?,started_at,?,withdrawn_count,publication_count,source_results
+    FROM refresh_runs WHERE id=? AND space_id=? AND state='running'
+  SetSourceProgress: |
+    UPDATE refresh_runs SET source_results=? WHERE id=? AND space_id=? AND state='running'
+  SetRunPhase: UPDATE refresh_runs SET phase=? WHERE id=? AND space_id=? AND state='running'
+  CheckpointRun: |
+    UPDATE refresh_runs SET changed_count=?,withdrawn_count=?,publication_count=publication_count+1,phase='publish'
+    WHERE id=? AND space_id=? AND state='running' AND publication_count=?
+  RecoverRetry: |
+    INSERT OR IGNORE INTO refresh_failures(run_id,source_id)
+    SELECT id,'*' FROM refresh_runs WHERE state='running'
+  RecoverFences: |
+    UPDATE publication_fences SET active_run='' WHERE EXISTS
+    (SELECT 1 FROM refresh_runs WHERE id=active_run AND space_id=publication_fences.space_id AND state='running')
+  RecoverRuns: |
+    UPDATE refresh_runs SET state=CASE WHEN publication_count>0 THEN 'partial' ELSE 'failed' END,
+        finished_at=?,error_summary=?,failed_count=(SELECT count(*) FROM refresh_failures WHERE run_id=refresh_runs.id)
+    WHERE state='running'
   StmtRecord2: "INSERT INTO refresh_failures VALUES(?,?)"
-  StmtHistory: "SELECT * FROM refresh_runs WHERE space_id=? ORDER BY started_at DESC LIMIT ?"
+  StmtHistory: |
+    SELECT id,space_id,phase,state,changed_count,failed_count,error_summary,started_at,finished_at,
+           withdrawn_count,publication_count,source_results
+    FROM refresh_runs WHERE space_id=? ORDER BY started_at DESC,id DESC LIMIT ?
   StmtFailures: "SELECT space_id FROM refresh_runs WHERE id=?"
   StmtFailures2: "SELECT source_id FROM refresh_failures WHERE run_id=?"
   StmtIssueAction: "INSERT INTO email_actions SELECT email,?,?,unixepoch()+1800 FROM accounts WHERE email=? ON CONFLICT(email,purpose) DO UPDATE SET digest=excluded.digest,expires=excluded.expires WHERE email_actions.expires<=unixepoch()+1770"
@@ -57,15 +89,585 @@ queries:
   StmtStarterPages2: "UPDATE meta_schemas AS target SET kind=CASE WHEN schema_key='notes' THEN 'record' ELSE 'entity' END,properties=json_insert(properties,'$[#]',json_object('key','date','label','观察日期','value_type','date'),'$[#]',json_object('key','related','label','关联观察','value_type','relation','multiple',json('true'),'target_type',(SELECT id FROM meta_schemas WHERE space_id=? AND schema_key=CASE WHEN target.schema_key='sky' THEN 'plants' ELSE 'sky' END LIMIT 1))) WHERE space_id=?"
   StmtInsertEntry: "INSERT INTO sources(id,space_id,name,source_type,config,sync_cursor,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)"
   StmtInsertEntry2: "INSERT INTO wiki_pages(id,space_id,page_key,title,summary,markdown_body,source_refs,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)"
-  StmtItems: "SELECT id,parent,title,kind,author,updated FROM library_items WHERE space_id=? ORDER BY updated DESC,rowid DESC"
+  StmtItems: |
+    SELECT i.id,i.parent,i.title,i.kind,i.author,i.updated,coalesce(s.sync_cursor,''),coalesce(f.mime_type,''),
+           i.creator_principal<>'' AND i.creator_principal=? AS is_mine
+    FROM library_items i LEFT JOIN sources s ON s.id=i.id AND s.space_id=i.space_id AND s.status=1
+    LEFT JOIN file_revisions f ON f.source_id=s.id AND f.cursor=s.sync_cursor
+    WHERE i.space_id=? ORDER BY i.updated DESC,i.rowid DESC
   StmtSaveItem: "DELETE FROM library_items WHERE id=? AND space_id=?"
   StmtSaveEntry: "UPDATE library_items SET title=?,parent=?,updated=CURRENT_TIMESTAMP WHERE id=? AND space_id=?"
-  StmtSaveEntry2: "INSERT INTO library_items(id,space_id,parent,title,kind,author) VALUES(?,?,?,?,?,?)"
+  StmtSaveEntry2: "INSERT INTO library_items(id,space_id,parent,title,kind,author,creator_principal) VALUES(?,?,?,?,?,?,?)"
   StmtSaveEntry3: "INSERT INTO library_updates(item_id,mutation,payload) VALUES(?,?,?)"
-  StmtSync: "SELECT EXISTS(SELECT 1 FROM library_items WHERE id=? AND space_id=? AND kind='doc')"
+  SuspendedLibraryItems: SELECT source_id FROM access_suspended_documents WHERE space_id=?
+  StmtSync: |
+    SELECT EXISTS(SELECT 1 FROM library_items i WHERE i.id=? AND i.space_id=? AND i.kind='doc'
+      AND NOT EXISTS(SELECT 1 FROM access_suspended_documents d WHERE d.space_id=i.space_id AND d.source_id=i.id))
   StmtSync2: "INSERT INTO library_updates(item_id,mutation,payload) VALUES(?,?,?) ON CONFLICT DO NOTHING"
   StmtSync3: "UPDATE library_items SET updated=CURRENT_TIMESTAMP WHERE id=?"
   StmtUpdates: "SELECT seq,payload FROM library_updates WHERE item_id=? AND seq>? ORDER BY seq LIMIT 250"
   StmtPresence: "DELETE FROM library_presence WHERE item_id=? AND seen<unixepoch()-6"
   StmtPresence2: "INSERT OR REPLACE INTO library_presence VALUES(?,?,?,?,unixepoch())"
   StmtPresence3: "SELECT client,author,focus FROM library_presence WHERE item_id=? ORDER BY client"
+  PublishedDefinitions: SELECT definition FROM published_schemas WHERE space_id=? ORDER BY schema_id
+  PublishDefinitions: |
+    INSERT INTO published_schemas(space_id,schema_id,definition)
+    SELECT space_id,id,json_object('id',id,'space_id',space_id,'schema_key',schema_key,'title',title,
+      'kind',kind,'instance_policy',instance_policy,'instance_list',instance_list,
+      'properties',json(properties),'blocks',json(blocks),'version',version,
+      'questions',json(questions),'ordered_sets',json(ordered_sets),'coverage_review',coverage_review,
+      'hint',hint,'backfill',json(CASE WHEN backfill=1 THEN 'true' ELSE 'false' END))
+    FROM meta_schemas WHERE space_id=? AND status=1
+  ClearDefinitions: DELETE FROM published_schemas WHERE space_id=?
+  Retirements: SELECT r.schema_id,r.strategy,r.target_id,m.version FROM schema_retirements r JOIN meta_schemas m ON m.id=r.schema_id WHERE r.space_id=?
+  Retire: INSERT INTO schema_retirements(space_id,schema_id,strategy,target_id) VALUES(?,?,?,?)
+  UndoRetire: DELETE FROM schema_retirements WHERE space_id=? AND schema_id=?
+  RestoreType: UPDATE meta_schemas SET status=1,version=version+1,coverage_review='' WHERE space_id=? AND id=? AND status=2 AND version=?
+  TypeKeys: |
+    SELECT schema_id,CASE WHEN id IN (SELECT id FROM access_suspended_pages) THEN '' ELSE page_key END
+    FROM wiki_pages WHERE space_id=? AND status=1 AND archived=0 ORDER BY schema_id,page_key
+  Redirects: SELECT old_key,new_key FROM page_redirects WHERE space_id=?
+  Redirect: INSERT INTO page_redirects(space_id,old_key,new_key) VALUES(?,?,?) ON CONFLICT(space_id,old_key) DO UPDATE SET new_key=excluded.new_key
+  ResolveKey: SELECT id FROM wiki_pages WHERE space_id=? AND page_key=? AND status=1
+  DeliveryChanges: |
+    SELECT a.id,a.page_key,a.id NOT IN (SELECT id FROM surviving_page_groups),
+      a.id IN (SELECT i.id FROM access_suspended_documents d
+        CROSS JOIN page_observation_index i ON i.space_id=d.space_id AND i.source_id=d.source_id)
+    FROM access_affected_pages a WHERE a.space_id=?
+  UnavailableReferences: |
+    SELECT DISTINCT b.version FROM unavailable_page_observations b CROSS JOIN wiki_pages w ON w.id=b.id
+    WHERE w.space_id=? AND w.status=1
+  RestrictedLinks: |
+    WITH affected AS (
+      SELECT l.space_id,l.from_key,json_group_array(DISTINCT l.to_key) AS targets,max(l.kind='inline') AS prose
+      FROM access_suspended_pages t
+      CROSS JOIN page_links l INDEXED BY backlinks ON l.space_id=t.space_id AND l.to_key=t.page_key
+      WHERE t.space_id=? AND (? OR l.from_key IN (SELECT value FROM json_each(?)))
+      GROUP BY l.space_id,l.from_key
+    )
+    SELECT a.from_key,a.targets,CASE WHEN a.prose AND ? AND
+       (length(w.summary)>=180 OR EXISTS (SELECT 1 FROM json_each(a.targets) WHERE instr(w.summary,value)>0))
+      THEN coalesce((SELECT json_extract(e.value,'$.text') FROM json_each(w.entries) e
+        WHERE instr(ltrim(json_extract(e.value,'$.text')),?)<>1 LIMIT 1),'')
+      ELSE '' END
+    FROM affected a CROSS JOIN wiki_pages w ON w.space_id=a.space_id AND w.page_key=a.from_key AND w.status=1
+  ClearLinks: DELETE FROM page_links WHERE space_id=? AND from_key=?
+  NewLink: INSERT OR IGNORE INTO page_links(space_id,from_key,to_key,kind) VALUES(?,?,?,?)
+  Edges: |
+    SELECT from_key,to_key,kind FROM visible_page_links WHERE space_id=?
+    ORDER BY kind DESC,from_key,to_key
+  GraphCenter: SELECT page_key FROM deliverable_pages WHERE space_id=? AND id=? AND status=1 AND archived=0
+  GraphVertices: |
+    SELECT id,page_key,schema_id,title,quality FROM deliverable_pages
+    WHERE space_id=? AND status=1 AND archived=0 ORDER BY updated_at DESC,id DESC
+  GraphIncident: |
+    WITH frontier AS MATERIALIZED (SELECT value AS page_key FROM json_each(?)),
+    adjacent AS MATERIALIZED (
+      SELECT l.space_id,l.from_key,l.to_key,l.kind FROM frontier f CROSS JOIN page_links l
+        ON l.space_id=? AND l.from_key=f.page_key
+      UNION
+      SELECT l.space_id,l.from_key,l.to_key,l.kind FROM frontier f CROSS JOIN page_links l
+        ON l.space_id=? AND l.to_key=f.page_key
+    ),
+    nearby AS MATERIALIZED (
+      SELECT l.from_key,l.to_key,l.kind FROM adjacent a CROSS JOIN visible_page_links l
+        ON l.space_id=a.space_id AND l.from_key=a.from_key AND l.to_key=a.to_key AND l.kind=a.kind
+    ),
+    live AS MATERIALIZED (
+      SELECT page_key FROM deliverable_pages WHERE space_id=? AND status=1 AND archived=0
+        AND page_key IN (SELECT from_key FROM nearby UNION SELECT to_key FROM nearby)
+    )
+    SELECT from_key,to_key,kind FROM nearby
+    WHERE from_key IN (SELECT page_key FROM live) AND to_key IN (SELECT page_key FROM live)
+    ORDER BY kind DESC,from_key,to_key
+  ClearEvidence: DELETE FROM entry_evidence WHERE space_id=? AND page_key=?
+  NewEvidence: INSERT OR IGNORE INTO entry_evidence(space_id,page_key,entry_id,source_id,cursor,anchor) VALUES(?,?,?,?,?,?)
+  AddChange: INSERT INTO page_changes(space_id,run_id,page_key,entry_id,operation,reason) VALUES(?,?,?,?,?,?)
+  Changes: |
+    SELECT run_id,page_key,entry_id,operation,reason FROM page_changes c WHERE space_id=?
+      AND NOT EXISTS(SELECT 1 FROM access_suspended_pages p WHERE p.space_id=c.space_id AND p.page_key=c.page_key)
+    ORDER BY id DESC LIMIT 100
+  ClearIssues: DELETE FROM governance_issues WHERE space_id=?
+  AddIssue: INSERT INTO governance_issues(space_id,kind,page_key,source_id,schema_id,detail,evidence) VALUES(?,?,?,?,?,?,?)
+  Issues: |
+    SELECT kind,page_key,source_id,schema_id,detail,evidence FROM governance_issues g WHERE space_id=?
+      AND NOT EXISTS(SELECT 1 FROM access_suspended_pages p WHERE p.space_id=g.space_id AND p.page_key=g.page_key)
+      AND NOT EXISTS(SELECT 1 FROM unsettled_documents d WHERE d.space_id=g.space_id AND
+        (d.source_id=g.source_id OR EXISTS(SELECT 1 FROM json_each(g.evidence) WHERE instr(value,d.source_id||'@')=1)))
+    ORDER BY kind,page_key,source_id
+  ClearPointer: DELETE FROM publications WHERE source_id=?
+  SaveMetadata: INSERT OR IGNORE INTO source_metadata(source_id,cursor,name,source_type,attributes) VALUES(?,?,?,?,?)
+  Revision: |
+    SELECT v.source_id,v.cursor,v.content,v.origin,v.asset,m.name,m.source_type,m.attributes,
+      CASE WHEN EXISTS(SELECT 1 FROM unsettled_documents u WHERE u.space_id=s.space_id AND u.source_id=s.id) THEN '' ELSE s.sync_cursor END
+    FROM source_versions v JOIN sources s ON v.source_id=s.id JOIN spaces p ON p.id=s.space_id
+    JOIN source_metadata m ON m.source_id=v.source_id AND m.cursor=v.cursor
+    WHERE p.status=1 AND s.status=1 AND s.space_id=? AND s.id=? AND v.cursor=coalesce(nullif(?,''),s.sync_cursor)
+  AccessSuspended: SELECT EXISTS(SELECT 1 FROM access_suspended_documents WHERE space_id=? AND source_id=?)
+  SuspendedPages: SELECT id FROM access_suspended_pages WHERE space_id=?
+  PreviousFileHash: |
+    SELECT coalesce(json_extract(m.attributes,'$."@file_hash"'),'')
+    FROM sources s JOIN source_metadata m ON m.source_id=s.id AND m.cursor=s.sync_cursor
+    WHERE s.space_id=? AND s.status=1 AND s.id=? AND s.sync_cursor=?
+  SourceBacklinks: |
+    SELECT DISTINCT page_key FROM entry_evidence e WHERE space_id=? AND source_id=? AND cursor=?
+      AND ((e.space_id,e.page_key) NOT IN (SELECT space_id,page_key FROM access_affected_pages)
+        OR EXISTS (
+          SELECT 1 FROM surviving_page_groups g JOIN wiki_pages w ON w.id=g.id, json_each(g.refs) r
+          WHERE w.space_id=e.space_id AND w.page_key=e.page_key AND g.entry_id=e.entry_id
+            AND r.value=e.source_id||'@'||e.cursor||'#'||e.anchor
+        ))
+    ORDER BY page_key LIMIT 30
+  PublishFrozen: INSERT INTO published_schemas(space_id,schema_id,definition) VALUES(?,?,?)
+  MarkOutdated: |
+    WITH RECURSIVE affected(space_id,k) AS (
+      SELECT space_id,page_key FROM wiki_pages w WHERE w.status=1 AND w.space_id=? AND EXISTS(
+        SELECT 1 FROM json_each(w.source_refs) WHERE instr(value,?||'@')=1 AND instr(value,?||'@'||?||'#')=0
+      )
+      UNION SELECT l.space_id,l.from_key FROM page_links l JOIN affected a ON a.space_id=l.space_id AND a.k=l.to_key
+        WHERE l.kind='relation'
+    )
+    UPDATE wiki_pages SET quality='pending' WHERE status=1 AND (space_id,page_key) IN (SELECT space_id,k FROM affected)
+  SourcePointers: SELECT p.source_id,p.page_id,p.cursor,p.page_version,p.schema_id,p.schema_version FROM publications p JOIN sources s ON s.id=p.source_id WHERE s.status=1 AND s.space_id=?
+  CurrentSources: SELECT id,sync_cursor FROM sources WHERE status=1 AND space_id=?
+  ResolveTitle: SELECT id,title FROM wiki_pages WHERE space_id=? AND status=1 AND schema_id=? ORDER BY page_key
+  DeleteIssues: DELETE FROM governance_issues WHERE space_id=? AND (source_id=? OR EXISTS (SELECT 1 FROM json_each(evidence) WHERE instr(value,?||'@')=1))
+  RemoveIssuePage: DELETE FROM governance_issues WHERE space_id=? AND page_key=?
+  ClearRetiredPointers: DELETE FROM publications WHERE page_id=?
+  InitializePage: UPDATE wiki_pages SET schema_id=?,identity_key=?,entries=?,topic_id=?,quality='current' WHERE id=?
+  Listing: |
+    SELECT id,page_key,schema_id,title,summary,attributes,quality,updated_at,archived,topic_id,CASE WHEN ? THEN entries ELSE '[]' END
+    FROM deliverable_pages WHERE space_id=? AND status=1 AND archived=? AND (?='' OR schema_id=?)
+    AND (?='' OR page_key IN (SELECT from_key FROM visible_page_links WHERE space_id=? AND to_key=?))
+    AND (?='' OR page_key IN (SELECT to_key FROM visible_page_links WHERE space_id=? AND from_key=?))
+    ORDER BY updated_at DESC,id DESC
+  DirectoryPageKeys: |
+    SELECT id,page_key,schema_id,title,'','{}',quality,updated_at,archived,topic_id,'[]'
+    FROM deliverable_pages WHERE space_id=? AND status=1 AND archived=0
+      AND page_key IN (SELECT value FROM json_each(?))
+    ORDER BY updated_at DESC,id DESC
+  GroupStats: SELECT schema_id,count(*) FROM deliverable_pages WHERE space_id=? AND status=1 AND archived=? GROUP BY schema_id
+  GroupRecent: |
+    SELECT id,page_key,schema_id,title,summary,attributes,quality,updated_at,archived,topic_id,'[]'
+    FROM deliverable_pages WHERE space_id=? AND status=1 AND archived=? AND schema_id=?
+    ORDER BY updated_at DESC,id DESC LIMIT 20
+  LatestRaw: |
+    SELECT v.source_id,v.cursor,v.content,v.origin,v.asset,m.name,m.source_type,m.attributes
+    FROM sources s JOIN source_versions v ON v.source_id=s.id AND v.cursor=s.sync_cursor
+    JOIN source_metadata m ON m.source_id=v.source_id AND m.cursor=v.cursor
+    WHERE s.status=1 AND s.space_id=? ORDER BY s.id
+  ClearWikiSearch: DELETE FROM search_chunks WHERE space_id=? AND channel='wiki' AND subject=?
+  ClearRawSearch: DELETE FROM search_chunks WHERE space_id=? AND channel='raw' AND subject=?
+  NewFragment: INSERT INTO search_chunks(space_id,channel,subject,item,cursor,payload,visual) VALUES(?,?,?,?,?,?,?) RETURNING id
+  NewTerms: INSERT INTO search_lex(rowid,title,fragment) VALUES(?,?,?)
+  MatchTerms: |
+    SELECT c.id,search_lex.title,search_lex.fragment FROM search_lex JOIN search_chunks c ON c.id=search_lex.rowid
+    WHERE search_lex MATCH ? AND c.space_id=? ORDER BY c.id
+  MatchMixedTerms: |
+    SELECT c.id,search_lex.fragment FROM search_lex JOIN search_chunks c ON c.id=search_lex.rowid
+    WHERE search_lex MATCH ? AND c.space_id=? AND c.channel='wiki'
+      AND (c.space_id,c.subject) IN (SELECT space_id,page_key FROM access_affected_pages)
+  NewMediaEmbedding: |
+    INSERT OR IGNORE INTO media_embeddings(space_id,model,chunk_id,asset_ref,embedding)
+    SELECT c.space_id,?,c.id,?,? FROM search_chunks c WHERE c.id=? AND c.space_id=?
+      AND json_array_length(c.payload,'$.Entry.media_refs')>1
+      AND ? IN (SELECT value FROM json_each(c.payload,'$.Entry.media_refs'))
+  MatchMediaEmbeddings: |
+    SELECT e.chunk_id,e.asset_ref,e.embedding FROM media_embeddings e
+    CROSS JOIN indexable_chunks c ON c.id=e.chunk_id AND c.space_id=e.space_id
+    WHERE e.space_id=? AND e.model=?
+  MatchIdentifier: |
+    SELECT c.id,search_lex.title,search_lex.fragment FROM search_lex JOIN search_chunks c ON c.id=search_lex.rowid
+    WHERE search_lex MATCH ? AND c.space_id=?
+      AND (instr(search_lex.title,?)>0 OR instr(search_lex.fragment,?)>0)
+  ProjectedIdentifier: |
+    SELECT c.id FROM json_each(?) h CROSS JOIN search_chunks c ON c.id=h.value AND c.space_id=?
+    CROSS JOIN search_lex l ON l.rowid=c.id WHERE instr(l.title,?)>0 OR instr(l.fragment,?)>0
+  MatchImages: SELECT id,visual FROM search_chunks WHERE space_id=? AND visual IS NOT NULL
+  MatchEmbeddings: SELECT c.id,e.embedding FROM search_embeddings e JOIN search_chunks c ON e.chunk_id=c.id WHERE c.space_id=? AND e.model=?
+  IndexEpoch: SELECT coalesce((SELECT token FROM search_epochs WHERE space_id=?),'')
+  IndexSpaces: SELECT space_id,token FROM search_epochs ORDER BY space_id
+  IndexKeys: SELECT id,index_stamp FROM indexable_chunks WHERE space_id=? ORDER BY id
+  IndexBatch: |
+    SELECT c.id,c.index_stamp,c.channel,l.title,l.fragment,e.embedding
+    FROM indexable_chunks c JOIN search_lex l ON l.rowid=c.id
+    LEFT JOIN search_embeddings e ON e.chunk_id=c.id AND e.model=?
+    WHERE c.space_id=? AND c.id IN (SELECT value FROM json_each(?)) ORDER BY c.id
+  EmbeddingDimension: |
+    SELECT coalesce((SELECT length(e.embedding)/4 FROM search_embeddings e
+    JOIN search_chunks c ON c.id=e.chunk_id WHERE c.space_id=? AND e.model=? LIMIT 1),0)
+  PendingEmbeddings: |
+    SELECT c.id,c.payload FROM indexable_chunks c LEFT JOIN search_embeddings e ON c.id=e.chunk_id AND e.model=?
+    WHERE c.space_id=? AND e.chunk_id IS NULL ORDER BY c.id LIMIT ?
+  NewEmbedding: INSERT OR IGNORE INTO search_embeddings(chunk_id,model,embedding) SELECT id,?,? FROM search_chunks WHERE id=? AND space_id=?
+  SearchRows: |
+    SELECT c.id,c.channel,c.subject,c.item,c.cursor,c.payload,coalesce(w.id,''),coalesce(w.schema_id,''),
+      coalesce(w.attributes,'{}'),coalesce(w.quality,''),coalesce(m.source_type,''),coalesce(m.attributes,'{}'),coalesce(w.title,''),
+      (c.channel='raw' AND NOT EXISTS(SELECT 1 FROM publications pub WHERE pub.source_id=c.subject AND pub.cursor=c.cursor) AND NOT EXISTS(SELECT 1 FROM publication_routes pr WHERE pr.source_id=c.subject AND pr.cursor=c.cursor))
+    FROM search_chunks c
+    LEFT JOIN deliverable_pages w ON c.channel='wiki' AND w.space_id=c.space_id AND w.page_key=c.subject AND w.status=1 AND w.archived=0
+    LEFT JOIN sources s ON c.channel='raw' AND c.space_id=s.space_id AND s.id=c.subject AND s.status=1 AND s.sync_cursor=c.cursor
+    LEFT JOIN source_metadata m ON s.id=m.source_id AND c.cursor=m.cursor
+    WHERE c.space_id=? AND c.id IN (SELECT value FROM json_each(?)) AND (s.id IS NOT NULL OR w.id IS NOT NULL)
+    ORDER BY c.id
+  LiftWiki: |
+    SELECT r.id,c.id FROM (SELECT ? AS space,? AS ids) a CROSS JOIN json_each(a.ids) h
+    CROSS JOIN search_chunks r ON r.id=h.value AND r.space_id=a.space AND r.channel='raw'
+    CROSS JOIN entry_evidence e INDEXED BY evidence_by_source ON e.space_id=r.space_id AND e.source_id=r.subject AND e.cursor=r.cursor AND e.anchor=r.item
+    CROSS JOIN search_chunks c ON c.space_id=e.space_id AND c.channel='wiki' AND c.subject=e.page_key AND c.item=e.entry_id
+  SearchEntities: SELECT page_key,schema_id,title,topic_id FROM deliverable_pages WHERE space_id=? AND status=1 AND archived=0 AND schema_id<>''
+  SearchSources: |
+    SELECT c.source_id FROM connector_items c
+    JOIN sources p ON p.id=c.parent_id AND p.status=1 AND p.space_id=?
+    JOIN sources s ON s.id=c.source_id AND s.status=1 AND s.space_id=p.space_id
+    WHERE c.parent_id=? AND c.state='active' AND c.source_id NOT IN (SELECT source_id FROM unsettled_documents)
+  SearchSubjects: |
+    SELECT page_key,comparisons,attributes,attribute_facts FROM deliverable_pages
+    WHERE space_id=? AND status=1 AND archived=0 AND schema_id IN (SELECT value FROM json_each(?))
+  ReadEvidence: |
+    SELECT m.source_id,m.cursor,m.name,m.source_type,v.origin,CASE WHEN EXISTS(SELECT 1 FROM unsettled_documents u WHERE u.space_id=s.space_id AND u.source_id=s.id) THEN '' ELSE s.sync_cursor END
+    FROM source_metadata m JOIN sources s ON s.id=m.source_id JOIN source_versions v ON m.source_id=v.source_id AND m.cursor=v.cursor
+    WHERE s.space_id=? AND s.status=1 AND (m.source_id,m.cursor) IN
+      (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))
+  AgentTokens: SELECT t.id,t.label,t.scopes,t.expires,coalesce(c.folder_id,'') FROM agent_tokens t LEFT JOIN case_grants c ON c.token_id=t.id WHERE t.space_id=? AND t.expires>unixepoch() ORDER BY t.expires DESC
+  RevokeAgent: DELETE FROM agent_tokens WHERE space_id=? AND id=?
+  RevokeMedia: DELETE FROM media_grants WHERE space_id=? AND source_id=? AND cursor=? AND asset_id=?
+  ShareMedia: INSERT INTO media_grants(space_id,source_id,cursor,digest,asset_id) VALUES(?,?,?,?,?)
+  VerifyMedia: SELECT 1 FROM media_grants WHERE space_id=? AND source_id=? AND cursor=? AND digest=? AND asset_id=?
+  ClearShares: DELETE FROM media_grants WHERE space_id=? AND source_id=?
+  BaseDocument: SELECT seq,payload FROM library_checkpoints WHERE item_id=?
+  SaveDocument: INSERT INTO library_checkpoints(item_id,seq,payload) VALUES(?,?,?) ON CONFLICT(item_id) DO UPDATE SET seq=excluded.seq,payload=excluded.payload
+  SavedMutation: SELECT seq,payload FROM library_updates WHERE item_id=? AND mutation=?
+  ActiveDocument: SELECT sync_cursor,config FROM sources WHERE id=? AND space_id=? AND status=1 AND source_type='library'
+  SaveDocumentCursor: UPDATE sources SET name=?,sync_cursor=?,updated_at=? WHERE id=? AND space_id=? AND status=1
+  DocumentSnapshot: SELECT content FROM source_versions WHERE source_id=? AND cursor=?
+  RefreshPointers: UPDATE publications SET page_version=? WHERE page_id=?
+  PageReviews: SELECT page_key,entry_id,fingerprint,decision,reason FROM evidence_reviews WHERE space_id=?
+  WriteReview: |
+    INSERT INTO evidence_reviews(space_id,page_key,entry_id,fingerprint,decision,reason,author) VALUES(?,?,?,?,?,?,?)
+    ON CONFLICT(space_id,page_key,entry_id) DO UPDATE SET fingerprint=excluded.fingerprint,decision=excluded.decision,
+    reason=excluded.reason,author=excluded.author,updated_at=CURRENT_TIMESTAMP
+  RemoveReviews: DELETE FROM evidence_reviews WHERE space_id=? AND page_key=?
+  InvalidReview: DELETE FROM evidence_reviews WHERE space_id=? AND page_key=? AND entry_id=?
+  WithdrawMedia: |
+    SELECT coalesce(sum(CASE WHEN v.asset<>'' THEN 1 ELSE 0 END),0) +
+      coalesce(sum(json_array_length(coalesce(json_extract(m.attributes,'$."@media"'),'[]'))),0)
+    FROM source_versions v JOIN source_metadata m ON m.source_id=v.source_id AND m.cursor=v.cursor WHERE v.source_id=?
+  NewPropertyName: INSERT OR IGNORE INTO property_names(space_id,schema_id,label,property_key) VALUES(?,?,?,?)
+  PropertyNames: SELECT schema_id,label,property_key FROM property_names WHERE space_id=?
+  NewSectionName: INSERT OR IGNORE INTO section_names(space_id,schema_id,label,block_key) VALUES(?,?,?,?)
+  SectionNames: SELECT schema_id,label,block_key FROM section_names WHERE space_id=?
+  RetiredKeys: SELECT schema_id,kind,item_key FROM retired_keys WHERE space_id=?
+  RetiredEntries: SELECT page_key,entry_id FROM retired_entries WHERE space_id=?
+  MarkRetiredKey: INSERT OR IGNORE INTO retired_keys(space_id,schema_id,kind,item_key) VALUES(?,?,?,?)
+  MarkRetiredEntry: INSERT OR IGNORE INTO retired_entries(space_id,page_key,entry_id) VALUES(?,?,?)
+  ArchiveDefinition: INSERT OR IGNORE INTO retired_types(space_id,schema_id,definition) VALUES(?,?,?)
+  ArchivedDefinitions: SELECT definition FROM retired_types WHERE space_id=?
+  PublicationFence: SELECT generation,input_generation FROM publication_fences WHERE space_id=?
+  CommitGeneration: UPDATE publication_fences SET generation=generation+1,published_input=input_generation,active_run='' WHERE space_id=? AND generation=? AND input_generation=? AND active_run=? AND permission_epoch=?
+  InvalidateInput: UPDATE publication_fences SET input_generation=input_generation+1 WHERE space_id=?
+  LiveSourceCount: SELECT count(*) FROM sources WHERE id=? AND space_id=? AND status=1
+  SourceScope: SELECT space_id FROM sources WHERE id=? AND status=1
+  LastSnapshot: SELECT id,sync_cursor FROM sources WHERE space_id=? AND status=1 AND sync_cursor<>''
+  SourceHealth: SELECT id FROM sources WHERE space_id=? AND status=1 AND sync_cursor='' AND coalesce(json_extract(config,'$.paused'),'')<>'true'
+  PageDependencies: SELECT DISTINCT from_key FROM page_links WHERE space_id=? AND to_key=? AND kind='relation'
+  PersonalSpace: INSERT INTO personal_spaces(email,space_id) VALUES(?,?)
+  IsPersonal: SELECT EXISTS(SELECT 1 FROM personal_spaces WHERE space_id=?)
+  InvitationsFor: |
+    SELECT i.id,s.name,coalesce(a.name,i.invited_by),i.role,i.expires FROM invitations i JOIN spaces s ON s.id=i.space_id
+    LEFT JOIN accounts a ON a.email=i.invited_by WHERE s.status=1 AND i.email=? AND i.accepted=0 AND i.expires>unixepoch()
+    AND NOT EXISTS(SELECT 1 FROM members m WHERE m.space_id=s.id AND m.email=i.email) ORDER BY i.expires DESC
+  InvitationDigest: SELECT digest FROM invitations WHERE email=? AND id=? AND ((accepted=0 AND expires>unixepoch()) OR EXISTS (SELECT 1 FROM accepted_invitations a WHERE a.invitation_id=invitations.id))
+  SpaceSummaries: |
+    SELECT s.id,s.name,m.role,(SELECT count(*) FROM members WHERE space_id=s.id),
+      max(s.updated_at,coalesce((SELECT max(updated_at) FROM wiki_pages WHERE space_id=s.id AND status=1),''),
+      coalesce((SELECT max(updated_at) FROM sources WHERE space_id=s.id AND status=1),'')) AS latest,
+      p.email IS NOT NULL AS personal,s.description
+    FROM spaces s JOIN members m ON m.space_id=s.id LEFT JOIN personal_spaces p ON p.space_id=s.id AND p.email=m.email
+    WHERE m.email=? AND s.status=1 ORDER BY personal DESC,latest DESC,s.id
+  ValidFolder: SELECT EXISTS(SELECT 1 FROM library_items WHERE id=? AND space_id=? AND kind='folder')
+  GrantCase: INSERT INTO case_grants(token_id,folder_id) VALUES(?,?)
+  CaseAccess: |
+    SELECT id,label,instr(','||scopes||',',',case:review,')>0 FROM active_case_grants
+    WHERE id=(SELECT id FROM agent_tokens WHERE digest=?) AND space_id=? AND folder_id=?
+      AND instr(','||scopes||',',','||?||',')>0
+  CaseDocument: |
+    SELECT c.item_id,coalesce(l.parent,c.deleted_folder,''),coalesce(s.sync_cursor,'') FROM case_documents c
+    LEFT JOIN library_items l ON l.id=c.item_id AND l.space_id=c.space_id AND l.kind='doc'
+    LEFT JOIN sources s ON s.id=l.id AND s.space_id=c.space_id AND s.status=1
+    WHERE c.space_id=? AND c.origin=? AND c.case_id=?
+  NewCase: INSERT INTO case_documents(space_id,origin,case_id,item_id) VALUES(?,?,?,?)
+  CaseEvent: SELECT payload_digest,cursor FROM case_events WHERE space_id=? AND origin=? AND case_id=? AND event_id=?
+  AddCaseEvent: INSERT INTO case_events(space_id,origin,case_id,event_id,payload_digest,cursor,token_id) VALUES(?,?,?,?,?,?,?)
+  StoreObject: INSERT OR IGNORE INTO document_objects(space_id,digest,content) VALUES(?,?,?)
+  ObjectBytes: SELECT content FROM document_objects WHERE space_id=? AND digest=?
+  StoreFile: INSERT INTO file_revisions(source_id,cursor,space_id,filename,mime_type,digest,parser) VALUES(?,?,?,?,?,?,?)
+  CopyFile: INSERT INTO file_revisions SELECT source_id,?,space_id,filename,mime_type,digest,parser FROM file_revisions WHERE space_id=? AND source_id=? AND cursor=?
+  FileDetails: |
+    SELECT f.filename,f.mime_type,f.digest,length(o.content) FROM file_revisions f JOIN document_objects o ON f.space_id=o.space_id AND f.digest=o.digest
+    WHERE f.space_id=? AND f.source_id=? AND f.cursor=?
+  UpdateOriginal: UPDATE sources SET config=?,sync_cursor=?,updated_at=? WHERE id=? AND space_id=? AND status=1
+  RoutePointers: SELECT p.source_id,p.route_key,p.page_id,p.cursor,p.page_version,p.schema_id,p.schema_version FROM publication_routes p JOIN sources s ON s.id=p.source_id WHERE s.status=1 AND s.space_id=?
+  PublishRoute: INSERT OR REPLACE INTO publication_routes VALUES(?,?,?,?,?,?,?)
+  ClearRoutes: DELETE FROM publication_routes WHERE source_id=?
+  RetireRoutes: DELETE FROM publication_routes WHERE page_id=?
+  RefreshRoutes: UPDATE publication_routes SET page_version=? WHERE page_id=?
+  NewVisual: INSERT INTO chunk_visuals VALUES(?,?,?)
+  MoreVisuals: SELECT c.id,v.asset_ref,v.visual FROM chunk_visuals v JOIN search_chunks c ON c.id=v.chunk_id WHERE c.space_id=?
+  LinksForHit: |
+    SELECT to_key FROM visible_page_links WHERE space_id=? AND from_key=?
+    ORDER BY to_key LIMIT 10
+  ConnectorItems: SELECT external_id,source_id,remote_cursor,container,kind,state FROM connector_items WHERE parent_id=? ORDER BY external_id
+  ConnectorOwner: SELECT parent_id FROM connector_items WHERE source_id=?
+  ConnectorIssues: SELECT external_id,detail,updated_at FROM connector_issues WHERE parent_id=? ORDER BY external_id LIMIT 100
+  ParentIssue: INSERT OR REPLACE INTO connector_issues(parent_id,external_id,detail) VALUES(?,?,?)
+  ResolveParentIssue: DELETE FROM connector_issues WHERE parent_id=? AND external_id=?
+  RegisterMirror: INSERT OR REPLACE INTO connector_items(parent_id,external_id,source_id,remote_cursor,container,kind,state) VALUES(?,?,?,?,?,?,'active')
+  RetireMirror: UPDATE connector_items SET state='withdrawn' WHERE source_id=?
+  RemoveParentIssues: DELETE FROM connector_issues WHERE parent_id=?
+  MissingRawIndex: |
+    SELECT s.id,s.space_id,s.sync_cursor FROM sources s WHERE s.status=1 AND s.sync_cursor<>'' AND s.space_id=?
+    AND NOT EXISTS(SELECT 1 FROM search_chunks c WHERE c.space_id=s.space_id AND c.channel='raw' AND c.subject=s.id)
+  UnindexedCurrent: SELECT page_key FROM wiki_pages w WHERE w.space_id=? AND w.archived=0 AND w.status=1 AND NOT EXISTS(SELECT 1 FROM search_chunks c WHERE c.space_id=w.space_id AND c.channel='wiki' AND c.subject=w.page_key)
+  SetSourceMetadata: UPDATE sources SET config=?,sync_cursor=?,updated_at=?,name=? WHERE space_id=? AND id=? AND status=1
+  DocumentDetails: SELECT parent,title,kind FROM library_items WHERE space_id=? AND id=?
+  ClearOldRoute: DELETE FROM publication_routes WHERE source_id=? AND route_key=?
+  OriginalCount: SELECT count(*) FROM sources WHERE space_id=? AND status=1
+  PageCount: SELECT count(*) FROM wiki_pages WHERE space_id=? AND status=1
+  LiveAccess: |
+    SELECT m.role,g.id FROM sessions a JOIN members m ON m.email=a.email
+    JOIN library_member_grants g ON g.space_id=m.space_id AND g.email=m.email
+    JOIN spaces p ON p.id=m.space_id AND p.status=1
+    JOIN library_items i ON i.space_id=m.space_id AND i.kind='doc'
+    WHERE a.digest=? AND a.expires>unixepoch() AND p.id=? AND i.id=?
+      AND NOT EXISTS(SELECT 1 FROM access_suspended_documents d WHERE d.space_id=i.space_id AND d.source_id=i.id)
+  DocumentRevision: |
+    SELECT l.title,l.completed_body,coalesce(s.sync_cursor,'') FROM library_items l
+      LEFT JOIN sources s ON s.id=l.id AND s.space_id=l.space_id AND s.status=1
+    WHERE l.id=? AND l.space_id=? AND l.kind='doc'
+      AND NOT EXISTS(SELECT 1 FROM access_suspended_documents d WHERE d.space_id=l.space_id AND d.source_id=l.id)
+  CompleteBody: UPDATE library_items SET completed_body=? WHERE id=? AND space_id=? AND kind='doc'
+  ScheduledSpaces: SELECT id,refresh_schedule FROM spaces WHERE status=1 AND refresh_schedule NOT IN ('','manual') ORDER BY id
+  BeginPublication: UPDATE publication_fences SET active_run=? WHERE space_id=? AND active_run=''
+  EndPublication: UPDATE publication_fences SET active_run='' WHERE space_id=? AND active_run=?
+  CutEpochs: SELECT generation,input_generation,permission_epoch,published_input FROM publication_fences WHERE space_id=? AND EXISTS(SELECT 1 FROM spaces WHERE id=space_id AND status=1)
+  TopicRegistry: SELECT topic_id,schema_id,identity_key,page_key,retired FROM topic_registry WHERE space_id=? ORDER BY topic_id
+  RenameTopic: UPDATE topic_registry SET schema_id=?,identity_key=?,page_key=? WHERE space_id=? AND topic_id=? AND retired=0
+  NewTopic: INSERT INTO topic_registry(space_id,topic_id,schema_id,identity_key,page_key) VALUES(?,?,?,?,?)
+  RetireTopic: UPDATE topic_registry SET retired=1 WHERE space_id=? AND topic_id=? AND retired=0
+  ServingTopics: |
+    SELECT topic_id,schema_id,page_key,
+      CASE WHEN id IN (SELECT id FROM access_affected_pages) THEN '' ELSE title END,
+      attributes,attribute_facts FROM wiki_pages WHERE space_id=? AND status=1 AND archived=0 AND topic_id<>''
+      AND id NOT IN (SELECT id FROM denied_page_links)
+  FrozenFacts: SELECT payload FROM published_evidence WHERE space_id=?
+  PublishFacts: INSERT INTO published_evidence(space_id,payload) VALUES(?,?) ON CONFLICT(space_id) DO UPDATE SET payload=excluded.payload
+  RecordStatements: INSERT OR IGNORE INTO source_declarations(source_id,cursor,parser,payload,issue) VALUES(?,?,?,?,?)
+  RecordedStatements: SELECT payload,issue FROM source_declarations WHERE source_id=? AND cursor=? AND parser=?
+  RawObservation: SELECT v.content,v.origin,v.asset,m.name,m.source_type,m.attributes FROM source_versions v JOIN source_metadata m ON m.source_id=v.source_id AND m.cursor=v.cursor WHERE v.source_id=? AND v.cursor=?
+  Observations: |
+    SELECT s.id,s.sync_cursor,CASE
+      WHEN s.sync_cursor='' OR m.source_id IS NULL OR NOT EXISTS(SELECT 1 FROM source_versions v
+        WHERE v.source_id=s.id AND v.cursor=s.sync_cursor) THEN 'missing'
+      WHEN EXISTS(SELECT 1 FROM declaration_observations v
+      WHERE v.source_id=s.id AND v.cursor=s.sync_cursor) THEN 'marked' ELSE '' END,
+      coalesce(m.attributes,'{}'),coalesce(d.payload,''),coalesce(d.issue,''),
+      EXISTS(SELECT 1 FROM case_documents cd WHERE cd.space_id=s.space_id AND cd.item_id=s.id),
+      EXISTS(SELECT 1 FROM unsettled_documents u WHERE u.space_id=s.space_id AND u.source_id=s.id),
+      CASE WHEN m.source_id IS NULL AND NOT EXISTS(SELECT 1 FROM source_versions v WHERE v.source_id=s.id)
+        AND NOT EXISTS(SELECT 1 FROM connector_items ci WHERE ci.source_id=s.id)
+        AND coalesce(json_extract(s.config,'$."@parent"'),'')='' THEN s.source_type ELSE '' END
+    FROM sources s LEFT JOIN source_metadata m ON m.source_id=s.id AND m.cursor=s.sync_cursor
+    LEFT JOIN source_declarations d ON d.source_id=s.id AND d.cursor=s.sync_cursor AND d.parser=?
+    WHERE s.space_id=? AND s.status=1 AND (s.sync_cursor<>'' OR EXISTS(
+      SELECT 1 FROM source_versions v WHERE v.source_id=s.id)) ORDER BY s.id
+  MissingStatements: |
+    SELECT s.id,s.sync_cursor FROM sources s JOIN source_metadata m ON m.source_id=s.id AND m.cursor=s.sync_cursor
+    JOIN source_versions v ON v.source_id=s.id AND v.cursor=s.sync_cursor
+    LEFT JOIN source_declarations d ON d.source_id=s.id AND d.cursor=s.sync_cursor AND d.parser=?
+    WHERE s.space_id=? AND s.status=1 AND s.sync_cursor<>'' AND d.source_id IS NULL
+  OpenObligation: INSERT OR IGNORE INTO source_obligations(space_id,source_id,document_id,revision,attempt,topic_id,detail) VALUES(?,?,?,?,?,?,?)
+  PendingEvidence: SELECT source_id,document_id,revision,attempt,topic_id,detail FROM source_obligations WHERE space_id=? ORDER BY source_id,document_id,revision,attempt
+  CloseObligation: DELETE FROM source_obligations WHERE space_id=? AND source_id=? AND document_id=? AND revision=? AND attempt=? AND topic_id=?
+  WithdrawObligations: DELETE FROM source_obligations WHERE space_id=? AND source_id=?
+  MirrorFiles: |
+    SELECT i.external_id,coalesce(f.parser,''),coalesce(f.digest,'') FROM connector_items i
+    JOIN sources s ON s.id=i.source_id
+    LEFT JOIN file_revisions f ON f.space_id=s.space_id AND f.source_id=s.id AND f.cursor=s.sync_cursor
+    WHERE i.parent_id=? AND i.state='active'
+  RemoteIdentity: SELECT original_digest,ordinal FROM observed_heads WHERE source_id=? AND external_id=? AND revision=?
+  SaveReceipt: |
+    INSERT INTO raw_receipts(source_id,external_id,revision,space_id,digest,filename) VALUES(?,?,?,?,?,?)
+    ON CONFLICT(source_id,external_id,revision,digest) DO NOTHING
+  NoteRemote: |
+    INSERT INTO observed_heads(source_id,external_id,revision,original_digest,ordinal) VALUES(?,?,?,?,?)
+    ON CONFLICT(source_id,external_id,revision) DO UPDATE SET ordinal=excluded.ordinal
+    WHERE observed_heads.ordinal=0 AND excluded.ordinal>0 AND observed_heads.original_digest=excluded.original_digest
+  NoteParse: INSERT OR IGNORE INTO observed_parses(source_id,external_id,revision,parser,digest) VALUES(?,?,?,?,?)
+  RemoteDigest: |
+    SELECT h.original_digest,p.digest,h.ordinal,
+        (SELECT max(o.ordinal) FROM observed_heads o WHERE o.source_id=h.source_id AND o.external_id=h.external_id)
+    FROM observed_heads h JOIN observed_parses p USING(source_id,external_id,revision)
+    WHERE h.source_id=? AND h.external_id=? AND h.revision=? AND p.parser=?
+  OwnerCount: SELECT count(*) FROM members WHERE space_id=? AND role='owner'
+  PersonalOwner: SELECT EXISTS(SELECT 1 FROM personal_spaces WHERE space_id=? AND email=?)
+  AcceptedInvite: SELECT a.space_id,m.role FROM accepted_invitations a JOIN members m ON m.email=a.email AND m.space_id=a.space_id JOIN spaces p ON p.id=a.space_id WHERE a.invitation_id=(SELECT id FROM invitations WHERE digest=?) AND a.email=? AND p.status=1
+  AcceptReceipt: INSERT INTO accepted_invitations SELECT id,space_id,email FROM invitations WHERE digest=? AND email=?
+  CaseDependency: SELECT m.attributes FROM source_metadata m WHERE m.source_id=? AND m.cursor=?
+  VerifyAgent: SELECT EXISTS(SELECT 1 FROM agent_tokens WHERE space_id=? AND digest=? AND expires>unixepoch() AND instr(','||scopes||',',','||?||',')>0)
+  SourceChildren: SELECT source_id,external_id FROM connector_items WHERE parent_id=? AND state='active'
+  PublishedReferences: SELECT source_id,cursor,page_key,anchor FROM entry_evidence WHERE space_id=?
+  SessionGrant: SELECT m.role FROM sessions s JOIN members m ON m.email=s.email WHERE s.digest=? AND s.expires>unixepoch() AND m.space_id=?
+  HasCopies: SELECT EXISTS(SELECT 1 FROM library_case_heads WHERE space_id=?)
+  CandidateCopies: SELECT source_id FROM library_case_heads WHERE space_id=? AND source_id IN (SELECT value FROM json_each(?))
+  InputObligations: SELECT EXISTS (SELECT 1 FROM source_obligations WHERE space_id=? AND source_id=? AND document_id=source_id AND attempt='input')
+  FinishInput: DELETE FROM source_obligations WHERE space_id=? AND source_id=? AND document_id=source_id AND attempt='input'
+  DirectoryBoundary: SELECT updated_at FROM deliverable_pages WHERE space_id=? AND status=1 AND archived=? AND id=?
+  DirectoryCount: SELECT count(*) FROM deliverable_pages WHERE space_id=? AND status=1 AND archived=?
+  DirectoryCountType: SELECT count(*) FROM deliverable_pages WHERE space_id=? AND status=1 AND archived=? AND schema_id=?
+  DirectoryWindow: |
+    SELECT id,page_key,schema_id,title,summary,attributes,quality,updated_at,archived,topic_id,'[]'
+    FROM deliverable_pages WHERE space_id=? AND status=1 AND archived=?
+      AND (updated_at,id)<(coalesce(?,X''),?)
+    ORDER BY updated_at DESC,id DESC LIMIT ?
+  DirectoryWindowType: |
+    SELECT id,page_key,schema_id,title,summary,attributes,quality,updated_at,archived,topic_id,'[]'
+    FROM deliverable_pages WHERE space_id=? AND status=1 AND archived=? AND schema_id=?
+      AND (updated_at,id)<(coalesce(?,X''),?)
+    ORDER BY updated_at DESC,id DESC LIMIT ?
+  DirectoryTopic: |
+    SELECT id,page_key,schema_id,title,summary,attributes,quality,updated_at,archived,topic_id,CASE WHEN ? THEN entries ELSE '[]' END
+    FROM deliverable_pages WHERE space_id=? AND status=1 AND archived=? AND topic_id=? AND (?='' OR schema_id=?)
+    AND (?='' OR page_key IN (SELECT from_key FROM visible_page_links WHERE space_id=? AND to_key=?))
+    AND (?='' OR page_key IN (SELECT to_key FROM visible_page_links WHERE space_id=? AND from_key=?))
+    ORDER BY updated_at DESC,id DESC
+  AuditJoint: |
+    SELECT v.content,v.origin,v.asset,m.name,m.source_type,m.attributes,
+      EXISTS(SELECT 1 FROM case_documents c WHERE c.space_id=s.space_id AND c.item_id=s.id)
+    FROM sources s JOIN source_versions v ON v.source_id=s.id
+    JOIN source_metadata m ON m.source_id=v.source_id AND m.cursor=v.cursor
+    WHERE s.space_id=? AND s.id=? AND v.cursor=?
+  FrequentEntities: |
+    SELECT t.topic_id,t.title,count(DISTINCT l.from_key) AS n,t.page_key
+    FROM visible_page_links l
+    JOIN deliverable_pages p ON p.space_id=l.space_id AND p.page_key=l.from_key AND p.status=1
+    JOIN deliverable_pages t ON t.space_id=l.space_id AND t.page_key=l.to_key AND t.status=1
+    WHERE l.space_id=? AND l.from_key<>l.to_key AND p.archived=0 AND t.archived=0
+      AND p.quality<>'pending' AND t.quality<>'pending' AND t.topic_id<>''
+      AND t.schema_id IN (SELECT value FROM json_each(?))
+    GROUP BY t.topic_id,t.title,t.page_key ORDER BY n DESC,t.topic_id LIMIT 5
+  RegisteredCase: SELECT EXISTS(SELECT 1 FROM case_documents WHERE space_id=? AND item_id=?)
+  DirectoryFacetValues: |
+    SELECT DISTINCT json_extract(attributes,?) AS raw FROM deliverable_pages
+    WHERE space_id=? AND archived=? AND status=1 AND schema_id=? AND quality<>'pending'
+    LIMIT ?
+  DirectoryFacetSelection: |
+    WITH matching AS MATERIALIZED (
+      SELECT id,updated_at FROM deliverable_pages
+      WHERE space_id=? AND archived=? AND status=1 AND schema_id=? AND quality<>'pending'
+        AND json_extract(attributes,?) IN (SELECT value FROM json_each(?))
+    )
+    SELECT count(*),(SELECT json_group_array(id) FROM (
+      SELECT id FROM matching WHERE (updated_at,id)<(coalesce(?,X''),?)
+      ORDER BY updated_at DESC,id DESC LIMIT ?
+    )) FROM matching
+  DirectorySelection: |
+    SELECT id,page_key,schema_id,title,summary,attributes,quality,updated_at,archived,topic_id,'[]'
+    FROM deliverable_pages WHERE space_id=? AND status=1 AND archived=? AND id IN (SELECT value FROM json_each(?))
+    ORDER BY updated_at DESC,id DESC
+  AccountMemberships: |
+    SELECT m.space_id,g.id FROM members m
+    JOIN spaces p ON p.id=m.space_id AND p.status=1
+    JOIN library_member_grants g ON g.space_id=m.space_id AND g.email=m.email
+    WHERE m.email=? ORDER BY m.space_id
+  GovernanceStale: |
+    SELECT page_key,schema_id,title,updated_at FROM deliverable_pages
+    WHERE space_id=? AND status=1 AND archived=0 AND julianday(updated_at)<julianday(?)
+    ORDER BY updated_at,page_key
+  GovernanceConnectorProblems: |
+    WITH active AS MATERIALIZED (
+      SELECT id,name,space_id FROM sources WHERE space_id=? AND status=1
+        AND coalesce(json_extract(config,'$.paused'),'')<>'true'
+        AND id NOT IN (SELECT source_id FROM access_suspended_documents)
+    )
+    SELECT s.id,s.name,p.external_id,p.detail,coalesce(child.id,''),coalesce(child.name,'')
+    FROM active s JOIN connector_issues p ON p.parent_id=s.id
+    LEFT JOIN connector_items i ON i.parent_id=s.id AND i.external_id=p.external_id
+    LEFT JOIN active child ON child.id=i.source_id
+    WHERE i.parent_id IS NULL OR (i.state='active' AND child.id IS NOT NULL)
+    UNION ALL
+    SELECT DISTINCT s.id,s.name,'',json_object('kind','source_sync_failed','message','部分原件尚未完成权限核对'),'',''
+    FROM active s JOIN connector_items i ON i.parent_id=s.id AND i.state='active'
+    JOIN access_suspended_documents b ON b.space_id=s.space_id AND b.source_id=i.source_id
+    WHERE NOT EXISTS (SELECT 1 FROM connector_issues p WHERE p.parent_id=s.id AND p.external_id='')
+    ORDER BY 1,3
+  GovernanceRefreshProblems: |
+    SELECT s.id,s.name,s.source_type,s.sync_cursor,r.state,coalesce(json_extract(s.config,'$."@parent"'),'')
+    FROM refresh_runs r JOIN refresh_failures f ON f.run_id=r.id
+    JOIN sources s ON s.id=f.source_id AND s.space_id=r.space_id AND s.status=1
+    WHERE s.id NOT IN (SELECT source_id FROM access_suspended_documents)
+      AND r.space_id=? AND r.state IN ('failed','partial')
+      AND coalesce(json_extract(s.config,'$.paused'),'')<>'true'
+      AND r.id=(SELECT id FROM refresh_runs WHERE space_id=r.space_id AND state IN ('failed','partial','succeeded')
+        ORDER BY started_at DESC,id DESC LIMIT 1)
+      AND julianday(s.updated_at)<=julianday(r.finished_at)
+    ORDER BY s.id
+  GovernanceHasFacts: |
+    SELECT EXISTS (
+      SELECT 1 FROM declaration_observations v
+      JOIN sources s ON s.id=v.source_id AND s.sync_cursor=v.cursor
+      WHERE s.space_id=? AND s.status=1
+    )
+  RetryConnectorIssues: SELECT external_id FROM connector_issues WHERE parent_id=? ORDER BY external_id
+  VisibleConnectorItems: |
+    SELECT c.external_id,c.source_id,c.remote_cursor,c.container,c.kind,c.state
+    FROM connector_items c JOIN sources s ON s.id=c.source_id AND s.status=1
+    JOIN sources p ON p.id=c.parent_id AND p.space_id=s.space_id AND p.status=1
+    WHERE c.parent_id=? AND c.state='active'
+      AND c.source_id NOT IN (SELECT source_id FROM access_suspended_documents)
+      AND NOT EXISTS (SELECT 1 FROM connector_items parent
+        WHERE parent.parent_id=c.parent_id AND parent.external_id=c.container
+          AND (parent.state<>'active' OR parent.source_id IN (SELECT source_id FROM access_suspended_documents)))
+    ORDER BY c.external_id
+  VisibleConnectorIssues: |
+    SELECT p.external_id,p.detail,p.updated_at FROM connector_issues p
+    WHERE p.parent_id=? AND NOT EXISTS (
+      SELECT 1 FROM connector_items c WHERE c.parent_id=p.parent_id AND c.external_id=p.external_id
+        AND (c.state<>'active' OR c.source_id IN (SELECT source_id FROM access_suspended_documents)))
+    ORDER BY p.external_id LIMIT 100
+  TrackInboundEdit: |
+    INSERT INTO schema_inbound_edits(space_id,source_schema,consumer_schema,slot_kind,owner_id,slot_id)
+    VALUES(?,?,?,?,?,?)
+  PendingInboundEdits: |
+    SELECT consumer_schema,slot_kind,owner_id,slot_id FROM schema_inbound_edits
+    WHERE space_id=? AND source_schema=? ORDER BY consumer_schema,slot_kind,owner_id,slot_id
+  ForgetInboundEdits: DELETE FROM schema_inbound_edits WHERE space_id=? AND source_schema=?
+  PromoteQueuedRun: |
+    UPDATE refresh_runs SET phase='sync' WHERE id=? AND space_id=? AND state='running' AND phase='queued'
+  RetryAbandonedRun: |
+    INSERT OR IGNORE INTO refresh_failures(run_id,source_id)
+    SELECT id,'*' FROM refresh_runs WHERE id=? AND space_id=? AND state='running'
+  AbandonRun: |
+    UPDATE refresh_runs SET state=CASE WHEN publication_count>0 THEN 'partial' ELSE 'failed' END,
+        finished_at=?,error_summary=?,failed_count=(SELECT count(*) FROM refresh_failures WHERE run_id=refresh_runs.id)
+    WHERE id=? AND space_id=? AND state='running'
+  CaseProposal: |
+    SELECT id,token_id,payload_digest,decision
+    FROM case_reviews WHERE space_id=? AND origin=? AND case_id=? AND event_id=?
+  ProposeCase: |
+    INSERT INTO case_reviews(id,space_id,origin,case_id,event_id,token_id,payload_digest,payload)
+    VALUES(?,?,?,?,?,?,?,?)
+  PendingCase: |
+    SELECT id,token_id,origin,case_id,event_id,payload_digest,payload,submitted_at
+    FROM case_reviews WHERE space_id=? AND id=? AND decision='pending'
+  PendingCases: |
+    SELECT id FROM case_reviews WHERE space_id=? AND id>? AND decision='pending'
+    ORDER BY id LIMIT ?
+  DecideCase: |
+    UPDATE case_reviews SET decision=?,reviewer=?,decided_at=unixepoch(),payload=''
+    WHERE space_id=? AND id=? AND payload_digest=? AND decision='pending'
+    RETURNING id
+  ReviewCaseGrant: |
+    SELECT id,label,folder FROM active_case_grants
+    WHERE id=? AND space_id=? AND folder_id=? AND instr(','||scopes||',',','||?||',')>0
+      AND instr(','||scopes||',',',case:review,')>0

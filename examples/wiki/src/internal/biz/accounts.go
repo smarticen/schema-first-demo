@@ -13,6 +13,16 @@ import (
 )
 
 type Account struct{ Email, Name string }
+
+// The account primary key is the canonical login address. A display name
+// can change or be shared. Background work has no personal identity.
+func (a Account) principalID() string {
+	if a.Email == "" {
+		return ""
+	}
+	return "account/" + digest(a.Email)
+}
+
 type Member struct{ Email, Name, Role, Invitation string }
 type AccountStore interface {
 	MailStore
@@ -36,9 +46,9 @@ func User(ctx context.Context) Account { user, _ := ctx.Value(identityKey{}).(Ac
 func Denied() error                    { return errors.Forbidden("NO_ACCESS", "没有此空间的操作权限") }
 func LoginRequired() error             { return errors.Unauthorized("SIGN_IN", "请先登录") }
 
-// Invitations may assign only these space roles. Ownership requires transfer.
+// Account and internal service roles can never be assigned as memberships.
 func ValidRole(role string) bool {
-	return role == "viewer" || role == "editor" || role == "admin"
+	return role == "owner" || role == "viewer" || role == "editor" || role == "admin"
 }
 
 const accountRole = "account"
@@ -96,7 +106,12 @@ func (work *Workspace) Change(ctx context.Context, secret, replacement string) e
 	if err != nil {
 		return err
 	}
-	return work.store.ReplaceSecret(ctx, user.Email, current, hash)
+	return work.store.InTx(ctx, func(ctx context.Context) error {
+		if err := work.activeAccount(ctx); err != nil {
+			return err
+		}
+		return work.store.ReplaceSecret(ctx, user.Email, current, hash)
+	})
 }
 func (work *Workspace) Role(ctx context.Context, space string) (string, error) {
 	return work.store.Role(ctx, space, User(ctx).Email)
@@ -108,5 +123,14 @@ func (work *Workspace) Roster(ctx context.Context, space string) ([]Member, erro
 	return work.store.Roster(ctx, space)
 }
 func (work *Workspace) Manage(ctx context.Context, space, action string, member Member) error {
-	return work.store.Manage(ctx, space, User(ctx).Email, action, member)
+	return work.store.InTx(ctx, func(ctx context.Context) error {
+		if action == "create" {
+			if err := work.activeAccount(ctx); err != nil {
+				return err
+			}
+		} else if err := work.recheck(ctx, space); err != nil {
+			return err
+		}
+		return work.store.Manage(ctx, space, User(ctx).Email, action, member)
+	})
 }

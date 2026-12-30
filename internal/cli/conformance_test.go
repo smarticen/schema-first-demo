@@ -54,7 +54,8 @@ func TestFullstackTranslationValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	bundle := filepath.Join(root, "evidence")
-	log := run("verify", "--no-quality", "--dir", src, "--out", app, "--require-pipeline", "--require-bindings", "--proof-out", certificate, "--evidence-out", bundle)
+	run("verify", "--no-quality", "--dir", src, "--out", app)
+	log := run("prove", "--dir", src, "--generated", app, "--require-pipeline", "--require-bindings", "--out", certificate, "--evidence-out", bundle)
 	if !strings.Contains(log, "registered RPCs=5, SDK=5, browser=5, wired pipelines=1") {
 		t.Fatal(log)
 	}
