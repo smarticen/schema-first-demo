@@ -16,10 +16,11 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
-// CustomTemplate configures an extra user-defined template directory rendered during `sf generate`.
+// CustomTemplate configures an extra user-defined template directory or built-in preset rendered during `sf generate`.
 type CustomTemplate struct {
 	Name        string `yaml:"name"`
 	TemplateDir string `yaml:"template_dir"`
+	Preset      string `yaml:"preset"`
 	Out         string `yaml:"out"`
 }
 
@@ -358,14 +359,37 @@ func (model *ProjectModel) renderService(out GoOutput, dir string, svc *ServiceM
 	return nil
 }
 
-// RenderCustom applies project-defined templates to either language target.
+// RenderCustom applies project-defined templates or built-in presets to either language target.
 func (model *ProjectModel) RenderCustom(root string, custom []CustomTemplate) error {
 	for _, ct := range custom {
-		if ct.TemplateDir == "" || ct.Out == "" {
+		if ct.Out == "" || (ct.TemplateDir == "" && ct.Preset == "") {
+			continue
+		}
+		if ct.TemplateDir != "" && ct.Preset != "" {
+			return fmt.Errorf("custom template %q accepts either template_dir or preset, not both", ct.Name)
+		}
+		outDir := filepath.Join(root, filepath.FromSlash(ct.Out))
+		if ct.Preset != "" {
+			fmt.Fprintf(os.Stderr, "[codegen] rendering built-in preset %q (%s -> %s)\n", ct.Name, ct.Preset, ct.Out)
+			name, body, err := RenderPreset(ct.Preset, model)
+			if err != nil {
+				return fmt.Errorf("custom template %q: %w", ct.Name, err)
+			}
+			if err := os.MkdirAll(outDir, 0755); err != nil {
+				return fmt.Errorf("custom template %q: %w", ct.Name, err)
+			}
+			outRoot, err := os.OpenRoot(outDir)
+			if err != nil {
+				return fmt.Errorf("custom template %q: %w", ct.Name, err)
+			}
+			err = outRoot.WriteFile(name, body, 0644)
+			_ = outRoot.Close()
+			if err != nil {
+				return fmt.Errorf("custom template %q: %w", ct.Name, err)
+			}
 			continue
 		}
 		srcDir := filepath.Join(root, filepath.FromSlash(ct.TemplateDir))
-		outDir := filepath.Join(root, filepath.FromSlash(ct.Out))
 		fmt.Fprintf(os.Stderr, "[codegen] rendering custom template %q (%s -> %s)\n", ct.Name, ct.TemplateDir, ct.Out)
 		if err := RenderCustomDir(srcDir, outDir, model); err != nil {
 			return fmt.Errorf("custom template %q: %w", ct.Name, err)

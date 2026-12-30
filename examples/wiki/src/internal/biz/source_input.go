@@ -74,12 +74,36 @@ func applySelection(config, previous map[string]string) error {
 	return nil
 }
 
-func (work *Workspace) CreateSource(ctx context.Context, item *gen.Source) (*gen.Source, error) {
-	return work.saveSource(ctx, item, false)
+func (work *Workspace) BeforeCreateSource(ctx context.Context, item *gen.Source) error {
+	if item == nil {
+		return gen.ErrSourceInvalidArgument
+	}
+	if err := work.validateInput(ctx, item, nil); err != nil {
+		return err
+	}
+	if err := applySelection(item.Config, nil); err != nil {
+		return err
+	}
+	item.SyncCursor = ""
+	return nil
 }
 
-func (work *Workspace) UpdateSource(ctx context.Context, item *gen.Source) (*gen.Source, error) {
-	return work.saveSource(ctx, item, true)
+func (work *Workspace) BeforeUpdateSource(ctx context.Context, item *gen.Source) error {
+	if item == nil {
+		return gen.ErrSourceInvalidArgument
+	}
+	previous, err := work.editableSource(ctx, item)
+	if err != nil {
+		return err
+	}
+	if err = work.validateInput(ctx, item, previous); err != nil {
+		return err
+	}
+	if err = applySelection(item.Config, previous.Config); err != nil {
+		return err
+	}
+	item.SyncCursor = previous.SyncCursor
+	return nil
 }
 
 func (work *Workspace) editableSource(ctx context.Context, item *gen.Source) (*gen.Source, error) {
@@ -94,38 +118,4 @@ func (work *Workspace) editableSource(ctx context.Context, item *gen.Source) (*g
 		return nil, invalid("连接范围不可覆盖，移除旧连接后可以重新接入")
 	}
 	return previous, nil
-}
-
-func (work *Workspace) saveSource(ctx context.Context, item *gen.Source, update bool) (*gen.Source, error) {
-	if item == nil {
-		return nil, gen.ErrSourceInvalidArgument
-	}
-	var saved *gen.Source
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		var previous *gen.Source
-		var prior map[string]string
-		var err error
-		if update {
-			previous, err = work.editableSource(ctx, item)
-			if err != nil {
-				return err
-			}
-			prior = previous.Config
-		}
-		if err = work.validateInput(ctx, item, previous); err != nil {
-			return err
-		}
-		if err = applySelection(item.Config, prior); err != nil {
-			return err
-		}
-		if update {
-			item.SyncCursor = previous.SyncCursor
-			saved, err = work.sources.UpdateSource(ctx, item)
-		} else {
-			item.SyncCursor = ""
-			saved, err = work.sources.CreateSource(ctx, item)
-		}
-		return err
-	})
-	return saved, err
 }

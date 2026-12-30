@@ -38,7 +38,7 @@ sf dev -d ./out/my-app
 
 ## 目录和迁移
 
-框架沿用 [Go 模块布局](https://go.dev/doc/modules/layout)的 `cmd/` 与 `internal/` 分工。`cmd/sf/` 是程序入口，`internal/` 包含 CLI、模型解析、插件、模板生成和校验。[proto/](../proto/) 放协议与测试输入，[gen/go/](../gen/go/) 放框架绑定，[formal/lean/](../formal/lean/) 放可独立编译的模型与定理。修改框架契约后运行 `task proto:generate` 和 `task proto:check`。后者还会校验缺失、过期、多余的绑定与散落的协议文件。
+框架沿用 [Go 模块布局](https://go.dev/doc/modules/layout)的 `cmd/` 与 `internal/` 分工。`cmd/sf/` 是程序入口，`internal/` 包含 CLI、模型解析、插件、模板生成和校验。[proto/](../proto/) 放协议与测试输入，[gen/go/](../gen/go/) 放框架绑定。修改框架契约后运行 `task proto:generate` 和 `task proto:check`。后者还会校验缺失、过期、多余的绑定与散落的协议文件。
 
 每个应用有独立的协议根目录。资源消息放入 `proto/model/`，自定义服务和选项放入 `proto/api/`。已有协议可以直接生成应用，无需先执行 `sf new`。
 
@@ -118,9 +118,7 @@ sf generate -d ../my-app --target fullstack --db postgres -o "$app"
 
 ## 检查模型
 
-`sf lint` 检查契约、依赖、拓扑和分层。使用 `sf verify` 做生成、测试和编译。框架维护者单独复核模型时执行 `sf prove`，验证范围见[语义一致性](semantic-consistency.md)。并发单元和数据流水线见 [Pipeline](pipeline.md)。
-
-核对已生成的浏览器或 Node 客户端时，TypeScript 探针默认有两分钟完成编译、消息交换和声明对照。大型项目在共享构建机上可用 `SF_TS_PROBE_TIMEOUT=10m` 为此次运行指定正时长。传入的上层截止时间仍然有效。超时、声明不一致和无效配置都会使检查失败。
+`sf lint` 检查契约、依赖、拓扑和分层。使用 `sf verify` 做生成、测试和编译。并发单元和数据流水线见 [Pipeline](pipeline.md)。
 
 ## 应用自己的 protoc 插件
 
@@ -200,7 +198,7 @@ plugins:
 
 在已有项目中独立接入 TypeScript 时，保留 `protoc-gen-es`、`protoc-gen-connect-query` 和 `[sf, _plugin, typescript]` 三个插件。最后一个插件输出客户端索引，对声明了完整 CRUD 契约的公开状态资源还会生成[React 资源页面](buf.md#资源页面)。设置 `opt: server=true` 同时生成 `__sf_node/` 下的服务端文件。Node 端的拓扑插件应指定 `default_language=typescript`。`sf generate --target typescript` 会传递这些参数，将文件分发到 `web/src/gen/`、`web/server/gen/` 和 `web/server/handlers/`，并保留已有处理函数。
 
-错误枚举用 Kratos 官方 `(errors.code)` 驱动 `protoc-gen-go-errors/v3` 生成标准构造函数。`(sf.arch.v2.error_contract)` 补充默认消息、国际化键、可重试标记和故障类别。只声明状态码的错误也会生成 `DefaultError*`。TypeScript SDK 提供 `errorContracts`、`rpcError` 和 `serviceError`。已声明的错误缺少默认文案时，两端都返回空消息。官方状态码优先，取值范围及 Connect 响应规则见[错误契约验证](semantic-consistency.md#错误码如何跨语言核对)。完整选型对照见 [生态对照](ecosystem.md)。
+错误枚举用 Kratos 官方 `(errors.code)` 驱动 `protoc-gen-go-errors/v3` 生成标准构造函数。`(sf.arch.v2.error_contract)` 补充默认消息、国际化键、可重试标记和故障类别。只声明状态码的错误也会生成 `DefaultError*`。TypeScript SDK 提供 `errorContracts`、`rpcError` 和 `serviceError`。已声明的错误缺少默认文案时，两端都返回空消息。完整选型对照见 [生态对照](ecosystem.md)。
 
 ## 字段校验（Protovalidate）
 
@@ -277,24 +275,15 @@ SQLite 的 DDL 快照保留虚拟表和触发器。SQLite 自行创建的影子�
 
 应用和文档分开启动。Todo 使用 `task docs:dev`，访问 [Todo 开发文档](http://127.0.0.1:8081/)。Wiki 使用 `task docs:build` 和 `task docs:serve`，访问 [Wiki 开发文档](http://127.0.0.1:4321/)。
 
-`sf docs build` 先根据项目 Schema 生成带 frontmatter 的 Markdown 页面、`openapi.yaml` 和分层 LikeC4 架构模型，再生成 Astro Starlight 工程并执行 `pnpm install`、LikeC4 静态构建与 `astro build`，最后由 Astro 的 `starlight-openapi`（接口文档）、`astro-mermaid` 和 LikeC4（交互式架构图）完成构建。生成的 Markdown 覆盖：API 接口与数据模型、服务文档与 AI 上下文（Protobuf 描述符、`sf.arch.v2` 选项与拓扑）、RBAC 策略矩阵、错误目录、领域事件目录、配置参考、PII 治理清单、数据库总览与逐表结构（隔离回放 Atlas 迁移）、架构拓扑。LikeC4 模型完全由 `(sf.arch.v2.cell)` / `(sf.arch.v2.port)` 的 `deployment_unit`、`depends_on`、`internal`、`emits_events` 等选项生成，按部署单元分层并提供 System Context 与各部署单元内部视图，支持点击元素查看详情/文档链接和视图切换，无需手写 `.c4`。可在项目 `docs/site.yaml` 中声明自定义 Markdown 页面并指定分组。
+`sf docs build` 先根据项目 Schema 生成原生 Starlight Markdown（`.md`）页面（含 frontmatter）、`openapi.yaml` 和分层 LikeC4 架构模型，再生成 Astro Starlight 工程并执行 `pnpm install`、LikeC4 静态构建与 `astro build`，最后由 Astro 的 `starlight-openapi`（接口文档）、`astro-mermaid` 和 LikeC4（交互式架构图）完成构建。生成的 Markdown 覆盖：API 接口与数据模型、服务文档与 AI 上下文（Protobuf 描述符、`sf.arch.v2` 选项与拓扑）、RBAC 策略矩阵、错误目录、领域事件目录、配置参考、PII 治理清单、数据库总览与逐表结构（隔离回放 Atlas 迁移）、架构拓扑。LikeC4 模型完全由 `(sf.arch.v2.cell)` / `(sf.arch.v2.port)` 的 `deployment_unit`、`depends_on`、`internal`、`emits_events` 等选项生成，按部署单元分层并提供 System Context 与各部署单元内部视图，支持点击元素查看详情/文档链接和视图切换，无需手写 `.c4`。可在项目 `docs/site.yaml` 中声明自定义 Markdown 页面并指定分组。
 
-其他项目使用 `sf docs build --dir <项目目录> --out <独立输出目录>`。构建时使用 Go、Buf、OpenAPI 插件、迁移回放工具以及 Node.js 22 + pnpm（Astro Starlight 依赖由随模板提供的 `pnpm-lock.yaml` 锁定；无缓存首次构建会安装依赖）。构建结果同时输出：
+其他项目使用 `sf docs build --dir <项目目录> --out <独立输出目录>`。构建时使用 Go、Buf、OpenAPI 插件、迁移回放工具以及 Node.js 22 + pnpm（无缓存首次构建会安装依赖）。构建结果同时输出：
 
-- 现代化 Astro Starlight 静态站点（Zinc/Obsidian + Teal 双色主题、顶部主导航、面包屑、一键复制 Markdown、cURL / grpcurl 示例选项卡、Mermaid 缩放与全屏预览、LikeC4 全宽画布）；
+- 现代化 Astro Starlight 静态站点（原生 Markdown 页面、顶部导航、Mermaid 图表与 LikeC4 架构画布）；
 - AI / Agent 友好的纯净 Markdown 镜像（`/llms.txt`、`/llms-full.txt` 与逐页 `/raw/<slug>.md`），且内嵌 Go 文档服务支持 `Accept: text/markdown` 内容协商；
 - 独立 Go 文档服务二进制 `docs` / `docs.exe`（默认仅监听本机，使用 `-addr` 修改监听地址；包含内部拓扑和表结构，无内置鉴权，请按访问范围部署）。
 
-在开发文档的「架构拓扑 → Cell 行为模型」中，选择服务即可进入对应的状态演练。
-只要在 `sf.arch.v2.cell` 中声明了 `behavior`，即使是没有 RPC 的内部模块也会生成这一节。
-点击「事件 → 目标状态」走一步，同一个事件的不同结果可以分别选择。可以撤销或重置，
-也可以展开完整的状态和迁移表，对照该页的契约路径、并发方式和接口说明阅读。
-常规标签的小型模型还会生成可缩放的 Mermaid 状态图。
-
-演练只使用契约声明，不调用业务服务。实测路径与代码一致性分别见
-[执行轨迹](behavior-traces.md)和[业务决策证明](behavior-decisions.md)。
-Markdown 镜像与 `sf docs export` 保留迁移表。`--public` 不发布内部行为模型。
-更新契约或迁移后重新构建。
+只要在 `sf.arch.v2.cell` 中声明了 `behavior`，即使是没有 RPC 的内部模块，文档站与 Markdown 镜像也会生成对应的行为模型章节，包含完整状态/迁移表和 Mermaid 状态图。`--public` 不发布内部行为模型。更新契约或迁移后重新构建。
 
 ## Go 数据库版本管理
 
@@ -312,6 +301,6 @@ PostgreSQL 与 MySQL 的 `sf verify` 通过 Atlas 在 Docker 中回放迁移。�
 
 ## 验证本仓库
 
-只改一个应用时，在该应用目录运行一次 `task verify`。任务会生成代码，运行前后端测试、[严格质量检查](ecosystem.md#严格质量验收)和构建。若同时修改了两个应用，在仓库根目录执行 `task verify` 即可依次验收 Todo 和 Wiki。应用验收不需要安装 Lean 或编写轨迹采集器。
+只改一个应用时，在该应用目录运行一次 `task verify`。任务会生成代码，运行前后端测试、[严格质量检查](ecosystem.md#严格质量验收)和构建。若同时修改了两个应用，在仓库根目录执行 `task verify` 即可依次验收 Todo 和 Wiki。
 
-维护框架模型时，`task test:models` 检查模型解析、语义和证书。`task test:formal` 使用框架的作业和流水线契约独立重放证明。详见[维护说明](HANDOFF.md#框架模型与证明)。
+维护框架代码时，运行 `task check:framework` 进行快速契约和单元测试，或运行 `task test:framework` 执行完整框架测试。详见[维护说明](HANDOFF.md#框架检查)。

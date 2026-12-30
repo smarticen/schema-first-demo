@@ -27,33 +27,73 @@ func (model *ProjectModel) applicationPort(b *Bindings) ([]byte, error) {
 		declared[name] = true
 		return nil
 	}
-	overrides := make(map[string]bool, len(b.Overrides))
-	for _, name := range b.Overrides {
-		if overrides[name] {
-			return nil, fmt.Errorf("duplicate CRUD override %q", name)
-		}
-		overrides[name] = true
-	}
 	for _, svc := range model.PublicServices() {
 		for _, method := range svc.Methods {
 			if svc.IsCRUD && method.CRUDRole != "" {
-				if !overrides[method.GoName] {
-					continue
-				}
-				delete(overrides, method.GoName)
-				crudPortMethod(g, svc, method)
-			} else {
-				rpcPortMethod(g, model.contractPackage(svc), method)
+				continue
 			}
+			rpcPortMethod(g, model.contractPackage(svc), method)
 			if err := declare(method.GoName); err != nil {
 				return nil, err
 			}
 		}
 	}
-	for name := range overrides {
-		return nil, fmt.Errorf("unknown CRUD override %q", name)
-	}
 	ctx := protogen.GoImportPath("context").Ident("Context")
+	id := protogen.GoImportPath("github.com/google/uuid").Ident("UUID")
+	hooks := make(map[string]bool, len(b.Hooks))
+	for _, name := range b.Hooks {
+		if hooks[name] {
+			return nil, fmt.Errorf("duplicate CRUD hook %q", name)
+		}
+		hooks[name] = true
+	}
+	for _, svc := range model.PublicServices() {
+		if !svc.IsCRUD {
+			continue
+		}
+		for _, method := range svc.Methods {
+			switch method.CRUDRole {
+			case "create", "update", "delete", "get", "list":
+			default:
+				continue
+			}
+			for _, prefix := range []string{"Before", "After"} {
+				name := prefix + method.GoName
+				if !hooks[name] {
+					continue
+				}
+				delete(hooks, name)
+				if err := declare(name); err != nil {
+					return nil, err
+				}
+				switch method.CRUDRole {
+				case "create", "update":
+					g.P(name, "(", ctx, ", *", svc.Resource, ") error")
+				case "delete":
+					if prefix == "Before" {
+						g.P(name, "(", ctx, ", ", id, ") (", ctx, ", error)")
+					} else {
+						g.P(name, "(", ctx, ", ", id, ") error")
+					}
+				case "get":
+					if prefix == "Before" {
+						g.P(name, "(", ctx, ", ", id, ") (", ctx, ", error)")
+					} else {
+						g.P(name, "(", ctx, ", *", svc.Resource, ") error")
+					}
+				case "list":
+					if prefix == "Before" {
+						g.P(name, "(", ctx, ", *ListOptions) (", ctx, ", error)")
+					} else {
+						g.P(name, "(", ctx, ", []*", svc.Resource, ") error")
+					}
+				}
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(hooks)) {
+		return nil, fmt.Errorf("unknown CRUD hook %q", name)
+	}
 	for _, hook := range []struct {
 		enabled bool
 		name    string

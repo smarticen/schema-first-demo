@@ -102,7 +102,7 @@ func TestDispositionAndPermanentTopicIdentity(t *testing.T) {
 		t.Fatal("second request changed saved target", report)
 	}
 	s.refresh("succeeded")
-	checkCall(t, s.work.DeleteSource(t.Context(), oldSource.ID))
+	checkCall(t, s.deleteSource(t.Context(), oldSource.ID))
 	s.source("打印", "新材料", other, map[string]string{"topic": "打印"})
 	s.refresh("succeeded")
 	if current := s.byTitle("打印"); current.TopicId == old.TopicId || current.TopicId == "" {

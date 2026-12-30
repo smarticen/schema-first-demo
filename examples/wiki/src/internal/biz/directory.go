@@ -40,7 +40,7 @@ func (work *Workspace) ReadPublishedPage(ctx context.Context, req *wiki.ReadPubl
 		if err != nil {
 			return err
 		}
-		page, err := work.GetWikiPage(ctx, uuidFrom(id))
+		page, err := work.readWikiPage(ctx, uuidFrom(id))
 		if err != nil {
 			return err
 		}

@@ -81,7 +81,7 @@ func TestConflictOutsideRecall(t *testing.T) {
 	if statuses["稳定"] != "conflict" || statuses["试用"] != "certain" || statuses["春季"] != "certain" {
 		s.Fatal(statuses)
 	}
-	checkCall(t, s.work.DeleteSource(s.Context(), no.ID))
+	checkCall(t, s.deleteSource(s.Context(), no.ID))
 	s.decision(q, "certain", "开")
 	s.decision(switchRequest(page.TopicId, "试用"), "unknown", "")
 }
@@ -138,7 +138,7 @@ func TestWholeWitnessBudgetAndFreshness(t *testing.T) {
 	s.decision(q, "unavailable", "")
 	s.refresh("succeeded")
 	s.decision(q, "certain", "开")
-	checkCall(t, s.work.DeleteSource(s.Context(), other.ID))
+	checkCall(t, s.deleteSource(s.Context(), other.ID))
 	s.decision(q, "unavailable", "")
 	q.EvidenceBudget = 2
 	s.decision(q, "certain", "开")

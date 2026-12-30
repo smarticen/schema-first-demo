@@ -113,12 +113,8 @@ func (uc *{{.Service.Resource}}Usecase) Create{{.Service.Resource}}(ctx context.
 	}
 	return uc.repo.Create{{.Service.Resource}}(ctx, item)
 }
-{{- if and (or (eq .Dialect "sqlite") (eq (index .Service.Meta "sf.starter") "crud")) .Service.HasUpdateMask}}
-
-// With{{.Service.Resource}}Update keeps a masked read, merge and write in the same
-// transaction when the repository supports it. Custom repositories retain
-// their existing interface and may supply their own transaction boundary.
-func (uc *{{.Service.Resource}}Usecase) With{{.Service.Resource}}Update(ctx context.Context, fn func(context.Context) error) error {
+// InTx executes fn inside a transaction when the usecase or repository supports it.
+func (uc *{{.Service.Resource}}Usecase) InTx(ctx context.Context, fn func(context.Context) error) error {
 {{- if .Service.NeedsTx}}
 	if uc.tx != nil {
 		return uc.tx.InTx(ctx, fn)
@@ -128,6 +124,14 @@ func (uc *{{.Service.Resource}}Usecase) With{{.Service.Resource}}Update(ctx cont
 		return tx.InTx(ctx, fn)
 	}
 	return fn(ctx)
+}
+{{- if and (or (eq .Dialect "sqlite") (eq (index .Service.Meta "sf.starter") "crud")) .Service.HasUpdateMask}}
+
+// With{{.Service.Resource}}Update keeps a masked read, merge and write in the same
+// transaction when the repository supports it. Custom repositories retain
+// their existing interface and may supply their own transaction boundary.
+func (uc *{{.Service.Resource}}Usecase) With{{.Service.Resource}}Update(ctx context.Context, fn func(context.Context) error) error {
+	return uc.InTx(ctx, fn)
 }
 {{- end}}
 

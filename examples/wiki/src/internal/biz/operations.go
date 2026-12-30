@@ -6,15 +6,10 @@ import (
 	gen "example.com/wiki/internal/biz"
 )
 
-func (work *Workspace) CreateWikiPage(ctx context.Context, item *gen.WikiPage) (*gen.WikiPage, error) {
-	if err := work.CitePage(ctx, item); err != nil {
-		return nil, err
-	}
-	return work.pages.CreateWikiPage(ctx, item)
+func (work *Workspace) BeforeCreateWikiPage(ctx context.Context, item *gen.WikiPage) error {
+	return work.CitePage(ctx, item)
 }
-func (work *Workspace) UpdateWikiPage(ctx context.Context, item *gen.WikiPage) (*gen.WikiPage, error) {
-	if err := work.CitePage(ctx, item); err != nil {
-		return nil, err
-	}
-	return work.pages.UpdateWikiPage(ctx, item)
+
+func (work *Workspace) BeforeUpdateWikiPage(ctx context.Context, item *gen.WikiPage) error {
+	return work.CitePage(ctx, item)
 }

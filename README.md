@@ -41,7 +41,7 @@ task --dir examples/wiki generate
 
 在仓库根目录运行 `task verify:all`，脚手架与示例并行检查，共用十分钟上限。只检查两个示例用 `task verify`，单个应用用 `task --dir examples/wiki verify` 或 `task --dir examples/todo verify`。工具与范围见[本地检查](CONTRIBUTING.md#本地检查)。
 
-`task verify:ci` 在 CI 中为每个示例执行一次完整生成、严格质量检查、应用测试和编译。数据库实例回放、框架证明与全浏览器回归有独立入口。开发和交付应用无需 Lean。
+`task verify:ci` 在 CI 中为每个示例执行一次完整生成、严格质量检查、应用测试和编译。数据库实例回放与全浏览器回归有独立入口。
 
 ## 开发自己的应用
 

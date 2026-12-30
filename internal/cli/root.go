@@ -35,7 +35,6 @@ func NewRootCommand() *cobra.Command {
 		newMigrateCmd(),
 		newDocsCmd(),
 		newLintCmd(),
-		newProveCmd(),
 		newGenerateCmd(),
 		newQualityCmd(),
 		newDevCmd(),

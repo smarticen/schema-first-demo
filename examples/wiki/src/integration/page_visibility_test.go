@@ -25,7 +25,7 @@ func checkDirectoryVisibility(s scenario, key string, expected bool) {
 	match := func(p *wiki.PageListing) bool { return p.PageKey == key }
 	// s.pages() deliberately accesses the compiler repository, which keeps
 	// pending material for reconciliation. Exercise the public list here.
-	pages, err := s.work.ListWikiPages(ctx, gen.ListScope("space_id", s.space))
+	pages, err := s.listWikiPages(ctx, gen.ListScope("space_id", s.space))
 	checkCall(s.T, err)
 	contains := slices.ContainsFunc(pages, func(p *gen.WikiPage) bool { return p.PageKey == key })
 	if all.Total != summary.Total || int(all.Total) != len(pages) || len(all.Items) != len(pages) ||

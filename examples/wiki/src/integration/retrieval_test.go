@@ -30,7 +30,7 @@ func (s scenario) review(page *wiki.WikiPage, index int, decision string) {
 }
 func (s scenario) saveAndSync(doc *gen.Source) string {
 	s.Helper()
-	saved, err := s.work.UpdateSource(s.Context(), doc)
+	saved, err := s.updateSource(s.Context(), doc)
 	checkCall(s.T, err)
 	*doc = *saved
 	snap, _, err := s.work.Sync(s.Context(), doc.ID.String(), false)
@@ -151,7 +151,7 @@ func TestWithdrawingIndependentEvidence(t *testing.T) {
 	if preview.Entries != 1 || preview.Pages != 1 || !slices.Equal(preview.AffectedTitles, []string{"重试"}) {
 		t.Fatal(preview)
 	}
-	checkCall(t, s.work.DeleteSource(t.Context(), a.ID))
+	checkCall(t, s.deleteSource(t.Context(), a.ID))
 	kept := s.read(key)
 	if len(kept.SourceRefs) != 1 || !strings.HasPrefix(kept.SourceRefs[0], b.ID.String()) || kept.Entries[0].Quality != "quoted" || len(kept.Entries[0].Support) != 1 {
 		t.Fatal(kept)
@@ -160,7 +160,7 @@ func TestWithdrawingIndependentEvidence(t *testing.T) {
 		t.Fatal("withdrawn raw text visible")
 	}
 	s.refresh("succeeded")
-	checkCall(t, s.work.DeleteSource(t.Context(), b.ID))
+	checkCall(t, s.deleteSource(t.Context(), b.ID))
 	result := s.query(&retrieval.SearchKnowledgeRequest{Query: "更新配置"})
 	if len(result.WikiHits)+len(result.RawHits)+len(s.pages()) != 0 {
 		t.Fatal("withdrawn claim still visible", result)
@@ -175,7 +175,7 @@ func TestWithdrawingRequiredDependency(t *testing.T) {
 	s.source("帮助", "配置查询", guide, map[string]string{"belongs": "BI", "supports": "7.0"})
 	ref := s.source("目录", "查看 [[wiki:guides/帮助.md|帮助]]", nil, nil)
 	s.refresh("succeeded")
-	checkCall(t, s.work.DeleteSource(t.Context(), p.ID))
+	checkCall(t, s.deleteSource(t.Context(), p.ID))
 	if len(s.pages()) != 1 || s.read("sources/"+ref.ID.String()).MarkdownBody != "查看 帮助" {
 		t.Fatal("dangling relation or link", s.pages())
 	}
@@ -237,7 +237,7 @@ func TestWithdrawalRebuildsTitleFromSurvivingRecord(t *testing.T) {
 	if s.read(key).Title == b.Name {
 		a, b = b, a
 	}
-	checkCall(t, s.work.DeleteSource(s.Context(), a.ID))
+	checkCall(t, s.deleteSource(s.Context(), a.ID))
 	page := s.read(key)
 	if page.Title != b.Name || len(page.SourceRefs) != 1 || !strings.HasPrefix(page.SourceRefs[0], b.ID.String()+"@") {
 		t.Fatal("retained name or evidence of a withdrawn occurrence", page)

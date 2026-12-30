@@ -32,16 +32,10 @@ func (ref *reference) erDiagramMarkdown() string {
 	}
 	tables := append([]dbsnapshot.Table(nil), ref.DB.Tables...)
 	sort.Slice(tables, func(i, j int) bool { return tables[i].Name < tables[j].Name })
-
-	var b strings.Builder
-	b.WriteString("```mermaid\nerDiagram\n")
-	for _, t := range tables {
-		fmt.Fprintf(&b, "    %s {\n", sanitizeMermaidType(t.Name))
-		for _, c := range t.Columns {
-			fmt.Fprintf(&b, "        %s %s\n", sanitizeMermaidType(c.Type), sanitizeMermaidType(c.Name))
-		}
-		b.WriteString("    }\n")
+	type erRel struct {
+		ParentTable, Table, Label string
 	}
+	var rels []erRel
 	for _, r := range ref.DB.Relations {
 		if r.Table == "" || r.ParentTable == "" {
 			continue
@@ -50,13 +44,12 @@ func (ref *reference) erDiagramMarkdown() string {
 		if label == "" {
 			label = "fk"
 		}
-		fmt.Fprintf(&b, "    %s ||--o{ %s : \"%s\"\n",
-			sanitizeMermaidType(r.ParentTable),
-			sanitizeMermaidType(r.Table),
-			label)
+		rels = append(rels, erRel{ParentTable: r.ParentTable, Table: r.Table, Label: label})
 	}
-	b.WriteString("```\n")
-	return b.String()
+	return renderDocTemplate("er_diagram", struct {
+		Tables    []dbsnapshot.Table
+		Relations []erRel
+	}{Tables: tables, Relations: rels})
 }
 
 func (d *richDocs) roleCapabilityMarkdown() string {
@@ -120,73 +113,52 @@ func (d *richDocs) roleCapabilityMarkdown() string {
 }
 
 func (ref *reference) productOverviewMarkdown(site docSite) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# %s 产品概览与模块全景\n\n", site.Name)
+	data := struct {
+		Name           string
+		Positioning    string
+		PainPoints     []string
+		Principles     []string
+		PersonaHeaders []string
+		PersonaRows    [][]string
+		ModuleHeaders  []string
+		ModuleRows     [][]string
+		DomainHeaders  []string
+		DomainRows     [][]string
+	}{
+		Name:           site.Name,
+		PersonaHeaders: []string{"角色", "标识", "说明", "关键权限"},
+		ModuleHeaders:  []string{"模块", "分期", "职责", "关联服务"},
+		DomainHeaders:  []string{"领域", "服务 / 模块", "RPC 数"},
+	}
 	if site.Overview != nil {
-		if strings.TrimSpace(site.Overview.Positioning) != "" {
-			b.WriteString("## 产品定位\n\n" + strings.TrimSpace(site.Overview.Positioning) + "\n\n")
-		}
-		if len(site.Overview.PainPoints) > 0 {
-			b.WriteString("## 背景与痛点\n\n")
-			for i, p := range site.Overview.PainPoints {
-				fmt.Fprintf(&b, "%d. %s\n", i+1, p)
-			}
-			b.WriteString("\n")
-		}
-		if len(site.Overview.Principles) > 0 {
-			b.WriteString("## 核心原则\n\n")
-			for _, p := range site.Overview.Principles {
-				fmt.Fprintf(&b, "- %s\n", p)
-			}
-			b.WriteString("\n")
-		}
+		data.Positioning = strings.TrimSpace(site.Overview.Positioning)
+		data.PainPoints = site.Overview.PainPoints
+		data.Principles = site.Overview.Principles
 	}
-
-	if len(site.Personas) > 0 {
-		b.WriteString("## 目标角色\n\n")
-		var rows [][]string
-		for _, p := range site.Personas {
-			perms := "—"
-			if len(p.Permissions) > 0 {
-				perms = codeList(p.Permissions)
-			}
-			rows = append(rows, []string{p.Name, "`" + p.Role + "`", p.Description, perms})
+	for _, p := range site.Personas {
+		perms := "—"
+		if len(p.Permissions) > 0 {
+			perms = codeList(p.Permissions)
 		}
-		b.WriteString(mdTable([]string{"角色", "标识", "说明", "关键权限"}, rows))
-		b.WriteString("\n")
+		data.PersonaRows = append(data.PersonaRows, []string{p.Name, "`" + p.Role + "`", p.Description, perms})
 	}
-
-	if len(site.Modules) > 0 {
-		b.WriteString("## 产品模块全景\n\n")
-		var rows [][]string
-		for _, m := range site.Modules {
-			svcs := "—"
-			if len(m.Services) > 0 {
-				svcs = codeList(m.Services)
-			}
-			phase := m.Phase
-			if phase == "" {
-				phase = "p1"
-			}
-			rows = append(rows, []string{m.Name, phase, m.Summary, svcs})
+	for _, m := range site.Modules {
+		svcs := "—"
+		if len(m.Services) > 0 {
+			svcs = codeList(m.Services)
 		}
-		b.WriteString(mdTable([]string{"模块", "分期", "职责", "关联服务"}, rows))
-		b.WriteString("\n")
+		phase := m.Phase
+		if phase == "" {
+			phase = "p1"
+		}
+		data.ModuleRows = append(data.ModuleRows, []string{m.Name, phase, m.Summary, svcs})
 	}
-
 	if ref.Docs != nil && len(ref.Docs.Services) > 0 {
-		b.WriteString("## 领域服务汇总（自动提取自 Protobuf）\n\n")
 		byDomain := map[string][]*richService{}
 		for _, s := range ref.Docs.Services {
 			byDomain[s.Domain] = append(byDomain[s.Domain], s)
 		}
-		var domains []string
-		for d := range byDomain {
-			domains = append(domains, d)
-		}
-		sort.Strings(domains)
-		var rows [][]string
-		for _, d := range domains {
+		for _, d := range sortedKeys(byDomain) {
 			svcs := byDomain[d]
 			rpcCount := 0
 			var names []string
@@ -194,42 +166,34 @@ func (ref *reference) productOverviewMarkdown(site docSite) string {
 				names = append(names, s.Name)
 				rpcCount += len(s.Methods)
 			}
-			rows = append(rows, []string{"`" + d + "`", codeList(names), fmt.Sprint(rpcCount)})
+			data.DomainRows = append(data.DomainRows, []string{"`" + d + "`", codeList(names), fmt.Sprint(rpcCount)})
 		}
-		b.WriteString(mdTable([]string{"领域", "服务 / 模块", "RPC 数"}, rows))
 	}
-	return b.String()
+	return renderDocTemplate("product_overview", data)
 }
 
 func (ref *reference) moduleMarkdown(mod docModule) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n\n", mod.Name)
-	if mod.Phase != "" {
-		fmt.Fprintf(&b, "- **分期**：`%s`\n", mod.Phase)
+	data := struct {
+		Name           string
+		Phase          string
+		Summary        string
+		ConceptHeaders []string
+		ConceptRows    [][]string
+		Invariants     []string
+		APIHeaders     []string
+		APIRows        [][]string
+	}{
+		Name:           mod.Name,
+		Phase:          mod.Phase,
+		Summary:        mod.Summary,
+		ConceptHeaders: []string{"概念", "说明"},
+		Invariants:     mod.Invariants,
+		APIHeaders:     []string{"服务", "RPC", "路由", "鉴权", "说明"},
 	}
-	if mod.Summary != "" {
-		fmt.Fprintf(&b, "- **核心职责**：%s\n", mod.Summary)
-	}
-	b.WriteString("\n")
-	if len(mod.Concepts) > 0 {
-		b.WriteString("## 核心概念\n\n")
-		var rows [][]string
-		for _, c := range mod.Concepts {
-			rows = append(rows, []string{"**" + c.Term + "**", c.Description})
-		}
-		b.WriteString(mdTable([]string{"概念", "说明"}, rows))
-		b.WriteString("\n")
-	}
-	if len(mod.Invariants) > 0 {
-		b.WriteString("## 业务规则与不变量\n\n")
-		for i, inv := range mod.Invariants {
-			fmt.Fprintf(&b, "%d. %s\n", i+1, inv)
-		}
-		b.WriteString("\n")
+	for _, c := range mod.Concepts {
+		data.ConceptRows = append(data.ConceptRows, []string{"**" + c.Term + "**", c.Description})
 	}
 	if ref.Docs != nil && len(mod.Services) > 0 {
-		b.WriteString("## 关联接口\n\n")
-		var rows [][]string
 		svcSet := map[string]bool{}
 		for _, s := range mod.Services {
 			svcSet[s] = true
@@ -243,14 +207,11 @@ func (ref *reference) moduleMarkdown(mod docModule) string {
 				if m.HTTPPath != "" {
 					route = "`" + m.HTTPMethod + " " + m.HTTPPath + "`"
 				}
-				rows = append(rows, []string{"`" + s.Name + "`", "`" + m.Name + "`", route, authLabel(m), m.Comment})
+				data.APIRows = append(data.APIRows, []string{"`" + s.Name + "`", "`" + m.Name + "`", route, authLabel(m), m.Comment})
 			}
 		}
-		if len(rows) > 0 {
-			b.WriteString(mdTable([]string{"服务", "RPC", "路由", "鉴权", "说明"}, rows))
-		}
 	}
-	return b.String()
+	return renderDocTemplate("module", data)
 }
 
 func sanitizeSeqActor(s string) string {
@@ -262,17 +223,15 @@ func sanitizeSeqActor(s string) string {
 }
 
 func (ref *reference) workflowsMarkdown(site docSite) string {
-	var b strings.Builder
-	b.WriteString("# 关键业务流程\n\n")
+	type stepView struct{ Actor, Target, Label string }
+	type wfView struct {
+		Title, Description string
+		Steps              []stepView
+	}
+	views := make([]wfView, 0, len(site.Workflows))
 	for _, wf := range site.Workflows {
-		fmt.Fprintf(&b, "## %s\n\n", wf.Title)
-		if wf.Description != "" {
-			b.WriteString(wf.Description + "\n\n")
-		}
-		b.WriteString("```mermaid\nsequenceDiagram\n")
+		v := wfView{Title: wf.Title, Description: wf.Description, Steps: make([]stepView, 0, len(wf.Steps))}
 		for _, st := range wf.Steps {
-			actor := sanitizeSeqActor(st.Actor)
-			target := sanitizeSeqActor(st.Target)
 			label := st.Action
 			if st.RPC != "" {
 				label += " [" + st.RPC + "]"
@@ -280,17 +239,19 @@ func (ref *reference) workflowsMarkdown(site docSite) string {
 			if st.Event != "" {
 				label += " (event: " + st.Event + ")"
 			}
-			fmt.Fprintf(&b, "    %s->>%s: %s\n", actor, target, strings.ReplaceAll(label, "\n", " "))
+			v.Steps = append(v.Steps, stepView{
+				Actor:  sanitizeSeqActor(st.Actor),
+				Target: sanitizeSeqActor(st.Target),
+				Label:  strings.ReplaceAll(label, "\n", " "),
+			})
 		}
-		b.WriteString("```\n\n")
+		views = append(views, v)
 	}
-	return b.String()
+	return renderDocTemplate("workflows", views)
 }
 
 func (ref *reference) acceptanceMarkdown(site docSite) string {
-	var b strings.Builder
-	b.WriteString("# 验收场景矩阵\n\n")
-	var rows [][]string
+	rows := make([][]string, 0, len(site.Acceptance))
 	for _, a := range site.Acceptance {
 		phase := a.Phase
 		if phase == "" {
@@ -302,6 +263,11 @@ func (ref *reference) acceptanceMarkdown(site docSite) string {
 		}
 		rows = append(rows, []string{"`" + a.ID + "`", phase, a.Scenario, a.Expected, testRef})
 	}
-	b.WriteString(mdTable([]string{"编号", "分期", "操作场景", "预期结果", "自动化验证"}, rows))
-	return b.String()
+	return catalogMarkdown(
+		"验收场景矩阵",
+		"",
+		"",
+		[]string{"编号", "分期", "操作场景", "预期结果", "自动化验证"},
+		rows,
+	)
 }

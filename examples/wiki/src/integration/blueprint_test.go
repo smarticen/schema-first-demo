@@ -97,7 +97,7 @@ func TestBlueprintOrderedProjectionAndReview(t *testing.T) {
 	plan = s.schema(plan)
 	s.refresh("succeeded")
 	plan.Questions = encodeSchema(t, next.Questions)
-	if _, err = s.work.UpdateMetaSchema(t.Context(), plan); err == nil || !strings.Contains(err.Error(), "退役") {
+	if _, err = s.updateMetaSchema(t.Context(), plan); err == nil || !strings.Contains(err.Error(), "退役") {
 		t.Fatal("retired question was reused", err)
 	}
 }
@@ -164,7 +164,7 @@ func TestBlueprintQuestionDefaultSurvivesWithdrawalAndArchive(t *testing.T) {
 	model.Questions = encodeSchema(t, questions)
 	model = s.schema(model)
 	s.refresh("succeeded")
-	checkCall(t, s.work.DeleteSource(t.Context(), raw.ID))
+	checkCall(t, s.deleteSource(t.Context(), raw.ID))
 	check()
 	checkCall(t, s.retire(model, "archive", ""))
 	s.refresh("succeeded")
@@ -198,7 +198,7 @@ func TestBlueprintQuestionMeaning(t *testing.T) {
 	}
 	first.Meaning = "是否要求停用"
 	model.Questions = encodeSchema(t, forms)
-	if _, err := s.work.UpdateMetaSchema(t.Context(), model); err == nil || !strings.Contains(err.Error(), "含义") {
+	if _, err := s.updateMetaSchema(t.Context(), model); err == nil || !strings.Contains(err.Error(), "含义") {
 		t.Fatalf("changed meaning accepted %v", err)
 	}
 	// Replacing the ID is allowed only as a draft. An active declaration

@@ -119,9 +119,9 @@ func (s scenario) checkPageDelivery(key, status, value string) {
 	page := s.read(key)
 	assertPageDecision(s.T, page.Entries, status, value)
 	id := uuid.MustParse(page.Id)
-	p, err := s.work.GetWikiPage(s.Context(), id)
+	p, err := s.getWikiPage(s.Context(), id)
 	checkCall(s.T, err)
-	pages, err := s.work.ListWikiPages(s.Context(), gen.ListScope("space_id", s.space))
+	pages, err := s.listWikiPages(s.Context(), gen.ListScope("space_id", s.space))
 	checkCall(s.T, err)
 	found := 0
 	for _, item := range append(pages, p) {
@@ -178,6 +178,6 @@ func TestMCPResolvesWholeSpace(t *testing.T) {
 	_, _, err = s.work.Sync(l.ctx, rival.ID.String(), false)
 	checkCall(t, err)
 	check("conflict", "")
-	checkCall(t, s.work.DeleteSource(l.ctx, rival.ID))
+	checkCall(t, s.deleteSource(l.ctx, rival.ID))
 	check("certain", "开")
 }

@@ -8,8 +8,6 @@ import (
 
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
 	"schema-first-demo/internal/codegen"
-	"schema-first-demo/internal/conformance"
-	"schema-first-demo/internal/semantics"
 
 	"google.golang.org/genproto/googleapis/api/annotations"
 	"google.golang.org/protobuf/compiler/protogen"
@@ -88,13 +86,6 @@ func TestFieldBehaviorBindings(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-		}
-		src, err := semantics.Read(fds, v2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT, include)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := conformance.NodeRuntime(web, src, true); err != nil {
-			t.Fatal(err)
 		}
 	}
 }

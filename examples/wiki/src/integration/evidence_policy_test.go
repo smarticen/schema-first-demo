@@ -83,7 +83,7 @@ func TestScopedReviewLosesWithdrawnPolicy(t *testing.T) {
 	if h := s.query(q).WikiHits; len(h) != 1 || h[0].Authoritative || h[0].Coverage != "covered" || h[0].Quality != "questioned" {
 		t.Fatal("missing declared coverage", h)
 	}
-	checkCall(t, s.work.DeleteSource(t.Context(), policy.ID))
+	checkCall(t, s.deleteSource(t.Context(), policy.ID))
 	if page := s.read("platforms/a.md"); page.Comparisons["labels"] != "" {
 		t.Fatal("orphaned comparison", page)
 	}
@@ -126,7 +126,7 @@ func TestSharedPredicateAcrossPages(t *testing.T) {
 	if h := s.query(q).WikiHits; len(h) != 1 || h[0].Authoritative || h[0].Quality != "conflict" {
 		t.Fatal("filter hid a conflict", h)
 	}
-	checkCall(t, s.work.DeleteSource(t.Context(), b.ID))
+	checkCall(t, s.deleteSource(t.Context(), b.ID))
 	s.refresh("succeeded")
 	if h := s.query(q).WikiHits; len(h) != 1 || h[0].Authoritative {
 		t.Fatal("deleting a conflict revived an old review", h)

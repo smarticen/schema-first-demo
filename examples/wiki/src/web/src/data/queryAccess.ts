@@ -1,12 +1,13 @@
-import { Code, ConnectError } from "@connectrpc/connect";
+import {
+  activeReadOptions,
+  isAccessLostError,
+  visibleQueryData,
+} from "@gen/sdk";
 
 // Keep privileged results only for the mounted view. A background failure
 // leaves the last successful data in TanStack Query, even after a denial.
 export const activeRead = {
-  gcTime: 0,
-  retry: false,
-  refetchOnWindowFocus: "always",
-  refetchOnReconnect: "always",
+  ...activeReadOptions,
   refetchInterval: 30_000,
 } as const;
 
@@ -16,27 +17,8 @@ export function workspaceKey(email: string, id: string) {
   return ["workspace", email, id, crypto.randomUUID()] as const;
 }
 
-export function visibleData<T>(
-  result: {
-    data: T | undefined;
-    isSuccess: boolean;
-    isPlaceholderData: boolean;
-  },
-  matches = true,
-) {
-  return matches && result.isSuccess && !result.isPlaceholderData
-    ? result.data
-    : undefined;
-}
-
-export function lostAccess(error: unknown) {
-  return (
-    !!error &&
-    [Code.PermissionDenied, Code.Unauthenticated, Code.NotFound].includes(
-      ConnectError.from(error).code,
-    )
-  );
-}
+export const visibleData = visibleQueryData;
+export const lostAccess = isAccessLostError;
 
 // The home response has one role for the signed-in user in each space.
 // Retain just the current one and discard all unrelated summaries.

@@ -1,0 +1,81 @@
+{{- define "er_diagram" -}}
+```mermaid
+erDiagram
+{{- range .Tables}}
+    {{sanitizeMermaidType .Name}} {
+{{- range .Columns}}
+        {{sanitizeMermaidType .Type}} {{sanitizeMermaidType .Name}}
+{{- end}}
+    }
+{{- end}}
+{{- range .Relations}}
+    {{sanitizeMermaidType .ParentTable}} ||--o{ {{sanitizeMermaidType .Table}} : "{{.Label}}"
+{{- end}}
+```
+{{end -}}
+{{- define "product_overview" -}}
+# {{.Name}} 产品概览与模块全景
+
+{{if .Positioning}}## 产品定位
+
+{{.Positioning}}
+
+{{end -}}
+{{if .PainPoints}}## 背景与痛点
+
+{{range $i, $p := .PainPoints}}{{add1 $i}}. {{$p}}
+{{end}}
+{{end -}}
+{{if .Principles}}## 核心原则
+
+{{range .Principles}}- {{.}}
+{{end}}
+{{end -}}
+{{if .PersonaRows}}## 目标角色
+
+{{mdTable .PersonaHeaders .PersonaRows}}
+{{end -}}
+{{if .ModuleRows}}## 产品模块全景
+
+{{mdTable .ModuleHeaders .ModuleRows}}
+{{end -}}
+{{if .DomainRows}}## 领域服务汇总（自动提取自 Protobuf）
+
+{{mdTable .DomainHeaders .DomainRows}}{{end -}}
+{{- end -}}
+{{- define "module" -}}
+# {{.Name}}
+
+{{if .Phase}}- **分期**：`{{.Phase}}`
+{{end -}}
+{{if .Summary}}- **核心职责**：{{.Summary}}
+{{end}}
+{{if .ConceptRows}}## 核心概念
+
+{{mdTable .ConceptHeaders .ConceptRows}}
+{{end -}}
+{{if .Invariants}}## 业务规则与不变量
+
+{{range $i, $inv := .Invariants}}{{add1 $i}}. {{$inv}}
+{{end}}
+{{end -}}
+{{if .APIRows}}## 关联接口
+
+{{mdTable .APIHeaders .APIRows}}{{end -}}
+{{- end -}}
+{{- define "workflows" -}}
+# 关键业务流程
+
+{{range .}}## {{.Title}}
+
+{{if .Description}}{{.Description}}
+
+{{end}}```mermaid
+sequenceDiagram
+{{- range .Steps}}
+    {{.Actor}}->>{{.Target}}: {{.Label}}
+{{- end}}
+```
+
+{{end -}}
+{{- end -}}

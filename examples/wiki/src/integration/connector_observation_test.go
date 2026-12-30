@@ -73,7 +73,7 @@ func TestKnownChangeWhileDownloading(t *testing.T) {
 	if len(hits.RawHits)+len(hits.WikiHits) != 0 {
 		t.Fatal("superseded text exposed during download", hits)
 	}
-	checkCall(t, s.work.DeleteSource(t.Context(), root.ID))
+	checkCall(t, s.deleteSource(t.Context(), root.ID))
 	release()
 	if err := <-finished; err == nil {
 		t.Fatal("delayed synchronization committed after withdrawal")

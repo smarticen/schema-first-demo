@@ -10,12 +10,10 @@ import (
 	"schema-first-demo/internal/archir"
 	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/lint"
-	"schema-first-demo/internal/semantics"
 	"schema-first-demo/internal/sfopts"
 
 	"google.golang.org/protobuf/compiler/protogen"
 	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/types/descriptorpb"
 )
 
 // Application describes the selected contracts and the subset that requires
@@ -53,16 +51,11 @@ func Architecture(gen *protogen.Plugin, fallback v2.TargetLanguage) (*archir.Arc
 
 // ValidateProjection also protects direct protoc and Buf invocations. Resolve
 // the roots from the original wire request, independently of protogen.File.Generate.
-func ValidateProjection(gen *protogen.Plugin, arch *archir.Architecture, fallback v2.TargetLanguage) error {
+func ValidateProjection(gen *protogen.Plugin, arch *archir.Architecture, _ v2.TargetLanguage) error {
 	if err := ValidateArchitecture(arch); err != nil {
 		return err
 	}
-	roots, err := generationInputs(gen)
-	if err != nil {
-		return err
-	}
-	fds := &descriptorpb.FileDescriptorSet{File: gen.Request.GetProtoFile()}
-	_, err = semantics.Check(fds, fallback, func(path string) bool { return roots[path] }, arch)
+	_, err := generationInputs(gen)
 	return err
 }
 

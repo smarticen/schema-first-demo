@@ -181,7 +181,7 @@ func scaleFixture(b *testing.B, n int) scaleApp {
 		b.Fatal(err)
 	}
 	id := space.ID.String()
-	kind, err := f.work.CreateMetaSchema(ctx, &gen.MetaSchema{
+	kind, err := f.createMetaSchema(ctx, &gen.MetaSchema{
 		SpaceId: id, SchemaKey: "bench", Title: "指南", Properties: json.RawMessage(`[{"key":"team","value_type":"text"}]`),
 	})
 	if err != nil {

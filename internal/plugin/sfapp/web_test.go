@@ -37,8 +37,8 @@ func TestStandaloneWebLayout(t *testing.T) {
 			}
 			ui := tc.view != sftypescript.Headless
 			for name, want := range map[string]bool{
-				"package-lock.json": true, "buf.gen.typescript.yaml": false,
-				"index.html": ui, "src/main.tsx": ui, "src/rpc.ts": tc.view == sftypescript.Console,
+				"buf.gen.typescript.yaml": false,
+				"index.html":              ui, "src/main.tsx": ui, "src/rpc.ts": tc.view == sftypescript.Console,
 				"server/main.ts": tc.node, "server/config.ts": tc.node,
 				"server/resource.ts":              tc.node && tc.view == sftypescript.CRUD,
 				"server/db/postgres/package.json": tc.db == "postgres" && tc.node,

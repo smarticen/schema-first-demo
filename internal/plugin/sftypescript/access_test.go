@@ -1,11 +1,11 @@
 package sftypescript
 
 import (
+	"slices"
 	"testing"
 
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
 	v1 "schema-first-demo/gen/go/sf/v1"
-	"schema-first-demo/internal/semantics"
 	"schema-first-demo/internal/sfopts"
 
 	"google.golang.org/protobuf/proto"
@@ -58,8 +58,18 @@ func TestBrowserPolicyProjection(t *testing.T) {
 			if err := sfopts.ValidateMethodPolicy(linked); err != nil {
 				t.Fatal(err)
 			}
-			if got, want := methodPolicy(linked, false), semantics.MethodPolicy(method); got.Public != tc.public || !got.Equal(want) {
-				t.Fatalf("projected %+v, want %+v", got, want)
+			got := methodPolicy(linked, false)
+			var wantPerms, wantRoles []string
+			var wantScope string
+			switch {
+			case tc.auth != nil:
+				wantPerms, wantRoles, wantScope = tc.auth.GetPermissions(), tc.auth.GetRoles(), tc.auth.GetScopeField()
+			case tc.old != nil:
+				wantPerms, wantRoles, wantScope = tc.old.GetPermissions(), tc.old.GetRoles(), tc.old.GetScopeField()
+			}
+			if got.Public != tc.public || got.TimeoutMS != 1000 || got.ScopeField != wantScope ||
+				!slices.Equal(got.Permissions, wantPerms) || !slices.Equal(got.Roles, wantRoles) {
+				t.Fatalf("projected %+v, want public=%v perms=%v roles=%v scope=%q timeout=1000", got, tc.public, wantPerms, wantRoles, wantScope)
 			}
 		})
 	}

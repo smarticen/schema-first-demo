@@ -127,7 +127,7 @@ func TestTopicOriginsScopeRoleCannotSilentlySelectAnotherEntity(t *testing.T) {
 	}
 	initial := guide.Properties
 	guide.Properties = encodeSchema(t, fields)
-	if _, err := s.work.UpdateMetaSchema(t.Context(), guide); err == nil {
+	if _, err := s.updateMetaSchema(t.Context(), guide); err == nil {
 		t.Fatal("a change of applicability field silently reassigned the step")
 	}
 	force := func(v string) {
@@ -194,7 +194,7 @@ func TestTopicOriginsScopeChangingCatalogCannotTransferUnrestricted(t *testing.T
 		t.Fatal("missing source path warning", report)
 	}
 	guide.Properties = encodeSchema(t, fields)
-	if _, err := s.work.UpdateMetaSchema(t.Context(), guide); err == nil {
+	if _, err := s.updateMetaSchema(t.Context(), guide); err == nil {
 		t.Fatal("unrestricted statement migrated to a different catalog")
 	}
 	station.Config["delivery"] = "华南"

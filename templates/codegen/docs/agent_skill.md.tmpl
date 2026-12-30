@@ -1,0 +1,20 @@
+---
+name: generated-agent-skill
+description: Agent tool catalog generated from Protobuf meta["mcp_tool"] options.
+---
+
+# Agent Tool Catalog
+
+Use the tools below to interact with this application's declared HTTP/MCP endpoints.
+
+| Tool | Service.Method | HTTP Endpoint | Input Fields | Description |
+| --- | --- | --- | --- | --- |
+{{- range .PublicServices}}
+{{- $svc := .}}
+{{- range .Methods}}
+{{- $tool := index .Meta "mcp_tool"}}
+{{- if $tool}}
+| `{{$tool}}` | `{{$svc.FullName}}.{{.GoName}}` | `{{.HTTPMethod}} {{.HTTPPath}}` | {{range $i, $f := .InputFields}}{{if $i}}, {{end}}`{{$f.ProtoName}}`{{end}} | {{.Comment}} |
+{{- end}}
+{{- end}}
+{{- end}}

@@ -269,7 +269,6 @@ type docPage struct {
 	Slug, Group, Title, Summary string
 	Public                      bool
 	Markdown                    string `yaml:"-"`
-	MDX                         string `yaml:"-"`
 	Badge                       string `yaml:"-"`
 	BadgeVariant                string `yaml:"-"`
 }
@@ -410,14 +409,13 @@ func stripLeadingH1(md string) string {
 
 func (ref *reference) pagesForSite(site docSite) []docPage {
 	var out []docPage
-	add := func(slug, group, title, summary, md, mdx, badge, badgeVariant string) {
+	add := func(slug, group, title, summary, md, badge, badgeVariant string) {
 		out = append(out, docPage{
 			Slug:         slug,
 			Group:        group,
 			Title:        title,
 			Summary:      summary,
 			Markdown:     stripLeadingH1(md),
-			MDX:          mdx,
 			Badge:        badge,
 			BadgeVariant: badgeVariant,
 		})
@@ -433,43 +431,43 @@ func (ref *reference) pagesForSite(site docSite) []docPage {
 	)
 
 	if ref.Public {
-		add("reference/models", groupRef, "数据模型", "公开接口使用的消息模式与字段", ref.modelsMarkdown(), "", "", "")
+		add("reference/models", groupRef, "数据模型", "公开接口使用的消息模式与字段", ref.modelsMarkdown(), "", "")
 		if ref.Docs != nil {
-			add("specs/error-catalog", groupGov, "错误目录", "错误码、HTTP 状态与 i18n key", ref.Docs.errorMarkdown(), ref.errorMDX("specs/error-catalog"), "", "")
+			add("specs/error-catalog", groupGov, "错误目录", "错误码、HTTP 状态与 i18n key", ref.Docs.errorMarkdown(), "", "")
 		}
 		return out
 	}
 
 	if ref.Docs != nil {
-		add("product/overview", groupProduct, "产品概览与模块全景", "产品定位、领域模块与目标角色", ref.productOverviewMarkdown(site), ref.productOverviewMDX(site, "product/overview"), "", "")
+		add("product/overview", groupProduct, "产品概览与模块全景", "产品定位、领域模块与目标角色", ref.productOverviewMarkdown(site), "", "")
 		for _, mod := range site.Modules {
 			slugID := strings.ReplaceAll(strings.ToLower(mod.ID), "_", "-")
 			if slugID == "" {
 				continue
 			}
 			slug := "product/module-" + slugID
-			add(slug, groupProduct, mod.Name, mod.Summary, ref.moduleMarkdown(mod), ref.moduleMDX(mod, slug), "", "")
+			add(slug, groupProduct, mod.Name, mod.Summary, ref.moduleMarkdown(mod), "", "")
 		}
 		if len(site.Workflows) > 0 {
-			add("product/workflows", groupProduct, "关键业务流程", "自动生成的 Mermaid 时序图", ref.workflowsMarkdown(site), ref.workflowsMDX(site, "product/workflows"), "", "")
+			add("product/workflows", groupProduct, "关键业务流程", "自动生成的 Mermaid 时序图", ref.workflowsMarkdown(site), "", "")
 		}
 		if len(site.Acceptance) > 0 {
-			add("product/acceptance", groupProduct, "验收场景矩阵", "关键验收操作与预期结果", ref.acceptanceMarkdown(site), ref.acceptanceMDX(site, "product/acceptance"), "", "")
+			add("product/acceptance", groupProduct, "验收场景矩阵", "关键验收操作与预期结果", ref.acceptanceMarkdown(site), "", "")
 		}
 	}
 
-	add("reference/models", groupRef, "数据模型", "接口使用的消息模式与字段", ref.modelsMarkdown(), "", "", "")
-	add("architecture/topology", groupArch, "架构拓扑", "从 Protobuf 契约生成的交互式 LikeC4 架构图", ref.architectureMarkdown(), ref.architectureMDX("architecture/topology"), "", "")
+	add("reference/models", groupRef, "数据模型", "接口使用的消息模式与字段", ref.modelsMarkdown(), "", "")
+	add("architecture/topology", groupArch, "架构拓扑", "从 Protobuf 契约生成的交互式 LikeC4 架构图", ref.architectureMarkdown(), "", "")
 	if ref.Docs != nil {
 		for _, svc := range ref.Docs.Services {
 			slug := "services/" + svc.Slug
-			add(slug, groupSvc, svc.Name, svc.Summary, serviceMarkdown(svc), ref.serviceMDX(svc, slug), "", "")
+			add(slug, groupSvc, svc.Name, svc.Summary, serviceMarkdown(svc), "", "")
 		}
-		add("specs/rbac-matrix", groupGov, "RBAC 与策略矩阵", "鉴权、缓存、限流、幂等与审计声明", ref.Docs.rbacMarkdown(), ref.rbacMDX("specs/rbac-matrix"), "", "")
-		add("specs/error-catalog", groupGov, "错误目录", "错误码、HTTP 状态与 i18n key", ref.Docs.errorMarkdown(), ref.errorMDX("specs/error-catalog"), "", "")
-		add("specs/event-catalog", groupGov, "领域事件目录", "事件生产者与消费者", ref.Docs.eventMarkdown(), ref.eventMDX("specs/event-catalog"), "", "")
-		add("specs/config-reference", groupGov, "配置参考", "配置 Proto 字段说明", ref.Docs.configMarkdown(), "", "", "")
-		add("specs/pii-inventory", groupGov, "PII 数据治理清单", "标记为 PII 的字段与脱敏策略", ref.Docs.piiMarkdown(), ref.piiMDX("specs/pii-inventory"), "", "")
+		add("specs/rbac-matrix", groupGov, "RBAC 与策略矩阵", "鉴权、缓存、限流、幂等与审计声明", ref.Docs.rbacMarkdown(), "", "")
+		add("specs/error-catalog", groupGov, "错误目录", "错误码、HTTP 状态与 i18n key", ref.Docs.errorMarkdown(), "", "")
+		add("specs/event-catalog", groupGov, "领域事件目录", "事件生产者与消费者", ref.Docs.eventMarkdown(), "", "")
+		add("specs/config-reference", groupGov, "配置参考", "配置 Proto 字段说明", ref.Docs.configMarkdown(), "", "")
+		add("specs/pii-inventory", groupGov, "PII 数据治理清单", "标记为 PII 的字段与脱敏策略", ref.Docs.piiMarkdown(), "", "")
 	}
 	if ref.DB != nil && len(ref.DB.Tables) > 0 {
 		tables := append([]dbsnapshot.Table(nil), ref.DB.Tables...)
@@ -482,7 +480,7 @@ func (ref *reference) pagesForSite(site docSite) []docPage {
 		}
 		add("database/overview", groupDB, "数据库总览", "迁移回放后的数据库表、关系 ER 图与结构", ref.databaseMarkdown(func(name string) string {
 			return "[" + name + "](/database/" + name + "/)"
-		}), ref.databaseOverviewMDX("database/overview"), "", "")
+		}), "", "")
 		for _, t := range tables {
 			var relations []dbsnapshot.Relation
 			if ref.DB.Relations != nil {
@@ -493,16 +491,16 @@ func (ref *reference) pagesForSite(site docSite) []docPage {
 				}
 			}
 			slug := "database/" + t.Name
-			add(slug, groupDB, t.Name+" 表", "数据表结构与索引", tableMarkdown(t, relations), ref.tableMDX(t, relations, slug), "", "")
+			add(slug, groupDB, t.Name+" 表", "数据表结构与索引", tableMarkdown(t, relations), "", "")
 		}
 	} else {
-		add("database/overview", groupDB, "数据库总览", "迁移回放后的数据库表与结构", ref.databaseMarkdown(func(name string) string { return name }), ref.databaseOverviewMDX("database/overview"), "", "")
+		add("database/overview", groupDB, "数据库总览", "迁移回放后的数据库表与结构", ref.databaseMarkdown(func(name string) string { return name }), "", "")
 	}
 	if ref.Docs != nil {
-		add("ai-context/overview", groupAICtx, "AI 上下文索引", "按服务索引的 AI 上下文包与可复用清单", ref.Docs.aiIndexMarkdown(), ref.aiIndexMDX("ai-context/overview"), "", "")
+		add("ai-context/overview", groupAICtx, "AI 上下文索引", "按服务索引的 AI 上下文包与可复用清单", ref.Docs.aiIndexMarkdown(), "", "")
 		for _, svc := range ref.Docs.Services {
 			slug := "ai-context/" + svc.Slug
-			add(slug, groupAICtx, svc.Name+" · AI 上下文", "服务职责、可编辑范围与实现约束", aiContextMarkdown(svc), ref.aiContextMDX(svc, slug), "", "")
+			add(slug, groupAICtx, svc.Name+" · AI 上下文", "服务职责、可编辑范围与实现约束", aiContextMarkdown(svc), "", "")
 		}
 	}
 	return out
@@ -539,7 +537,7 @@ func (site docSite) write(tmp, dest string) error {
 	}
 	env := buildToolEnv()
 	fmt.Printf("Building documentation site with Astro Starlight (%d Markdown pages)...\n", len(pages)+1)
-	if err := runPnpm(siteDir, env, "install", "--frozen-lockfile", "--prefer-offline", "--ignore-scripts"); err != nil {
+	if err := runPnpm(siteDir, env, "install", "--prefer-offline", "--ignore-scripts"); err != nil {
 		return err
 	}
 	if site.Reference != nil && strings.TrimSpace(site.Reference.C4) != "" {

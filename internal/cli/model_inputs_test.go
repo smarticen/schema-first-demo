@@ -9,27 +9,8 @@ import (
 
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
 	"schema-first-demo/internal/codegen"
-	"schema-first-demo/internal/modelproof"
 	"schema-first-demo/internal/plugin/sftopology"
-	"schema-first-demo/internal/semantics"
-
-	"google.golang.org/protobuf/proto"
 )
-
-func TestPeerRequiresBothBackends(t *testing.T) {
-	if err := (proveOptions{peer: t.TempDir()}).prove(t.Context()); err == nil || !strings.Contains(err.Error(), "--peer requires --generated") {
-		t.Fatalf("peer alone: %v", err)
-	}
-	root := t.TempDir()
-	putFixture(t, root, "sf.yaml", "name: primary\ntarget: fullstack\ngo_module: example.org/inventory\n")
-	peer := t.TempDir()
-	putFixture(t, peer, "sf.yaml", "name: copy\ntarget: go\ngo_module: example.org/inventory\n")
-	opts := proveOptions{dir: root, generated: root, peer: peer}
-	p := &modelproof.Proof{Contract: &semantics.Source{Target: v2.TargetLanguage_TARGET_LANGUAGE_GO}}
-	if _, _, err := opts.observe(t.Context(), p); err == nil || !strings.Contains(err.Error(), "different backend language") {
-		t.Fatalf("same language accepted or ran probe: %v", err)
-	}
-}
 
 func TestModelInputClosure(t *testing.T) {
 	if _, err := exec.LookPath("buf"); err != nil {
@@ -69,49 +50,26 @@ service ExportService {
 	if err := lintProject(root, false, true); err != nil {
 		t.Fatal(err)
 	}
-	fds, lang, err := proofDescriptors(root, "", "")
+	cfg, err := LoadConfig(root)
 	if err != nil {
 		t.Fatal(err)
 	}
+	work := t.TempDir()
+	if err := materializeSchemaDir(root, work, cfg); err != nil {
+		t.Fatal(err)
+	}
+	fds, err := buildAPIDescriptors(work, buildToolEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lang := v2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT
 	include := apiInputs(root)
-	cert, err := modelproof.GenerateForInputs(fds, lang, include)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cert.Cells != 2 || cert.Synchronous != 1 || strings.Contains(string(cert.Source), "UnusedService") {
-		t.Fatalf("proof included an unrelated service or omitted a referenced one: %s", cert.Source)
-	}
 	model, err := codegen.ParseDescriptors(codegen.Options{GoModule: "example.org/inventory", IncludeFile: include, DefaultLanguage: lang}, fds)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(model.Services) != 1 || model.Services[0].FullName != "local.v1.ExportService" || len(model.Arch.Cells) != 2 || !model.Arch.AllMessages["common.v1.Row"] {
 		t.Fatal("confused the files to generate with the descriptors needed for resolution")
-	}
-	data, err := proto.Marshal(fds)
-	if err != nil {
-		t.Fatal(err)
-	}
-	input := filepath.Join(t.TempDir(), "application.binpb")
-	if err := os.WriteFile(input, data, 0644); err != nil {
-		t.Fatal(err)
-	}
-	options := proveOptions{input: input, target: targetTypeScript, files: []string{"local/v1/local.proto"}}
-	fromFile, language, err := options.projection()
-	if err != nil || language != v2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT || string(fromFile.Source) != string(cert.Source) {
-		t.Fatalf("descriptor and directory proof differ: %v", err)
-	}
-	duplicate := options
-	duplicate.files = []string{options.files[0], options.files[0]}
-	if _, _, err := duplicate.projection(); err == nil || !strings.Contains(err.Error(), "duplicate") {
-		t.Fatalf("accepted ambiguous repeated descriptor input: %v", err)
-	}
-	options.files = append(options.files, "unknown.proto")
-	if _, _, err := options.projection(); err == nil || !strings.Contains(err.Error(), "unknown.proto") {
-		t.Fatalf("ignored missing descriptor input: %v", err)
-	}
-	if _, _, err := (proveOptions{dir: root, target: targetGo}).projection(); err == nil || !strings.Contains(err.Error(), "go_module is required") {
-		t.Fatalf("allowed Go override without a Go module: %v", err)
 	}
 	gen, err := (codegen.Options{IncludeFile: include, DefaultLanguage: lang}).NewPlugin(fds)
 	if err != nil {

@@ -10,7 +10,6 @@ import (
 
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
 	"schema-first-demo/internal/archir"
-	"schema-first-demo/internal/modelproof"
 	contracts "schema-first-demo/proto"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -57,9 +56,7 @@ option (sf.arch.v2.file_arch) = {manifest: {topology: {channels: [{
 service Reader {}
 service Writer {}
 `)
-			if p := checkProducerSchema(t, dir, tc.want); tc.want == "" && p.Synchronous != 1 {
-				t.Fatal("compatible package override lost the edge")
-			}
+			checkProducerSchema(t, dir, tc.want)
 		})
 	}
 }
@@ -101,7 +98,7 @@ service StorageService {
 	}
 }
 
-func checkProducerSchema(t *testing.T, dir, want string) *modelproof.Proof {
+func checkProducerSchema(t *testing.T, dir, want string) {
 	t.Helper()
 	cmd := exec.Command("protoc", "-I.", "--include_imports", "--descriptor_set_out=app.binpb", "app.proto")
 	cmd.Dir = dir
@@ -116,15 +113,15 @@ func checkProducerSchema(t *testing.T, dir, want string) *modelproof.Proof {
 	if err = proto.Unmarshal(raw, &fds); err != nil {
 		t.Fatal(err)
 	}
-	p, err := modelproof.GenerateForSnapshot(&fds, raw, v2.TargetLanguage_TARGET_LANGUAGE_GO, func(path string) bool { return path == "app.proto" })
 	if want == "" {
+		arch, err := archir.BuildForInputs(&fds, v2.TargetLanguage_TARGET_LANGUAGE_GO, func(path string) bool { return path == "app.proto" })
 		if err != nil {
 			t.Fatal(err)
 		}
-		return p
-	}
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("expected %q, got %v", want, err)
+		if len(arch.Channels) != 1 {
+			t.Fatalf("compatible package override lost the edge: got %d channels", len(arch.Channels))
+		}
+		return
 	}
 	for _, name := range pluginNames {
 		param := ""
@@ -150,7 +147,6 @@ func checkProducerSchema(t *testing.T, dir, want string) *modelproof.Proof {
 			t.Fatalf("%s: expected %s, got %s (%d files)", name, want, res.GetError(), len(res.File))
 		}
 	}
-	return nil
 }
 
 func TestUnknownModelPayload(t *testing.T) {

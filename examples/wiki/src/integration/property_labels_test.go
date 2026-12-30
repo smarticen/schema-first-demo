@@ -77,7 +77,7 @@ func TestHeaderAttributesWithdrawIndependently(t *testing.T) {
 	if page.Attributes["owner"] != "甲" || page.Attributes["code"] != "B,2" {
 		t.Fatal(page)
 	}
-	checkCall(t, s.work.DeleteSource(t.Context(), a.ID))
+	checkCall(t, s.deleteSource(t.Context(), a.ID))
 	page = s.read(page.PageKey)
 	if page.Attributes["owner"] != "" || page.Attributes["code"] != "B,2" {
 		t.Fatal(page)

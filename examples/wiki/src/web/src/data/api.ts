@@ -1,5 +1,4 @@
 import type {
-  DescField,
   DescMethod,
   MessageInitShape,
   MessageShape,
@@ -8,7 +7,13 @@ import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, type Interceptor } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-web";
 import { callUnaryMethod } from "@connectrpc/connect-query";
-import { can, idempotency, type Principal } from "@gen/sdk";
+import {
+  buildFieldMask as mask,
+  can,
+  collectPages as all,
+  idempotency,
+  type Principal,
+} from "@gen/sdk";
 import type { PageListing } from "@gen/wiki/v1/wiki_pb";
 import type { Account } from "@gen/space/v1/space_pb";
 import * as space from "@gen/space/v1/space-SpaceService_connectquery";
@@ -71,29 +76,6 @@ export async function requireCurrentAccount(expected: string) {
     window.dispatchEvent(new Event("expired"));
     throw new ConnectError("登录账号已变化，请重新登录", Code.Unauthenticated);
   }
-}
-
-// FieldMask paths and AIP filters use the proto field name on the wire.
-function mask(input: object, ...fields: DescField[]) {
-  // Omitted fields stay untouched. Empty strings, false and [] are updates.
-  const paths = fields
-    .filter((field) => Reflect.get(input, field.localName) !== undefined)
-    .map((field) => field.name);
-  return { paths };
-}
-
-async function all<PageSet extends { nextPageToken: string }, Item>(
-  fetchPage: (pageToken: string) => Promise<PageSet>,
-  items: (page: PageSet) => Item[],
-) {
-  const rows: Item[] = [];
-  let token = "";
-  do {
-    const page = await fetchPage(token);
-    rows.push(...items(page));
-    token = page.nextPageToken;
-  } while (token);
-  return rows;
 }
 
 export function directoryPage(page: PageListing) {

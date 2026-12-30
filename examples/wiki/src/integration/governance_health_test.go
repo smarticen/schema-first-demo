@@ -39,7 +39,7 @@ func TestGovernanceCurrentFactConflicts(t *testing.T) {
 			t.Fatal("missing side", id)
 		}
 	}
-	checkCall(t, s.work.DeleteSource(t.Context(), no.ID))
+	checkCall(t, s.deleteSource(t.Context(), no.ID))
 	if issues = s.findings("conflict"); len(issues) != 0 {
 		t.Fatal("withdrawn rival still reported", issues)
 	}
@@ -73,7 +73,7 @@ func TestGovernanceCurrentInputFailures(t *testing.T) {
 		issues[0].Evidence[0] != raw.ID.String()+"@"+snap.Cursor || strings.Contains(issues[0].Detail, "metadata =") {
 		t.Fatal(issues)
 	}
-	checkCall(t, s.work.DeleteSource(ctx, raw.ID))
+	checkCall(t, s.deleteSource(ctx, raw.ID))
 	if issues = s.findings("parse_error"); len(issues) != 0 {
 		t.Fatal("withdrawn malformed document", issues)
 	}

@@ -78,22 +78,19 @@ func bindHomeRead(ctx context.Context, ids []string, invitations []*space.SpaceI
 	return nil
 }
 
-func (work *Workspace) ListSpaces(ctx context.Context, opts ...gen.ListOption) ([]*gen.Space, error) {
+func (work *Workspace) BeforeListSpaces(ctx context.Context, _ *gen.ListOptions) (context.Context, error) {
 	if User(ctx).Email == "" || gen.VisibleSpaces(ctx) != User(ctx).Email {
 		return nil, LoginRequired()
 	}
-	items, err := work.spaces.ListSpaces(ctx, opts...)
-	if err != nil {
-		return nil, err
-	}
+	return ctx, nil
+}
+
+func (work *Workspace) AfterListSpaces(ctx context.Context, items []*gen.Space) error {
 	ids := make([]string, len(items))
 	for i, item := range items {
 		ids[i] = item.ID.String()
 	}
-	if err := bindHomeRead(ctx, ids, nil); err != nil {
-		return nil, err
-	}
-	return items, nil
+	return bindHomeRead(ctx, ids, nil)
 }
 
 // A role or cookie acquired later cannot replace the original caller.

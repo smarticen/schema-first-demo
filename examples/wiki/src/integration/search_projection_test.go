@@ -145,7 +145,7 @@ func TestPostgresSearchLifecycle(t *testing.T) {
 	if len(current.RawHits) != 1 || current.RawHits[0].Snippet != "新的示例" {
 		t.Fatal(current)
 	}
-	checkCall(t, s.work.DeleteSource(s.Context(), doc.ID))
+	checkCall(t, s.deleteSource(s.Context(), doc.ID))
 	if got := s.query(&retrieve.SearchKnowledgeRequest{Query: "新的示例"}); len(got.RawHits) != 0 {
 		t.Fatal("deleted source", got)
 	}
@@ -326,7 +326,7 @@ func TestWithdrawalDuringEncoding(t *testing.T) {
 	case early := <-done:
 		t.Fatalf("query skipped the indexed source: %v, %v", early.response, early.err)
 	}
-	checkCall(t, s.work.DeleteSource(ctx, doc.ID))
+	checkCall(t, s.deleteSource(ctx, doc.ID))
 	unblock()
 	select {
 	case <-ctx.Done():
@@ -357,7 +357,7 @@ func TestWithdrawalOfQueryAsset(t *testing.T) {
 	revoked := make(chan error, 1)
 	var once sync.Once
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		once.Do(func() { revoked <- s.work.DeleteSource(r.Context(), doc.ID) })
+		once.Do(func() { revoked <- s.deleteSource(r.Context(), doc.ID) })
 		_, _ = w.Write([]byte(`{"vectors":[[1,0]]}`))
 	}))
 	defer endpoint.Close()

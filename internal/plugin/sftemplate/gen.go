@@ -29,7 +29,7 @@ import (
 func Run() error {
 	return plugin.RunPortable(protogen.Options{ParamFunc: func(name, _ string) error {
 		switch name {
-		case "dir", "go_module", "db", "default_language":
+		case "dir", "preset", "go_module", "db", "default_language":
 			return nil
 		default:
 			return fmt.Errorf("unknown template option %q", name)
@@ -37,13 +37,17 @@ func Run() error {
 	}}, Generate)
 }
 
-// Generate renders all *.tmpl files under the `dir` plugin parameter into protogen output files.
+// Generate renders all *.tmpl files under `dir` or a built-in `preset` into protogen output files.
 func Generate(gen *protogen.Plugin) error {
 	gen.SupportedFeatures = uint64(pluginpb.CodeGeneratorResponse_FEATURE_PROTO3_OPTIONAL)
 	params := parseParams(gen.Request.GetParameter())
 	tmplDir := params["dir"]
-	if tmplDir == "" {
-		return fmt.Errorf("sf _plugin template requires opt: dir=<template_dir>")
+	preset := params["preset"]
+	if tmplDir == "" && preset == "" {
+		return fmt.Errorf("sf _plugin template requires opt: dir=<template_dir> or preset=<mcp|agent-skill>")
+	}
+	if tmplDir != "" && preset != "" {
+		return fmt.Errorf("sf _plugin template accepts either dir or preset, not both")
 	}
 	goModule := params["go_module"]
 	dbDialect := params["db"]
@@ -73,10 +77,23 @@ func Generate(gen *protogen.Plugin) error {
 		return err
 	}
 
+	if preset != "" {
+		return renderPreset(gen, preset, model)
+	}
+
 	return codegen.RenderTemplates(tmplDir, model, func(name string, body []byte) error {
 		_, err := gen.NewGeneratedFile(name, "").Write(body)
 		return err
 	})
+}
+
+func renderPreset(gen *protogen.Plugin, preset string, model *codegen.ProjectModel) error {
+	outName, body, err := codegen.RenderPreset(preset, model)
+	if err != nil {
+		return err
+	}
+	_, err = gen.NewGeneratedFile(outName, "").Write(body)
+	return err
 }
 
 func parseParams(raw string) map[string]string {

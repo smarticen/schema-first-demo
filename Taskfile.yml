@@ -25,19 +25,6 @@ tasks:
       - buf lint
       - go test -count=1 ./proto
 
-  test:formal:
-    desc: Audit the Lean library and replay the pipeline and behavior certificate
-    deps: [build]
-    env:
-      SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
-    cmds:
-      - sh formal/replay.sh
-
-  test:models:
-    desc: Test framework model semantics and proof generation against framework fixtures
-    cmds:
-      - go test -timeout={{.SF_FRAMEWORK_TEST_TIMEOUT | default "60m" | shellQuote}} -v ./internal/archir/... ./internal/semantics/... ./internal/modelproof/...
-
   test:framework:
     desc: Run framework unit and end-to-end tests
     cmds:
@@ -47,46 +34,6 @@ tasks:
     desc: Install sf into the Go binary directory
     cmds:
       - go install ./cmd/sf
-
-  test:wire:
-    desc: Roundtrip Protobuf payloads between Go and Protobuf-ES and check decoded values
-    deps: [build]
-    env:
-      SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
-    cmds:
-      - sh tests/wire/run.sh
-
-  test:polyglot:
-    desc: Compare Go and Node in Lean and exercise both servers with Go and TypeScript clients
-    deps: [build]
-    env:
-      SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
-    cmds:
-      - sh tests/polyglot/run.sh
-
-  test:semantics:
-    desc: Compare generated Go and TypeScript wiring and per-request traces in Lean
-    deps: [build]
-    env:
-      SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
-    cmds:
-      - sh tests/pipeline/semantics/run.sh
-
-  test:capacity:
-    desc: Compare a Lean pipeline bound with saturation and drain tests in Go and Node
-    deps: [build]
-    env:
-      SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
-    cmds:
-      - sh tests/pipeline/capacity/run.sh
-
-  test:pipeline:
-    desc: Verify a resident batch pipeline in Go and Node
-    deps: [build]
-    env:
-      SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
-    cmds:
-      - sh tests/pipeline/run.sh {{.CLI_ARGS}}
 
   verify:ci:
     desc: Generate, test and build Todo and Wiki with strict quality checks
@@ -103,15 +50,15 @@ tasks:
       - timeout -k 5s 590s sh -ec 'task --dir examples/todo verify && task --dir examples/wiki verify'
 
   check:framework:
-    desc: Check framework contracts and unit tests without external servers or Lean
+    desc: Check framework contracts and unit tests without external servers
     cmds:
       - |
         timeout -k 5s 590s sh -ec '
           go mod tidy -diff
           task proto:check
           go vet ./...
-          go test -skip "^(TestLeanCertificates|TestServerSchemaAtlas|TestMySQLRenameReferenceReplay|TestPostgresRenameReferenceReplay|TestServerTableRenameReplay)$" ./internal/archir/... ./internal/backend/... ./internal/codegen/... ./internal/dbsnapshot/... ./internal/lint/... ./internal/migration/... ./internal/modelproof/... ./internal/quality/... ./internal/semantics/... ./internal/sfopts/...
-          go test ./internal/cli -run "^(TestExamplesDoNotRequireFrameworkProofs|TestExampleRPCGuard|TestVerifyRejectsProofFlags|TestApplicationQualityDoesNotEnableProofs|TestProveMaintenanceCommand|TestRequireBehavior|TestRefinementFlags|TestDecisionInputs|TestTraceFlags)$"
+          go test -skip "^(TestServerSchemaAtlas|TestMySQLRenameReferenceReplay|TestPostgresRenameReferenceReplay|TestServerTableRenameReplay)$" ./internal/archir/... ./internal/backend/... ./internal/codegen/... ./internal/dbsnapshot/... ./internal/lint/... ./internal/migration/... ./internal/quality/... ./internal/sfopts/...
+          go test ./internal/cli -run "^(TestExamplesDoNotRequireFrameworkProofs|TestExampleRPCGuard)$"
         '
 
   verify:all:

@@ -35,38 +35,11 @@ type astroSidebarGroup struct {
 	Items     []astroSidebarItem `json:"items"`
 }
 
-type siteNavLink struct {
-	Label  string `json:"label"`
-	Href   string `json:"href"`
-	Prefix string `json:"prefix"`
-}
-
-type siteMetric struct {
-	Label string `json:"label"`
-	Value any    `json:"value"`
-	Hint  string `json:"hint,omitempty"`
-}
-
-type siteFeaturedRoute struct {
-	Method string `json:"method"`
-	Path   string `json:"path"`
-	Label  string `json:"label"`
-	Href   string `json:"href"`
-}
-
 type siteMeta struct {
-	Name           string              `json:"name"`
-	Headline       string              `json:"headline"`
-	Intro          string              `json:"intro"`
-	IsPublic       bool                `json:"isPublic"`
-	HasOpenAPI     bool                `json:"hasOpenAPI"`
-	HasC4          bool                `json:"hasC4"`
-	HasLLMs        bool                `json:"hasLLMs"`
-	Sidebar        []astroSidebarGroup `json:"sidebar"`
-	NavLinks       []siteNavLink       `json:"navLinks"`
-	Metrics        []siteMetric        `json:"metrics"`
-	FeaturedRoutes []siteFeaturedRoute `json:"featuredRoutes"`
-	RawPages       map[string]string   `json:"rawPages"`
+	Name       string              `json:"name"`
+	IsPublic   bool                `json:"isPublic"`
+	HasOpenAPI bool                `json:"hasOpenAPI"`
+	Sidebar    []astroSidebarGroup `json:"sidebar"`
 }
 
 func jsonString(s string) string {
@@ -107,9 +80,7 @@ func writeStarlightProject(siteDir string, site docSite, pages []docPage, openap
 	}
 
 	// Emit raw Markdown mirrors and llms.txt / llms-full.txt (strictly respecting public mode)
-	rawPages := map[string]string{}
 	for _, p := range pages {
-		rawURL := "/raw/" + p.Slug + ".md"
 		rawTarget := filepath.Join(publicDir, "raw", filepath.FromSlash(p.Slug)+".md")
 		if err := os.MkdirAll(filepath.Dir(rawTarget), 0o755); err != nil {
 			return err
@@ -127,7 +98,6 @@ func writeStarlightProject(siteDir string, site docSite, pages []docPage, openap
 		if err := os.WriteFile(rawTarget, []byte(mb.String()), 0o644); err != nil {
 			return err
 		}
-		rawPages[p.Slug] = rawURL
 	}
 
 	llmsTxt := buildLLMsIndex(site, pages, isPublic, hasReference)
@@ -139,8 +109,8 @@ func writeStarlightProject(siteDir string, site docSite, pages []docPage, openap
 		return err
 	}
 
-	// Emit site metadata consumed by Starlight overrides (Header, Hero, Head, SiteTitle, Footer)
-	meta := buildSiteMeta(site, pages, rawPages, isPublic, hasReference, hasC4)
+	// Emit site metadata consumed by astro.config.mjs
+	meta := buildSiteMeta(site, pages, isPublic, hasReference)
 	metaDir := filepath.Join(siteDir, "src", "data")
 	if err := os.MkdirAll(metaDir, 0o755); err != nil {
 		return err
@@ -157,18 +127,12 @@ func writeStarlightProject(siteDir string, site docSite, pages []docPage, openap
 	if err := os.MkdirAll(docsDir, 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(docsDir, "index.mdx"), renderStarlightIndex(site, pages, hasReference, hasC4, isPublic), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(docsDir, "index.md"), renderStarlightIndex(site, pages, hasReference, hasC4, isPublic), 0o644); err != nil {
 		return err
 	}
 
 	for _, p := range pages {
-		ext := ".md"
-		content := p.Markdown
-		if strings.TrimSpace(p.MDX) != "" {
-			ext = ".mdx"
-			content = p.MDX
-		}
-		target := filepath.Join(docsDir, filepath.FromSlash(p.Slug)+ext)
+		target := filepath.Join(docsDir, filepath.FromSlash(p.Slug)+".md")
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
@@ -179,7 +143,7 @@ func writeStarlightProject(siteDir string, site docSite, pages []docPage, openap
 			fmt.Fprintf(&b, "description: %s\n", jsonString(strings.Join(strings.Fields(p.Summary), " ")))
 		}
 		b.WriteString("---\n\n")
-		body := strings.TrimLeft(content, "\n")
+		body := strings.TrimLeft(p.Markdown, "\n")
 		b.WriteString(body)
 		if !strings.HasSuffix(body, "\n") {
 			b.WriteString("\n")
@@ -191,191 +155,13 @@ func writeStarlightProject(siteDir string, site docSite, pages []docPage, openap
 	return nil
 }
 
-func buildSiteMeta(site docSite, pages []docPage, rawPages map[string]string, isPublic, hasReference, hasC4 bool) siteMeta {
-	headline := strings.TrimSpace(site.Headline)
-	if headline == "" {
-		headline = "从 Schema 单一事实来源自动构建的现代化文档"
-	}
-	intro := strings.TrimSpace(site.Intro)
-	if intro == "" {
-		intro = "接口契约、数据模型、错误目录与架构拓扑始终与 Protobuf / SQL 迁移保持同步。"
-	}
-	meta := siteMeta{
+func buildSiteMeta(site docSite, pages []docPage, isPublic, hasReference bool) siteMeta {
+	return siteMeta{
 		Name:       site.Name,
-		Headline:   headline,
-		Intro:      intro,
 		IsPublic:   isPublic,
 		HasOpenAPI: hasReference,
-		HasC4:      hasC4,
-		HasLLMs:    true,
-		RawPages:   rawPages,
 		Sidebar:    buildAstroSidebar(pages),
 	}
-
-	hasSlug := func(slug string) bool {
-		for _, p := range pages {
-			if p.Slug == slug {
-				return true
-			}
-		}
-		return false
-	}
-
-	if isPublic {
-		if hasReference {
-			meta.NavLinks = append(meta.NavLinks, siteNavLink{Label: "API 接口", Href: "/api/", Prefix: "/api"})
-		}
-		if hasSlug("reference/models") {
-			meta.NavLinks = append(meta.NavLinks, siteNavLink{Label: "数据模型", Href: "/reference/models/", Prefix: "/reference"})
-		}
-		if hasSlug("specs/error-catalog") {
-			meta.NavLinks = append(meta.NavLinks, siteNavLink{Label: "错误目录", Href: "/specs/error-catalog/", Prefix: "/specs"})
-		}
-	} else {
-		if hasSlug("product/overview") {
-			meta.NavLinks = append(meta.NavLinks, siteNavLink{Label: "产品规格", Href: "/product/overview/", Prefix: "/product"})
-		}
-		if hasReference {
-			meta.NavLinks = append(meta.NavLinks, siteNavLink{Label: "API 接口", Href: "/api/", Prefix: "/api"})
-		}
-		if hasSlug("architecture/topology") {
-			meta.NavLinks = append(meta.NavLinks, siteNavLink{Label: "架构拓扑", Href: "/architecture/topology/", Prefix: "/architecture"})
-		}
-		for _, p := range pages {
-			if strings.HasPrefix(p.Slug, "services/") {
-				meta.NavLinks = append(meta.NavLinks, siteNavLink{Label: "服务", Href: "/" + p.Slug + "/", Prefix: "/services"})
-				break
-			}
-		}
-		if hasSlug("database/overview") {
-			meta.NavLinks = append(meta.NavLinks, siteNavLink{Label: "数据库", Href: "/database/overview/", Prefix: "/database"})
-		}
-		if hasSlug("specs/rbac-matrix") {
-			meta.NavLinks = append(meta.NavLinks, siteNavLink{Label: "治理", Href: "/specs/rbac-matrix/", Prefix: "/specs"})
-		}
-		if hasSlug("ai-context/overview") {
-			meta.NavLinks = append(meta.NavLinks, siteNavLink{Label: "AI 上下文", Href: "/ai-context/overview/", Prefix: "/ai-context"})
-		}
-	}
-
-	if hasReference && site.Reference.Docs != nil {
-		docs := site.Reference.Docs
-		publicSvcs := 0
-		rpcTotal := 0
-		var routePools [][]siteFeaturedRoute
-		for _, s := range docs.Services {
-			if !s.Internal {
-				publicSvcs++
-			}
-			rpcTotal += len(s.Methods)
-			if isPublic && s.Internal {
-				continue
-			}
-			var pool []siteFeaturedRoute
-			for _, m := range s.Methods {
-				if m.HTTPPath == "" {
-					continue
-				}
-				href := "/api/"
-				if !isPublic {
-					href = "/services/" + s.Slug + "/#" + strings.ToLower(m.Name)
-				}
-				label := s.Name
-				if isPublic {
-					label = m.Name
-				}
-				pool = append(pool, siteFeaturedRoute{
-					Method: strings.ToUpper(m.HTTPMethod),
-					Path:   m.HTTPPath,
-					Label:  label,
-					Href:   href,
-				})
-			}
-			if len(pool) > 0 {
-				routePools = append(routePools, pool)
-			}
-		}
-		picked := make([]map[int]bool, len(routePools))
-		for i := range routePools {
-			picked[i] = map[int]bool{}
-		}
-		usedMethods := map[string]bool{}
-		seenKey := map[string]bool{}
-		// Pass 1: maximize HTTP method diversity across distinct services.
-		for i, pool := range routePools {
-			if len(meta.FeaturedRoutes) >= 5 {
-				break
-			}
-			for j, r := range pool {
-				key := r.Method + " " + r.Path
-				if usedMethods[r.Method] || seenKey[key] {
-					continue
-				}
-				meta.FeaturedRoutes = append(meta.FeaturedRoutes, r)
-				picked[i][j] = true
-				usedMethods[r.Method] = true
-				seenKey[key] = true
-				break
-			}
-		}
-		// Pass 2: fill remaining slots round-robin across services not yet exhausted.
-		for len(meta.FeaturedRoutes) < 5 {
-			added := false
-			for i, pool := range routePools {
-				nextIdx := -1
-				for j := range pool {
-					if !picked[i][j] {
-						nextIdx = j
-						break
-					}
-				}
-				if nextIdx >= 0 {
-					r := pool[nextIdx]
-					picked[i][nextIdx] = true
-					added = true
-					key := r.Method + " " + r.Path
-					if seenKey[key] {
-						continue
-					}
-					meta.FeaturedRoutes = append(meta.FeaturedRoutes, r)
-					seenKey[key] = true
-					if len(meta.FeaturedRoutes) >= 5 {
-						break
-					}
-				}
-			}
-			if !added {
-				break
-			}
-		}
-		if isPublic {
-			if publicSvcs > 0 {
-				meta.Metrics = append(meta.Metrics, siteMetric{Label: "公开服务", Value: publicSvcs})
-			}
-			if rpcTotal > 0 {
-				meta.Metrics = append(meta.Metrics, siteMetric{Label: "公开接口", Value: rpcTotal})
-			}
-			if len(docs.Errors) > 0 {
-				meta.Metrics = append(meta.Metrics, siteMetric{Label: "错误码", Value: len(docs.Errors)})
-			}
-			if schemas := anyMap(anyMap(site.Reference.API["components"])["schemas"]); len(schemas) > 0 {
-				meta.Metrics = append(meta.Metrics, siteMetric{Label: "数据模型", Value: len(schemas)})
-			}
-		} else {
-			meta.Metrics = append(meta.Metrics, siteMetric{Label: "服务与模块", Value: len(docs.Services)})
-			meta.Metrics = append(meta.Metrics, siteMetric{Label: "RPC 接口", Value: rpcTotal})
-			if site.Reference.DB != nil && len(site.Reference.DB.Tables) > 0 {
-				meta.Metrics = append(meta.Metrics, siteMetric{Label: "数据表", Value: len(site.Reference.DB.Tables)})
-			}
-			if len(docs.Events) > 0 {
-				meta.Metrics = append(meta.Metrics, siteMetric{Label: "领域事件", Value: len(docs.Events)})
-			}
-			if len(docs.Errors) > 0 {
-				meta.Metrics = append(meta.Metrics, siteMetric{Label: "错误码", Value: len(docs.Errors)})
-			}
-		}
-	}
-	return meta
 }
 
 func buildLLMsIndex(site docSite, pages []docPage, isPublic, hasReference bool) string {
@@ -544,76 +330,67 @@ func renderStarlightIndex(site docSite, pages []docPage, hasReference, hasC4, is
 		}
 	}
 	b.WriteString("---\n\n")
-	b.WriteString("import HomeGrid from \"../../components/docs/HomeGrid.astro\";\n")
-	if !isPublic && len(site.Modules) > 0 {
-		b.WriteString("import ModuleCards from \"../../components/docs/ModuleCards.astro\";\n")
-	}
 
 	type homeCardItem struct {
-		Title       string `json:"title"`
-		Description string `json:"description"`
-		Href        string `json:"href"`
-		Icon        string `json:"icon"`
+		Title       string
+		Description string
+		Href        string
 	}
 	var items []homeCardItem
 	if !hasReference {
 		for _, page := range pages {
-			items = append(items, homeCardItem{Title: page.Title, Description: page.Summary, Href: "/" + page.Slug + "/", Icon: "book"})
+			items = append(items, homeCardItem{Title: page.Title, Description: page.Summary, Href: "/" + page.Slug + "/"})
 		}
 	} else if isPublic {
-		items = append(items, homeCardItem{Title: "API 接口参考", Description: "由 OpenAPI 契约生成的 HTTP 端点与请求/响应模型。", Href: "/api/", Icon: "api"})
+		items = append(items, homeCardItem{Title: "API 接口参考", Description: "由 OpenAPI 契约生成的 HTTP 端点与请求/响应模型。", Href: "/api/"})
 		if hasSlug("reference/models") {
-			items = append(items, homeCardItem{Title: "数据模型", Description: "公开接口使用的消息模式、枚举与字段说明。", Href: "/reference/models/", Icon: "box"})
+			items = append(items, homeCardItem{Title: "数据模型", Description: "公开接口使用的消息模式、枚举与字段说明。", Href: "/reference/models/"})
 		}
 		if hasSlug("specs/error-catalog") {
-			items = append(items, homeCardItem{Title: "错误目录", Description: "统一错误码、HTTP 状态码、重试策略与 i18n Key。", Href: "/specs/error-catalog/", Icon: "alert"})
+			items = append(items, homeCardItem{Title: "错误目录", Description: "统一错误码、HTTP 状态码、重试策略与 i18n Key。", Href: "/specs/error-catalog/"})
 		}
-		items = append(items, homeCardItem{Title: "AI / Agent 入口", Description: "提供 llms.txt 索引与全站纯净 Markdown (llms-full.txt)。", Href: "/llms.txt", Icon: "sparkles"})
+		items = append(items, homeCardItem{Title: "AI / Agent 入口", Description: "提供 llms.txt 索引与全站纯净 Markdown (llms-full.txt)。", Href: "/llms.txt"})
 	} else {
 		if hasSlug("product/overview") {
-			items = append(items, homeCardItem{Title: "产品概览与角色", Description: "产品定位、核心原则、目标角色权限与领域模块全景。", Href: "/product/overview/", Icon: "book"})
+			items = append(items, homeCardItem{Title: "产品概览与角色", Description: "产品定位、核心原则、目标角色权限与领域模块全景。", Href: "/product/overview/"})
 		}
-		items = append(items, homeCardItem{Title: "API 接口参考", Description: "OpenAPI 交互式端点目录，附 cURL 与 grpcurl 示例。", Href: "/api/", Icon: "api"})
+		items = append(items, homeCardItem{Title: "API 接口参考", Description: "OpenAPI 交互式端点目录。", Href: "/api/"})
 		if hasSlug("architecture/topology") {
-			items = append(items, homeCardItem{Title: "交互式架构拓扑", Description: "由 Protobuf sf.v1 自动生成的 LikeC4 分层视图与依赖图。", Href: "/architecture/topology/", Icon: "layers"})
+			items = append(items, homeCardItem{Title: "交互式架构拓扑", Description: "由 Protobuf 自动生成的 LikeC4 分层视图与依赖图。", Href: "/architecture/topology/"})
 		}
 		if hasSlug("database/overview") {
-			items = append(items, homeCardItem{Title: "数据库与 ER 图", Description: "版本化迁移回放后的表结构、索引、约束与外键关系。", Href: "/database/overview/", Icon: "database"})
+			items = append(items, homeCardItem{Title: "数据库与 ER 图", Description: "版本化迁移回放后的表结构、索引、约束与外键关系。", Href: "/database/overview/"})
 		}
 		if hasSlug("specs/rbac-matrix") {
-			items = append(items, homeCardItem{Title: "治理与策略矩阵", Description: "RBAC 权限透视、错误码、领域事件、配置与 PII 清单。", Href: "/specs/rbac-matrix/", Icon: "shield"})
+			items = append(items, homeCardItem{Title: "治理与策略矩阵", Description: "RBAC 权限透视、错误码、领域事件、配置与 PII 清单。", Href: "/specs/rbac-matrix/"})
 		}
 		if hasSlug("ai-context/overview") {
-			items = append(items, homeCardItem{Title: "AI 上下文包", Description: "面向编码助手的服务级上下文包与全站 llms.txt。", Href: "/ai-context/overview/", Icon: "sparkles"})
+			items = append(items, homeCardItem{Title: "AI 上下文包", Description: "面向编码助手的服务级上下文包与全站 llms.txt。", Href: "/ai-context/overview/"})
 		}
 	}
 	if len(items) != 0 {
-		rawItems, _ := json.Marshal(items)
-		b.WriteString("\n## 文档导航\n\n")
-		fmt.Fprintf(&b, "<HomeGrid items={%s} />\n", rawItems)
+		b.WriteString("## 文档导航\n\n")
+		for _, item := range items {
+			if item.Description != "" {
+				fmt.Fprintf(&b, "- [%s](%s) — %s\n", item.Title, item.Href, item.Description)
+			} else {
+				fmt.Fprintf(&b, "- [%s](%s)\n", item.Title, item.Href)
+			}
+		}
 	}
 
 	if !isPublic && len(site.Modules) > 0 {
-		type jsMod struct {
-			ID       string   `json:"id"`
-			Name     string   `json:"name"`
-			Phase    string   `json:"phase"`
-			Summary  string   `json:"summary"`
-			Services []string `json:"services"`
-		}
-		mods := make([]jsMod, 0, len(site.Modules))
+		rows := make([][]string, 0, len(site.Modules))
 		for _, m := range site.Modules {
-			mods = append(mods, jsMod{
-				ID:       m.ID,
-				Name:     m.Name,
-				Phase:    m.Phase,
-				Summary:  m.Summary,
-				Services: m.Services,
-			})
+			name := m.Name
+			if m.ID != "" {
+				slugID := strings.ReplaceAll(strings.ToLower(m.ID), "_", "-")
+				name = fmt.Sprintf("[%s](/product/module-%s/)", m.Name, slugID)
+			}
+			rows = append(rows, []string{name, m.Phase, m.Summary})
 		}
-		raw, _ := json.Marshal(mods)
 		b.WriteString("\n## 产品模块全景\n\n")
-		fmt.Fprintf(&b, "<ModuleCards modules={%s} cols={3} />\n", string(raw))
+		b.WriteString(mdTable([]string{"模块", "阶段", "说明"}, rows))
 	}
 	return []byte(b.String())
 }

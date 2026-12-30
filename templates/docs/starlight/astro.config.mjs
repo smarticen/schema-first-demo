@@ -8,32 +8,6 @@ const [overview, ...groups] = site.sidebar;
 const product = groups.filter(group => group.label === "产品规格");
 const reference = groups.filter(group => group.label !== "产品规格");
 
-const sfExpressiveCode = {
-  themes: ["github-dark", "github-light"],
-  removeUnusedThemes: false,
-  styleOverrides: {
-    borderRadius: "8px",
-    borderColor: "var(--sf-border)",
-    codeFontFamily: "var(--sl-font-mono)",
-    codeFontSize: "0.8125rem",
-    frames: {
-      frameBoxShadowCssValue: "none",
-      tooltipSuccessBackground: "#0284c7",
-    },
-  },
-};
-
-function sfExpressiveCodePlugin() {
-  return {
-    name: "sf-expressive-code",
-    hooks: {
-      "config:setup": ({ updateConfig }) => {
-        updateConfig({ expressiveCode: sfExpressiveCode });
-      },
-    },
-  };
-}
-
 export default defineConfig({
   integrations: [
     mermaid({ autoTheme: true }),
@@ -45,16 +19,6 @@ export default defineConfig({
         root: { label: "简体中文", lang: "zh-CN" },
       },
       customCss: ["./src/styles/custom.css"],
-      expressiveCode: sfExpressiveCode,
-      components: {
-        Head: "./src/components/overrides/Head.astro",
-        Header: "./src/components/overrides/Header.astro",
-        SiteTitle: "./src/components/overrides/SiteTitle.astro",
-        ThemeSelect: "./src/components/overrides/ThemeSelect.astro",
-        PageTitle: "./src/components/overrides/PageTitle.astro",
-        Hero: "./src/components/overrides/Hero.astro",
-        Footer: "./src/components/overrides/Footer.astro",
-      },
       plugins: [
         ...(site.hasOpenAPI ? [
           starlightOpenAPI([
@@ -65,8 +29,6 @@ export default defineConfig({
             },
           ]),
         ] : []),
-        // Reapply our themes after starlight-openapi replaces expressiveCode.
-        sfExpressiveCodePlugin(),
       ],
       sidebar: [
         overview,

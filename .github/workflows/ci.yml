@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["framework","formal","polyglot","wire","semantics","capacity","pipeline"]' || '["framework"]') }}
+        suite: ["framework"]
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
@@ -30,13 +30,6 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           version: 10.15.0
-      - name: Install the framework Lean toolchain
-        if: github.event_name == 'workflow_dispatch' && matrix.suite != 'pipeline'
-        uses: leanprover/lean-action@v1
-        with:
-          lake-package-directory: formal/lean
-          auto-config: "false"
-          build: "false"
       - name: Install build tools
         run: |
           sudo apt-get update
@@ -80,13 +73,5 @@ jobs:
             ' "$log"
             exit "$status"
           }
-      - name: Run framework suite
-        if: github.event_name == 'workflow_dispatch' && matrix.suite != 'framework'
-        env:
-          SUITE: ${{ matrix.suite }}
-        run: task "test:$SUITE"
-      - name: Measure pipeline scheduling without computation passes
-        if: github.event_name == 'workflow_dispatch' && matrix.suite == 'pipeline'
-        run: PIPELINE_PASSES=0 task test:pipeline
       - name: Check tracked files
         run: git diff --exit-code HEAD

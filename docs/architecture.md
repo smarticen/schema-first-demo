@@ -24,7 +24,7 @@ flowchart LR
 
 [角色投影](../internal/archir/roles.go)校验 `file_arch.roles` 的继承关系，保留直接授权与继承边，并计算每个角色的有效授权。Go 使用 [Casbin](../templates/codegen/go/rbac.go.tmpl) 解析直接声明。TypeScript [SDK](../templates/codegen/web/sdk.ts.tmpl) 使用有效授权和 CASL 判定操作。角色绑定和作用域来自当前请求，具体操作的要求仍来自 `port.policy.auth`。详见[角色授权](buf.md#角色授权)。
 
-[跨端回归测试](../internal/cli/crud_models_test.go)比较相同绑定在生成的 Go 和 TypeScript 代码中的有效授权。[Casbin 测试](../internal/plugin/sfpolicy/rbac_test.go)覆盖深层与多重继承。[Lean](../formal/lean/SfCore/Roles.lean) 从原始选项核对继承关系，证明有效角色恰好是沿父角色引用能到达的角色，有效权限来自这些角色的直接授权。缺权限探针同时移除会补回该权限的角色。每个声明角色还会在没有直接授权时单独接受测试。
+[跨端回归测试](../internal/cli/crud_models_test.go)比较相同绑定在生成的 Go 和 TypeScript 代码中的有效授权。[Casbin 测试](../internal/plugin/sfpolicy/rbac_test.go)覆盖深层与多重继承。
 
 ## 资源页面的边界
 
@@ -44,7 +44,7 @@ CLI 和独立应用插件从[同一目标表](../internal/backend/plan.go)选择
 
 两条入口各自注册产物适配器。CLI 在生成 Web 后、生成 Go 前执行一次应用自定义 Buf 计划，单独生成一种产物时也只执行一次。标准 protoc 插件可独立运行。第三方插件可通过 Buf 接入，添加新的内置目标仍需在框架内注册。
 
-针对模型中使用的能力，`sf lint` 会列出[当前后端的支持情况](../internal/backend/capabilities.go)。`generated` 指有生成实现，例如本地流水线调度。`application-required` 表示需要实现处理器、持久化或其他接线。`model-only` 表示保留声明，例如可验证的行为图。`unsupported` 表示当前运行时没有对应实现。能力提示不改变原有 lint 退出状态。框架维护者可用 `sf prove --generated <目录> --require-bindings` 复核本地接线。
+针对模型中使用的能力，`sf lint` 会列出[当前后端的支持情况](../internal/backend/capabilities.go)。`generated` 指有生成实现，例如本地流水线调度。`application-required` 表示需要实现处理器、持久化或其他接线。`model-only` 表示保留声明，例如行为图。`unsupported` 表示当前运行时没有对应实现。能力提示不改变原有 lint 退出状态。
 
 ## CLI 构建过程
 
@@ -90,6 +90,6 @@ Go 增量同步用 AST 和摘要识别已修改的方法。带 `DO NOT EDIT` 的
 
 ## 验收
 
-在应用目录运行 `task verify`，完成生成、测试、严格质量检查与编译。仓库根目录的 `task verify` 依次验证 Todo 和 Wiki。这些应用任务不依赖 Lean。仓库根目录的 `task verify:all` 还会检查框架和协议绑定。
+在应用目录运行 `task verify`，完成生成、测试、严格质量检查与编译。仓库根目录的 `task verify` 依次验证 Todo 和 Wiki。仓库根目录的 `task verify:all` 还会检查框架和协议绑定。
 
-维护框架模型时，`task test:models` 检查解析、语义和证书，`task test:formal` 使用框架契约独立重放证明。详见[维护说明](HANDOFF.md#框架模型与证明)。需要单独研究某份模型时，可用 `sf prove` 校验源模型，或用 `sf prove --generated <应用目录>` 复核已有构建。支持的行为、工具依赖与反例见[语义一致性](semantic-consistency.md)和[形式化模型](../formal/lean/README.md)。
+修改框架代码或契约时，使用 `task check:framework` 或 `task test:framework` 验证解析、插件、生成和迁移规划。详见[维护说明](HANDOFF.md#框架检查)。

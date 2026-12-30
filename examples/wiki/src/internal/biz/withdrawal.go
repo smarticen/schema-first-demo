@@ -104,20 +104,59 @@ func (w *withdrawal) visibleEntry(e *entry) bool {
 	return slices.ContainsFunc(e.Support, func(g *wiki.EvidenceGroup) bool { return g != nil && affected(g.Required) })
 }
 
-func (work *Workspace) DeleteSource(ctx context.Context, id uuid.UUID) error {
-	return work.store.InTx(ctx, func(ctx context.Context) error {
-		s, err := work.sources.GetSource(ctx, id)
+type pendingWithdrawalKey struct{}
+
+type pendingWithdrawal struct {
+	source *gen.Source
+	plan   *withdrawal
+}
+
+func (work *Workspace) BeforeDeleteSource(ctx context.Context, id uuid.UUID) (context.Context, error) {
+	s, err := work.sources.GetSource(ctx, id)
+	if err != nil {
+		return ctx, err
+	}
+	if s.SourceType == "library" || s.SourceType == "file" || s.SourceType == "reference" {
+		return ctx, invalid("请在文档库中移除这份原稿")
+	}
+	if err = work.independentSource(ctx, id.String()); err != nil {
+		return ctx, err
+	}
+	if isRoot(s) {
+		docs, err := work.family(ctx, s)
 		if err != nil {
-			return err
+			return ctx, err
 		}
-		if s.SourceType == "library" || s.SourceType == "file" || s.SourceType == "reference" {
-			return invalid("请在文档库中移除这份原稿")
+		if err = work.withdrawGroup(ctx, s, docs); err != nil {
+			return ctx, err
 		}
-		if err = work.independentSource(ctx, id.String()); err != nil {
-			return err
+		if err = work.store.Write(ctx, gen.QueryRemoveParentIssues, s.ID.String()); err != nil {
+			return ctx, err
 		}
-		return work.withdraw(ctx, s)
-	})
+		if err = work.store.Write(ctx, gen.QueryWithdrawObligations, s.SpaceId, s.ID.String()); err != nil {
+			return ctx, err
+		}
+		return ctx, nil
+	}
+	w, err := work.retraction(ctx, s, []*gen.Source{s})
+	if err != nil {
+		return ctx, err
+	}
+	return context.WithValue(ctx, pendingWithdrawalKey{}, pendingWithdrawal{source: s, plan: w}), nil
+}
+
+func (work *Workspace) AfterDeleteSource(ctx context.Context, _ uuid.UUID) error {
+	pending, ok := ctx.Value(pendingWithdrawalKey{}).(pendingWithdrawal)
+	if !ok {
+		return nil
+	}
+	if err := work.retireDocumentMeta(ctx, pending.source); err != nil {
+		return err
+	}
+	if err := pending.plan.apply(ctx, work); err != nil {
+		return err
+	}
+	return work.store.Log(ctx, pending.plan.space, User(ctx).Email, "source.withdraw", pending.plan.id)
 }
 
 func (work *Workspace) family(ctx context.Context, s *gen.Source) ([]*gen.Source, error) {
@@ -164,6 +203,10 @@ func (work *Workspace) hideDocument(ctx context.Context, s *gen.Source) error {
 	if err := work.sources.DeleteSource(ctx, s.ID); err != nil {
 		return err
 	}
+	return work.retireDocumentMeta(ctx, s)
+}
+
+func (work *Workspace) retireDocumentMeta(ctx context.Context, s *gen.Source) error {
 	space, id := s.SpaceId, s.ID.String()
 	if err := work.store.Write(ctx, gen.QueryRetireMirror, id); err != nil {
 		return err

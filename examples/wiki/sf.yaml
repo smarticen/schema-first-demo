@@ -9,7 +9,7 @@ codegen:
   business_dir: src
   custom:
     - name: mcp-adapter
-      template_dir: schema/custom_templates/mcp
+      preset: mcp
       out: internal/server
     - name: agent-skill
       template_dir: schema/custom_templates/skill
