@@ -1,3 +1,4 @@
+import { propertyControl } from "@gen/wiki/rules";
 import type { MetaSchema } from "@gen/metaschema/v1/metaschema_pb";
 
 // Empty controls are omitted. Non-empty conditions keep the exact original spelling.
@@ -12,7 +13,7 @@ export function classifyFilters(
     const value = values[p.key];
     if (!value) continue;
     if (!p.applicability) filters[p.key] = value;
-    else if (p.valueType === "relation") subject = value;
+    else if (propertyControl(p.valueType) === "relation") subject = value;
     else conditions[p.key] = value;
   }
   return { subject, conditions, filters };

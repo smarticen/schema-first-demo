@@ -9,7 +9,9 @@ import (
 	"slices"
 	"strings"
 
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
+	queries "example.com/wiki/internal/queries"
 )
 
 // A statement and its identity are kept together. New observations cannot
@@ -33,29 +35,45 @@ type obligation struct{ source, document, revision, attempt, topic, detail strin
 
 func obligations(ctx context.Context, db gen.Statements, space string) ([]obligation, error) {
 	var tasks []obligation
-	err := each(ctx, db, gen.QueryPendingEvidence, func(row *sql.Rows) error {
+	err := readRows(db.Q(ctx).PendingEvidence(ctx, space)).each(func(record queries.PendingEvidenceRow) error {
 		var t obligation
-		if err := row.Scan(&t.source, &t.document, &t.revision, &t.attempt, &t.topic, &t.detail); err != nil {
-			return err
-		}
+		t.source = record.SourceID
+		t.document = record.DocumentID
+		t.revision = record.Revision
+		t.attempt = record.Attempt
+		t.topic = record.TopicID
+		t.detail = record.Detail
 		tasks = append(tasks, t)
 		return nil
-	}, space)
+	})
 	return tasks, err
 }
 func (t obligation) open(ctx context.Context, db gen.Statements, space string) error {
-	return db.Write(ctx, gen.QueryOpenObligation, space, t.source, t.document, t.revision, t.attempt, t.topic, t.detail)
+	return db.Q(ctx).OpenObligation(ctx, queries.OpenObligationParams{
+		SpaceID:    space,
+		SourceID:   t.source,
+		DocumentID: t.document,
+		Revision:   t.revision,
+		Attempt:    t.attempt,
+		TopicID:    t.topic,
+		Detail:     t.detail,
+	})
 }
 func (t obligation) close(ctx context.Context, db gen.Statements, space string) error {
-	return db.Write(ctx, gen.QueryCloseObligation, space, t.source, t.document, t.revision, t.attempt, t.topic)
+	return db.Q(ctx).CloseObligation(ctx, queries.CloseObligationParams{
+		SpaceID:    space,
+		SourceID:   t.source,
+		DocumentID: t.document,
+		Revision:   t.revision,
+		Attempt:    t.attempt,
+		TopicID:    t.topic,
+	})
 }
 
-func readOriginal(row *sql.Rows) (*originalDocument, error) {
+func readOriginal(row queries.ObservationsRow) (*originalDocument, error) {
 	var d originalDocument
 	var kind, attrs, payload, possibleRoot string
-	if err := row.Scan(&d.id, &d.revision, &kind, &attrs, &payload, &d.issue, &d.derived, &d.staged, &possibleRoot); err != nil {
-		return nil, err
-	}
+	d.id, d.revision, kind, attrs, payload, d.issue, d.derived, d.staged, possibleRoot = row.ID, row.SyncCursor, row.ObservationKind, row.Attributes, row.Payload, row.Issue, row.Exists, row.Exists_2, row.RootType
 	if kind == "missing" {
 		// Only a connector root can have an aggregate cursor without ever
 		// owning an original. A mirror, or a source with any version in
@@ -123,8 +141,8 @@ func (work *Workspace) loadInventory(ctx context.Context, space string) (*invent
 	for _, t := range tasks {
 		inv.held[t.topic] = t.detail
 	}
-	err = each(ctx, work.store, gen.QueryObservations, func(row *sql.Rows) error {
-		d, err := readOriginal(row)
+	err = readRows(ops.SpaceID(space).Observations(ctx, work.store.Q(ctx), declarationParser)).each(func(record queries.ObservationsRow) error {
+		d, err := readOriginal(record)
 		if err != nil {
 			return err
 		}
@@ -132,7 +150,7 @@ func (work *Workspace) loadInventory(ctx context.Context, space string) (*invent
 			inv.docs[d.id] = d
 		}
 		return nil
-	}, declarationParser, space)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -275,8 +293,16 @@ func (inv *inventory) verifyOriginal(ctx context.Context, db gen.Statements, id,
 	s := Snapshot{Space: inv.space, ID: id, Cursor: cursor}
 	var attrs string
 	var derived bool
-	err := db.One(ctx, gen.QueryAuditJoint, inv.space, id, cursor).Scan(
-		&s.Content, &s.Origin, &s.Asset, &s.Name, &s.SourceType, &attrs, &derived)
+	auditJointRow, err := ops.SpaceID(inv.space).ID(id).AuditJoint(ctx, db.Q(ctx), cursor)
+	if err == nil {
+		s.Content = auditJointRow.Content
+		s.Origin = auditJointRow.Origin
+		s.Asset = auditJointRow.Asset
+		s.Name = auditJointRow.Name
+		s.SourceType = auditJointRow.SourceType
+		attrs = auditJointRow.Attributes
+		derived = auditJointRow.Exists
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return invalid("联合依据无法定位到原文修订")
 	}

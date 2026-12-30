@@ -2,24 +2,14 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"maps"
 	"slices"
 
-	gen "example.com/wiki/internal/biz"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 func (work *Workspace) suspendedLibrary(ctx context.Context, space string) (map[string]bool, error) {
-	blocked := map[string]bool{}
-	err := each(ctx, work.store, gen.QuerySuspendedLibraryItems, func(row *sql.Rows) error {
-		var id string
-		if err := row.Scan(&id); err != nil {
-			return err
-		}
-		blocked[id] = true
-		return nil
-	}, space)
-	return blocked, err
+	return querySet(work.store.Q(ctx).SuspendedLibraryItems(ctx, space))
 }
 
 // Both listing and delivery call this inside a transaction. Directory
@@ -57,7 +47,12 @@ func (work *Workspace) visibleLibrary(ctx context.Context, space string) ([]Libr
 // Check the original reply's IDs in one fresh snapshot alongside its grant.
 // Drafts, new revisions and unrelated insertions leave this subset intact.
 // Deletion (even followed by a same-title replacement) or suspension does not.
-func (work *Workspace) checkLibraryDelivery(ctx context.Context, g grant, space string) error {
+func (work *Workspace) CheckLibraryDelivery(ctx context.Context, request, _ protoreflect.Message) error {
+	g, _ := ctx.Value(grantKey{}).(grant)
+	if g.space == "" {
+		return nil
+	}
+	space := field(request, "space_id")
 	if g.library == nil || g.space != space {
 		return Denied()
 	}

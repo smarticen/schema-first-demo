@@ -29,7 +29,7 @@ import (
 func Run() error {
 	return plugin.RunPortable(protogen.Options{ParamFunc: func(name, _ string) error {
 		switch name {
-		case "dir", "preset", "go_module", "db", "default_language":
+		case "dir", "preset", "go_module", "db", "default_language", "data", "data_schema":
 			return nil
 		default:
 			return fmt.Errorf("unknown template option %q", name)
@@ -43,11 +43,19 @@ func Generate(gen *protogen.Plugin) error {
 	params := parseParams(gen.Request.GetParameter())
 	tmplDir := params["dir"]
 	preset := params["preset"]
+	dataPath := params["data"]
+	dataSchema := params["data_schema"]
 	if tmplDir == "" && preset == "" {
 		return fmt.Errorf("sf _plugin template requires opt: dir=<template_dir> or preset=<mcp|agent-skill>")
 	}
 	if tmplDir != "" && preset != "" {
 		return fmt.Errorf("sf _plugin template accepts either dir or preset, not both")
+	}
+	if dataPath != "" && preset != "" {
+		return fmt.Errorf("sf _plugin template cannot combine preset with data")
+	}
+	if dataSchema != "" && dataPath == "" {
+		return fmt.Errorf("sf _plugin template data_schema requires data")
 	}
 	goModule := params["go_module"]
 	dbDialect := params["db"]
@@ -79,6 +87,13 @@ func Generate(gen *protogen.Plugin) error {
 
 	if preset != "" {
 		return renderPreset(gen, preset, model)
+	}
+	if dataPath != "" {
+		data, err := codegen.LoadCustomData("", dataPath, dataSchema)
+		if err != nil {
+			return err
+		}
+		model.Data = data
 	}
 
 	return codegen.RenderTemplates(tmplDir, model, func(name string, body []byte) error {

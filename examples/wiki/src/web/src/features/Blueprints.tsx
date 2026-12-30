@@ -1,9 +1,12 @@
+import {
+  ConfirmModal,
+  NamedOptions,
+  useLeaveGuard,
+} from "../components/controls";
 import { useId, useState } from "react";
 import { create, equals } from "@bufbuild/protobuf";
 import { useMutation } from "@connectrpc/connect-query";
 import { useMutation as useAction } from "@tanstack/react-query";
-import { useBlocker, useBeforeUnload } from "react-router";
-import { AlertDialog } from "radix-ui";
 import {
   Archive,
   Check,
@@ -23,7 +26,6 @@ import {
   MetaSchemaSchema,
   type SchemaChange,
 } from "@gen/metaschema/v1/metaschema_pb";
-import { Confirmation } from "../components/ConfirmDelete";
 import type { WorkspaceProps } from "../app/workspace";
 import { historicalDetail, problemText } from "../data/problemText";
 import { api } from "../data/api";
@@ -242,13 +244,7 @@ export default function Blueprints(workspace: WorkspaceProps) {
   const change = pending.find((c) => c.schemaId === key);
   const obsolete = change?.strategy === "obsolete";
   const dirty = !!draft && (!saved || !equals(MetaSchemaSchema, draft, saved));
-  const blocker = useBlocker(dirty);
-  useBeforeUnload((e) => {
-    if (dirty) {
-      e.preventDefault();
-      e.returnValue = true;
-    }
-  });
+  const blocker = useLeaveGuard(dirty);
   const [failure, showFailure] = useState<{
     title: string;
     detail: string;
@@ -286,7 +282,8 @@ export default function Blueprints(workspace: WorkspaceProps) {
     else choose(id);
   }
   const save = useAction({
-    mutationFn: api.saveBlueprint,
+    mutationFn: (input: Parameters<typeof api.saveBlueprint>[0]) =>
+      api.saveBlueprint(input, refresh),
     onError(e) {
       fail(key ? "未能确认蓝图修改" : "未能确认新页面类型", e);
     },
@@ -295,7 +292,6 @@ export default function Blueprints(workspace: WorkspaceProps) {
       const review = diff.data?.reviewRequired && !updated.coverageReview;
       reset();
       setKey(updated.id);
-      refresh();
       notify(
         match
           ? "已与线上结构一致，待生效变更已抵消"
@@ -608,13 +604,11 @@ export default function Blueprints(workspace: WorkspaceProps) {
                     }}
                   >
                     <option value="">选择目标</option>
-                    {schemas
-                      .filter((t) => t.id !== key && t.kind === "entity")
-                      .map((t) => (
-                        <option value={t.id} key={t.id}>
-                          {t.title}
-                        </option>
-                      ))}
+                    <NamedOptions
+                      items={schemas.filter(
+                        (t) => t.id !== key && t.kind === "entity",
+                      )}
+                    />
                   </select>
                 )}
               </section>
@@ -711,27 +705,22 @@ export default function Blueprints(workspace: WorkspaceProps) {
           </>
         )}
       </section>
-      <AlertDialog.Root
+      <ConfirmModal
         open={next !== null || blocker.state === "blocked"}
-        onOpenChange={(v) => {
-          if (!v) {
-            ask(null);
-            blocker.reset?.();
-          }
+        onClose={() => {
+          ask(null);
+          blocker.reset?.();
         }}
-      >
-        <Confirmation
-          title="放弃未保存的蓝图修改？"
-          name={draft?.title || "未命名类型"}
-          action="放弃并离开"
-          onConfirm={() => {
-            if (blocker.state === "blocked") {
-              reset();
-              blocker.proceed();
-            } else if (next !== null) choose(next);
-          }}
-        />
-      </AlertDialog.Root>
+        title="放弃未保存的蓝图修改？"
+        name={draft?.title || "未命名类型"}
+        action="放弃并离开"
+        onConfirm={() => {
+          if (blocker.state === "blocked") {
+            reset();
+            blocker.proceed();
+          } else if (next !== null) choose(next);
+        }}
+      />
     </div>
   );
 }

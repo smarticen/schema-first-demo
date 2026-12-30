@@ -1,17 +1,28 @@
 import {
+  AddRow,
+  CheckField,
+  InputField,
+  NamedOptions,
+  Options,
+  RowTools,
+  SelectField,
+} from "../components/controls";
+import {
+  propertyControl,
+  orderedProperty,
+  propertyLabels as kinds,
+} from "@gen/wiki/rules";
+import {
   useLayoutEffect,
   useRef,
   useState,
   type ChangeEvent,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { create } from "@bufbuild/protobuf";
 import {
-  ChevronDown,
-  ChevronUp,
-  Plus,
-  Trash2,
   ArrowUpRight,
   CalendarDays,
   Image,
@@ -21,11 +32,11 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import {
-  type ContentBlockDef,
   ContentBlockDefSchema,
+  PropertyDefSchema,
+  type ContentBlockDef,
   type MetaSchema,
   type PropertyDef,
-  PropertyDefSchema,
 } from "@gen/metaschema/v1/metaschema_pb";
 
 import type { PageListing } from "@gen/wiki/v1/wiki_pb";
@@ -41,17 +52,11 @@ import { RangeFields } from "./RangeFields";
 import { Catalog } from "./Catalog";
 import { QuestionFields } from "./QuestionFields";
 import type { WorkspaceProps } from "../app/workspace";
+import { reorder, updateAt } from "../data/orderDraft";
 import { useBlueprintSample } from "./BlueprintSample";
 import "../styles/blueprint.css";
 
-export const kinds: Record<string, string> = {
-  text: "文本与标签",
-  date: "日期",
-  relation: "关联页面",
-  ordered_set: "有序成员",
-  range: "区间",
-};
-export const rules: Record<string, string> = {
+const rules: Record<string, string> = {
   summary: "段落",
   procedure: "操作步骤",
   items: "列表",
@@ -63,61 +68,45 @@ const policies: Record<string, string> = {
 };
 type Binding<T> = { item: T; patch: (values: Partial<T>) => void };
 
-export function Options({ items }: { items: Record<string, string> }) {
-  return Object.entries(items).map(([id, name]) => (
-    <option key={id} value={id}>
-      {name}
-    </option>
-  ));
-}
 function Identity({ item, patch }: Binding<MetaSchema>) {
   const event = item.kind === "record";
   return (
     <div className="stack">
-      <label className="control">
-        归类提示
-        <input
-          className="input"
-          value={item.hint}
-          onChange={(e) => patch({ hint: e.target.value })}
-          placeholder="什么样的资料应当放在这里？"
-        />
-      </label>
+      <InputField
+        label="归类提示"
+        value={item.hint}
+        onChange={(e) => patch({ hint: e.target.value })}
+        placeholder="什么样的资料应当放在这里？"
+      />
       <div className="row">
-        <label className="control">
-          组织方式
-          <select
-            className="input"
-            value={item.kind || "entity"}
+        <SelectField
+          label="组织方式"
+          value={item.kind || "entity"}
+          onChange={(e) =>
+            patch({
+              kind: e.target.value,
+              instancePolicy: "free",
+              instanceList: "",
+            })
+          }
+        >
+          <option value="entity">同一主题合为一页</option>
+          <option value="record">每次事件单独成页</option>
+        </SelectField>
+        {!event && (
+          <SelectField
+            label="可创建的主题"
+            value={item.instancePolicy || "free"}
             onChange={(e) =>
               patch({
-                kind: e.target.value,
-                instancePolicy: "free",
-                instanceList: "",
+                instancePolicy: e.target.value,
+                instanceList:
+                  e.target.value === "free" ? "" : item.instanceList,
               })
             }
           >
-            <option value="entity">同一主题合为一页</option>
-            <option value="record">每次事件单独成页</option>
-          </select>
-        </label>
-        {!event && (
-          <label className="control">
-            可创建的主题
-            <select
-              className="input"
-              value={item.instancePolicy || "free"}
-              onChange={(e) =>
-                patch({
-                  instancePolicy: e.target.value,
-                  instanceList:
-                    e.target.value === "free" ? "" : item.instanceList,
-                })
-              }
-            >
-              <Options items={policies} />
-            </select>
-          </label>
+            <Options items={policies} />
+          </SelectField>
         )}
       </div>
       {!event && item.instancePolicy && item.instancePolicy !== "free" && (
@@ -127,14 +116,12 @@ function Identity({ item, patch }: Binding<MetaSchema>) {
           onChange={(instanceList) => patch({ instanceList })}
         />
       )}
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={item.backfill}
-          onChange={(e) => patch({ backfill: e.target.checked })}
-        />
+      <CheckField
+        checked={item.backfill}
+        onChange={(e) => patch({ backfill: e.target.checked })}
+      >
         重新检查未分类的历史原稿
-      </label>
+      </CheckField>
     </div>
   );
 }
@@ -149,13 +136,18 @@ function TextSettings({
   const references = model.properties
     .filter(
       (r) =>
-        r.valueType === "relation" &&
+        propertyControl(r.valueType) === "relation" &&
         r.targetType &&
         (!item.applicability || r.applicability),
     )
     .flatMap((r) =>
       (types.find((t) => t.id === r.targetType)?.properties || [])
-        .filter((p) => p.valueType === "text" && !p.refRelationProp)
+        .filter(
+          (p) =>
+            propertyControl(p.valueType) === "text" &&
+            !p.refRelationProp &&
+            p.valueType === item.valueType,
+        )
         .map((p) => ({
           id: r.key + "." + p.key,
           name: r.label + " → " + p.label,
@@ -167,38 +159,35 @@ function TextSettings({
   return (
     <>
       <div className="row">
-        <label className="control">
-          取值来源
-          <select
-            className="input"
-            value={item.refRelationProp || item.valuePolicy || "free"}
-            onChange={(e) => {
-              const value = e.target.value,
-                ref = value.includes(".");
-              patch({
-                valuePolicy: ref ? "strict" : value,
-                refRelationProp: ref ? value : "",
-                options: ref || value === "free" ? "" : item.options,
-                comparison: "",
-              });
-            }}
-          >
-            <Options items={policies} />
-            {!!references.length && (
-              <optgroup label="跟随关联对象">
-                {references.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {titles.get(r.id)}
-                  </option>
-                ))}
-              </optgroup>
+        <SelectField
+          label="取值来源"
+          value={item.refRelationProp || item.valuePolicy || "free"}
+          onChange={(e) => {
+            const value = e.target.value,
+              ref = value.includes(".");
+            patch({
+              valuePolicy: ref ? "strict" : value,
+              refRelationProp: ref ? value : "",
+              options: ref || value === "free" ? "" : item.options,
+              comparison: "",
+            });
+          }}
+        >
+          <Options items={policies} />
+          {!!references.length && (
+            <optgroup label="跟随关联对象">
+              {references.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {titles.get(r.id)}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {dynamic &&
+            !references.some((r) => r.id === item.refRelationProp) && (
+              <option value={item.refRelationProp}>需重新选择关联</option>
             )}
-            {dynamic &&
-              !references.some((r) => r.id === item.refRelationProp) && (
-                <option value={item.refRelationProp}>需重新选择关联</option>
-              )}
-          </select>
-        </label>
+        </SelectField>
         {!dynamic && <small className="muted">按原值精确匹配</small>}
       </div>
       {!dynamic && item.valuePolicy && item.valuePolicy !== "free" && (
@@ -226,28 +215,20 @@ function PropertySettings({
   types: MetaSchema[];
   pages: PageListing[];
 }) {
-  const relation = p.valueType === "relation";
-  const ordered = p.valueType === "ordered_set" || p.valueType === "range";
+  const control = propertyControl(p.valueType);
+  const relation = control === "relation";
+  const ordered = orderedProperty(p.valueType);
   return (
     <div className="stack">
       {relation && (
-        <label className="control">
-          关联的主题类型
-          <select
-            className="input"
-            value={p.targetType}
-            onChange={(e) => patch({ targetType: e.target.value })}
-          >
-            <option value="">请选择</option>
-            {types
-              .filter((t) => t.kind !== "record")
-              .map((t) => (
-                <option value={t.id} key={t.id}>
-                  {t.title}
-                </option>
-              ))}
-          </select>
-        </label>
+        <SelectField
+          label="关联的主题类型"
+          value={p.targetType}
+          onChange={(e) => patch({ targetType: e.target.value })}
+        >
+          <option value="">请选择</option>
+          <NamedOptions items={types.filter((t) => t.kind !== "record")} />
+        </SelectField>
       )}
       {ordered && (
         <RangeFields
@@ -256,41 +237,35 @@ function PropertySettings({
           {...{ patch, model, types, pages, moves }}
         />
       )}
-      {p.valueType === "text" && (
+      {control === "text" && (
         <TextSettings item={p} {...{ patch, model, types }} />
       )}
       <div className="row">
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={p.required}
-            onChange={(e) => patch({ required: e.target.checked })}
-          />
+        <CheckField
+          checked={p.required}
+          onChange={(e) => patch({ required: e.target.checked })}
+        >
           必填
-        </label>
-        {(ordered || relation || p.valueType === "text") && (
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={p.multiple}
-              onChange={(e) => patch({ multiple: e.target.checked })}
-            />
+        </CheckField>
+        {control && control !== "date" && (
+          <CheckField
+            checked={p.multiple}
+            onChange={(e) => patch({ multiple: e.target.checked })}
+          >
             可多选
-          </label>
+          </CheckField>
         )}
         {!ordered && (
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={p.applicability}
-              onChange={(e) =>
-                patch({
-                  applicability: e.target.checked,
-                })
-              }
-            />
+          <CheckField
+            checked={p.applicability}
+            onChange={(e) =>
+              patch({
+                applicability: e.target.checked,
+              })
+            }
+          >
             {relation ? "作为适用对象" : "用作适用条件"}
-          </label>
+          </CheckField>
         )}
       </div>
     </div>
@@ -306,14 +281,12 @@ function SectionSettings({ item, patch }: Binding<ContentBlockDef>) {
         value={item.instructions}
         onChange={(e) => patch({ instructions: e.target.value })}
       />
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={item.required}
-          onChange={(e) => patch({ required: e.target.checked })}
-        />
+      <CheckField
+        checked={item.required}
+        onChange={(e) => patch({ required: e.target.checked })}
+      >
         必须有内容
-      </label>
+      </CheckField>
     </div>
   );
 }
@@ -369,7 +342,7 @@ function propertyHints(schema: MetaSchema, types: MetaSchema[] = []) {
         target ||
         set ||
         question?.label ||
-        (field.valueType === "text" &&
+        (propertyControl(field.valueType) === "text" &&
           !field.refRelationProp &&
           policies[field.valuePolicy]);
       hints.set(
@@ -395,23 +368,83 @@ function PropertyHint({ hint, fieldKey }: { hint?: string; fieldKey: string }) {
   );
 }
 
-// Both modes share row keys, order and the same draft. The reading view
-// replaces the editable names with shortcuts back to those exact inputs.
-type RowProps = {
-  item: PropertyDef | ContentBlockDef;
-  index: number;
-  size: number;
+type RowEditor = {
   hint?: string;
-  prefix: string;
-  fullPage: boolean;
-  jump: (target: string) => void;
-  move: (delta?: number) => void;
-  rename: (name: string) => void;
-  changeType: (value: string) => void;
   sample?: ReactNode;
+  rename(name: string): void;
+  changeType(value: string): void;
   children: ReactNode;
 };
 
+type Preview = { fullPage: boolean; jump(target: string): void };
+
+function LayoutRows<T extends PropertyDef | ContentBlockDef>({
+  kind,
+  rows,
+  replace,
+  initial,
+  editor,
+  pendingFocus,
+  previewId,
+  fullPage,
+  jump,
+}: Preview & {
+  kind: "property" | "block";
+  rows: T[];
+  replace(rows: T[]): void;
+  initial(key: string): T;
+  editor(item: T, patch: Binding<T>["patch"]): RowEditor;
+  pendingFocus: RefObject<string>;
+  previewId: string;
+}) {
+  const property = kind === "property";
+  const prefix = previewId + "-" + kind;
+  function focus(index: number) {
+    pendingFocus.current = prefix + "-" + (index < 0 ? "add" : index);
+  }
+  function add() {
+    focus(rows.length);
+    replace([
+      ...rows,
+      initial("f_" + crypto.randomUUID().replaceAll("-", "").slice(0, 12)),
+    ]);
+  }
+  return (
+    <div
+      className={property ? "property-list" : "section-list"}
+      role="group"
+      aria-label={property ? "页面属性" : "正文板块"}
+    >
+      {rows.map((item, index) => (
+        <PageRow
+          key={item.key}
+          {...{ item, index, prefix, fullPage, jump }}
+          size={rows.length}
+          move={(delta) => {
+            const next = reorder(rows, index, delta);
+            focus(
+              delta === undefined
+                ? Math.min(index, next.length - 1)
+                : index + delta,
+            );
+            replace(next);
+          }}
+          {...editor(item, (values) =>
+            replace(updateAt(rows, index, { ...item, ...values })),
+          )}
+        />
+      ))}
+      {!fullPage && (
+        <AddRow id={prefix + "-add"} onClick={add}>
+          {property ? "添加属性" : "添加板块"}
+        </AddRow>
+      )}
+    </div>
+  );
+}
+
+// Both modes share row keys, order and the same draft. The reading view
+// replaces the editable names with shortcuts back to those exact inputs.
 function PageRow({
   item,
   index,
@@ -425,14 +458,21 @@ function PageRow({
   changeType,
   sample,
   children,
-}: RowProps) {
+}: Preview &
+  RowEditor & {
+    item: PropertyDef | ContentBlockDef;
+    prefix: string;
+    index: number;
+    size: number;
+    move(delta?: number): void;
+  }) {
   const [expanded, toggle] = useState(false);
   const property = "valueType" in item;
   const kind = property ? "属性" : "板块";
   const name = property ? item.label : item.title;
   const mode = property ? item.valueType : item.rule;
   const options = property ? kinds : rules;
-  const Icon = propertyIcons[mode] ?? Text;
+  const Icon = propertyIcons[propertyControl(mode)] ?? Text;
   const id = prefix + "-" + index;
   const settingsId = id + "-settings";
   const flags = [
@@ -501,7 +541,8 @@ function PageRow({
                 changeType(next);
                 if (
                   property &&
-                  ["relation", "ordered_set", "range"].includes(next)
+                  (propertyControl(next) === "relation" ||
+                    orderedProperty(next))
                 )
                   toggle(true);
               }}
@@ -520,7 +561,7 @@ function PageRow({
             >
               <SlidersHorizontal size={15} />
             </button>
-            <Tools {...{ index, size, move }} />
+            <RowTools {...{ index, size, move }} />
           </>
         )}
       </div>
@@ -537,53 +578,6 @@ function PageRow({
   );
 }
 
-function reorder<T>(rows: T[], index: number, delta?: number) {
-  const list = rows.slice();
-  const moved = list.splice(index, 1);
-  if (delta !== undefined) list.splice(index + delta, 0, ...moved);
-  return list;
-}
-function Tools({
-  index,
-  size,
-  move,
-}: {
-  index: number;
-  size: number;
-  move: (delta?: number) => void;
-}) {
-  return (
-    <div className="field-tools">
-      <button
-        className="icon-btn"
-        disabled={!index}
-        onClick={() => move(-1)}
-        aria-label="上移"
-        title="上移"
-      >
-        <ChevronUp size={15} />
-      </button>
-      <button
-        className="icon-btn"
-        disabled={index === size - 1}
-        onClick={() => move(1)}
-        aria-label="下移"
-        title="下移"
-      >
-        <ChevronDown size={15} />
-      </button>
-      <button
-        className="icon-btn"
-        onClick={() => move()}
-        aria-label="移除"
-        title="移除"
-      >
-        <Trash2 size={14} />
-      </button>
-    </div>
-  );
-}
-const key = () => "f_" + crypto.randomUUID().replaceAll("-", "").slice(0, 12);
 export function BlueprintFields({
   previewId,
   fullPage,
@@ -605,11 +599,8 @@ export function BlueprintFields({
 }) {
   const { pages } = workspace.info;
   const sample = useBlueprintSample(workspace, item, fullPage);
-  const { properties, blocks } = item;
   const hints = propertyHints(item, types);
   const pendingFocus = useRef("");
-  const propertyId = previewId + "-property";
-  const blockId = previewId + "-block";
   function jump(target: string) {
     pendingFocus.current = target;
     edit();
@@ -624,16 +615,6 @@ export function BlueprintFields({
       pendingFocus.current = "";
     }
   }, [fullPage, previewId, item]);
-  function focusAfterMove(
-    prefix: string,
-    index: number,
-    count: number,
-    delta?: number,
-  ) {
-    const next =
-      delta === undefined ? Math.min(index, count - 2) : index + delta;
-    pendingFocus.current = prefix + "-" + (next < 0 ? "add" : next);
-  }
   const title = item.title.trim() || "未命名类型";
   return (
     <section
@@ -666,126 +647,60 @@ export function BlueprintFields({
         <small className="muted">先填写页面类型名称，再预览影响。</small>
       )}
       {sample.picker}
-      <div className="property-list" role="group" aria-label="页面属性">
-        {properties.map((p, index) => {
-          const update = (values: Partial<PropertyDef>) =>
-            patch({
-              properties: properties.map((q) =>
-                p === q ? { ...p, ...values } : q,
-              ),
-            });
-          return (
-            <PageRow
-              key={p.key}
-              item={p}
-              prefix={propertyId}
-              hint={hints.get(p.key)}
-              {...{ fullPage, jump, index }}
-              size={properties.length}
-              rename={(label) => update({ label })}
-              changeType={(valueType) =>
-                update({
-                  valueType,
-                  options: "",
-                  valuePolicy: "free",
-                  multiple: false,
-                  comparison: "",
-                  targetType: "",
-                  refRelationProp: "",
-                  applicability: false,
-                  ownerRelation: "",
-                  orderedSetId: "",
-                  ranges: [],
-                })
-              }
-              move={(delta) => {
-                focusAfterMove(propertyId, index, properties.length, delta);
-                patch({ properties: reorder(properties, index, delta) });
-              }}
-            >
-              <PropertySettings
-                item={p}
-                model={item}
-                {...{ moves, types, pages }}
-                patch={update}
-              />
-            </PageRow>
-          );
+      <LayoutRows
+        {...{ fullPage, jump, previewId, pendingFocus }}
+        kind="property"
+        rows={item.properties}
+        replace={(properties) => patch({ properties })}
+        initial={(key) =>
+          create(PropertyDefSchema, {
+            key,
+            valueType: "text",
+            valuePolicy: "free",
+          })
+        }
+        editor={(property, update) => ({
+          hint: hints.get(property.key),
+          rename: (label) => update({ label }),
+          changeType: (valueType) =>
+            update({
+              valueType,
+              options: "",
+              valuePolicy: "free",
+              multiple: false,
+              comparison: "",
+              targetType: "",
+              refRelationProp: "",
+              applicability: false,
+              ownerRelation: "",
+              orderedSetId: "",
+              ranges: [],
+            }),
+          children: (
+            <PropertySettings
+              item={property}
+              model={item}
+              {...{ moves, types, pages }}
+              patch={update}
+            />
+          ),
         })}
-        {!fullPage && (
-          <button
-            className="plain-action secondary"
-            type="button"
-            id={propertyId + "-add"}
-            onClick={() => {
-              pendingFocus.current = propertyId + "-" + properties.length;
-              patch({
-                properties: [
-                  ...properties,
-                  create(PropertyDefSchema, {
-                    key: key(),
-                    valueType: "text",
-                    valuePolicy: "free",
-                  }),
-                ],
-              });
-            }}
-          >
-            <Plus size={15} />
-            添加属性
-          </button>
-        )}
-      </div>
-      <div className="section-list" role="group" aria-label="正文板块">
-        {blocks.map((block, index) => {
-          const update = (values: Partial<ContentBlockDef>) =>
-            patch({
-              blocks: blocks.map((q) =>
-                block === q ? { ...block, ...values } : q,
-              ),
-            });
-          return (
-            <PageRow
-              key={block.key}
-              item={block}
-              prefix={blockId}
-              sample={sample.content(block)}
-              {...{ fullPage, jump, index }}
-              size={blocks.length}
-              rename={(title) => update({ title })}
-              changeType={(rule) => update({ rule })}
-              move={(delta) => {
-                focusAfterMove(blockId, index, blocks.length, delta);
-                patch({ blocks: reorder(blocks, index, delta) });
-              }}
-            >
-              <SectionSettings item={block} patch={update} />
-            </PageRow>
-          );
+      />
+      <LayoutRows
+        {...{ fullPage, jump, previewId, pendingFocus }}
+        kind="block"
+        rows={item.blocks}
+        replace={(blocks) => patch({ blocks })}
+        initial={(key) =>
+          create(ContentBlockDefSchema, { key, rule: "summary" })
+        }
+        editor={(block, update) => ({
+          sample: sample.content(block),
+          rename: (title) => update({ title }),
+          changeType: (rule) => update({ rule }),
+          children: <SectionSettings item={block} patch={update} />,
         })}
-        {!fullPage && (
-          <button
-            className="plain-action secondary"
-            type="button"
-            id={blockId + "-add"}
-            onClick={() => {
-              pendingFocus.current = blockId + "-" + blocks.length;
-              patch({
-                blocks: [
-                  ...blocks,
-                  create(ContentBlockDefSchema, {
-                    key: key(),
-                    rule: "summary",
-                  }),
-                ],
-              });
-            }}
-          >
-            <Plus size={15} />
-            添加板块
-          </button>
-        )}
-      </div>
+      />
       <div className="blueprint-options" hidden={fullPage}>
         <details>
           <summary>页面归类与组织方式</summary>

@@ -2,26 +2,28 @@
 
 package data
 {{- $starters := .StarterStorage}}
+{{- $alternative := and .Bindings .Bindings.SQLCAlternative}}
 {{- $sqlite := and $starters (eq .DB "sqlite")}}
 
 import (
 {{- if .Bindings}}
  _ "embed"
 {{- end}}
-{{- if $starters}}
+{{- if or $starters $alternative}}
 	"errors"
-	"fmt"
+{{if $starters}}	"fmt"{{end}}
 	"strings"
 
-	{{quote (printf "%s/internal/conf" .GoModule)}}
+	{{if $starters}}{{quote (printf "%s/internal/conf" .GoModule)}}{{end}}
 {{- end}}
 	{{quote (printf "%s/internal/biz" .GoModule)}}
-{{- if $starters}}
+{{- if or $starters $alternative}}
 	kratoserrors "github.com/go-kratos/kratos/v3/errors"
 {{- if $sqlite}}
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
-{{- else if eq .DB "postgres"}}
+{{if $alternative}} "github.com/jackc/pgx/v5/pgconn"{{end}}
+{{- else if or (eq .DB "postgres") $alternative}}
 	"github.com/jackc/pgx/v5/pgconn"
 {{- else}}
 	"github.com/go-sql-driver/mysql"
@@ -127,6 +129,7 @@ var storageBindings = []storageBinding{
 }
 
 func (d *Data) checkStorage() error {
+ {{if $alternative}}if d.dialect=="postgres"{return d.checkServerStorage()}{{end}}
 	check, err := d.db.Prepare({{quote (index $starters 0).StorageColumnCheck}})
 	if err != nil { return fmt.Errorf("prepare SQLite column check: %w", err) }
 	defer func() { _ = check.Close() }()
@@ -168,14 +171,16 @@ func (d *Data) checkStorage() error {
 	}
 	return nil
 }
-{{- else if $starters}}
+{{- end}}
+{{- if or (and $starters (not $sqlite)) $alternative}}
 
+{{if $starters}}
 // Resolve every projected column without reading records. Atlas owns the
 // migration history and constraint checks.
-func (d *Data) checkStorage() error {
+func (d *Data) {{if $alternative}}checkServerStorage{{else}}checkStorage{{end}}() error {
 	for _, table := range []struct{ name, query string }{
 {{- range .Services}}
-{{- if eq (index .Meta "sf.starter") "crud"}}
+{{- if or (and $alternative .IsCRUD) (eq (index .Meta "sf.starter") "crud")}}
 		{ {{quote .TableName}}, {{quote (printf "SELECT %s FROM %s WHERE 1=0" (join (sqlQueryCols $.DB .) ", ") (sqlIdentifier $.DB .TableName))}} },
 {{- end}}
 {{- end}}
@@ -191,10 +196,11 @@ func (d *Data) checkStorage() error {
 	return nil
 }
 
+{{end}}
 // The database arbitrates concurrent writes. Do not read the parent before
 // writing or expose the driver's duplicate value in a public error.
 func resourceWriteError(err error, deleting bool, invalid error) error {
-{{- if eq .DB "postgres"}}
+{{- if or (eq .DB "postgres") $alternative}}
 	e, ok := errors.AsType[*pgconn.PgError](err)
 	if !ok { return err }
 	switch e.Code {

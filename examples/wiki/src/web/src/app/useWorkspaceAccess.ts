@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { callUnaryMethod } from "@connectrpc/connect-query";
 import type { Account } from "@gen/space/v1/space_pb";
 import { can } from "@gen/sdk";
@@ -9,6 +9,7 @@ import { load, transport } from "../data/api";
 import {
   activeRead,
   lostAccess,
+  retryInitialWorkspace,
   reviewRole,
   workspaceKey,
 } from "../data/queryAccess";
@@ -24,8 +25,10 @@ const monitor = {
 export function useWorkspaceAccess(user: Account, id: string, section: string) {
   const [visit] = useState(() => workspaceKey(user.email, id));
   const requested = useRef(0);
+  const client = useQueryClient();
+  const key = [...visit, section];
   const workspace = useQuery({
-    queryKey: [...visit, section],
+    queryKey: key,
     queryFn: async ({ signal }) => ({
       // Number requests at dispatch. Finishing after a revocation does
       // not make a request started before that revocation authoritative.
@@ -35,7 +38,7 @@ export function useWorkspaceAccess(user: Account, id: string, section: string) {
     refetchOnWindowFocus: section !== "library",
     refetchOnReconnect: section !== "library",
     gcTime: 0,
-    retry: false,
+    retry: retryInitialWorkspace(client, key),
   });
   const snapshot = workspace.data?.value;
   const revision = workspace.data?.revision;

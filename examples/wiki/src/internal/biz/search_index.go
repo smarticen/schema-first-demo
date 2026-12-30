@@ -12,7 +12,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
+	queries "example.com/wiki/internal/queries"
 )
 
 // One index unit is one evidence-bearing entry or raw paragraph. Titles
@@ -26,13 +28,20 @@ type indexTarget struct {
 }
 
 func (target indexTarget) add(ctx context.Context, db gen.Statements, item *entry, visuals [][]byte) error {
-	var row int64
 	payload := definitionJSON(fragment{target.title, item})
 	var image []byte
 	if len(visuals) > 0 {
 		image = visuals[0]
 	}
-	err := db.One(ctx, gen.QueryNewFragment, target.space, target.channel, target.subject, item.Id, target.cursor, string(payload), image).Scan(&row)
+	row, err := db.Q(ctx).NewFragment(ctx, queries.NewFragmentParams{
+		SpaceID: target.space,
+		Channel: target.channel,
+		Subject: target.subject,
+		Item:    item.Id,
+		Cursor:  target.cursor,
+		Payload: string(payload),
+		Visual:  image,
+	})
 	if err != nil {
 		return err
 	}
@@ -40,15 +49,23 @@ func (target indexTarget) add(ctx context.Context, db gen.Statements, item *entr
 		if i == 0 {
 			continue
 		}
-		if err = db.Write(ctx, gen.QueryNewVisual, row, item.MediaRefs[i], extra); err != nil {
+		if err = db.Q(ctx).NewVisual(ctx, queries.NewVisualParams{
+			ChunkID:  row,
+			AssetRef: item.MediaRefs[i],
+			Visual:   extra,
+		}); err != nil {
 			return err
 		}
 	}
-	return db.Write(ctx, gen.QueryNewTerms, row, terms(target.title, false), terms(item.Text, false))
+	return db.Q(ctx).NewTerms(ctx, queries.NewTermsParams{
+		Rowid:    row,
+		Title:    terms(target.title, false),
+		Fragment: terms(item.Text, false),
+	})
 }
 
 func indexDraft(ctx context.Context, db gen.Statements, space string, s Snapshot) error {
-	if err := db.Write(ctx, gen.QueryClearRawSearch, space, s.ID); err != nil {
+	if err := ops.SpaceID(space).ClearRawSearch(ctx, db.Q(ctx), s.ID); err != nil {
 		return err
 	}
 	if strings.TrimSpace(s.Content) == "" {

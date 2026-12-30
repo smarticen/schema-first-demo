@@ -35,7 +35,7 @@ func (q *searchSet) supportedField(c *factCatalog, id string, f *property, want 
 		if !t.observedChoice(f.Key, row) {
 			continue
 		}
-		if f.ValueType == "relation" {
+		if propertyControl(f) == "relation" {
 			if q.sameSubject(row.Value, want) && c.visibleReference(f, row.Value) {
 				return true
 			}
@@ -79,7 +79,7 @@ func (c *factCatalog) visibleReference(f *property, key string) bool {
 
 func (q *searchSet) supportedChoice(c *factCatalog, id string, f *property, row attributeChoice) bool {
 	rel, key, dynamic := strings.Cut(f.RefRelationProp, ".")
-	if f.ValueType == "ordered_set" || f.ValueType == "range" {
+	if orderedProperty(f) {
 		if !validOrderedFilter(c.Catalog, f, row) {
 			return false
 		}

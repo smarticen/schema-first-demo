@@ -23,7 +23,7 @@ func (types definitions) pendingRanges() rangeDependencies {
 	pending := rangeDependencies{}
 	for id, t := range types {
 		for _, f := range t.Properties {
-			if f == nil || f.ValueType != "range" || !awaitsRevision(f, lookup) {
+			if f == nil || propertyControl(f) != "range" || !awaitsRevision(f, lookup) {
 				continue
 			}
 			if pending[id] == nil {
@@ -91,7 +91,7 @@ func criteriaChanged(a, b *blueprint) bool {
 func bindings(item *blueprint) map[string]*property {
 	result := map[string]*property{}
 	for _, f := range item.Properties {
-		if f != nil && (f.ValueType == "range" || f.ValueType == "ordered_set") {
+		if f != nil && orderedProperty(f) {
 			result[f.Key] = f
 		}
 	}

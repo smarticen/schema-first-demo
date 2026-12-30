@@ -1,11 +1,6 @@
+import { PageTurns } from "../components/controls";
 import { useMemo, useState } from "react";
-import {
-  ChevronLeft,
-  ChevronRight,
-  Search,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
+import { Search, ZoomIn, ZoomOut } from "lucide-react";
 import type { FileLocation } from "@gen/retrieval/v1/retrieval_pb";
 import {
   columnLabel,
@@ -102,26 +97,22 @@ export function Cells({ content }: { content: string }) {
         <nav className="row" aria-label="预览范围">
           {lines.length > rowWindow && (
             <>
-              <button
-                className="plain-action"
-                aria-label="上一组行"
-                disabled={start === 0}
-                onClick={() => changePage(start - rowWindow)}
+              <PageTurns
+                mode="rows"
+                previous={
+                  start === 0 ? undefined : () => changePage(start - rowWindow)
+                }
+                next={
+                  start + rowWindow >= lines.length
+                    ? undefined
+                    : () => changePage(start + rowWindow)
+                }
               >
-                <ChevronLeft size={14} />
-              </button>
-              <small>
-                第 {start + 1}–{start + grid.rows.length} 条，共 {lines.length}{" "}
-                条
-              </small>
-              <button
-                className="plain-action"
-                aria-label="下一组行"
-                disabled={start + rowWindow >= lines.length}
-                onClick={() => changePage(start + rowWindow)}
-              >
-                <ChevronRight size={14} />
-              </button>
+                <small>
+                  第 {start + 1}–{start + grid.rows.length} 条，共{" "}
+                  {lines.length} 条
+                </small>
+              </PageTurns>
             </>
           )}
           {grid.total > columnWindow && (
@@ -200,23 +191,13 @@ export function PageImage({
   return (
     <figure className="preview-page">
       <figcaption className="row">
-        <button
-          className="plain-action"
-          disabled={!prev?.previewUrl}
-          aria-label="上一页"
-          onClick={() => prev && move(prev.anchor)}
+        <PageTurns
+          mode="preview"
+          previous={prev?.previewUrl ? () => move(prev.anchor) : undefined}
+          next={next?.previewUrl ? () => move(next.anchor) : undefined}
         >
-          <ChevronLeft size={16} />
-        </button>
-        <span>{label}</span>
-        <button
-          className="plain-action"
-          disabled={!next?.previewUrl}
-          aria-label="下一页"
-          onClick={() => next && move(next.anchor)}
-        >
-          <ChevronRight size={16} />
-        </button>
+          <span>{label}</span>
+        </PageTurns>
         {status === "ok" && (
           <button className="plain-action" onClick={() => toggle(!zoom)}>
             {zoom ? <ZoomOut size={15} /> : <ZoomIn size={15} />}

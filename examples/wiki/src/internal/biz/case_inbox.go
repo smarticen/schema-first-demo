@@ -2,26 +2,17 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 
-	gen "example.com/wiki/internal/biz"
+	ops "example.com/wiki/gen/operations"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 // Bound both the response size and the number of fresh lineage checks.
 const reviewPageSize = 6
 
 func (work *Workspace) inboxPage(ctx context.Context, space, after string) ([]string, error) {
-	var ids []string
-	err := each(ctx, work.store, gen.QueryPendingCases, func(row *sql.Rows) error {
-		var id string
-		if err := row.Scan(&id); err != nil {
-			return err
-		}
-		ids = append(ids, id)
-		return nil
-	}, space, after, reviewPageSize+1)
-	return ids, err
+	return ops.SpaceID(space).ID(after).PendingCases(ctx, work.store.Q(ctx), reviewPageSize+1)
 }
 
 func (work *Workspace) previewCase(ctx context.Context, space, id string) (*wiki.CaseReview, error) {
@@ -29,7 +20,7 @@ func (work *Workspace) previewCase(ctx context.Context, space, id string) (*wiki
 	if err != nil {
 		return nil, err
 	}
-	item := &wiki.CaseReview{Id: p.id, Tag: p.sum, SubmittedAt: p.submitted}
+	item := &wiki.CaseReview{Id: p.ID, Tag: p.PayloadDigest, SubmittedAt: p.SubmittedAt}
 	a, err := work.prepareCase(ctx, space, p)
 	if err != nil {
 		// Do not expose a revoked quote, grant, ticket or folder name.
@@ -73,7 +64,11 @@ func (work *Workspace) ListCaseReviews(ctx context.Context, req *wiki.ListCaseRe
 
 // Room changes and folder grant revocation may occur without advancing
 // the publication counter. Re-evaluate exactly the records about to leave.
-func (work *Workspace) checkInboxDelivery(ctx context.Context, g grant) error {
+func (work *Workspace) CheckInboxDelivery(ctx context.Context, _, _ protoreflect.Message) error {
+	g, _ := ctx.Value(grantKey{}).(grant)
+	if g.space == "" {
+		return nil
+	}
 	return work.store.InTx(ctx, func(ctx context.Context) error {
 		if g.reviews == nil {
 			return Denied()

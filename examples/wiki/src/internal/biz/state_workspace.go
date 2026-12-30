@@ -7,6 +7,8 @@ import (
 	"errors"
 	"time"
 
+	ops "example.com/wiki/gen/operations"
+	queries "example.com/wiki/internal/queries"
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 
 	gen "example.com/wiki/internal/biz"
@@ -19,7 +21,12 @@ type State struct {
 
 func NewState(port gen.Statements) Store { return &State{Statements: port} }
 func (data *State) Log(ctx context.Context, space, actor, action, target string) error {
-	return data.Write(ctx, gen.QueryStmtLog, space, actor, action, target)
+	return data.Q(ctx).RecordAuditEvent(ctx, queries.RecordAuditEventParams{
+		SpaceID:  space,
+		Actor:    actor,
+		Action:   action,
+		TargetID: target,
+	})
 }
 func (data *State) Invite(ctx context.Context, id, space, email, role, digest string) error {
 	return data.InTx(ctx, func(ctx context.Context) error {
@@ -28,31 +35,44 @@ func (data *State) Invite(ctx context.Context, id, space, email, role, digest st
 		if err != nil || !ValidRole(role) || (creator != "owner" && (creator != "admin" || role != "viewer")) {
 			return Denied()
 		}
-		var current string
-		err = data.One(ctx, gen.QueryStmtRole, space, email).Scan(&current)
+
+		_, err = ops.Email(email).GetMemberRole(ctx, data.Q(ctx), space)
+
 		if err == nil {
 			return invalid("对方已经加入空间，请在成员列表管理权限")
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if err := data.Write(ctx, gen.QueryStmtInvite, space, email); err != nil {
+		if err := ops.SpaceID(space).ExpireInvitations(ctx, data.Q(ctx), email); err != nil {
 			return err
 		}
-		return data.Write(ctx, gen.QueryStmtInvite2, id, space, email, role, digest, time.Now().Add(24*time.Hour).Unix(), actor)
+		return data.Q(ctx).CreateInvitation(ctx, queries.CreateInvitationParams{
+			ID:        id,
+			SpaceID:   space,
+			Email:     email,
+			Role:      role,
+			Digest:    digest,
+			Expires:   time.Now().Add(24 * time.Hour).Unix(),
+			InvitedBy: actor,
+		})
 	})
 }
 func (data *State) Accept(ctx context.Context, digest string) (string, string, error) {
 	var space, role, email string
 	err := data.InTx(ctx, func(ctx context.Context) error {
-		err := data.One(ctx, gen.QueryAcceptedInvite, digest, User(ctx).Email).Scan(&space, &role)
+		acceptedInviteRow, err := ops.Email(User(ctx).Email).AcceptedInvite(ctx, data.Q(ctx), digest)
 		if err == nil {
+			space, role = acceptedInviteRow.SpaceID, acceptedInviteRow.Role
 			return nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		err = data.One(ctx, gen.QueryStmtAccept, digest, User(ctx).Email).Scan(&space, &role, &email)
+		acceptInvitationRow, err := ops.Email(User(ctx).Email).AcceptInvitation(ctx, data.Q(ctx), digest)
+		if err == nil {
+			space, role, email = acceptInvitationRow.SpaceID, acceptInvitationRow.Role, acceptInvitationRow.Email
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			return kerrors.BadRequest("INVALID_INVITE", "邀请已使用或失效")
 		}
@@ -62,26 +82,59 @@ func (data *State) Accept(ctx context.Context, digest string) (string, string, e
 		if !ValidRole(role) {
 			return Denied()
 		}
-		if err := data.modifyOne(ctx, gen.QueryStmtAccept2, space, email, role); err != nil {
+		if err := modifyOne(ops.SpaceID(space).Email(email).AddInvitedMember(ctx, data.Q(ctx), role)); err != nil {
 			return err
 		}
-		return data.modifyOne(ctx, gen.QueryAcceptReceipt, digest, email)
+		return modifyOne(ops.Email(email).AcceptReceipt(ctx, data.Q(ctx), digest))
 	})
 	return space, role, err
 }
 func (data *State) Issue(ctx context.Context, id, space, label, scopes, digest string) error {
-	return data.Write(ctx, gen.QueryStmtIssue, id, space, label, scopes, digest, time.Now().Add(30*24*time.Hour).Unix())
+	return data.Q(ctx).IssueAgentToken(ctx, queries.IssueAgentTokenParams{
+		ID:      id,
+		SpaceID: space,
+		Label:   label,
+		Scopes:  scopes,
+		Digest:  digest,
+		Expires: time.Now().Add(30 * 24 * time.Hour).Unix(),
+	})
 }
 func (data *State) Authorize(ctx context.Context, digest, space, scope string) error {
-	var id string
-	err := data.One(ctx, gen.QueryStmtAuthorize, digest, space, scope).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return kerrors.Forbidden("DENIED", "凭证无效或权限不足")
-	}
+	_, err := stringOr(kerrors.Forbidden("DENIED", "凭证无效或权限不足"))(ops.Digest(digest).ID(space).GetAuthorizedAgent(ctx, data.Q(ctx), textParam(scope)))
 	return err
 }
+func (s *Snapshot) createSource(ctx context.Context, db queries.Querier, config, now string) error {
+	return db.InsertLibrarySource(ctx, queries.InsertLibrarySourceParams{
+		ID:         s.ID,
+		SpaceID:    s.Space,
+		Name:       s.Name,
+		SourceType: s.SourceType,
+		Config:     config,
+		SyncCursor: s.Cursor,
+		CreatedAt:  now,
+		UpdatedAt:  now,
+	})
+}
+
+func (s *Snapshot) updateSource(ctx context.Context, db queries.Querier, config, now string) error {
+	return db.SetSourceMetadata(ctx, queries.SetSourceMetadataParams{
+		Config:     config,
+		SyncCursor: s.Cursor,
+		UpdatedAt:  now,
+		Name:       s.Name,
+		SpaceID:    s.Space,
+		ID:         s.ID,
+	})
+}
+
 func (data *State) Save(ctx context.Context, snap Snapshot) error {
-	if err := data.Write(ctx, gen.QueryStmtSave, snap.ID, snap.Cursor, snap.Content, snap.Origin, snap.Asset); err != nil {
+	if err := data.Q(ctx).SaveSourceVersion(ctx, queries.SaveSourceVersionParams{
+		SourceID: snap.ID,
+		Cursor:   snap.Cursor,
+		Content:  snap.Content,
+		Origin:   snap.Origin,
+		Asset:    snap.Asset,
+	}); err != nil {
 		return err
 	}
 	if snap.Attributes == nil {
@@ -92,7 +145,13 @@ func (data *State) Save(ctx context.Context, snap Snapshot) error {
 			snap.Attributes["@recheck"] = "true"
 		}
 	}
-	if err := data.Write(ctx, gen.QuerySaveMetadata, snap.ID, snap.Cursor, snap.Name, snap.SourceType, string(definitionJSON(snap.Attributes))); err != nil {
+	if err := data.Q(ctx).SaveMetadata(ctx, queries.SaveMetadataParams{
+		SourceID:   snap.ID,
+		Cursor:     snap.Cursor,
+		Name:       snap.Name,
+		SourceType: snap.SourceType,
+		Attributes: string(definitionJSON(snap.Attributes)),
+	}); err != nil {
 		return err
 	}
 	if err := data.confirmObservation(ctx, snap); err != nil {
@@ -117,13 +176,22 @@ func (data *State) Read(ctx context.Context, space, id, version string) (Snapsho
 // Check the case registry before delivering any stored revision.
 func (data *State) readStoredRevision(ctx context.Context, space, id, version string) (Snapshot, error) {
 	snap := Snapshot{Space: space}
-	var metadata string
-	err := data.One(ctx, gen.QueryRevision, space, id, version).Scan(&snap.ID, &snap.Cursor, &snap.Content, &snap.Origin, &snap.Asset, &snap.Name, &snap.SourceType, &metadata, &snap.Latest)
+	revisionRow, err := ops.SpaceID(space).ID(id).Revision(ctx, data.Q(ctx), version)
+	if err == nil {
+		snap.ID = revisionRow.SourceID
+		snap.Cursor = revisionRow.Cursor
+		snap.Content = revisionRow.Content
+		snap.Origin = revisionRow.Origin
+		snap.Asset = revisionRow.Asset
+		snap.Name = revisionRow.Name
+		snap.SourceType = revisionRow.SourceType
+		snap.Latest = revisionRow.SyncCursor
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		err = gen.ErrSourceNotFound
 	}
 	if err == nil {
-		err = snap.loadMetadata(metadata)
+		err = snap.loadMetadata(revisionRow.Attributes)
 	}
 	return snap, err
 }
@@ -140,46 +208,58 @@ func (s *Snapshot) loadMetadata(raw string) error {
 
 func (data *State) Published(ctx context.Context, id string) (Publication, error) {
 	var pub Publication
-	err := data.One(ctx, gen.QueryStmtPublished, id).Scan(&pub.ID, &pub.Cursor, &pub.Version, &pub.Schema, &pub.SchemaVersion)
+	getPublicationRow, err := data.Q(ctx).GetPublication(ctx, id)
+	if err == nil {
+		pub.ID = getPublicationRow.PageID
+		pub.Cursor = getPublicationRow.Cursor
+		pub.Version = getPublicationRow.PageVersion
+		pub.Schema = getPublicationRow.SchemaID
+		pub.SchemaVersion = getPublicationRow.SchemaVersion
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
 	return pub, err
 }
 func (data *State) Publish(ctx context.Context, id string, pub Publication) error {
-	return data.Write(ctx, gen.QueryStmtPublish, id, pub.ID, pub.Cursor, pub.Version, pub.Schema, pub.SchemaVersion)
+	return data.Q(ctx).UpsertPublication(ctx, queries.UpsertPublicationParams{
+		SourceID:      id,
+		PageID:        pub.ID,
+		Cursor:        pub.Cursor,
+		PageVersion:   pub.Version,
+		SchemaID:      pub.Schema,
+		SchemaVersion: pub.SchemaVersion,
+	})
 }
 func (data *State) Uses(ctx context.Context, id string) ([]string, error) {
-	return data.keys(ctx, gen.QueryStmtUses, id)
+	return data.Q(ctx).ListPagesUsingSchema(ctx, id)
 }
-func (data *State) keys(ctx context.Context, query gen.Statement, id string) ([]string, error) {
-	rows, err := data.Many(ctx, query, id)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var values []string
-	for rows.Next() {
-		var value string
-		if err := rows.Scan(&value); err != nil {
-			return nil, err
-		}
-		values = append(values, value)
-	}
-	return values, rows.Err()
-}
+
 func (data *State) Record(ctx context.Context, run Run, failed []string) error {
 	return data.InTx(ctx, func(ctx context.Context) error {
 		if run.State == "running" {
-			return data.Write(ctx, gen.QueryStmtStartRun, run.ID, run.Space, run.Phase, run.State, run.Started.UTC().Format(runClock))
+			return data.Q(ctx).StartRefreshRun(ctx, queries.StartRefreshRunParams{
+				ID:        run.ID,
+				SpaceID:   run.Space,
+				Phase:     run.Phase,
+				State:     run.State,
+				StartedAt: run.Started.UTC().Format(runClock),
+			})
 		}
-		err := updateOneRun(ctx, data, gen.QueryStmtRecord, run.Phase, run.State, len(failed), run.Reason,
-			run.Finished.UTC().Format(runClock), run.ID, run.Space)
+		err := updateOneRun(data.Q(ctx).FinishRefreshRun(ctx, queries.FinishRefreshRunParams{
+			Phase:        run.Phase,
+			State:        run.State,
+			FailedCount:  int64(len(failed)),
+			ErrorSummary: run.Reason,
+			FinishedAt:   run.Finished.UTC().Format(runClock),
+			ID:           run.ID,
+			SpaceID:      run.Space,
+		}))
 		if err != nil {
 			return err
 		}
 		for _, id := range failed {
-			if err := data.Write(ctx, gen.QueryStmtRecord2, run.ID, id); err != nil {
+			if err := ops.SourceID(id).RecordRefreshFailure(ctx, data.Q(ctx), run.ID); err != nil {
 				return err
 			}
 		}
@@ -187,36 +267,30 @@ func (data *State) Record(ctx context.Context, run Run, failed []string) error {
 	})
 }
 func (data *State) History(ctx context.Context, space string, limit int) ([]Run, error) {
-	rows, err := data.Many(ctx, gen.QueryStmtHistory, space, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var runs []Run
-	for rows.Next() {
+	return scanList(readRows(ops.SpaceID(space).ListRefreshRuns(ctx, data.Q(ctx), int64(limit))), func(record queries.RefreshRun) (Run, error) {
 		var run Run
-		var start, end, results string
-		if err := rows.Scan(&run.ID, &run.Space, &run.Phase, &run.State, &run.Changed, &run.Failed, &run.Reason, &start, &end, &run.Withdrawn, &run.Publications, &results); err != nil {
-			return nil, err
+		run.ID = record.ID
+		run.Space = record.SpaceID
+		run.Phase = record.Phase
+		run.State = record.State
+		run.Changed = int32(record.ChangedCount)
+		run.Failed = int32(record.FailedCount)
+		run.Reason = record.ErrorSummary
+		run.Withdrawn = int32(record.WithdrawnCount)
+		run.Publications = int32(record.PublicationCount)
+		if err := json.Unmarshal([]byte(record.SourceResults), &run.Sources); err != nil {
+			return run, err
 		}
-		if err := json.Unmarshal([]byte(results), &run.Sources); err != nil {
-			return nil, err
-		}
-		run.Started, _ = time.Parse(time.RFC3339Nano, start)
-		run.Finished, _ = time.Parse(time.RFC3339Nano, end)
-		runs = append(runs, run)
-	}
-	return runs, rows.Err()
+		run.Started, _ = time.Parse(time.RFC3339Nano, record.StartedAt)
+		run.Finished, _ = time.Parse(time.RFC3339Nano, record.FinishedAt)
+		return run, nil
+	}, false)
 }
 func (data *State) Failures(ctx context.Context, id string) (string, []string, error) {
-	var space string
-	err := data.One(ctx, gen.QueryStmtFailures, id).Scan(&space)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil, kerrors.NotFound("RUN_NOT_FOUND", "刷新记录不存在")
-	}
+	space, err := stringOr(kerrors.NotFound("RUN_NOT_FOUND", "刷新记录不存在"))(data.Q(ctx).GetRunSpace(ctx, id))
 	if err != nil {
 		return "", nil, err
 	}
-	ids, err := data.keys(ctx, gen.QueryStmtFailures2, id)
+	ids, err := data.Q(ctx).ListFailedSources(ctx, id)
 	return space, ids, err
 }

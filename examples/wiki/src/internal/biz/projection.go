@@ -2,12 +2,13 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
+	ops "example.com/wiki/gen/operations"
+	queries "example.com/wiki/internal/queries"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	gen "example.com/wiki/internal/biz"
@@ -80,8 +81,17 @@ func planFor(space string, e *evolution) *publicationPlan {
 	return p
 }
 
+func invalidateRevision(ctx context.Context, db queries.Querier, space ops.SpaceID, id ops.SourceID, cursor string) error {
+	return db.MarkOutdated(ctx, queries.MarkOutdatedParams{
+		SpaceID:         string(space),
+		SourceID:        textParam(string(id)),
+		CurrentSource:   textParam(string(id)),
+		CurrentRevision: textParam(cursor),
+	})
+}
+
 func (work *Workspace) markOutdated(ctx context.Context, space string, snap Snapshot) error {
-	if err := work.store.Write(ctx, gen.QueryMarkOutdated, space, snap.ID, snap.ID, snap.Cursor); err != nil {
+	if err := invalidateRevision(ctx, work.store.Q(ctx), ops.SpaceID(space), ops.SourceID(snap.ID), snap.Cursor); err != nil {
 		return err
 	}
 	return work.invalidateCopies(ctx, snap)
@@ -228,11 +238,11 @@ func (p *publicationPlan) loadPrevious(ctx context.Context, work *Workspace) err
 	if err != nil {
 		return err
 	}
-	var total int
-	if err = work.store.One(ctx, gen.QueryPageCount, p.space).Scan(&total); err != nil {
+	total, err := work.store.Q(ctx).PageCount(ctx, p.space)
+	if err != nil {
 		return err
 	}
-	if total != len(pages) {
+	if total != int64(len(pages)) {
 		return invalid("已发布页面清单不完整，已中止变更")
 	}
 	for _, page := range pages {
@@ -250,52 +260,48 @@ func (p *publicationPlan) loadPrevious(ctx context.Context, work *Workspace) err
 		return err
 	}
 	p.priorRedirects = maps.Clone(p.redirects)
-	if err := each(ctx, work.store, gen.QueryRoutePointers, func(rows *sql.Rows) error {
+	if err := readRows(work.store.Q(ctx).RoutePointers(ctx, p.space)).each(func(record queries.PublicationRoute) error {
 		var pub Publication
 		var id, key string
-		if err := rows.Scan(&id, &key, &pub.ID, &pub.Cursor, &pub.Version, &pub.Schema, &pub.SchemaVersion); err != nil {
-			return err
-		}
+		id = record.SourceID
+		key = record.RouteKey
+		pub.ID = record.PageID
+		pub.Cursor = record.Cursor
+		pub.Version = record.PageVersion
+		pub.Schema = record.SchemaID
+		pub.SchemaVersion = record.SchemaVersion
 		p.pointers[id+"#"+key] = pub
 		return nil
-	}, p.space); err != nil {
+	}); err != nil {
 		return err
 	}
-	return each(ctx, work.store, gen.QuerySourcePointers, func(rows *sql.Rows) error {
+	return readRows(work.store.Q(ctx).SourcePointers(ctx, p.space)).each(func(record queries.Publication) error {
 		var pub Publication
 		var id string
-		if err := rows.Scan(&id, &pub.ID, &pub.Cursor, &pub.Version, &pub.Schema, &pub.SchemaVersion); err != nil {
-			return err
-		}
+		id = record.SourceID
+		pub.ID = record.PageID
+		pub.Cursor = record.Cursor
+		pub.Version = record.PageVersion
+		pub.Schema = record.SchemaID
+		pub.SchemaVersion = record.SchemaVersion
 		p.pointers[id] = pub
 		return nil
-	}, p.space)
+	})
 }
 
 func (p *publicationPlan) loadRedirects(ctx context.Context, work *Workspace) error {
-	return each(ctx, work.store, gen.QueryRedirects, func(rows *sql.Rows) error {
-		var from, to string
-		if err := rows.Scan(&from, &to); err != nil {
-			return err
-		}
-		p.redirects[from] = to
+	return readRows(work.store.Q(ctx).Redirects(ctx, p.space)).each(func(record queries.RedirectsRow) error {
+		p.redirects[record.OldKey] = record.NewKey
 		return nil
-	}, p.space)
+	})
 }
 
 func (p *publicationPlan) verifyFrozen(ctx context.Context, work *Workspace) error {
-	if err := work.check(ctx, p.space); err != nil {
-		return err
-	}
 	current := map[string]string{}
-	err := each(ctx, work.store, gen.QueryCurrentSources, func(rows *sql.Rows) error {
-		var id, cursor string
-		if err := rows.Scan(&id, &cursor); err != nil {
-			return err
-		}
-		current[id] = cursor
+	err := readRows(work.store.Q(ctx).CurrentSources(ctx, p.space)).each(func(record queries.CurrentSourcesRow) error {
+		current[record.ID] = record.SyncCursor
 		return nil
-	}, p.space)
+	})
 	if err != nil {
 		return err
 	}

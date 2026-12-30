@@ -2,12 +2,13 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"maps"
 	"slices"
 
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
+	queries "example.com/wiki/internal/queries"
 )
 
 // Check historical copies too. A current document may have a new set of
@@ -73,17 +74,24 @@ func (work *Workspace) lostSources(ctx context.Context, space string, docs []*ge
 	return lost, nil
 }
 
+func (w *withdrawal) withdrawSource(ctx context.Context, q queries.Querier, id string) error {
+	space := ops.SpaceID(w.space)
+	if err := space.ClearRawSearch(ctx, q, id); err != nil {
+		return err
+	}
+	if err := space.ClearShares(ctx, q, id); err != nil {
+		return err
+	}
+	if err := q.ClearRoutes(ctx, id); err != nil {
+		return err
+	}
+	return q.ClearPointer(ctx, id)
+}
+
 func (w *withdrawal) apply(ctx context.Context, work *Workspace) error {
 	for _, id := range slices.Sorted(maps.Keys(w.lost)) {
-		for _, q := range []gen.Statement{gen.QueryClearRawSearch, gen.QueryClearShares} {
-			if err := work.store.Write(ctx, q, w.space, id); err != nil {
-				return err
-			}
-		}
-		for _, q := range []gen.Statement{gen.QueryClearRoutes, gen.QueryClearPointer} {
-			if err := work.store.Write(ctx, q, id); err != nil {
-				return err
-			}
+		if err := w.withdrawSource(ctx, work.store.Q(ctx), id); err != nil {
+			return err
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(w.affected)) {
@@ -101,21 +109,14 @@ func (work *Workspace) checkSearchCopies(ctx context.Context, q *searchSet) erro
 	if len(q.latest) == 0 {
 		return nil
 	}
-	var candidates []string
-	err := each(ctx, q.db, gen.QueryCandidateCopies, func(row *sql.Rows) error {
-		var id string
-		if err := row.Scan(&id); err != nil {
-			return err
-		}
-		if q.latest[id] != "" {
-			candidates = append(candidates, id)
-		}
-		return nil
-	}, q.req.SpaceId, string(definitionJSON(slices.Collect(maps.Keys(q.latest)))))
+	ids, err := ops.SpaceID(q.req.SpaceId).CandidateCopies(ctx, q.db.Q(ctx), string(definitionJSON(slices.Collect(maps.Keys(q.latest)))))
 	if err != nil {
 		return err
 	}
-	for _, id := range candidates {
+	for _, id := range ids {
+		if q.latest[id] == "" {
+			continue
+		}
 		if _, err := work.Read(ctx, q.req.SpaceId, id, ""); err != nil {
 			if !errors.Is(err, gen.ErrSourceNotFound) {
 				return err

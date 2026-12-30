@@ -189,8 +189,23 @@ func (r *richText) start(decoder *xml.Decoder, tag xml.StartElement) error {
 			}
 			r.sections = append(r.sections, wordSection{target, label})
 		}
+	case "t":
+		var value string
+		if err := decoder.DecodeElement(&value, &tag); err != nil {
+			return err
+		}
+		r.text.WriteString(value)
+	case "tab", "br":
+		r.text.WriteString(" ")
+	case "blip", "imagedata":
+		for _, a := range tag.Attr {
+			if tag.Name.Local == "blip" && a.Name.Local == "embed" ||
+				tag.Name.Local == "imagedata" && a.Name.Local == "id" {
+				r.images = append(r.images, r.refs.files[a.Value])
+			}
+		}
 	}
-	return readRun(decoder, tag, &r.text, &r.images)
+	return nil
 }
 
 func (r *richText) finish(tag string) {
@@ -209,30 +224,8 @@ func (r *richText) finish(tag string) {
 	}
 }
 
-func readRun(decoder *xml.Decoder, tag xml.StartElement, text *strings.Builder, images *[]string) error {
-	switch tag.Name.Local {
-	case "t":
-		var value string
-		if err := decoder.DecodeElement(&value, &tag); err != nil {
-			return err
-		}
-		text.WriteString(value)
-	case "tab", "br":
-		text.WriteString(" ")
-	case "blip", "imagedata":
-		for _, a := range tag.Attr {
-			if tag.Name.Local == "blip" && a.Name.Local == "embed" ||
-				tag.Name.Local == "imagedata" && a.Name.Local == "id" {
-				*images = append(*images, a.Value)
-			}
-		}
-	}
-	return nil
-}
-
-func (z officeArchive) embed(d *Document, at int, ids []string, links map[string]string) error {
-	for _, rid := range ids {
-		key := links[rid]
+func (z officeArchive) embed(d *Document, at int, images []string) error {
+	for _, key := range images {
 		if key == "" {
 			continue
 		}
@@ -259,7 +252,7 @@ func office(ctx context.Context, _ string, raw []byte, d *Document) error {
 	if z["ppt/presentation.xml"] == nil {
 		return errors.New("缺少正文或幻灯片目录")
 	}
-	d.MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+	d.MIME = slidesType
 	links, err := z.links("ppt/presentation.xml")
 	if err != nil {
 		return err
@@ -321,7 +314,7 @@ func (z officeArchive) wordPart(d *Document, part officeText, section wordSectio
 			p.text = section.label + " · " + p.text
 		}
 		at := d.add(p.text, loc)
-		if err := z.embed(d, at, p.images, part.refs.files); err != nil {
+		if err := z.embed(d, at, p.images); err != nil {
 			return err
 		}
 	}
@@ -354,65 +347,38 @@ func (z officeArchive) slideOrder() ([]string, error) {
 		}
 	}
 }
+
+// Resolve image references while reading each part. The same relationship
+// ID can name different files on the slide and in its speaker notes.
 func (z officeArchive) slide(d *Document, n int, file string) error {
-	chunks, err := z.paragraphs(file)
+	slide, err := z.paragraphs(file)
 	if err != nil {
 		return err
 	}
-	links := chunks.refs.files
 	var text, images []string
-	for _, p := range chunks.chunks {
-		text = append(text, p.text)
-		images = append(images, p.images...)
-	}
-	notes, pictures, err := z.speakerNotes(links)
-	if err != nil {
-		return err
-	}
-	content := strings.TrimSpace(strings.Join(append(text, notes...), "\n"))
-	if content == "" && (len(images) > 0 || len(pictures) > 0) {
-		content = "幻灯片插图"
-	}
-	at := d.add(content, fmt.Sprintf("slide=%d", n))
-	if err = z.embed(d, at, images, links); err != nil {
-		return err
-	}
-	for _, p := range pictures {
-		if err = z.embed(d, at, p.ids, p.links); err != nil {
-			return err
+	collect := func(part officeText, prefix string) {
+		for _, p := range part.chunks {
+			if prefix == "" || p.text != "" {
+				text = append(text, prefix+p.text)
+			}
+			images = append(images, p.images...)
 		}
 	}
-	return nil
-}
-
-// Relationships in the notes part have their own namespace. In
-// particular, rId1 in a note need not be rId1 on the slide.
-type noteImages struct {
-	ids   []string
-	links map[string]string
-}
-
-func (z officeArchive) speakerNotes(links map[string]string) ([]string, []noteImages, error) {
-	var text []string
-	var pictures []noteImages
-	for _, key := range slices.Compact(slices.Sorted(maps.Values(links))) {
+	collect(slide, "")
+	for _, key := range slices.Compact(slices.Sorted(maps.Values(slide.refs.files))) {
 		if !strings.HasPrefix(key, "ppt/notesSlides/") {
 			continue
 		}
 		notes, err := z.paragraphs(key)
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
-		var ids []string
-		for _, p := range notes.chunks {
-			if p.text != "" {
-				text = append(text, "演讲者备注 · "+p.text)
-			}
-			ids = append(ids, p.images...)
-		}
-		if len(ids) > 0 {
-			pictures = append(pictures, noteImages{ids, notes.refs.files})
-		}
+		collect(notes, "演讲者备注 · ")
 	}
-	return text, pictures, nil
+	content := strings.TrimSpace(strings.Join(text, "\n"))
+	if content == "" && len(images) > 0 {
+		content = "幻灯片插图"
+	}
+	at := d.add(content, fmt.Sprintf("slide=%d", n))
+	return z.embed(d, at, images)
 }

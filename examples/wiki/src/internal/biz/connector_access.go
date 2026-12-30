@@ -2,8 +2,8 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 )
 
@@ -17,16 +17,7 @@ func (work *Workspace) checkHistoricalAccess(ctx context.Context, doc Snapshot) 
 }
 
 func (work *Workspace) suspendedPages(ctx context.Context, space string) (map[string]bool, error) {
-	ids := map[string]bool{}
-	err := each(ctx, work.store, gen.QuerySuspendedPages, func(row *sql.Rows) error {
-		var id string
-		if err := row.Scan(&id); err != nil {
-			return err
-		}
-		ids[id] = true
-		return nil
-	}, space)
-	return ids, err
+	return querySet(work.store.Q(ctx).SuspendedPages(ctx, space))
 }
 
 // A denied collection cannot prove that its documents were deleted.
@@ -84,12 +75,12 @@ func (r *importRun) revokeBranchGrants(ctx context.Context, keys []string) error
 		return err
 	}
 	for id := range lost {
-		if err = r.work.store.Write(ctx, gen.QueryClearShares, r.root.SpaceId, id); err != nil {
+		if err = ops.SpaceID(r.root.SpaceId).ClearShares(ctx, r.work.store.Q(ctx), id); err != nil {
 			return err
 		}
 		// Directory cards read a stored summary. An empty replacement
 		// cursor marks all observations pending, including older ones.
-		if err = r.work.store.Write(ctx, gen.QueryMarkOutdated, r.root.SpaceId, id, id, ""); err != nil {
+		if err = invalidateRevision(ctx, r.work.store.Q(ctx), ops.SpaceID(r.root.SpaceId), ops.SourceID(id), ""); err != nil {
 			return err
 		}
 	}

@@ -10,6 +10,8 @@ import (
 	gen "example.com/wiki/internal/biz"
 	space "example.com/wiki/internal/biz/contracts/space"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	queries "example.com/wiki/internal/queries"
+	kerrors "github.com/go-kratos/kratos/v3/errors"
 )
 
 func TestOwnerGrantsAndReceipts(t *testing.T) {
@@ -203,22 +205,22 @@ func TestDeliveryRechecksAuthorizationAndInputs(t *testing.T) {
 		return ticket
 	}
 	first := open()
-	checkCall(t, s.work.CheckDelivery(first, req))
+	checkCall(t, checkDelivery(s.work, first, req))
 	s.source("新来源", "已知变更", nil, nil)
-	if s.work.CheckDelivery(first, req) == nil {
-		t.Fatal("delivered a response after a known change")
+	if err := checkDelivery(s.work, first, req); kerrors.Code(err) != 400 || kerrors.Reason(err) != "WORKSPACE_SNAPSHOT_CHANGED" {
+		t.Fatalf("expected stale input rejection, got %v", err)
 	}
 	second := open()
-	checkCall(t, s.work.CheckDelivery(second, req))
+	checkCall(t, checkDelivery(s.work, second, req))
 	s.refresh("succeeded")
-	if s.work.CheckDelivery(second, req) == nil {
-		t.Fatal("delivered a response from a different publication")
+	if err := checkDelivery(s.work, second, req); kerrors.Code(err) != 400 || kerrors.Reason(err) != "WORKSPACE_SNAPSHOT_CHANGED" {
+		t.Fatalf("expected stale publication rejection, got %v", err)
 	}
 	third := open()
 	_, err = s.db.ExecContext(ctx, "DELETE FROM agent_tokens WHERE space_id=?", s.space)
 	checkCall(t, err)
-	if s.work.CheckDelivery(third, req) == nil {
-		t.Fatal("revoked credential accepted")
+	if err := checkDelivery(s.work, third, req); kerrors.Code(err) != 403 {
+		t.Fatalf("expected revoked credential rejection, got %v", err)
 	}
 }
 
@@ -271,7 +273,7 @@ func (s scenario) checkDirectoryPagination(scope string, total int) {
 			break
 		}
 		ask.Cursor = page.NextCursor
-		result, err := s.db.ExecContext(ctx, "UPDATE search_chunks SET index_stamp=lower(hex(randomblob(16))) WHERE space_id=?", s.space)
+		result, err := s.db.ExecContext(ctx, s.statement("UPDATE search_chunks SET index_stamp=lower(hex(randomblob(16))) WHERE space_id=?", "UPDATE search_chunks SET index_stamp=gen_random_uuid()::text WHERE space_id=?"), s.space)
 		checkCall(s.T, err)
 		count, err := result.RowsAffected()
 		checkCall(s.T, err)
@@ -374,8 +376,14 @@ func TestDirectorySummarizesCurrentEntities(t *testing.T) {
 		}
 	}
 	brief(2)
-	checkCall(t, s.Write(ctx, gen.QueryNewLink, s.space, "guides/查询.md", target.PageKey, "inline"))
-	checkCall(t, s.Write(ctx, gen.QueryNewLink, s.space, target.PageKey, target.PageKey, "inline"))
+	checkCall(t, s.Q(ctx).NewLink(ctx, queries.NewLinkParams{
+		SpaceID: s.space, FromKey: "guides/查询.md",
+		ToKey: target.PageKey, Kind: "inline",
+	}))
+	checkCall(t, s.Q(ctx).NewLink(ctx, queries.NewLinkParams{
+		SpaceID: s.space, FromKey: target.PageKey,
+		ToKey: target.PageKey, Kind: "inline",
+	}))
 	brief(2)
 	hold := func(key string) {
 		t.Helper()

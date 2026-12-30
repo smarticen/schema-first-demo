@@ -3,8 +3,11 @@ package integration
 import (
 	"context"
 	"database/sql"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -22,7 +25,7 @@ import (
 
 type fixture struct {
 	biz.Store
-	db   *sql.DB
+	db   *fixtureDB
 	work *biz.Workspace
 	deps gen.Dependencies
 }
@@ -56,7 +59,102 @@ func migrateFixture(path string) ([]byte, error) {
 	}
 	return os.ReadFile(path)
 }
-func newTestData(test testing.TB) *fixture {
+
+// A test can inject failures or observe the same committed database using
+// an independent pool. Keep bind values separate in both drivers.
+type fixtureDB struct {
+	*sql.DB
+	postgres bool
+}
+
+func (db *fixtureDB) bind(query string, count int) string {
+	if !db.postgres || count == 0 {
+		return query
+	}
+	var b strings.Builder
+	for i := 1; i <= count; i++ {
+		prefix, rest, found := strings.Cut(query, "?")
+		if !found {
+			break
+		}
+		b.WriteString(prefix)
+		b.WriteByte('$')
+		b.WriteString(strconv.Itoa(i))
+		query = rest
+	}
+	b.WriteString(query)
+	return b.String()
+}
+
+func (db *fixtureDB) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return db.DB.ExecContext(ctx, db.bind(query, len(args)), args...)
+}
+
+func (db *fixtureDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return db.DB.QueryRowContext(ctx, db.bind(query, len(args)), args...)
+}
+
+func (f *fixture) lexicalMode() string {
+	if f.db.postgres {
+		return "postgresql"
+	}
+	return "fts5"
+}
+
+// Restrict every connection in both pools to this scenario's private schema.
+// A test never resets the database or touches another scenario's tables.
+func postgresFixture(test testing.TB, dsn string) string {
+	test.Helper()
+	u, err := url.Parse(dsn)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		test.Fatal("WIKI_TEST_DATABASE_URL must be a PostgreSQL URL")
+	}
+	admin, err := sql.Open("pgx", dsn)
+	if err != nil {
+		test.Fatal(err)
+	}
+	test.Cleanup(func() { _ = admin.Close() })
+	schema := "wiki_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if _, err = admin.ExecContext(test.Context(), "CREATE SCHEMA "+schema); err != nil {
+		test.Fatal(err)
+	}
+	test.Cleanup(func() {
+		if _, err := admin.Exec("DROP SCHEMA " + schema + " CASCADE"); err != nil {
+			test.Error(err)
+		}
+	})
+	params := u.Query()
+	params.Set("search_path", schema)
+	u.RawQuery = params.Encode()
+	return u.String()
+}
+
+func migratePostgres(test testing.TB, conn *sql.DB) {
+	test.Helper()
+	files, err := filepath.Glob("../../out/wiki/internal/data/sql/postgres/migrations/*.sql")
+	if err != nil || len(files) == 0 {
+		test.Fatalf("PostgreSQL migrations unavailable: %v", err)
+	}
+	tx, err := conn.BeginTx(test.Context(), nil)
+	if err != nil {
+		test.Fatal(err)
+	}
+	defer tx.Rollback()
+	for _, file := range files {
+		script, err := os.ReadFile(file)
+		if err != nil {
+			test.Fatal(err)
+		}
+		if _, err := tx.ExecContext(test.Context(), string(script)); err != nil {
+			test.Fatalf("%s: %v", file, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		test.Fatal(err)
+	}
+}
+
+func sqliteFixture(test testing.TB) string {
 	test.Helper()
 	path := filepath.Join(test.TempDir(), "test.db")
 	baseline.Do(func() { baseline.schema, baseline.err = migrateFixture(filepath.Join(test.TempDir(), "schema.db")) })
@@ -66,12 +164,33 @@ func newTestData(test testing.TB) *fixture {
 	if err := os.WriteFile(path, baseline.schema, 0600); err != nil {
 		test.Fatal(err)
 	}
-	conn, err := sql.Open("sqlite", path)
+	return path
+}
+
+func newTestData(test testing.TB) *fixture {
+	test.Helper()
+	driver := "sqlite"
+	var path string
+	if dsn := os.Getenv("WIKI_TEST_DATABASE_URL"); dsn != "" {
+		driver = "pgx"
+		path = postgresFixture(test, dsn)
+	} else {
+		path = sqliteFixture(test)
+	}
+	observerDSN := path
+	if driver == "sqlite" {
+		// Match the application pool when a background writer commits during a read.
+		observerDSN += "?_pragma=busy_timeout(2000)"
+	}
+	conn, err := sql.Open(driver, observerDSN)
 	if err != nil {
 		test.Fatal(err)
 	}
 	test.Cleanup(func() { _ = conn.Close() })
-	port, cleanup, err := data.NewData(&conf.Data{Database: &conf.Data_Database{Driver: "sqlite", Source: path}})
+	if driver == "pgx" {
+		migratePostgres(test, conn)
+	}
+	port, cleanup, err := data.NewData(&conf.Data{Database: &conf.Data_Database{Driver: driver, Source: path}})
 	if err != nil {
 		test.Fatal(err)
 	}
@@ -86,7 +205,27 @@ func newTestData(test testing.TB) *fixture {
 	d.Source = gen.NewSourceUsecase(d.SourceRepo, d.Events, spaces)
 	d.WikiPage = gen.NewWikiPageUsecase(d.WikiPageRepo, d.Events, spaces)
 	d.MetaSchema = gen.NewMetaSchemaUsecase(d.MetaSchemaRepo, d.Events, spaces)
-	return &fixture{Store: biz.NewState(port), db: conn, work: biz.Build(d).(*biz.Workspace), deps: d}
+	return &fixture{Store: biz.NewState(port), db: &fixtureDB{DB: conn, postgres: driver == "pgx"}, work: biz.Build(d).(*biz.Workspace), deps: d}
+}
+
+func TestSQLiteObserverBusyTimeout(t *testing.T) {
+	t.Setenv("WIKI_TEST_DATABASE_URL", "")
+	f := newTestData(t)
+	// Keep both connections checked out to verify the setting on each pool member.
+	for i := range 2 {
+		conn, err := f.db.Conn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { checkCall(t, conn.Close()) })
+		var timeout int
+		if err := conn.QueryRowContext(t.Context(), "PRAGMA busy_timeout").Scan(&timeout); err != nil {
+			t.Fatal(err)
+		}
+		if timeout != 2000 {
+			t.Fatalf("observer connection %d busy_timeout = %d ms, want 2000 ms", i, timeout)
+		}
+	}
 }
 
 func (f *fixture) createSpace(ctx context.Context, item *gen.Space) (*gen.Space, error) {

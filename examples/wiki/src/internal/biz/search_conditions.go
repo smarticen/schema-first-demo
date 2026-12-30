@@ -145,7 +145,7 @@ func typedScope(shape scopeShape, row *scope) bool {
 }
 
 func typedAxis(row *scope, f *property) bool {
-	if f == nil || (f.ValueType != "text" && f.ValueType != "date") || !vocabulary.Valid(row.Comparisons[f.Key]) {
+	if f == nil || !literalProperty(f) || !vocabulary.Valid(row.Comparisons[f.Key]) {
 		return false
 	}
 	return f.RefRelationProp == "" || row.Subject != "" && row.Catalogs[f.Key] != "" && len(row.ContextEvidence) != 0

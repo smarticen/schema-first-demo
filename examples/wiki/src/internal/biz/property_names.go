@@ -2,13 +2,13 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	gen "example.com/wiki/internal/biz"
+	queries "example.com/wiki/internal/queries"
 )
 
 // A descriptive label may be changed without changing the stable key.
@@ -26,17 +26,13 @@ func (names labelKeys) bind(label, key string) {
 
 func (h *schemaHistory) loadProperties(ctx context.Context, db gen.Statements, space string) error {
 	h.properties = map[string]labelKeys{}
-	return each(ctx, db, gen.QueryPropertyNames, func(rows *sql.Rows) error {
-		var id, label, key string
-		if err := rows.Scan(&id, &label, &key); err != nil {
-			return err
+	return readRows(db.Q(ctx).PropertyNames(ctx, space)).each(func(record queries.PropertyNamesRow) error {
+		if h.properties[record.SchemaID] == nil {
+			h.properties[record.SchemaID] = labelKeys{}
 		}
-		if h.properties[id] == nil {
-			h.properties[id] = labelKeys{}
-		}
-		h.properties[id].bind(label, key)
+		h.properties[record.SchemaID].bind(record.Label, record.PropertyKey)
 		return nil
-	}, space)
+	})
 }
 
 func (e *evolution) propertyLabels(t *blueprint) labelKeys {
@@ -67,7 +63,7 @@ func literalField(t *blueprint, f *property) bool {
 			return false
 		}
 	}
-	return f.ValueType == "text" || f.ValueType == "date"
+	return literalProperty(f)
 }
 
 // Accept a standalone header, optionally preceded by the document title.

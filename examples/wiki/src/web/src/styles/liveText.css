@@ -1,6 +1,7 @@
+@reference "./theme.css";
+
 .live-prose {
-  flex: 1;
-  min-width: 0;
+  @apply flex-1 min-w-zero;
   font-size: var(--body-size);
 }
 .live-prose .cm-editor {
@@ -85,8 +86,7 @@
   background: var(--accent-soft);
 }
 .selection-tools {
-  display: flex;
-  align-items: center;
+  @apply control-row text-ink max-w-full;
   gap: 2px;
   position: absolute;
   z-index: 9;
@@ -98,13 +98,10 @@
   box-shadow:
     0 2px 5px #0000000c,
     0 5px 20px #00000013;
-  color: var(--fg);
   background: var(--bg-card);
-  max-width: 100%;
 }
 .selection-tools button {
-  display: grid;
-  place-items: center;
+  @apply grid place-items-center;
   border-radius: 4px;
   width: 30px;
   height: 30px;

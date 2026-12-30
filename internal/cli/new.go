@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"schema-first-demo/internal/plugin/sfapp"
 	"schema-first-demo/internal/plugin/sfgo"
 	"schema-first-demo/templates"
 )
@@ -27,7 +28,8 @@ type NewOptions struct {
 }
 
 type projectTemplateData struct {
-	Bound     bool
+	Bound bool
+	sfapp.SQLCLayout
 	Target    string
 	Name      string
 	GoModule  string
@@ -188,6 +190,7 @@ func bootstrapSkeleton(absTarget string, cfg *ProjectConfig, includeHooks bool) 
 	}
 	bound := fileExists(filepath.Join(absTarget, "schema", "bindings", "app.yaml"))
 	data.Bound = bound
+	data.SQLCLayout = cfg.sqlInputs
 	return templates.Walk("kratos-layout", func(rel string, raw []byte) error {
 		// These files belong to the model, or are supplied by the project owner.
 		if rel == "sf.yaml.tmpl" || strings.HasPrefix(rel, "proto/") || strings.HasPrefix(rel, ".claude/") {

@@ -123,3 +123,34 @@ func TestSchemaDevSQLiteSurvivesRebuild(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectableDevHistory(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("ATLAS_DATABASE_URL", "")
+	dir := filepath.Join(root, "schema", "sql", "sqlite", "migrations")
+	for _, folder := range []string{dir, filepath.Join(root, "configs")} {
+		if err := os.MkdirAll(folder, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const config = "data:\n  database:\n    driver: ${DATABASE_DRIVER:sqlite}\n    source: ${DATABASE_SOURCE:./data/notes.db}\n"
+	if err := os.WriteFile(filepath.Join(root, "configs", "config.yaml"), []byte(config), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateDev(root, dir, "OTHER=value"); err == nil || !strings.Contains(err.Error(), dir) {
+		t.Fatalf("default directory: %v", err)
+	}
+	for _, driver := range []string{"pgx", "postgres"} {
+		setting := "KRATOS_DATABASE_DRIVER=" + driver
+		if err := migrateDev(root, dir, setting); err == nil || !strings.Contains(err.Error(), "KRATOS_DATABASE_SOURCE") {
+			t.Fatalf("missing DSN: %v", err)
+		}
+		want := filepath.Join(root, "schema", "sql", "postgres", "migrations")
+		if err := migrateDev(root, dir, setting, "KRATOS_DATABASE_SOURCE=postgres://localhost/notes"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("server directory: %v", err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "data", "notes.db")); !os.IsNotExist(err) {
+		t.Fatal("unexpected SQLite database")
+	}
+}

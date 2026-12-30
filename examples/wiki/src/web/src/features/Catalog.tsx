@@ -1,5 +1,6 @@
+import { AddRow, RemoveRow } from "../components/controls";
 import { useId, useLayoutEffect, useState } from "react";
-import { Plus, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useOrderPage } from "./OrderPage";
 import "../styles/catalog.css";
 
@@ -124,24 +125,16 @@ export function Catalog({ value, onChange, aliases = false }: CatalogProps) {
           }}
         />
         {!j && aliases && (
-          <button
-            type="button"
-            className="plain-action secondary"
-            onClick={() => addAlias(i)}
-          >
-            <Plus size={13} />
+          <AddRow size={13} onClick={() => addAlias(i)}>
             添加别名
-          </button>
+          </AddRow>
         )}
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label={"移除" + name}
+        <RemoveRow
+          icon={X}
+          label={"移除" + name}
           disabled={!value}
           onClick={() => remove(i, j)}
-        >
-          <X size={14} />
-        </button>
+        />
       </div>
     );
   }
@@ -195,14 +188,9 @@ export function Catalog({ value, onChange, aliases = false }: CatalogProps) {
               )}
             </div>
           ))}
-          <button
-            type="button"
-            className="plain-action secondary"
-            onClick={addRow}
-          >
-            <Plus size={14} />
+          <AddRow size={14} onClick={addRow}>
             添加{noun}
-          </button>
+          </AddRow>
         </>
       )}
       {notice && <small role="alert">{notice}</small>}

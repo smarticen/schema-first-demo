@@ -2,7 +2,6 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"maps"
 	"math"
@@ -13,9 +12,11 @@ import (
 	"time"
 
 	"example.com/wiki/app/internal/connector"
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
+	queries "example.com/wiki/internal/queries"
 )
 
 // Dynamic health findings share the inspection transaction with the published
@@ -27,11 +28,11 @@ type healthReport struct {
 
 func (work *Workspace) collectHealth(ctx context.Context, space string, published definitions, out *meta.InspectGovernanceResponse) error {
 	r := healthReport{out, map[string]bool{}}
-	if err := each(ctx, work.store, gen.QueryGovernanceConnectorProblems, r.source, space); err != nil {
+	if err := readRows(work.store.Q(ctx).GovernanceConnectorProblems(ctx, space)).each(r.source); err != nil {
 		return err
 	}
-	var marked bool
-	if err := work.store.One(ctx, gen.QueryGovernanceHasFacts, space).Scan(&marked); err != nil {
+	marked, err := work.store.Q(ctx).GovernanceHasFacts(ctx, space)
+	if err != nil {
 		return err
 	}
 	if marked {
@@ -41,17 +42,15 @@ func (work *Workspace) collectHealth(ctx context.Context, space string, publishe
 		}
 		r.declarations(world)
 	}
-	if err := each(ctx, work.store, gen.QueryGovernanceRefreshProblems, r.refresh, space); err != nil {
+	if err := readRows(work.store.Q(ctx).GovernanceRefreshProblems(ctx, space)).each(r.refresh); err != nil {
 		return err
 	}
 	return r.stale(ctx, work.store, space)
 }
 
-func (r healthReport) source(row *sql.Rows) error {
+func (r healthReport) source(row queries.GovernanceConnectorProblemsRow) error {
 	var root, name, external, value, child, title string
-	if err := row.Scan(&root, &name, &external, &value, &child, &title); err != nil {
-		return err
-	}
+	root, name, external, value, child, title = row.ID, row.Name, row.ExternalID, row.Detail, row.ID_2, row.Name_2
 	p := storedProblem(external, value)
 	issue := &meta.GovernanceIssue{Kind: p.Kind, SourceId: root}
 	r.reported[root] = true
@@ -70,11 +69,9 @@ func (r healthReport) source(row *sql.Rows) error {
 	return nil
 }
 
-func (r healthReport) refresh(row *sql.Rows) error {
+func (r healthReport) refresh(row queries.GovernanceRefreshProblemsRow) error {
 	var id, name, category, cursor, state, parent string
-	if err := row.Scan(&id, &name, &category, &cursor, &state, &parent); err != nil {
-		return err
-	}
+	id, name, category, cursor, state, parent = row.ID, row.Name, row.SourceType, row.SyncCursor, row.State, row.Metadata
 	// A manual retry can repair the connector without changing its cursor.
 	// The live issue ledger, not an earlier run, describes a root.
 	if r.reported[id] || (parent == "" && connector.Known(category)) {
@@ -100,16 +97,17 @@ func staleDays() int {
 func (r healthReport) stale(ctx context.Context, db gen.Statements, space string) error {
 	days := staleDays()
 	cut := time.Now().UTC().AddDate(0, 0, -days).Format(time.RFC3339Nano)
-	return each(ctx, db, gen.QueryGovernanceStale, func(row *sql.Rows) error {
+	return readRows(ops.SpaceID(space).GovernanceStale(ctx, db.Q(ctx), cut)).each(func(record queries.GovernanceStaleRow) error {
 		issue := &meta.GovernanceIssue{Kind: "stale"}
 		var title, updated string
-		if err := row.Scan(&issue.PageKey, &issue.SchemaId, &title, &updated); err != nil {
-			return err
-		}
+		issue.PageKey = record.PageKey
+		issue.SchemaId = record.SchemaID
+		title = record.Title
+		updated = record.UpdatedAt
 		issue.Detail = fmt.Sprintf("%s · 超过 %d 天未更新，上次更新于 %s", title, days, strings.SplitN(updated, "T", 2)[0])
 		r.out.Issues = append(r.out.Issues, issue)
 		return nil
-	}, space, cut)
+	})
 }
 
 func (r healthReport) declarations(w *factWorld) {

@@ -30,7 +30,7 @@ func scopeLayoutChanged(before, after *blueprint) bool {
 func changedScopeAxes(before *blueprint, next scopeShape) []*property {
 	var changes []*property
 	for _, old := range before.Properties {
-		if !old.Applicability || old.ValueType == "relation" {
+		if !old.Applicability || propertyControl(old) == "relation" {
 			continue
 		}
 		now := next.axes[old.Key]

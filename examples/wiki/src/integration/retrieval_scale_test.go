@@ -14,11 +14,12 @@ import (
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	queries "example.com/wiki/internal/queries"
 )
 
 // BenchmarkWikiRetrieval measures the business calls, excluding setup, wire
-// serialization, PG and embedding latency. Each scale has a private SQLite
-// database with the real migrations, FTS virtual table and change triggers.
+// serialization and embedding latency. Each scale has a private
+// database with real migrations, lexical search and change triggers.
 // go -C src test -p 1 ./integration -run '^$' -bench '^BenchmarkWikiRetrieval$' -benchtime=1x -benchmem -cpu 1
 func BenchmarkWikiRetrieval(b *testing.B) {
 	for _, n := range []int{1000, 10000} {
@@ -34,16 +35,57 @@ func BenchmarkWikiRetrieval(b *testing.B) {
 
 type measuredStatements struct {
 	gen.Statements
-	reads atomic.Int64
+	db      *sql.DB
+	reads   atomic.Int64
+	queries queries.Querier
 }
 
-func (s *measuredStatements) One(ctx context.Context, stmt gen.Statement, args ...any) *sql.Row {
-	s.reads.Add(1)
-	return s.Statements.One(ctx, stmt, args...)
+type measuredReader struct {
+	queries.DBTX
+	reads *atomic.Int64
 }
-func (s *measuredStatements) Many(ctx context.Context, stmt gen.Statement, args ...any) (*sql.Rows, error) {
-	s.reads.Add(1)
-	return s.Statements.Many(ctx, stmt, args...)
+
+func (s *measuredStatements) bind(reader queries.DBTX) queries.Querier {
+	counted := measuredReader{reader, &s.reads}
+	if s.Dialect() == "postgres" {
+		return queries.NewPostgres(counted)
+	}
+	return queries.New(counted)
+}
+
+type measuredTxKey struct{}
+
+// Install the counter on both the fixture pool and transaction. Only the
+// benchmark's bound statements use this adapter, keeping CRUD reads separate.
+func (s *measuredStatements) InTx(ctx context.Context, fn func(context.Context) error) error {
+	if ctx.Value(measuredTxKey{}) != nil {
+		return fn(ctx)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	q := s.bind(tx)
+	if err := fn(context.WithValue(ctx, measuredTxKey{}, q)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *measuredStatements) Q(ctx context.Context) queries.Querier {
+	if q, ok := ctx.Value(measuredTxKey{}).(queries.Querier); ok {
+		return q
+	}
+	return s.queries
+}
+func (r measuredReader) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	r.reads.Add(1)
+	return r.DBTX.QueryRowContext(ctx, query, args...)
+}
+func (r measuredReader) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	r.reads.Add(1)
+	return r.DBTX.QueryContext(ctx, query, args...)
 }
 
 type scaleApp struct {
@@ -149,8 +191,8 @@ func (s scaleApp) cursorAfterEmbedding(b *testing.B) {
 		}
 		req.Cursor = first.NextCursor
 		_, err = s.db.ExecContext(b.Context(), `INSERT INTO search_embeddings(chunk_id,model,embedding)
-            SELECT id,'bench',x'0000803f' FROM search_chunks ORDER BY id LIMIT 1
-            ON CONFLICT(chunk_id,model) DO UPDATE SET embedding=excluded.embedding`)
+            SELECT id,'bench',? FROM search_chunks ORDER BY id LIMIT 1
+            ON CONFLICT(chunk_id,model) DO UPDATE SET embedding=excluded.embedding`, []byte{0, 0, 128, 63})
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -171,7 +213,7 @@ func (s scaleApp) cursorAfterEmbedding(b *testing.B) {
 
 func scaleFixture(b *testing.B, n int) scaleApp {
 	b.Helper()
-	for _, name := range []string{"WIKI_PG_DSN", "WIKI_EMBED_URL", "WIKI_EMBED_MODEL"} {
+	for _, name := range []string{"WIKI_EMBED_URL", "WIKI_EMBED_MODEL"} {
 		b.Setenv(name, "")
 	}
 	f := newPublisher(b)
@@ -203,7 +245,7 @@ func scaleFixture(b *testing.B, n int) scaleApp {
 		b.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err = tx.ExecContext(ctx, scaleRows, n); err != nil {
+	if _, err = tx.ExecContext(ctx, f.db.bind(scaleRows, 1), n); err != nil {
 		b.Fatal(err)
 	}
 	if _, err = tx.ExecContext(ctx, scaleClone); err != nil {
@@ -219,16 +261,17 @@ func scaleFixture(b *testing.B, n int) scaleApp {
 		b.Fatalf("bad scale fixture pages=%d chunks=%d terms=%d anchors=%d err=%v", pages, chunks, terms, anchors, err)
 	}
 	d := f.deps
-	meter := &measuredStatements{Statements: d.Statements}
+	meter := &measuredStatements{Statements: d.Statements, db: f.db.DB}
+	meter.queries = meter.bind(f.db.DB)
 	d.Statements = meter
 	return scaleApp{f, meter, int32(n), id, biz.Build(d).(*biz.Workspace)}
 }
 
 const scaleRows = `CREATE TEMP TABLE copies AS
 WITH RECURSIVE seq(i) AS (VALUES(2) UNION ALL SELECT i+1 FROM seq WHERE i<?)
-SELECT printf('item%05d',i) term,printf('10000000-0000-4000-8000-%012d',i) src,
-  printf('20000000-0000-4000-8000-%012d',i) page,printf('30000000-0000-4000-8000-%012d',i) topic,
-  p.source_id original,p.page_id seed,w.page_key original_key,replace(w.page_key,'seeditem',printf('item%05d',i)) route
+SELECT 'item'||substr('00000'||i,length('00000'||i)-4) term,'10000000-0000-4000-8000-'||substr('000000000000'||i,length('000000000000'||i)-11) src,
+  '20000000-0000-4000-8000-'||substr('000000000000'||i,length('000000000000'||i)-11) page,'30000000-0000-4000-8000-'||substr('000000000000'||i,length('000000000000'||i)-11) topic,
+  p.source_id original,p.page_id seed,w.page_key original_key,replace(w.page_key,'seeditem','item'||substr('00000'||i,length('00000'||i)-4)) route
 FROM seq CROSS JOIN publications p JOIN wiki_pages w ON w.id=p.page_id`
 
 const scaleClone = `

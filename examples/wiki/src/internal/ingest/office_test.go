@@ -147,3 +147,17 @@ func TestPresentationLinkAndSlideNumberField(t *testing.T) {
 		t.Fatal(d)
 	}
 }
+
+func TestSlideNormalizesBodySpacingAndUniqueOrderedNotes(t *testing.T) {
+	d := openXML(t, "steps.pptx", map[string]string{
+		"ppt/presentation.xml":            `<presentation xmlns:r="urn:rel"><sldId r:id="s"/></presentation>`,
+		"ppt/_rels/presentation.xml.rels": `<Relationships><Relationship Id="s" Target="slides/1.xml"/></Relationships>`,
+		"ppt/slides/1.xml":                "<slide><p><t>A</t></p><p/><p><t>B</t></p></slide>",
+		"ppt/slides/_rels/1.xml.rels":     `<Relationships><Relationship Id="b" Target="../notesSlides/2.xml"/><Relationship Id="a" Target="../notesSlides/1.xml"/><Relationship Id="copy" Target="../notesSlides/1.xml"/></Relationships>`,
+		"ppt/notesSlides/1.xml":           "<note><p/><p><t>C</t></p></note>",
+		"ppt/notesSlides/2.xml":           "<note><p><t>D</t></p></note>",
+	})
+	if len(d.Parts) != 1 || d.Parts[0].Text != "A\nB\n演讲者备注 · C\n演讲者备注 · D" {
+		t.Fatalf("unexpected slide: %+v", d.Parts)
+	}
+}

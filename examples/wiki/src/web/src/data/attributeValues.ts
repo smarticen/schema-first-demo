@@ -1,3 +1,4 @@
+import { propertyControl } from "@gen/wiki/rules";
 import type {
   MetaSchema,
   OrderedSet,
@@ -97,8 +98,9 @@ export function eligibleMembers(
     (b) => b.id === branch.id && b.revision === branch.revision,
   );
   if (!registered) return [];
-  if (field.valueType === "ordered_set") return registered.members;
-  if (field.valueType !== "range") return [];
+  if (propertyControl(field.valueType) === "ordered_set")
+    return registered.members;
+  if (propertyControl(field.valueType) !== "range") return [];
   const eligible = new Set(
     field.ranges
       .filter((r) => r.branchId === branch.id)

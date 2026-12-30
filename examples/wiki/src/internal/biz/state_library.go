@@ -3,26 +3,25 @@ package biz
 import (
 	"context"
 
+	ops "example.com/wiki/gen/operations"
+	queries "example.com/wiki/internal/queries"
 	"github.com/go-kratos/kratos/v3/errors"
-
-	gen "example.com/wiki/internal/biz"
 )
 
 func (data *State) Items(ctx context.Context, space string) ([]LibraryItem, error) {
-	rows, err := data.Many(ctx, gen.QueryStmtItems, User(ctx).principalID(), space)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var items []LibraryItem
-	for rows.Next() {
+	return scanList(readRows(ops.SpaceID(space).ListLibraryItems(ctx, data.Q(ctx), User(ctx).principalID())), func(record queries.ListLibraryItemsRow) (LibraryItem, error) {
 		var item LibraryItem
-		if err := rows.Scan(&item.ID, &item.Parent, &item.Title, &item.Kind, &item.Author, &item.Updated, &item.Version, &item.MimeType, &item.IsMine); err != nil {
-			return nil, err
-		}
-		items = append(items, item)
-	}
-	return items, rows.Err()
+		item.ID = record.ID
+		item.Parent = record.Parent
+		item.Title = record.Title
+		item.Kind = record.Kind
+		item.Author = record.Author
+		item.Updated = record.Updated
+		item.Version = record.SyncCursor
+		item.MimeType = record.MimeType
+		item.IsMine = record.IsMine
+		return item, nil
+	}, false)
 }
 func (data *State) SaveItem(ctx context.Context, space string, item LibraryItem, remove bool, initial []byte) error {
 	return data.InTx(ctx, func(ctx context.Context) error {
@@ -40,11 +39,11 @@ func (data *State) SaveItem(ctx context.Context, space string, item LibraryItem,
 		if item.Kind == "" && known[item.ID].ID == "" {
 			return errors.NotFound("MISSING", "文档不存在")
 		}
-		if item.etag != "" && item.etag != known[item.ID].directoryTag() {
+		if item.etag != "" && item.etag != known[item.ID].listing().Etag {
 			return errors.Conflict("LIBRARY_CHANGED", "目录中的名称或位置已变化，请刷新后重新编辑")
 		}
 		if remove {
-			return data.Write(ctx, gen.QueryStmtSaveItem, item.ID, space)
+			return ops.SpaceID(space).DeleteLibraryItem(ctx, data.Q(ctx), item.ID)
 		}
 		return data.saveEntry(ctx, space, item, initial, known)
 	})
@@ -69,7 +68,12 @@ func (data *State) saveEntry(ctx context.Context, space string, item LibraryItem
 	}
 	if item.Kind == "" {
 		// A directory operation must never freeze a collaborator's current draft.
-		return data.Write(ctx, gen.QueryStmtSaveEntry, item.Title, item.Parent, item.ID, space)
+		return data.Q(ctx).UpdateLibraryItem(ctx, queries.UpdateLibraryItemParams{
+			Title:   item.Title,
+			Parent:  item.Parent,
+			ID:      item.ID,
+			SpaceID: space,
+		})
 	}
 	// Only trusted case intake and the starter handbook set creator. All
 	// interactive writes, including file uploads, use the authenticated user.
@@ -77,7 +81,15 @@ func (data *State) saveEntry(ctx context.Context, space string, item LibraryItem
 		user := User(ctx)
 		item.creator, item.Author = user.principalID(), user.Name
 	}
-	err := data.Write(ctx, gen.QueryStmtSaveEntry2, item.ID, space, item.Parent, item.Title, item.Kind, item.Author, item.creator)
+	err := data.Q(ctx).InsertLibraryItem(ctx, queries.InsertLibraryItemParams{
+		ID:               item.ID,
+		SpaceID:          space,
+		Parent:           item.Parent,
+		Title:            item.Title,
+		Kind:             item.Kind,
+		Author:           item.Author,
+		CreatorPrincipal: item.creator,
+	})
 	if err != nil || len(initial) == 0 {
 		return err
 	}
@@ -89,8 +101,7 @@ func (data *State) saveEntry(ctx context.Context, space string, item LibraryItem
 func (data *State) Sync(ctx context.Context, change Mutation) (Batch, error) {
 	batch := Batch{Cursor: change.After}
 	err := data.InTx(ctx, func(ctx context.Context) error {
-		var exists bool
-		err := data.One(ctx, gen.QueryStmtSync, change.ID, change.Space).Scan(&exists)
+		exists, err := ops.SpaceID(change.Space).CanEditDocument(ctx, data.Q(ctx), change.ID)
 		if err != nil {
 			return err
 		}
@@ -131,39 +142,28 @@ func (data *State) syncUpdates(ctx context.Context, change Mutation, batch *Batc
 }
 
 func (data *State) updates(ctx context.Context, id string, batch *Batch) error {
-	rows, err := data.Many(ctx, gen.QueryStmtUpdates, id, batch.Cursor)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var payload []byte
-		if err = rows.Scan(&batch.Cursor, &payload); err != nil {
-			return err
-		}
-		batch.Updates = append(batch.Updates, payload)
-	}
-	return rows.Err()
+	return readRows(ops.ItemID(id).ListDocumentUpdates(ctx, data.Q(ctx), batch.Cursor)).each(func(record queries.ListDocumentUpdatesRow) error {
+		batch.Cursor = record.Seq
+		batch.Updates = append(batch.Updates, record.Payload)
+		return nil
+	})
 }
 func (data *State) presence(ctx context.Context, change Mutation, batch *Batch) error {
 	peer := change.Peer
-	if err := data.Write(ctx, gen.QueryStmtPresence, change.ID); err != nil {
+	if err := data.Q(ctx).ExpirePresence(ctx, change.ID); err != nil {
 		return err
 	}
-	if err := data.Write(ctx, gen.QueryStmtPresence2, change.ID, peer.Client, peer.Author, peer.Focus); err != nil {
+	if err := data.Q(ctx).UpsertPresence(ctx, queries.UpsertPresenceParams{
+		ItemID: change.ID,
+		Client: peer.Client,
+		Author: peer.Author,
+		Focus:  peer.Focus,
+	}); err != nil {
 		return err
 	}
-	rows, err := data.Many(ctx, gen.QueryStmtPresence3, change.ID)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var entry Presence
-		if err = rows.Scan(&entry.Client, &entry.Author, &entry.Focus); err != nil {
-			return err
-		}
-		batch.Peers = append(batch.Peers, entry)
-	}
-	return rows.Err()
+	peers, err := collect(readRows(data.Q(ctx).ListPresence(ctx, change.ID)), func(record queries.ListPresenceRow) (Presence, error) {
+		return Presence(record), nil
+	})
+	batch.Peers = append(batch.Peers, peers...)
+	return err
 }

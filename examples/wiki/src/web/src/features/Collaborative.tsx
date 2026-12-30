@@ -11,7 +11,7 @@ import {
 } from "react";
 import { Link2, MessageSquare, Plus, Undo2, Redo2 } from "lucide-react";
 import BlockTools, { FormatLabel } from "./BlockTools";
-import { capturedInput } from "./capturedInput";
+import { capturedInput, useTextSelection } from "./capturedInput";
 import {
   atBlock,
   hasOrder,
@@ -33,11 +33,12 @@ import DocumentComments, { type CommentDraft } from "./DocumentComments";
 import DraftRecoveryPanel from "./DraftRecoveryPanel";
 import { useBlockSelection } from "./useBlockSelection";
 import {
+  blockClass,
+  formats as blockFormats,
   codeIndent,
   editBlocks,
   slashChoices,
   typedShortcut,
-  trackSelection,
   localDraftText,
   joinBlocks,
   nextKind,
@@ -74,15 +75,6 @@ import LibraryName, { type NameDraft } from "./LibraryName";
 import { liveTables } from "../data/liveTable";
 import { focusBlock, LiveText, SelectionTools } from "./LiveText";
 
-const markers = {
-  表格: "",
-  段落: "",
-  标题: "#",
-  列表: "-",
-  待办: "[]",
-  提示: ">",
-  代码: "```",
-};
 type Cursor = Parameters<typeof connect>[3];
 type EditorProps = Pick<
   WorkspaceProps,
@@ -667,7 +659,6 @@ function TextBlock({
   selected: boolean;
   undo: Y.UndoManager;
 }) {
-  const ref = useRef<HTMLTextAreaElement>(null);
   const value = text.toString();
   const [activeRich, holdRich] = useState(false);
   const [composing, compose] = useState(false);
@@ -686,6 +677,9 @@ function TextBlock({
     !picture &&
     !composing &&
     (activeRich || ((value !== ">" || quoting) && syntax.length > 0));
+  const pending = useRef(false);
+  const tracking = useTextSelection(text, pending, !rich && !picture);
+  const { ref } = tracking;
   const others = peers.filter(
     (entry) =>
       entry.client !== peer.client && entry.focus === id && entry.cursor,
@@ -696,13 +690,12 @@ function TextBlock({
     choose(start === end ? undefined : { start, end });
     peer.point?.(id, text, start);
   }
+  // Re-read block identity at event time, including after a menu was opened.
+  function canEdit() {
+    return writable && atBlock(blocks, index) === node;
+  }
   function style(command: Style, start: number, end: number) {
-    if (
-      !writable ||
-      text.toString() !== value ||
-      atBlock(blocks, index) !== node
-    )
-      return;
+    if (!canEdit() || text.toString() !== value) return;
     const result = toggleStyle(text, undo, start, end, command);
     if (result) restore.current = result;
   }
@@ -738,8 +731,6 @@ function TextBlock({
     }
   }, [slash, choice, query]);
   const codeSelection = useRef<{ start: number; end: number } | null>(null);
-  const selection = useRef<ReturnType<typeof trackSelection> | null>(null);
-  const pending = useRef(false);
   const physicalEnter = useRef(false);
   const nativeTab = useRef(false);
   // Mobile keyboards can send beforeinput without a usable keydown. Let
@@ -747,7 +738,6 @@ function TextBlock({
   const softEnter = useEffectEvent((event: InputEvent) => {
     const box = ref.current;
     if (
-      !writable ||
       !box ||
       !event.cancelable ||
       event.isComposing ||
@@ -756,7 +746,7 @@ function TextBlock({
       kind === "代码" ||
       (event.inputType !== "insertLineBreak" &&
         event.inputType !== "insertParagraph") ||
-      atBlock(blocks, index) !== node
+      !canEdit()
     )
       return;
     event.preventDefault();
@@ -766,40 +756,13 @@ function TextBlock({
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box) return;
-    const stop = () => {
-      selection.current?.destroy();
-      selection.current = null;
-    };
-    const start = () => {
-      stop();
-      selection.current = trackSelection(text, () =>
-        pending.current
-          ? undefined
-          : {
-              start: box.selectionStart,
-              end: box.selectionEnd,
-              direction: box.selectionDirection,
-            },
-      );
-    };
     const beforeInput = (event: InputEvent) => softEnter(event);
-    if (box === document.activeElement) start();
     box.addEventListener("beforeinput", beforeInput);
-    box.addEventListener("focus", start);
-    box.addEventListener("blur", stop);
-    return () => {
-      stop();
-      box.removeEventListener("beforeinput", beforeInput);
-      box.removeEventListener("focus", start);
-      box.removeEventListener("blur", stop);
-    };
+    return () => box.removeEventListener("beforeinput", beforeInput);
   }, [text, rich, picture]);
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box) return;
-    const range = selection.current?.consume();
-    if (range && box === document.activeElement)
-      box.setSelectionRange(range.start, range.end, range.direction);
     if (codeSelection.current && box === document.activeElement) {
       const { start, end } = codeSelection.current;
       box.setSelectionRange(start, end);
@@ -822,7 +785,7 @@ function TextBlock({
     return () => observer.disconnect();
   }, [doc, text, value, kind, rich, picture]);
   function transform(type: string, command?: string, insertAfter = false) {
-    if (!writable || atBlock(blocks, index) !== node) return;
+    if (!canEdit()) return;
     if (command !== undefined && text.toString() !== command) return;
     if (type === "表格") {
       // A table is projected from the ordinary document rows, not a
@@ -874,10 +837,10 @@ function TextBlock({
     });
   }
   function mark(checked: boolean) {
-    if (writable && kind === "待办" && atBlock(blocks, index) === node)
+    if (kind === "待办" && canEdit())
       editBlocks({ blocks, undo }, () => node.set("done", checked));
   }
-  function chooseFormat(event: KeyboardEvent) {
+  function chooseFormat(event: globalThis.KeyboardEvent) {
     if (!slash) return false;
     if (event.key === "Escape") menu("");
     else if (event.key === "Enter" || (event.key === "Tab" && !event.shiftKey))
@@ -888,7 +851,6 @@ function TextBlock({
           options.length,
       );
     else return false;
-    event.preventDefault();
     return true;
   }
   function moveTo(other: number, atEnd: boolean) {
@@ -922,137 +884,96 @@ function TextBlock({
       nativeTab.current = false;
       if (leave) return;
     }
-    if (
-      writable &&
-      move &&
-      e.shiftKey &&
-      (e.ctrlKey || e.metaKey) &&
-      (e.key === "ArrowUp" || e.key === "ArrowDown")
-    ) {
+    const { selectionStart, selectionEnd } = e.currentTarget;
+    if (blockKey(e.nativeEvent, selectionStart, selectionEnd, true))
       e.preventDefault();
-      const down = e.key === "ArrowDown";
-      if (!e.repeat) move(index + (down ? 1 : -1), down);
-      return;
-    }
-    if (chooseFormat(e)) return;
-    const { selectionStart: start, selectionEnd: end } = e.currentTarget;
-    const command = e.ctrlKey || e.metaKey;
-    const markStyle = styleKey(e.nativeEvent);
-    if (writable && kind !== "代码" && markStyle && start < end) {
-      e.preventDefault();
-      style(markStyle, start, end);
-      return;
-    }
-    if (!command && !e.shiftKey && !e.altKey && start === end) {
-      const previous =
-        start === 0 && (e.key === "ArrowLeft" || e.key === "ArrowUp");
-      const next =
-        end === text.length &&
-        (e.key === "ArrowRight" || e.key === "ArrowDown");
-      if ((previous || next) && moveTo(index + (previous ? -1 : 1), previous)) {
-        e.preventDefault();
-        return;
-      }
-    }
-    if (!writable) return;
-    if (
-      command &&
-      e.altKey &&
-      (e.code === "KeyM" || e.key.toLowerCase() === "m")
-    ) {
-      e.preventDefault();
-      annotate(commentAnchor(id, text, start, end));
-      return;
-    }
-    if (command && e.key === "Enter" && (kind === "待办" || kind === "代码")) {
-      e.preventDefault();
-      if (kind === "代码") add(index + 1, "段落");
-      else mark(!node.get("done"));
-      return;
-    }
-    if (command || e.altKey) return;
-    if (kind === "代码" && e.key === "Tab") {
-      const edit = codeIndent(value, start, end, e.shiftKey);
-      if (!edit) return;
-      e.preventDefault();
-      codeSelection.current = edit;
-      editBlocks({ blocks, undo }, () => patchText(doc, text, edit.value));
-      return;
-    }
-    if (e.key === "Enter" && !e.shiftKey && kind !== "代码") {
-      e.preventDefault();
-      split(start, end);
-      return;
-    }
-    if (start !== end) return;
-    if (e.key === "Backspace" && start === 0) {
-      e.preventDefault();
-      if (kind !== "段落") transform("段落");
-      else if (index > 0) join(index);
-    } else if (
-      e.key === "Delete" &&
-      end === text.length &&
-      index + 1 < blocks.length
-    ) {
-      e.preventDefault();
-      join(index + 1);
-    }
   }
-  function richKeyboard(
+
+  // CodeMirror consumes a handled key by return value. Textareas also own
+  // slash choices, literal code indentation and physical keyboard shortcuts.
+  function blockKey(
     event: globalThis.KeyboardEvent,
     start: number,
     end: number,
+    plain = false,
   ) {
-    const key = event.key;
+    const { key, shiftKey, altKey } = event;
     const command = event.ctrlKey || event.metaKey;
-    if (writable && atBlock(blocks, index) === node) {
-      if (
-        move &&
-        event.shiftKey &&
-        command &&
-        (key === "ArrowUp" || key === "ArrowDown")
-      ) {
-        const down = key === "ArrowDown";
-        if (!event.repeat) move(index + (down ? 1 : -1), down);
-        return true;
-      }
-      const action = styleKey(event);
-      if (action && start < end) {
-        style(action, start, end);
-        return true;
-      }
-      if (command && event.altKey && key.toLowerCase() === "m") {
-        annotate(commentAnchor(id, text, start, end));
-        return true;
-      }
-      if (command && key === "Enter" && kind === "待办") {
-        mark(!node.get("done"));
-        return true;
-      }
-      if (key === "Enter" && !event.shiftKey && !command && !event.altKey) {
-        split(start, end);
-        return true;
-      }
-      if (!command && start === end) {
-        if (key === "Backspace" && start === 0) {
-          if (kind !== "段落") transform("段落");
-          else if (index > 0) join(index);
-          return true;
-        }
-        if (key === "Delete" && end === text.length) {
-          join(index + 1);
-          return true;
-        }
-      }
+    const editable = plain ? writable : canEdit();
+    if (
+      editable &&
+      move &&
+      shiftKey &&
+      command &&
+      (key === "ArrowUp" || key === "ArrowDown")
+    ) {
+      const down = key === "ArrowDown";
+      if (!event.repeat) move(index + (down ? 1 : -1), down);
+      return true;
     }
-    if (!command && start === end && !event.shiftKey) {
+    if (plain && chooseFormat(event)) return true;
+
+    // Read-only blocks still allow navigation. Rich blocks cross vertical
+    // boundaries anywhere on a first/last line; plain ones only at the edge.
+    if (!command && !shiftKey && (!plain || !altKey) && start === end) {
       if (key === "ArrowLeft" && start === 0) return moveTo(index - 1, true);
       if (key === "ArrowRight" && end === text.length)
         return moveTo(index + 1, false);
-      if (key === "ArrowUp" && !value.slice(0, start).includes("\n"))
+      if (
+        key === "ArrowUp" &&
+        (plain ? start === 0 : !value.slice(0, start).includes("\n"))
+      )
         return moveTo(index - 1, true);
-      if (key === "ArrowDown" && !value.slice(end).includes("\n"))
+      if (
+        key === "ArrowDown" &&
+        (plain ? end === text.length : !value.slice(end).includes("\n"))
+      )
         return moveTo(index + 1, false);
+    }
+    if (!editable) return false;
+    const action = styleKey(event);
+    if (action && kind !== "代码" && start < end) {
+      style(action, start, end);
+      return true;
+    }
+    if (
+      command &&
+      altKey &&
+      (key.toLowerCase() === "m" || (plain && event.code === "KeyM"))
+    ) {
+      annotate(commentAnchor(id, text, start, end));
+      return true;
+    }
+    if (command && key === "Enter" && (kind === "待办" || kind === "代码")) {
+      if (kind === "代码") add(index + 1, "段落");
+      else mark(!node.get("done"));
+      return true;
+    }
+    if (command || (plain && altKey)) return false;
+    if (kind === "代码" && key === "Tab") {
+      const edit = codeIndent(value, start, end, shiftKey);
+      if (!edit) return false;
+      codeSelection.current = edit;
+      editBlocks({ blocks, undo }, () => patchText(doc, text, edit.value));
+      return true;
+    }
+    if (key === "Enter" && !shiftKey && !altKey && kind !== "代码") {
+      split(start, end);
+      return true;
+    }
+    if (start !== end) return false;
+    if (key === "Backspace" && start === 0) {
+      if (kind !== "段落") transform("段落");
+      else if (index > 0) join(index);
+      return true;
+    }
+    if (
+      key === "Delete" &&
+      end === text.length &&
+      (!plain || index + 1 < blocks.length)
+    ) {
+      join(index + 1);
+      return true;
     }
     return false;
   }
@@ -1085,7 +1006,7 @@ function TextBlock({
           {...{ kind, index, move, transform }}
           total={blocks.length}
           insert={(type) => {
-            if (!writable || atBlock(blocks, index) !== node) return;
+            if (!canEdit()) return;
             if (type === "表格") transform(type, undefined, true);
             else add(index + 1, type);
           }}
@@ -1117,7 +1038,9 @@ function TextBlock({
               onClick={() => transform(t, query)}
             >
               <FormatLabel kind={t} detailed />
-              {markers[t] && <kbd aria-hidden="true">{markers[t]}</kbd>}
+              {blockFormats[t].shortcuts[0] && (
+                <kbd aria-hidden="true">{blockFormats[t].shortcuts[0]}</kbd>
+              )}
             </button>
           ))}
         </div>
@@ -1143,7 +1066,7 @@ function TextBlock({
           <LiveText
             {...{ id, text, index, undo, writable, kind }}
             peers={others}
-            keyboard={richKeyboard}
+            keyboard={blockKey}
             select={(start, end) => {
               holdRich(true);
               selectionAt(start, end);
@@ -1171,7 +1094,7 @@ function TextBlock({
             ))}
             <textarea
               readOnly={!writable}
-              ref={ref}
+              {...tracking}
               id={"block-" + id}
               rows={1}
               data-block-index={index}
@@ -1195,15 +1118,7 @@ function TextBlock({
               }
               placeholder={writable ? hint(kind) : " "}
               spellCheck={kind === "代码" ? false : undefined}
-              className={
-                kind === "标题"
-                  ? "bn-h"
-                  : kind === "提示"
-                    ? "bn-callout"
-                    : kind === "代码"
-                      ? "bn-code"
-                      : ""
-              }
+              className={blockClass(kind)}
               value={value}
               onFocus={(event) =>
                 peer.point?.(id, text, event.currentTarget.selectionStart)
@@ -1243,7 +1158,7 @@ function TextBlock({
                 physicalEnter.current = false;
               }}
               {...capturedInput((event) => {
-                if (!writable || atBlock(blocks, index) !== node) return;
+                if (!canEdit()) return;
                 const value = event.currentTarget.value;
                 const native = event.nativeEvent;
                 if (

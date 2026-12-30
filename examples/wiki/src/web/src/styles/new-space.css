@@ -1,3 +1,5 @@
+@reference "./theme.css";
+
 .paper-dialog:has(.new-space) {
   width: min(790px, 94vw);
 }
@@ -15,10 +17,7 @@
   margin: 0;
 }
 .new-space [data-field="name"] input {
-  font-size: var(--heading-1);
-  font-weight: var(--heading-weight);
-  letter-spacing: -0.02em;
-  line-height: var(--heading-line);
+  @apply paper-heading;
   padding: 5px 6px;
   background: transparent;
   border: 0;
@@ -36,20 +35,16 @@
   border-block: 1px solid var(--border);
 }
 .template-picker legend {
-  font-size: 13px;
-  color: var(--fg-muted);
+  @apply text-detail text-quiet;
   padding: 4px 7px;
 }
 .template-picker label {
-  display: flex;
+  @apply control-row text-subtitle text-control;
   position: relative;
   gap: 9px;
   padding: 8px;
-  align-items: center;
   cursor: pointer;
   border-radius: 5px;
-  color: var(--fg-secondary);
-  font-size: 14px;
 }
 .template-picker label:has(input:focus-visible) {
   outline: 2px solid var(--accent);
@@ -58,14 +53,12 @@
   background: var(--bg-hover);
 }
 .template-picker label:has(input:checked) {
-  background: var(--bg-active);
-  color: var(--fg);
+  @apply item-active;
   font-weight: 550;
 }
 .template-picker small {
   margin-left: auto;
-  color: var(--fg-muted);
-  font-size: 12px;
+  @apply text-quiet text-caption;
 }
 .empty-template {
   align-self: center;
@@ -83,7 +76,7 @@
 }
 .template-pages [role="tab"] {
   padding-block: 6px;
-  font-size: 13px;
+  @apply text-detail;
 }
 .template-pages .blueprint-sample {
   padding: 14px 0 4px;
@@ -96,7 +89,7 @@
 .template-pages .line {
   border-bottom: none;
   padding-block: 4px;
-  font-size: 14px;
+  @apply text-control;
 }
 .template-pages .block-preview {
   padding: 4px 0;
@@ -105,7 +98,7 @@
 @media (max-width: 690px) {
   .template-picker {
     grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+    @apply gap-group;
   }
   .template-picker fieldset {
     display: grid;
@@ -113,8 +106,7 @@
   }
   .template-picker label {
     padding-inline: 4px;
-    font-size: 13px;
-    gap: 6px;
+    @apply text-detail gap-compact;
   }
   .template-picker label small {
     display: none;

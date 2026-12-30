@@ -10,6 +10,7 @@ require (
 	github.com/gofrs/flock v0.13.2
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/jhump/protoreflect/v2 v2.0.1
+	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/spf13/cobra v1.10.2
 	go.einride.tech/aip v0.87.0
 	go.yaml.in/yaml/v3 v3.0.6

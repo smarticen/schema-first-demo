@@ -1,3 +1,4 @@
+import { propertyControl } from "@gen/wiki/rules";
 import { create } from "@bufbuild/protobuf";
 import {
   OrderedBranchSchema,
@@ -139,7 +140,9 @@ export function ownerType(field: PropertyDef, model: MetaSchema) {
   if (!field.ownerRelation) return model.id;
   return (
     model.properties.find(
-      (p) => p.key === field.ownerRelation && p.valueType === "relation",
+      (p) =>
+        p.key === field.ownerRelation &&
+        propertyControl(p.valueType) === "relation",
     )?.targetType || ""
   );
 }

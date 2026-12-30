@@ -2,12 +2,12 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"maps"
 	"slices"
 
-	gen "example.com/wiki/internal/biz"
+	ops "example.com/wiki/gen/operations"
+	queries "example.com/wiki/internal/queries"
 )
 
 func (q *searchSet) metadata(ctx context.Context) error {
@@ -29,7 +29,7 @@ func (q *searchSet) namesForFilters() bool {
 		return true
 	}
 	for _, f := range q.filterFields {
-		if f.ValueType == "relation" || f.OwnerRelation != "" || f.RefRelationProp != "" {
+		if propertyControl(f) == "relation" || f.OwnerRelation != "" || f.RefRelationProp != "" {
 			return true
 		}
 	}
@@ -55,11 +55,9 @@ func (q *searchSet) loadNames(ctx context.Context) error {
 	}
 	q.topicKeys = map[string]string{}
 	names := entityNames(q.typed)
-	if err := each(ctx, q.db, gen.QuerySearchEntities, func(rows *sql.Rows) error {
+	if err := readRows(q.db.Q(ctx).SearchEntities(ctx, q.req.SpaceId)).each(func(record queries.SearchEntitiesRow) error {
 		var key, id, title, topic string
-		if err := rows.Scan(&key, &id, &title, &topic); err != nil {
-			return err
-		}
+		key, id, title, topic = record.PageKey, record.SchemaID, record.Title, record.TopicID
 		q.entities[key] = &subjectValues{schema: q.typed[id]}
 		if topic != "" {
 			q.topicKeys[topic] = key
@@ -72,43 +70,35 @@ func (q *searchSet) loadNames(ctx context.Context) error {
 			q.aliases[alias] = append(q.aliases[alias], key)
 		}
 		return nil
-	}, q.req.SpaceId); err != nil {
+	}); err != nil {
 		return err
 	}
 	q.redirected = map[string]string{}
-	return each(ctx, q.db, gen.QueryRedirects, func(rows *sql.Rows) error {
-		var old, current string
-		if err := rows.Scan(&old, &current); err != nil {
-			return err
-		}
-		if q.entities[current] != nil {
-			q.redirected[old] = current
+	return readRows(q.db.Q(ctx).Redirects(ctx, q.req.SpaceId)).each(func(record queries.RedirectsRow) error {
+		if q.entities[record.NewKey] != nil {
+			q.redirected[record.OldKey] = record.NewKey
 		}
 		return nil
-	}, q.req.SpaceId)
+	})
 }
 
 func (q *searchSet) loadSubjects(ctx context.Context, owners map[string]bool) error {
 	if err := q.loadNames(ctx); err != nil || len(owners) == 0 {
 		return err
 	}
-	return each(ctx, q.db, gen.QuerySearchSubjects, func(rows *sql.Rows) error {
-		var key, rules, attrs, facts string
-		if err := rows.Scan(&key, &rules, &attrs, &facts); err != nil {
-			return err
-		}
-		v := q.entities[key]
+	return readRows(ops.SpaceID(q.req.SpaceId).SearchSubjects(ctx, q.db.Q(ctx), string(definitionJSON(slices.Sorted(maps.Keys(owners)))))).each(func(record queries.SearchSubjectsRow) error {
+		v := q.entities[record.PageKey]
 		if v == nil {
 			return invalid("关联对象不在当前目录")
 		}
-		if err := json.Unmarshal([]byte(rules), &v.comparisons); err != nil {
+		if err := json.Unmarshal([]byte(record.Comparisons), &v.comparisons); err != nil {
 			return err
 		}
-		if err := json.Unmarshal([]byte(attrs), &v.attributes); err != nil {
+		if err := json.Unmarshal([]byte(record.Attributes), &v.attributes); err != nil {
 			return err
 		}
-		return json.Unmarshal([]byte(facts), &v.facts)
-	}, q.req.SpaceId, string(definitionJSON(slices.Sorted(maps.Keys(owners)))))
+		return json.Unmarshal([]byte(record.AttributeFacts), &v.facts)
+	})
 }
 
 // Published Wiki scopes already contain their frozen catalogs. Only raw

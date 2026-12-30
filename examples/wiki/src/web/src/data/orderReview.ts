@@ -1,3 +1,4 @@
+import { propertyControl } from "@gen/wiki/rules";
 import type {
   MetaSchema,
   OrderedRange,
@@ -64,7 +65,7 @@ function scopes(item: MetaSchema, types: MetaSchema[]) {
     }
   }
   for (const field of item.properties) {
-    if (field.valueType === "ordered_set") {
+    if (propertyControl(field.valueType) === "ordered_set") {
       const names = new Set(
         all.filter((set) => set.id === field.orderedSetId).map((s) => s.label),
       );

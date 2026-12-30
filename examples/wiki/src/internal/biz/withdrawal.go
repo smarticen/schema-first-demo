@@ -2,11 +2,11 @@ package biz
 
 import (
 	"context"
-	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
 
+	ops "example.com/wiki/gen/operations"
 	"github.com/google/uuid"
 
 	gen "example.com/wiki/internal/biz"
@@ -49,11 +49,11 @@ func (work *Workspace) PreviewWithdrawal(ctx context.Context, req *source.Previe
 			if w.blocked[doc.ID.String()] {
 				continue
 			}
-			var count int32
-			if err := work.store.One(ctx, gen.QueryWithdrawMedia, doc.ID.String()).Scan(&count); err != nil {
+			count, err := work.store.Q(ctx).WithdrawMedia(ctx, doc.ID.String())
+			if err != nil {
 				return err
 			}
-			out.Media += count
+			out.Media += int32(count)
 			out.Documents++
 		}
 		return nil
@@ -123,20 +123,7 @@ func (work *Workspace) BeforeDeleteSource(ctx context.Context, id uuid.UUID) (co
 		return ctx, err
 	}
 	if isRoot(s) {
-		docs, err := work.family(ctx, s)
-		if err != nil {
-			return ctx, err
-		}
-		if err = work.withdrawGroup(ctx, s, docs); err != nil {
-			return ctx, err
-		}
-		if err = work.store.Write(ctx, gen.QueryRemoveParentIssues, s.ID.String()); err != nil {
-			return ctx, err
-		}
-		if err = work.store.Write(ctx, gen.QueryWithdrawObligations, s.SpaceId, s.ID.String()); err != nil {
-			return ctx, err
-		}
-		return ctx, nil
+		return ctx, work.withdrawFamily(ctx, s)
 	}
 	w, err := work.retraction(ctx, s, []*gen.Source{s})
 	if err != nil {
@@ -181,23 +168,24 @@ func (work *Workspace) family(ctx context.Context, s *gen.Source) ([]*gen.Source
 	return docs, nil
 }
 func (work *Workspace) withdraw(ctx context.Context, s *gen.Source) error {
+	if err := work.withdrawFamily(ctx, s); err != nil || !isRoot(s) {
+		return err
+	}
+	return work.sources.DeleteSource(ctx, s.ID)
+}
+
+func (work *Workspace) withdrawFamily(ctx context.Context, s *gen.Source) error {
 	docs, err := work.family(ctx, s)
 	if err != nil {
 		return err
 	}
-	if err = work.withdrawGroup(ctx, s, docs); err != nil {
+	if err = work.withdrawGroup(ctx, s, docs); err != nil || !isRoot(s) {
 		return err
 	}
-	if isRoot(s) {
-		if err = work.store.Write(ctx, gen.QueryRemoveParentIssues, s.ID.String()); err != nil {
-			return err
-		}
-		if err = work.store.Write(ctx, gen.QueryWithdrawObligations, s.SpaceId, s.ID.String()); err != nil {
-			return err
-		}
-		return work.sources.DeleteSource(ctx, s.ID)
+	if err = work.store.Q(ctx).RemoveParentIssues(ctx, s.ID.String()); err != nil {
+		return err
 	}
-	return nil
+	return ops.SpaceID(s.SpaceId).WithdrawObligations(ctx, work.store.Q(ctx), s.ID.String())
 }
 func (work *Workspace) hideDocument(ctx context.Context, s *gen.Source) error {
 	if err := work.sources.DeleteSource(ctx, s.ID); err != nil {
@@ -208,13 +196,13 @@ func (work *Workspace) hideDocument(ctx context.Context, s *gen.Source) error {
 
 func (work *Workspace) retireDocumentMeta(ctx context.Context, s *gen.Source) error {
 	space, id := s.SpaceId, s.ID.String()
-	if err := work.store.Write(ctx, gen.QueryRetireMirror, id); err != nil {
+	if err := work.store.Q(ctx).RetireMirror(ctx, id); err != nil {
 		return err
 	}
-	if err := work.store.Write(ctx, gen.QueryWithdrawObligations, space, id); err != nil {
+	if err := ops.SpaceID(space).WithdrawObligations(ctx, work.store.Q(ctx), id); err != nil {
 		return err
 	}
-	return work.store.Write(ctx, gen.QueryDeleteIssues, space, id, id)
+	return ops.SpaceID(space).SourceID(id).DeleteIssues(ctx, work.store.Q(ctx), textParam(id))
 }
 func (work *Workspace) withdrawGroup(ctx context.Context, s *gen.Source, docs []*gen.Source) error {
 	if len(docs) == 0 {
@@ -287,15 +275,8 @@ func (w *withdrawal) touchesPages() bool {
 		if slices.ContainsFunc(page.SourceRefs, w.belongs) {
 			return true
 		}
-		var entries []*entry
-		if len(page.Entries) > 0 && json.Unmarshal(page.Entries, &entries) != nil {
-			return true
-		}
-		var facts []*wiki.AttributeFact
-		if len(page.AttributeFacts) > 0 && json.Unmarshal(page.AttributeFacts, &facts) != nil {
-			return true
-		}
-		if slices.ContainsFunc(entries, w.referencesLost) || slices.ContainsFunc(facts, w.fieldLost) {
+		c, err := pageCandidate(page)
+		if err != nil || slices.ContainsFunc(c.entries, w.referencesLost) || slices.ContainsFunc(c.facts, w.fieldLost) {
 			return true
 		}
 	}
@@ -348,7 +329,6 @@ func (w *withdrawal) preparePage(key string, old *gen.WikiPage) error {
 		return len(f.Evidence) == 0
 	})
 	w.rebuildFields(c)
-	c.page.AttributeFacts = definitionJSON(c.facts)
 	return nil
 }
 
@@ -444,6 +424,7 @@ func (w *withdrawal) rebuildFields(c *candidate) {
 		w.mergeAttributes(c, Snapshot{ID: id, Cursor: cursor}, map[string]string{fact.Key: fact.Value}, map[string]string{fact.Key: fact.Evidence[0]})
 		c.facts = append(c.facts, fact)
 	}
+	c.page.AttributeFacts = definitionJSON(c.facts)
 }
 
 // Monotone pruning on a finite graph. A surviving alternative relation
@@ -486,7 +467,7 @@ func (w *withdrawal) supported(c *candidate) bool {
 		return true
 	}
 	for _, f := range c.schema.Properties {
-		if f.ValueType == "relation" {
+		if propertyControl(f) == "relation" {
 			w.pruneRelation(c, f)
 		}
 		if f.Required && c.page.Attributes[f.Key] == "" {
@@ -530,24 +511,26 @@ func (w *withdrawal) pruneRelation(c *candidate, f *property) {
 	c.page.AttributeFacts = definitionJSON(c.facts)
 }
 func (w *withdrawal) write(ctx context.Context, work *Workspace, key string) error {
-	db := work.store
-	for _, q := range []gen.Statement{gen.QueryRemoveIssuePage, gen.QueryRemoveReviews} {
-		if err := db.Write(ctx, q, w.space, key); err != nil {
-			return err
-		}
+	q := work.store.Q(ctx)
+	space := ops.SpaceID(w.space)
+	if err := space.RemoveIssuePage(ctx, q, key); err != nil {
+		return err
+	}
+	if err := space.RemoveReviews(ctx, q, key); err != nil {
+		return err
 	}
 	c := w.current[key]
 	if c == nil {
 		if err := work.removeProjection(ctx, w.old[key]); err != nil {
 			return err
 		}
-		if err := db.Write(ctx, gen.QueryRedirect, w.space, key, ""); err != nil {
+		if err := space.OldKey(key).Redirect(ctx, q, ""); err != nil {
 			return err
 		}
 	} else if err := w.updatePage(ctx, work, key, c); err != nil {
 		return err
 	}
-	return db.Write(ctx, gen.QueryAddChange, w.space, "withdraw/"+w.id, key, "", "retract", "来源权限撤销或文档移除")
+	return work.logChange(ctx, w.old[key], "withdraw/"+w.id, "", "retract", "来源权限撤销或文档移除")
 }
 
 func (w *withdrawal) updatePage(ctx context.Context, work *Workspace, key string, c *candidate) error {

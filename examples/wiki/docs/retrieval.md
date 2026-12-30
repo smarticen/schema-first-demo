@@ -1,43 +1,24 @@
-# PostgreSQL 全文检索与中文图文向量
+# 全文检索与中文图文向量
 
-Wiki 的原文、发布记录、权限、条件、证据与撤回状态以应用数据库为准。PostgreSQL 只保存可重建的分词、向量、分片标识与同步标记。模型只返回向量。两者都无权直接产生事实、链接或可交付的答案。
-
-默认运行 `task dev` 使用本机 SQLite FTS5 和图片相似度。完整的中文跨模态路径需要同时配置 PostgreSQL、pgvector 和一个受信任的图文编码服务。以下命令从 `examples/wiki` 运行，首次构建流程见 [README](../README.md)。
+Wiki [选择 SQLite 或 PostgreSQL](../README.md#选择数据库) 保存原文、发布记录、权限、证据、全文索引和向量。默认使用 SQLite FTS5 和图片相似度。选择 PostgreSQL 后，全文检索使用同一业务库的 GIN 索引。跨模态检索还需配置受信任的图文编码器。编码器只返回向量，应用在本地计算余弦相似度并核对证据。以下命令从 `examples/wiki` 运行，首次构建流程见 [README](../README.md)。
 
 检索请求与命中用 `subject` 表示适用对象，`conditions` 按蓝图的稳定字段标识逐项匹配。展示以证据里的完整组合为准。文本条件只按原值匹配，查询有序成员时使用 `fact`。媒体返回的 `version` 标识原件修订，不能作为业务适用条件。关联的步骤才有权说明某张图片适用于什么对象。
 
-## 1. 准备独立索引库
-
-使用支持 pgvector 的 PostgreSQL。已验证 PostgreSQL 17 和 pgvector 0.8。数据库所有者在独立空库中执行一次[索引初始化脚本](../schema/postgres/migrations/001_search.sql)，扩展安装在默认可见的 schema。应用使用独立的运行账户。下面的 `wiki_indexer` 是示例角色名，替换为实际账号。
-
-```sh
-psql "$INDEX_OWNER_DSN" -X -v ON_ERROR_STOP=1 -f schema/postgres/migrations/001_search.sql
-psql "$INDEX_OWNER_DSN" -X -v ON_ERROR_STOP=1 <<'SQL'
-GRANT USAGE ON SCHEMA wiki_search TO wiki_indexer;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA wiki_search TO wiki_indexer;
-SQL
-export WIKI_PG_DSN="$INDEX_RUNTIME_DSN"
-```
-
-使用独立库隔离测试、生产和恢复演练。一个库中的同一空间只能对应一份应用数据和一个当前模型。连接字符串采用 pgx 格式，远程连接建议校验服务端证书。分词、数据库日志和向量仍可能泄露原文或查询信息，按原文的保密等级管理访问、日志、备份和清除周期。禁止记录查询参数及模型请求体。
-
-只设置 `WIKI_PG_DSN` 即启用 PG 全文检索。标题与正文分别使用 A、B 权重，中文使用相邻双字和单字，原始报错码和配置名再对照原文精确加权。Wiki 和原文两个通道独立降序排列。分数相同的同一组步骤按序号排序，再按稳定的原文、条目、锚点和修订标识打破平局。
+## 1. 本地候选检索
 
 常规查询将总名额的 60% 四舍五入给 Wiki，余量给原文。精确报错码或传图查询平分名额，奇数时原文多一个，因此只取一条时优先保留直接命中的原文。保底名额仅供符合权限、范围、相关性且未被完整覆盖的候选使用，空位可让给另一通道。直接命中报错码、图片或新鲜原文时保留原件，其他原文仅在同一修订和锚点的整段文字、条件、引用与媒体均已覆盖时折叠。
 
-查询只含一个标识符时，应用库先按其中必需的词段筛出候选。首段可能紧跟其他文字，末段允许带后缀，因此精确匹配仍要核对原文中的完整符号。最多 1,024 个候选时，PG 的全文查询带上整组 ID。超过该规模就改为在 PG 召回后核对，绝不截取前 1,024 个。多个标识符保留并集语义。向量检索、证据完整性与反证检查都不受这组 ID 限制。
-
-`WIKI_PG_QUERY_TIMEOUT` 限制一次前台 PG 查询及必要的追赶时间，默认 `2s`，可设为不超过 `10m` 的正数。超时会丢弃两路候选并改用应用库。服务总时限依然生效。并发连接建立较慢时可在 pgx 连接串中设置 `pool_min_conns=2` 预热两路连接，并按部署需要设置 `connect_timeout`。
+查询只含一个标识符时，应用库先按其中必需的词段筛出候选。首段可能紧跟其他文字，末段允许带后缀，因此精确匹配仍要核对原文中的完整符号。多个标识符保留并集语义。向量检索、证据完整性与反证检查都不受这组 ID 限制。
 
 ### 多图和混合证据页
 
-同一条目有多张图片或多段动画时，编码器把每个挂载与图注、条目正文一起编码，每批最多 8 个输入。动画取代表帧，不替换原件。PG 与本地条目索引保存按帧数加权的合并向量，应用库的 `media_embeddings` 只为多挂载条目保存分图向量。查询对当前空间、快照和模型中的这些挂载逐一计算余弦相似度，在来源、条件、证据组和读取权限核对后，对保留的挂载取最大值。它与条目分数共用一次语义排序，不因附件多而重复加分。像素比对直接命中时，命中的挂载排在前面。
+同一条目有多张图片或多段动画时，编码器把每个挂载与图注、条目正文一起编码，每批最多 8 个输入。动画取代表帧，不替换原件。本地条目索引保存按帧数加权的合并向量，应用库的 `media_embeddings` 只为多挂载条目保存分图向量。查询对当前空间、快照和模型中的这些挂载逐一计算余弦相似度，在来源、条件、证据组和读取权限核对后，对保留的挂载取最大值。它与条目分数共用一次语义排序，不因附件多而重复加分。像素比对直接命中时，命中的挂载排在前面。
 
 单段多个步骤时，Markdown 图片有行号，HTML 中的图片只有在图注可唯一对应一行时才确定该行。不清楚属于哪一步的图片可随原件预览，不推荐到具体步骤。仅由图片命中的原文不能替同段其他步骤加分。引用中的 `id@version#anchor` 均须与下载对象相符。同一内容挂到两处仍需分别授权，公开图片链接无法访问图注、其他图片或文档版面。
 
 同一批内，原文和 Wiki 可以引用完全相同的 PNG 帧。参考服务只在当前请求内复用相同输入的视觉编码，每次出现仍按原先的位置和次数参与计算。每批最多 8 个输入、每项最多 24 帧，复用表至多保留 192 条 512 维向量，不跨请求存储。挂载顺序、图注、上下文和正文的计算仍彼此独立。
 
-SQLite [建库脚本](../schema/sql/migrations/001_wiki.sql)定义证据反向索引和逐图向量表。来源变化后按完整证据组判断哪些条目仍能交付，PG 不再召回受影响页的旧标题和联合向量。独立证据仍完整的条目由本地全文索引补充，交付前重新核对原文和引用。重建索引时保留原文及历史修订。
+[建库脚本](../schema/sql/migrations/001_wiki/)定义证据反向索引和逐图向量表。来源变化后按完整证据组判断哪些条目仍能交付，检索排除受影响页的旧标题和联合向量。独立证据仍完整的条目由本地全文索引补充，交付前重新核对原文和引用。重建索引时保留原文及历史修订。
 
 ## 2. 准备本地中文编码器
 
@@ -74,7 +55,7 @@ uv sync --frozen --no-install-project --python 3.12
 
 运行 `.venv/bin/python -m unittest -v test_server` 可先检查协议、图片输入与本机校验逻辑，测试无需权重。
 
-服务只监听回环地址，两路模型预热成功后 `GET /health` 才会返回模型标识和 512 维信息。另开终端，在 Wiki 目录设置 `WIKI_PG_DSN` 后运行以下命令。用实际健康检查的标识配置模型，避免跨权重复用向量。
+服务只监听回环地址，两路模型预热成功后 `GET /health` 才会返回模型标识和 512 维信息。另开终端，在 Wiki 目录运行以下命令。用实际健康检查的标识配置模型，避免跨权重复用向量。
 
 ```sh
 curl -fsS http://127.0.0.1:8765/health
@@ -89,47 +70,37 @@ task dev
 
 ## 3. 运行、降级与恢复
 
-- 原文分片和本机 FTS 在同步事务内更新。后台任务每秒检查已提交的空间变更。正文无需等待一次全局 Wiki 刷新。PG 同步与编码独立重试，重启后从应用库继续。前台查询也可追赶近期变更。
-- SQLite 的[提交标记与视图](../schema/sql/migrations/001_wiki.sql)约束当前可用的原文与已发布 Wiki。PG 按空间串行提交整批变更，只重写标记变化的行。检索复核索引版本、模型和本机事务快照。新旧版本交错时丢弃整组 PG 得分，回到当前本机数据。
-- PG 使用 GIN 全文索引和 pgvector 精确余弦计算。索引初始化脚本也为 512 维向量建立 HNSW 索引。为避免近似 Top-K 提前漏掉符合条件的候选，当前查询在空间和通道内精确计算向量距离。大库部署应实测延迟和容量。权限、来源、修订、撤回、条件和证据由应用复核，硬过滤之后再分通道做 RRF 排序。
-- 查询先核对空间授权，在本机事务中复核会话或 Agent 凭证，并在交付时复查权限、输入与发布状态。使用已有图片查询还要核对该资产的当前修订。来源撤回一经提交，早先计算的 PG 得分就不能继续交付。
-- 后台通常在下一轮轮询加同步耗时后删除 PG 中已退出的行。单次同步最多等待 2 分钟。积压、连续变更、服务停用或断连时没有硬性删除时限，运行恢复后继续追赶。删除索引记录不等于抹除旧行版本、WAL 和备份，需按部署方的保留策略管理。需要重建时，在运维窗口停止实例，按空间删除 `wiki_search.heads` 的对应记录并重启，分片会级联移除并按当前有效数据重建。停用模型后旧向量仍可作为可重建缓存存留，查询不会使用它们。
+- 原文分片和全文索引在同一事务中更新，正文检索无需等待 Wiki 编译或图文编码。后台任务补算向量。编码器不可用时仍可使用全文和图片相似度。
+- 检索在应用库内核对授权、修订、撤回状态和适用条件，分别对 Wiki 与原文候选进行排序。用已有图片查询时还会核对该资产的当前修订。交付前复查权限、输入与发布状态。
 - 查询截图只参与当前计算。外接编码器会收到查询、索引文本与图片，必须使用获准处理这些空间资料的可信服务，禁用留存和请求体日志。内置编码器不接受图片网址。部署到其他主机需自行配置传输保护、隔离和访问控制。
 
 | `retrievalMode` 中的标记 | 含义 |
 | --- | --- |
-| `fts5` / `postgresql` | 本次采用本机 / PG 的候选检索 |
+| `fts5` / `postgresql` | SQLite / PostgreSQL 全文检索 |
 | `image-similarity` | 本机图片相似度信号，可以与原生模型并用 |
-| `multimodal-rrf` / `pgvector` | 使用统一空间的向量信号 / 在 PG 中执行向量检索 |
+| `multimodal-rrf` | 使用统一向量空间的语义信号参与融合排序 |
 | `encoder-offline` / `encoder-mismatch` | 模型地址与名称未配齐、模型不可用、响应无效或维度不兼容，本次禁用该语义信号 |
 | `partial` | 编码仍在追赶，当前可用向量可能未覆盖所有分片 |
-| `pg-offline` / `pg-stale` / `pg-model-changed` | PG 不可用、快照过期或模型变更，回到本机检索 |
 | `fact` | 仅做结构化事实判定，不调用向量模型 |
 
 其他部署可实现相同的 HTTP 接口。`POST` 请求包含 `model` 和按顺序排列的 `inputs` 数组。每项提供 `text` 和可选的 `images`，图片为 `data:image/png;base64,...` 内联帧。响应 `vectors` 是顺序相同、维度固定、非零且有限的向量数组，最多 4096 维。服务端应拒绝未知模型标识。
 
-## 4. 验收真实后端
+## 4. 验收检索与编码器
 
-按第 1 节初始化专用测试库，再在 Wiki 目录运行以下测试。未设置测试变量时，依赖真实服务的用例会明确跳过。测试会创建及删除自己的投影，不要指向生产库。
+以下命令默认使用临时 SQLite。若要验证 PostgreSQL，在运行测试前按[选择数据库](../README.md#选择数据库)设置 `WIKI_TEST_DATABASE_URL`。真实模型测试需要先按第 2 节启动参考服务，并将模型标识替换为健康检查返回的值。未配置测试服务时，依赖模型的测试会跳过。
 
 ```sh
-unset WIKI_PG_DSN WIKI_PG_QUERY_TIMEOUT WIKI_EMBED_URL WIKI_EMBED_MODEL WIKI_EMBED_THRESHOLD
-unset WIKI_EMBED_QUERY_TIMEOUT WIKI_EMBED_BATCH_TIMEOUT
-export WIKI_TEST_PG_DSN="$INDEX_TEST_DSN"
+go -C src test -count=1 -p 2 -v ./integration -run '^Test(SearchLifecycle|CurrentLexicalTerms|OfflineEncoder|NativeMultiAttachment|MixedPageIndependentRecall|IdentifierRecall|JointImageRetrieval|MediaAttachmentsNeedUniqueSteps|SemanticMediaOrderAndRemoval|VersionedFilePreview|WithdrawalDuringEncoding|WithdrawalOfQueryAsset|SearchStopsAfterSessionLogout)$'
 export WIKI_TEST_CLIP_URL=http://127.0.0.1:8765/embed
 export WIKI_TEST_CLIP_MODEL=cn-clip-b16-v1-1e714f39979de72da95299fb
-go -C src test -count=1 -p 2 -v ./internal/pgindex
-go -C src test -count=1 -p 2 -v ./integration \
-  -run 'Test(PostgresSearchLifecycle|PostgresNativeCLIP|PostgresNativeMultiAttachment|PostgresMixedPageIndependentRecall|PostgresIdentifierRecall|ProjectionOfflineUsesCurrentLocalTerms|ProjectionOfflineEncoder|IdentifierRecall|JointImageRetrieval|MediaAttachmentsNeedUniqueSteps|SemanticMediaOrderAndRemoval|VersionedFilePreview|WithdrawalDuringEncoding|WithdrawalOfQueryAsset|SearchStopsAfterSessionLogout)$'
+go -C src test -count=1 -p 1 -v ./integration -run 'NativeCLIP$'
 ```
 
-`TestWithdrawalDuringEncoding` 和 `TestWithdrawalOfQueryAsset` 覆盖向量模型调用期间的撤回。`TestSearchStopsAfterSessionLogout` 在编码时注销用户，复查搜索、交付和下载权限。`TestPostgresNativeCLIP` 用相同标题和正文、不同图形的两条原文，检验中文描述能否在没有词面重合的情况下找到正确截图或原始 GIF，再验证纯图和中英文图文联合查询。`TestPostgresSearchLifecycle` 使用可控的编码响应单独验证后台追赶、全文命中、更新与撤回。`TestIdentifierRecall` 与 `TestPostgresIdentifierRecall` 使用同一组输入检查相同前缀、不同标点、Unicode 字母紧邻和多个错误码的命中边界。测试结果只适用于这些场景，不能据此推断任意领域的召回率。
-
-`TestPostgresExactCosineRanking512` 用 192 个受控的 512 维向量核对 pgvector 数值与排序。四个查询方向分别配合不限、有限及空的词法候选集，再分 Wiki 和原文通道与双精度余弦参考比较。在 PostgreSQL 17、pgvector 0.8.0 的隔离测试库中，24 份排序一致，564 条分数的最大绝对偏差为 `1.11e-7`。该测试可发现向量分支被词法筛选误伤或阈值判断、数值转换引入的偏差。实际语义效果仍需在业务样本上评估。
+`TestIdentifierRecall` 检查报错码与相邻字符的匹配边界。`TestWithdrawalDuringEncoding` 和 `TestWithdrawalOfQueryAsset` 覆盖编码期间的撤回。`TestSearchStopsAfterSessionLogout` 检查会话注销后的搜索、交付和下载权限。`TestNativeCLIP` 用中文描述、图片和图文联合输入查找截图与 GIF。其他真实模型用例检查语义路由和章节归属，实际召回率仍需在目标业务样本上评估。
 
 ## 5. 独立复测目录、检索和演进预览的开销
 
-在 Wiki 目录运行以下命令。基准在临时应用库执行，关闭外接模型和 PostgreSQL。各规模均先通过真实发布得到一个样本，再在同一套表、索引和触发器中批量扩展为 1,000 或 10,000 个不同来源、主题和页面，每页包含一段正文、一个 Wiki 条目和一项原文依据。
+在 Wiki 目录运行以下命令。基准在临时应用库执行，关闭外接模型。各规模均先通过真实发布得到一个样本，再在同一套表、索引和触发器中批量扩展为 1,000 或 10,000 个不同来源、主题和页面，每页包含一段正文、一个 Wiki 条目和一项原文依据。
 
 ```sh
 go -C src test -p 1 ./integration -run '^$' \
@@ -142,7 +113,7 @@ go -C src test -p 1 ./integration -run '^$' \
 
 独立 SQL 对照在同一空间使用 10,000 个主题，每个主题各有一行 Wiki 和一行原文，共 20,000 个分片。正文都含 `common`、`err` 和 `demo`，每个主题有一个独有的编号，正文示例为 `common lookupitem00002 ERR_DEMO_item00002`。查询 `ERR_DEMO_item00002` 时，原先对 `err`、`demo` 和 `item00002` 取并集会返回全部 20,000 行。当前 SQLite 必需词段及词序初筛返回 2 行，分别是这一主题的原文和 Wiki。查询公共词 `common` 仍然可召回全部分片。
 
-这两个数字只表示这组固定数据中进入后续处理的词法候选数，不能推出普遍加速倍数或召回率。独立 PG 语句对照用可控的二维向量验证词法限制不会缩小向量候选。真实 512 维中文模型的图文验收见第 4 节，未把这 20,000 行作为真实模型吞吐样本。
+这两个数字只表示这组固定数据中进入后续处理的词法候选数，不能推出普遍加速倍数或召回率。真实 512 维中文模型的图文验收见第 4 节，未把这 20,000 行作为真实模型吞吐样本。
 
 ### 规模边界
 

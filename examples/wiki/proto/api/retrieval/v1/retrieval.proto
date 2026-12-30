@@ -38,6 +38,7 @@ service RetrievalService {
       body: "*"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" }
       policy: {
         auth: { permissions: ["retrieval:read"], scope_field: "space_id" }
         rate_limit: { requests_per_minute: 120, scope: "user" }
@@ -52,6 +53,7 @@ service RetrievalService {
       get: "/v1/retrieval/sources/{source_id}"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" }
       policy: {
         auth: { permissions: ["retrieval:read"], scope_field: "space_id" }
       }
@@ -65,6 +67,7 @@ service RetrievalService {
       get: "/v1/retrieval/files/{file_id}"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" }
       policy: {
         auth: { permissions: ["retrieval:read"], scope_field: "space_id" }
       }
@@ -78,6 +81,7 @@ service RetrievalService {
       get: "/v1/retrieval/assets/{asset_id}"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" }
       policy: {
         auth: { permissions: ["retrieval:read"], scope_field: "space_id" }
       }

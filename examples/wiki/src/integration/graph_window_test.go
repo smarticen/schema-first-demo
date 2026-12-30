@@ -28,7 +28,7 @@ func TestScopedGraphWindowsAndHiddenBridge(t *testing.T) {
 	start, end, alone, middle := pages["起点"], pages["终点"], pages["孤岛"], pages["桥梁"]
 	link := func(from, to, kind string) {
 		t.Helper()
-		_, err := s.db.ExecContext(t.Context(), "INSERT OR IGNORE INTO page_links(space_id,from_key,to_key,kind) VALUES(?,?,?,?)", s.space, from, to, kind)
+		_, err := s.db.ExecContext(t.Context(), "INSERT INTO page_links(space_id,from_key,to_key,kind) VALUES(?,?,?,?) ON CONFLICT DO NOTHING", s.space, from, to, kind)
 		checkCall(t, err)
 	}
 	link(start.PageKey, middle.PageKey, "relation")

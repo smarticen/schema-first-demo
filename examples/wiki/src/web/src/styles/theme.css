@@ -1,0 +1,53 @@
+/* Shared by the shell and independently loaded editing and preview styles. */
+@theme inline {
+  --text-caption: 12px;
+  --text-detail: 13px;
+  --text-control: 14px;
+  --text-section: 15px;
+  --color-ink: var(--fg);
+  --color-subtitle: var(--fg-secondary);
+  --color-quiet: var(--fg-muted);
+  --spacing-tight: 4px;
+  --spacing-compact: 6px;
+  --spacing-control: 8px;
+  --spacing-field: 10px;
+  --spacing-group: 12px;
+}
+@utility control-row {
+  display: flex;
+  align-items: center;
+}
+@utility control-stack {
+  display: flex;
+  flex-direction: column;
+}
+@utility field-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+@utility min-w-zero {
+  min-width: 0;
+}
+@utility section-heading {
+  font-size: var(--heading-2);
+  font-weight: var(--heading-weight);
+  line-height: var(--heading-line);
+}
+@utility paper-heading {
+  font-size: var(--heading-1);
+  font-weight: var(--heading-weight);
+  line-height: var(--heading-line);
+  letter-spacing: -0.02em;
+}
+@utility item-hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+@utility item-active {
+  background: var(--bg-active);
+  color: var(--fg);
+}
+@utility inset-panel {
+  background: var(--bg-subtle);
+  border-radius: 6px;
+}

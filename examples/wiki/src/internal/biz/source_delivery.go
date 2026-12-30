@@ -3,6 +3,7 @@ package biz
 import (
 	"context"
 
+	ops "example.com/wiki/gen/operations"
 	"github.com/google/uuid"
 
 	gen "example.com/wiki/internal/biz"
@@ -12,8 +13,8 @@ import (
 // title, remote path and last successful cursor require the same grant as the
 // original itself.
 func (work *Workspace) checkSourceAccess(ctx context.Context, space, id string) error {
-	var suspended bool
-	if err := work.store.One(ctx, gen.QueryAccessSuspended, space, id).Scan(&suspended); err != nil {
+	suspended, err := ops.SpaceID(space).AccessSuspended(ctx, work.store.Q(ctx), id)
+	if err != nil {
 		return err
 	}
 	if suspended {

@@ -16,7 +16,7 @@ func TestGoResourceAuthentication(t *testing.T) {
 	if err := newResourceApp(root, data, "order_item", "label:string"); err != nil {
 		t.Fatal(err)
 	}
-	sf := filepath.Join(t.TempDir(), "sf")
+	sf := filepath.Join(t.TempDir(), exeName("sf"))
 	build := exec.CommandContext(t.Context(), "go", "build", "-o", sf, "../../cmd/sf")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build sf: %v\n%s", err, out)

@@ -1,3 +1,4 @@
+import { propertyControl } from "@gen/wiki/rules";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery } from "@connectrpc/connect-query";
@@ -31,7 +32,8 @@ import {
   ReaderSections,
   SectionHeading,
 } from "./ReaderSections";
-import { OriginalLink, editableOriginals, originalFor } from "./OriginalLink";
+import { OriginalLink, originalPicker } from "./OriginalLink";
+import { pollingRead, visibleData } from "../data/queryAccess";
 import { usePageTitles } from "../data/pageTitles";
 import { ownerCaption } from "../data/orderDraft";
 import { mediaEvidence } from "../data/mediaEvidence";
@@ -246,7 +248,7 @@ function PageProperties({
         return (
           <span key={f.key}>
             {f.label}　
-            {f.valueType === "relation" ? (
+            {propertyControl(f.valueType) === "relation" ? (
               attributeValues(value).map((key) =>
                 props.titles.get(key)?.schemaId === f.targetType ? (
                   <Link
@@ -298,7 +300,7 @@ export function Statement({
   const { info, open, notify, page } = props;
   const fields =
     schema?.properties.filter(
-      (p) => p.applicability && p.valueType !== "relation",
+      (p) => p.applicability && propertyControl(p.valueType) !== "relation",
     ) || [];
   const mode = preview?.rule ?? entry.rule;
   const step = preview
@@ -421,7 +423,7 @@ function Referencing({
   target: string;
   outgoing?: boolean;
 }) {
-  const { data, error } = useQuery(
+  const result = useQuery(
     browseDirectory,
     {
       spaceId,
@@ -429,9 +431,10 @@ function Referencing({
       linkedTo: outgoing ? "" : target,
       linkedFrom: outgoing ? target : "",
     },
-    { gcTime: 0, retry: false, refetchInterval: 30_000 },
+    pollingRead,
   );
-  if (error || !data?.total) return null;
+  const data = visibleData(result);
+  if (!data?.total) return null;
   const link = (outgoing ? "from:" : "") + target;
   return (
     <section aria-label={outgoing ? "相关页面" : "反向引用"}>
@@ -467,7 +470,7 @@ export function Reader(input: Reading) {
   const schema = info.governance.published.find((s) => s.id === page.schemaId);
   const keys = [
     ...(schema?.properties ?? []).flatMap((field) =>
-      field.valueType === "relation"
+      propertyControl(field.valueType) === "relation"
         ? attributeValues(page.attributes[field.key])
         : [],
     ),
@@ -478,22 +481,8 @@ export function Reader(input: Reading) {
   const citations = new Map(
     Array.from(new Set(page.sourceRefs)).map((v, i) => [v, i + 1]),
   );
-  const originals = editableOriginals(info);
-  const original = !page.archived
-    ? originalFor(originals, page.sourceRefs)
-    : undefined;
-  // A page assembled from several documents links each editable original
-  // next to its first unambiguous quotation, never once per paragraph.
-  const statementLinks = new Map<string, LibraryItem>();
-  if (!page.archived && !original && originals.size) {
-    for (const entry of page.entries) {
-      const doc = originalFor(originals, entry.evidence);
-      if (doc) {
-        statementLinks.set(entry.id, doc);
-        originals.delete(doc.id + "@" + doc.version);
-      }
-    }
-  }
+  const pick = page.archived ? undefined : originalPicker(info);
+  const original = pick?.(page.sourceRefs);
   const issues = info.governance.issues.filter(
     (issue) => issue.pageKey === page.pageKey,
   );
@@ -540,7 +529,7 @@ export function Reader(input: Reading) {
                 </SectionHeading>
               )}
             <Statement
-              original={statementLinks.get(entry.id)}
+              original={original ? undefined : pick?.(entry.evidence)}
               {...{ entry, schema, props, citations }}
             />
           </div>

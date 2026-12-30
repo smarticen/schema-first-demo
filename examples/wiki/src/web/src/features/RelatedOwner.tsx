@@ -1,9 +1,5 @@
-import {
-  useTransport,
-  createConnectQueryKey,
-  callUnaryMethod,
-} from "@connectrpc/connect-query";
-import { useQueries } from "@tanstack/react-query";
+import { SelectField } from "../components/controls";
+import { useLookups } from "../data/queryAccess";
 import { readPublishedPage } from "@gen/wiki/v1/wiki-WikiService_connectquery";
 import type { WorkspaceInfo } from "../app/workspace";
 import { linkedOwners, matchesLink, ownerCaption } from "../data/orderDraft";
@@ -35,24 +31,10 @@ export function RelatedOwner({
     info.pages,
     targetType,
   );
-  const transport = useTransport();
-  const lookups = useQueries({
-    queries: missing.map((pageKey) => {
-      const input = { spaceId: info.id, pageKey };
-      return {
-        queryKey: createConnectQueryKey({
-          schema: readPublishedPage,
-          input,
-          transport,
-          cardinality: "finite",
-        }),
-        queryFn: ({ signal }: { signal: AbortSignal }) =>
-          callUnaryMethod(transport, readPublishedPage, input, { signal }),
-        gcTime: 0,
-        retry: false,
-      };
-    }),
-  });
+  const lookups = useLookups(
+    readPublishedPage,
+    missing.map((pageKey) => ({ spaceId: info.id, pageKey })),
+  );
   const pending = new Set<string>();
   for (const [index, response] of lookups.entries()) {
     const key = missing[index]!;
@@ -63,33 +45,30 @@ export function RelatedOwner({
   const failed = lookups.filter((r) => r.isError);
   return (
     <>
-      <label className="control">
-        {label}
-        <select
-          className="input"
-          value={selected}
-          onChange={(e) => choose(e.target.value)}
-        >
-          <option value="">
-            {choices.length ? "选择已关联对象" : "这个主题还没有对应关联"}
-          </option>
-          {visible.map((key) => {
-            const item = known.get(key);
-            const caption = item
-              ? page.controls
-                ? item.title + " · 编号 " + item.topicId
-                : ownerCaption(item, known.values())
-              : pending.has(key)
-                ? "正在读取关联对象…"
-                : "关联对象待核对";
-            return (
-              <option key={key} value={key} disabled={!item}>
-                {caption}
-              </option>
-            );
-          })}
-        </select>
-      </label>
+      <SelectField
+        label={label}
+        value={selected}
+        onChange={(e) => choose(e.target.value)}
+      >
+        <option value="">
+          {choices.length ? "选择已关联对象" : "这个主题还没有对应关联"}
+        </option>
+        {visible.map((key) => {
+          const item = known.get(key);
+          const caption = item
+            ? page.controls
+              ? item.title + " · 编号 " + item.topicId
+              : ownerCaption(item, known.values())
+            : pending.has(key)
+              ? "正在读取关联对象…"
+              : "关联对象待核对";
+          return (
+            <option key={key} value={key} disabled={!item}>
+              {caption}
+            </option>
+          );
+        })}
+      </SelectField>
       {page.controls}
       {!!failed.length && (
         <button

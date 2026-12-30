@@ -165,10 +165,7 @@ func (work *Workspace) graphWindow(ctx context.Context, req *wiki.SpaceGraphRequ
 		return nil, gen.ErrWikiPageInvalidArgument
 	}
 	var out *wiki.SpaceGraphResponse
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.check(ctx, req.SpaceId); err != nil {
-			return err
-		}
+	err := work.withSpaceGrant(ctx, req.SpaceId, func(ctx context.Context) error {
 		index, err := work.loadGraph(ctx, req)
 		if err != nil {
 			return err

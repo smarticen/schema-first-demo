@@ -2,14 +2,14 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"strings"
 
+	ops "example.com/wiki/gen/operations"
+	"example.com/wiki/gen/wikirules"
+	queries "example.com/wiki/internal/queries"
 	"github.com/google/uuid"
 
 	"example.com/wiki/app/internal/realtime"
-
-	gen "example.com/wiki/internal/biz"
 )
 
 type LibraryItem struct {
@@ -17,14 +17,6 @@ type LibraryItem struct {
 	IsMine                                                      bool
 	etag, creator                                               string
 	basis                                                       *caseBasis
-}
-
-// The directory and the collaborative body have different lifetimes.
-// A draft mutation changes Updated and a complete save changes Version.
-// Neither can move or rename this entry. Use the exact metadata that a
-// directory edit can replace, including stable identity across recreation.
-func (item LibraryItem) directoryTag() string {
-	return digest(string(definitionJSON([4]string{item.ID, item.Kind, item.Parent, item.Title})))
 }
 
 type Presence struct{ Client, Author, Focus string }
@@ -105,8 +97,8 @@ func (work *Workspace) saveItem(ctx context.Context, space string, item LibraryI
 	return item.ID, err
 }
 func (work *Workspace) removeOriginal(ctx context.Context, space, id string) error {
-	var n int
-	if err := work.store.One(ctx, gen.QueryLiveSourceCount, id, space).Scan(&n); err != nil {
+	n, err := ops.SpaceID(space).LiveSourceCount(ctx, work.store.Q(ctx), id)
+	if err != nil {
 		return err
 	}
 	if n == 0 {
@@ -116,12 +108,10 @@ func (work *Workspace) removeOriginal(ctx context.Context, space, id string) err
 	if err != nil {
 		return err
 	}
-	switch s.SourceType {
-	case "library", "reference", "file":
-		return work.withdraw(ctx, s)
-	default:
+	if !wikirules.IsOriginalSource(s.SourceType) {
 		return Denied()
 	}
+	return work.withdraw(ctx, s)
 }
 func (work *Workspace) ApplyChanges(ctx context.Context, change Mutation) (Batch, error) {
 	return work.applyChanges(ctx, change, nil)
@@ -155,13 +145,11 @@ func (work *Workspace) GraphEdges(ctx context.Context, space string) ([]Edge, er
 		return nil, err
 	}
 	var edges []Edge
-	err := each(ctx, work.store, gen.QueryEdges, func(rows *sql.Rows) error {
+	err := readRows(work.store.Q(ctx).Edges(ctx, space)).each(func(record queries.EdgesRow) error {
 		var edge Edge
-		if err := rows.Scan(&edge.From, &edge.To, &edge.Kind); err != nil {
-			return err
-		}
+		edge.From, edge.To, edge.Kind = record.FromKey, record.ToKey, record.Kind
 		edges = append(edges, edge)
 		return nil
-	}, space)
+	})
 	return edges, err
 }

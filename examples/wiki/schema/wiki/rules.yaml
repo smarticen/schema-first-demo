@@ -1,0 +1,63 @@
+# A new wire identifier can reuse an existing property control. Do not
+# reassign a published identifier to a different interpretation.
+property_types:
+  - { id: text, label: 文本与标签, control: text }
+  - { id: date, label: 日期, control: date }
+  - { id: relation, label: 关联页面, control: relation }
+  - { id: ordered_set, label: 有序成员, control: ordered_set }
+  - { id: range, label: 区间, control: range }
+
+# Ordered JSON tuple for the existing directory ETag. Body revisions are independent.
+directory_version: [Id, Kind, Parent, Title]
+
+roles:
+  - { id: owner, label: 所有者 }
+  - { id: admin, label: 管理员 }
+  - { id: editor, label: 编辑者 }
+  - { id: viewer, label: 读者 }
+
+agent_scopes:
+  - { id: "wiki:read", label: 阅读知识页, kind: read }
+  - { id: "retrieval:read", label: 检索与查看原文, kind: read }
+  - { id: "case:create", label: 新建案例, kind: case_verb }
+  - { id: "case:append", label: 追加案例, kind: case_verb }
+  - { id: "case:update", label: 更新案例, kind: case_verb }
+
+case_review_scope: "case:review"
+
+case_actions:
+  - { id: create, label: 新建 }
+  - { id: update, label: 替换全文 }
+  - { id: append, label: 追加 }
+
+source_types:
+  - { id: help, label: 帮助文档, group: provider, external: true }
+  - { id: feishu, label: 飞书知识库, group: provider, external: true }
+  - { id: confluence, label: "KMS / Confluence", group: provider, external: true }
+  - { id: markdown, label: 手动导入文本, group: provider, external: false }
+  - { id: library, label: 在线文档, group: original, external: false }
+  - { id: file, label: 原始文件, group: original, external: false }
+  - { id: reference, label: 参考材料, group: original, external: false }
+
+agent_read_methods:
+  - GetWikiPage
+  - ListWikiPages
+  - ReadPublishedPage
+  - BrowseDirectory
+  - ReadRawSource
+  - GetRawFile
+  - GetRawAsset
+  - SearchKnowledge
+
+error_labels:
+  err.meta_schema.not_found: 找不到这份页面蓝图，请重新加载页面类型。
+  err.meta_schema.invalid_argument: 蓝图内容不完整，请核对页面类型、属性和板块。
+  err.meta_schema.version_conflict: 这份蓝图已有新修改，请先核对最新保存的内容。
+  err.source.not_found: 这份原件已移除或暂时无法访问。
+  err.source.invalid_argument: 请核对来源名称、连接设置和原文内容。
+  err.space.not_found: 该空间已移除或暂时无法访问。
+  err.space.invalid_argument: 请核对空间名称和更新计划。
+  err.space.version_conflict: 空间设置已有新修改，请重新加载后再试。
+  err.wiki_page.not_found: 该页面已移除或暂时无法访问。
+  err.wiki_page.invalid_argument: 页面内容不完整，请核对原文和引用。
+  err.wiki_page.version_conflict: 该页面已有新修改，请重新加载后再试。

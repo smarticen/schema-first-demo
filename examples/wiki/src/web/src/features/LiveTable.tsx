@@ -1,4 +1,5 @@
-import { capturedInput } from "./capturedInput";
+import { editorPopup } from "./BlockTools";
+import { capturedInput, useTextSelection } from "./capturedInput";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import {
   ArrowDown,
@@ -9,7 +10,7 @@ import {
   Minus,
 } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { trackSelection, type Editing, type Focus } from "../data/blockEditing";
+import { type Editing, type Focus } from "../data/blockEditing";
 import {
   commentAnchor,
   position,
@@ -25,6 +26,7 @@ import {
   type LiveTableData,
   type Resize,
 } from "../data/liveTable";
+import { ambiguous } from "../data/pipeTable";
 import "../styles/liveTable.css";
 
 type Props = Editing & {
@@ -173,13 +175,7 @@ export default function LiveTable(props: Props) {
             <DropdownMenu.Portal>
               <DropdownMenu.Content
                 className="popup"
-                align="start"
-                sideOffset={5}
-                collisionPadding={10}
-                onCloseAutoFocus={(event) => {
-                  if (inserted.current) event.preventDefault();
-                  inserted.current = false;
-                }}
+                {...editorPopup(inserted)}
               >
                 <DropdownMenu.Item onSelect={() => insert("before")}>
                   <ArrowUp size={15} aria-hidden="true" />
@@ -215,9 +211,8 @@ function Cell({
   const { table, peer, writable, undo, annotate } = editor;
   const { text, id, cells } = table.rows[index]!;
   const cell = cells[column]!;
-  const input = useRef<HTMLTextAreaElement>(null);
-  const selection = useRef<ReturnType<typeof trackSelection> | null>(null);
   const composing = useRef<LiveTableData | null>(null);
+  const input = useTextSelection(text, composing);
   const [draft, setDraft] = useState<string>();
   const label =
     (index ? "第 " + (index - 1) + " 行" : "表头") +
@@ -225,32 +220,16 @@ function Cell({
     (column + 1) +
     " 列";
 
-  // Only the focused control subscribes to Yjs. Relative positions live in
-  // the entire row, while DOM offsets are local to the current cell.
-  function stop() {
-    selection.current?.destroy();
-    selection.current = null;
-  }
-  useLayoutEffect(() => stop, [text]);
   useLayoutEffect(() => {
-    const box = input.current;
-    const range = selection.current?.consume();
-    if (box && range && box === document.activeElement && !composing.current) {
-      box.setSelectionRange(
-        Math.max(0, range.start - cell.start),
-        Math.max(0, range.end - cell.start),
-        range.direction,
-      );
-    }
     if (!writable) {
       composing.current = null;
       setDraft(undefined);
     }
-  }, [text, cell, writable]);
+  }, [writable]);
 
   function commit(value: string, snapshot = table) {
     if (!writable || value === cell.value) return;
-    if (/[|\\`\r\n]/.test(value)) {
+    if (ambiguous.test(value)) {
       report("单元格仅接受单行文本。请使用全角竖线、反斜线或引号。");
       return;
     }
@@ -262,7 +241,7 @@ function Cell({
   }
   return (
     <textarea
-      ref={input}
+      {...input}
       id={column ? undefined : "block-" + id}
       rows={1}
       aria-label={label}
@@ -273,24 +252,12 @@ function Cell({
       value={writable ? (draft ?? cell.value) : cell.value}
       placeholder={index ? undefined : "列 " + (column + 1)}
       onFocus={({ currentTarget: box }) => {
-        stop();
-        selection.current = trackSelection(text, () => {
-          const start = Number(box.dataset.cellStart);
-          return composing.current
-            ? undefined
-            : {
-                start: start + box.selectionStart,
-                end: start + box.selectionEnd,
-                direction: box.selectionDirection,
-              };
-        });
         peer.point?.(id, text, cell.start + box.selectionStart);
       }}
       onSelect={({ currentTarget: box }) =>
         peer.point?.(id, text, cell.start + box.selectionStart)
       }
       onBlur={() => {
-        stop();
         undo.stopCapturing();
         peer.point?.("");
       }}

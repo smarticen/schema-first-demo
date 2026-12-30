@@ -3,27 +3,30 @@ package biz
 import (
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"net/url"
 	"strings"
 
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	retrieval "example.com/wiki/internal/biz/contracts/retrieval"
 	space "example.com/wiki/internal/biz/contracts/space"
+	queries "example.com/wiki/internal/queries"
 )
 
 func (work *Workspace) ListAgentTokens(ctx context.Context, req *space.ListAgentTokensRequest) (*space.ListAgentTokensResponse, error) {
 	result := &space.ListAgentTokensResponse{}
-	err := each(ctx, work.store, gen.QueryAgentTokens, func(row *sql.Rows) error {
+	err := readRows(work.store.Q(ctx).AgentTokens(ctx, req.SpaceId)).each(func(record queries.AgentTokensRow) error {
 		token := &space.AgentToken{}
 		var scopes string
-		if err := row.Scan(&token.Id, &token.Label, &scopes, &token.Expires, &token.FolderId); err != nil {
-			return err
-		}
+		token.Id = record.ID
+		token.Label = record.Label
+		scopes = record.Scopes
+		token.Expires = record.Expires
+		token.FolderId = record.FolderID
 		token.Scopes = strings.Split(scopes, ",")
 		result.Tokens = append(result.Tokens, token)
 		return nil
-	}, req.SpaceId)
+	})
 	return result, err
 }
 func (work *Workspace) RevokeAgentToken(ctx context.Context, req *space.RevokeAgentTokenRequest) (*space.RevokeAgentTokenResponse, error) {
@@ -31,7 +34,7 @@ func (work *Workspace) RevokeAgentToken(ctx context.Context, req *space.RevokeAg
 		if err := work.checkRequestPermission(ctx, req.SpaceId, "space:token"); err != nil {
 			return err
 		}
-		if err := work.store.Write(ctx, gen.QueryRevokeAgent, req.SpaceId, req.TokenId); err != nil {
+		if err := ops.SpaceID(req.SpaceId).RevokeAgent(ctx, work.store.Q(ctx), req.TokenId); err != nil {
 			return err
 		}
 		return work.store.Log(ctx, req.SpaceId, User(ctx).Email, "agent.revoke", req.TokenId)
@@ -49,14 +52,25 @@ func (work *Workspace) ShareMedia(ctx context.Context, req *retrieval.ShareMedia
 		if s.Asset == "" {
 			return gen.ErrSourceNotFound
 		}
-		if err = work.store.Write(ctx, gen.QueryRevokeMedia, req.SpaceId, mediaSource(s.ID), s.Cursor, s.ID); err != nil {
+		if err = work.store.Q(ctx).RevokeMedia(ctx, queries.RevokeMediaParams{
+			SpaceID:  req.SpaceId,
+			SourceID: mediaSource(s.ID),
+			Cursor:   s.Cursor,
+			AssetID:  s.ID,
+		}); err != nil {
 			return err
 		}
 		action := "media.private"
 		if req.Enabled {
 			action = "media.share"
 			token := rand.Text()
-			if err = work.store.Write(ctx, gen.QueryShareMedia, req.SpaceId, mediaSource(s.ID), s.Cursor, digest(token), s.ID); err != nil {
+			if err = work.store.Q(ctx).ShareMedia(ctx, queries.ShareMediaParams{
+				SpaceID:  req.SpaceId,
+				SourceID: mediaSource(s.ID),
+				Cursor:   s.Cursor,
+				Digest:   digest(token),
+				AssetID:  s.ID,
+			}); err != nil {
 				return err
 			}
 			result.Url = SignedLink(req.SpaceId, s, "asset") + "&share=" + url.QueryEscape(token)
@@ -70,8 +84,13 @@ func (work *Workspace) verifyGrant(ctx context.Context, values url.Values) error
 	if (values.Get("kind") != "asset" && values.Get("kind") != "poster") || len(values["share"]) != 1 {
 		return Denied()
 	}
-	var ok int
-	err := work.store.One(ctx, gen.QueryVerifyMedia, values.Get("space"), mediaSource(values.Get("id")), values.Get("version"), digest(values.Get("share")), values.Get("id")).Scan(&ok)
+	ok, err := work.store.Q(ctx).VerifyMedia(ctx, queries.VerifyMediaParams{
+		SpaceID:  values.Get("space"),
+		SourceID: mediaSource(values.Get("id")),
+		Cursor:   values.Get("version"),
+		Digest:   digest(values.Get("share")),
+		AssetID:  values.Get("id"),
+	})
 	if err != nil || ok != 1 {
 		return Denied()
 	}

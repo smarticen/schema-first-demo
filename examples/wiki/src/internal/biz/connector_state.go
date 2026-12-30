@@ -7,6 +7,7 @@ import (
 
 	gen "example.com/wiki/internal/biz"
 	source "example.com/wiki/internal/biz/contracts/source"
+	queries "example.com/wiki/internal/queries"
 )
 
 func (work *Workspace) DescribeConnector(ctx context.Context, req *source.DescribeConnectorRequest) (*source.DescribeConnectorResponse, error) {
@@ -22,41 +23,29 @@ func (work *Workspace) DescribeConnector(ctx context.Context, req *source.Descri
 	return result, err
 }
 func (work *Workspace) connectorItems(ctx context.Context, id string) ([]*source.ConnectorItem, error) {
-	return work.readConnectorItems(ctx, id, gen.QueryConnectorItems)
+	return collect(readRows(work.store.Q(ctx).ConnectorItems(ctx, id)), connectorItem)
 }
-func (work *Workspace) readConnectorItems(ctx context.Context, id string, query gen.Statement) ([]*source.ConnectorItem, error) {
-	var items []*source.ConnectorItem
-	err := each(ctx, work.store, query, func(row *sql.Rows) error {
-		item := &source.ConnectorItem{}
-		if err := row.Scan(&item.ExternalId, &item.SourceId, &item.Version, &item.Container, &item.Kind, &item.State); err != nil {
-			return err
-		}
-		items = append(items, item)
-		return nil
-	}, id)
-	return items, err
+func connectorItem(row queries.ConnectorItemsRow) (*source.ConnectorItem, error) {
+	return &source.ConnectorItem{ExternalId: row.ExternalID, SourceId: row.SourceID, Version: row.RemoteCursor, Container: row.Container, Kind: row.Kind, State: row.State}, nil
 }
 func (work *Workspace) connectorState(ctx context.Context, id string) (*source.DescribeConnectorResponse, error) {
-	items, err := work.readConnectorItems(ctx, id, gen.QueryVisibleConnectorItems)
+	items, err := collect(readRows(work.store.Q(ctx).VisibleConnectorItems(ctx, id)), func(row queries.VisibleConnectorItemsRow) (*source.ConnectorItem, error) {
+		return connectorItem(queries.ConnectorItemsRow(row))
+	})
 	if err != nil {
 		return nil, err
 	}
-	result := &source.DescribeConnectorResponse{Items: items}
-	err = each(ctx, work.store, gen.QueryVisibleConnectorIssues, func(row *sql.Rows) error {
+	issues, err := collect(readRows(work.store.Q(ctx).VisibleConnectorIssues(ctx, id)), func(record queries.VisibleConnectorIssuesRow) (*source.ConnectorProblem, error) {
 		issue := &source.ConnectorProblem{}
-		if err := row.Scan(&issue.ExternalId, &issue.Reason, &issue.Updated); err != nil {
-			return err
-		}
+		issue.ExternalId, issue.Reason, issue.Updated = record.ExternalID, record.Detail, record.UpdatedAt
 		issue.Reason = storedProblem(issue.ExternalId, issue.Reason).Message
-		result.Issues = append(result.Issues, issue)
-		return nil
-	}, id)
-	return result, err
+		return issue, nil
+	})
+	return &source.DescribeConnectorResponse{Items: items, Issues: issues}, err
 }
 
 func (work *Workspace) independentSource(ctx context.Context, id string) error {
-	var parent string
-	err := work.store.One(ctx, gen.QueryConnectorOwner, id).Scan(&parent)
+	_, err := work.store.Q(ctx).ConnectorOwner(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

@@ -35,7 +35,7 @@ func (s scenario) heldLists(token string) func(bool) {
 	return func(allowed bool) {
 		s.Helper()
 		for msg, ctx := range map[proto.Message]context.Context{home: h, page: p} {
-			err := s.work.CheckDelivery(ctx, msg.ProtoReflect())
+			err := checkDelivery(s.work, ctx, msg.ProtoReflect())
 			if (err == nil) != allowed {
 				s.Fatalf("unexpected %T delivery, allowed=%t err=%v", msg, allowed, err)
 			}
@@ -132,7 +132,7 @@ func TestHomeInvalidatedInvitationsNeverLeaveTheService(t *testing.T) {
 		if len(reply.Invitations) != 1 || reply.Invitations[0].Id != key {
 			t.Fatal("invitation not captured")
 		}
-		checkCall(t, s.work.CheckDelivery(reading, request.ProtoReflect()))
+		checkCall(t, checkDelivery(s.work, reading, request.ProtoReflect()))
 		switch action {
 		case "cancel":
 			checkCall(t, s.work.Manage(owner, id, "cancel", biz.Member{Invitation: key}))
@@ -142,7 +142,7 @@ func TestHomeInvalidatedInvitationsNeverLeaveTheService(t *testing.T) {
 			_, err = s.db.ExecContext(ctx, "UPDATE invitations SET expires=unixepoch()-1 WHERE id=?", key)
 			checkCall(t, err)
 		}
-		if s.work.CheckDelivery(reading, request.ProtoReflect()) == nil {
+		if checkDelivery(s.work, reading, request.ProtoReflect()) == nil {
 			t.Fatalf("stale invitation delivered after %s", action)
 		}
 	}
@@ -163,12 +163,12 @@ func TestHomeAcceptanceRechecksSessionAndReceipt(t *testing.T) {
 	request := s.accountRequest(token, req)
 	_, err := s.work.AcceptInvitation(request, &space.AcceptInvitationRequest{InvitationId: req.InvitationId})
 	checkCall(t, err)
-	checkCall(t, s.work.CheckDelivery(request, req.ProtoReflect()))
+	checkCall(t, checkDelivery(s.work, request, req.ProtoReflect()))
 	checkCall(t, s.work.Manage(owner, id, "remove", member))
 	key := invite()
 	_, err = s.work.AcceptInvitation(ctx, &space.AcceptInvitationRequest{InvitationId: key})
 	checkCall(t, err)
-	if s.work.CheckDelivery(request, req.ProtoReflect()) == nil {
+	if checkDelivery(s.work, request, req.ProtoReflect()) == nil {
 		t.Fatal("earlier receipt was delivered under the new membership")
 	}
 	checkCall(t, s.work.Manage(owner, id, "remove", member))

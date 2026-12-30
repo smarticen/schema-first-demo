@@ -100,13 +100,12 @@ func TestRefreshCheckpointAndWithdrawal(t *testing.T) {
 	}
 	checkCall(t, s.retire(model, "archive", ""))
 	before := s.generation()
-	checkCall(t, s.exec(t.Context(), `CREATE TRIGGER offline_progress BEFORE UPDATE OF publication_count ON refresh_runs
-	    WHEN NEW.publication_count > OLD.publication_count BEGIN SELECT RAISE(ABORT,'checkpoint unavailable'); END`))
+	checkCall(t, s.rejectWrite(t.Context(), "offline_progress", "UPDATE OF publication_count", "refresh_runs", "NEW.publication_count > OLD.publication_count", "checkpoint unavailable"))
 	rolled := s.refresh("failed")
 	if rolled.Changed != 0 || rolled.Withdrawn != 0 || rolled.Publications != 0 || s.generation() != before || len(s.pages()) != 1 {
 		t.Fatalf("rejected progress leaked into publication %+v", rolled)
 	}
-	checkCall(t, s.exec(t.Context(), "DROP TRIGGER offline_progress"))
+	checkCall(t, s.dropTrigger(t.Context(), "offline_progress", "refresh_runs"))
 	retry := s.refresh("succeeded")
 	inHistory := s.runHistory()[0]
 	if retry.Withdrawn != 1 || retry.Changed != 1 || retry.Publications != 1 || inHistory.WithdrawnCount != 1 ||
@@ -175,13 +174,12 @@ func TestRefreshRecoversInterruptedRuns(t *testing.T) {
 
 func TestRefreshStartIsAtomic(t *testing.T) {
 	s := example(t)
-	checkCall(t, s.exec(t.Context(), `CREATE TRIGGER hold_run BEFORE UPDATE OF active_run ON publication_fences
-	  WHEN NEW.active_run <> '' BEGIN SELECT RAISE(ABORT,'fence unavailable'); END`))
+	checkCall(t, s.rejectWrite(t.Context(), "hold_run", "UPDATE OF active_run", "publication_fences", "NEW.active_run <> ''", "fence unavailable"))
 	_, err := s.work.TriggerRefresh(t.Context(), &refresh.TriggerRefreshRequest{SpaceId: s.space, Background: true})
 	if err == nil || len(s.runHistory()) != 0 {
 		t.Fatalf("orphaned start %+v", err)
 	}
-	checkCall(t, s.exec(t.Context(), "DROP TRIGGER hold_run"))
+	checkCall(t, s.dropTrigger(t.Context(), "hold_run", "publication_fences"))
 	s.refresh("succeeded")
 }
 
@@ -236,8 +234,7 @@ func TestRefreshOneDurableSuccessor(t *testing.T) {
 func TestRefreshFailedReceiptWriteRetainsCommit(t *testing.T) {
 	s := example(t)
 	s.source("说明", "第一批", nil, nil)
-	checkCall(t, s.exec(t.Context(), `CREATE TRIGGER fail_finish BEFORE INSERT ON refresh_runs
-		WHEN NEW.state='succeeded' BEGIN SELECT RAISE(ABORT,'finish unavailable'); END`))
+	checkCall(t, s.rejectWrite(t.Context(), "fail_finish", s.finishEvent(), "refresh_runs", "NEW.state='succeeded'", "finish unavailable"))
 	before := s.generation()
 	_, err := s.work.Refresh(t.Context(), s.space, false, nil)
 	if err == nil {
@@ -248,6 +245,6 @@ func TestRefreshFailedReceiptWriteRetainsCommit(t *testing.T) {
 		history[0].ChangedCount != 1 || s.generation() != before+1 || history[0].FailedCount != 1 {
 		t.Fatalf("lost recovery checkpoint %+v", history)
 	}
-	checkCall(t, s.exec(t.Context(), "DROP TRIGGER fail_finish"))
+	checkCall(t, s.dropTrigger(t.Context(), "fail_finish", "refresh_runs"))
 	s.refresh("succeeded")
 }

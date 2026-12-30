@@ -4,6 +4,7 @@ import test from "node:test";
 import { create } from "@bufbuild/protobuf";
 import { createConnectRouter } from "@connectrpc/connect";
 import { createFetchHandler } from "@connectrpc/connect/protocol";
+import { propertyControl, propertyLabels } from "@gen/wiki/rules";
 import { registerServices } from "@gen/sdk";
 import { PageListingSchema } from "@gen/wiki/v1/wiki_pb";
 import {
@@ -750,11 +751,38 @@ test("generated update mask includes clearing questions, ordered sets and review
       new Request(new URL(url, "http://localhost"), init),
     );
   });
-  await api.saveBlueprint({
-    id: "type",
-    version: 3n,
-    questions: [],
-    orderedSets: [products()],
-    coverageReview: "",
-  });
+  const refresh = t.mock.fn();
+  await api.saveBlueprint(
+    {
+      id: "type",
+      version: 3n,
+      questions: [],
+      orderedSets: [products()],
+      coverageReview: "",
+    },
+    refresh,
+  );
+  assert.equal(refresh.mock.callCount(), 1);
+});
+
+test("unknown property controls grant neither literal nor ordered choices", () => {
+  const set = products();
+  const branch = set.branches[0]!;
+  for (const valueType of ["", "unknown", "constructor", "Range"]) {
+    const field = create(PropertyDefSchema, {
+      valueType,
+      orderedSetId: set.id,
+      ranges: [draftRange(set, branch)],
+    });
+    assert.equal(propertyControl(valueType), "");
+    assert.equal(literalInput(field, "something", {}).valid, false);
+    assert.deepEqual(eligibleMembers(field, set, branch), []);
+  }
+  assert.deepEqual(Object.entries(propertyLabels).slice(0, 5), [
+    ["text", "文本与标签"],
+    ["date", "日期"],
+    ["relation", "关联页面"],
+    ["ordered_set", "有序成员"],
+    ["range", "区间"],
+  ]);
 });

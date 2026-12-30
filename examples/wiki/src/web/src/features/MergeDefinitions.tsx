@@ -1,3 +1,4 @@
+import { orderedProperty } from "@gen/wiki/rules";
 import type { MetaSchema } from "@gen/metaschema/v1/metaschema_pb";
 import { ArrowDownToLine } from "lucide-react";
 import { carryDefinitions } from "../data/mergeDefinitions";
@@ -9,9 +10,7 @@ type Props = {
 };
 
 export function MergeDefinitions({ source, current, patch }: Props) {
-  const bindings = source.properties.some(
-    (f) => f.valueType === "ordered_set" || f.valueType === "range",
-  );
+  const bindings = source.properties.some((f) => orderedProperty(f.valueType));
   if (!bindings && !source.questions.length && !source.orderedSets.length)
     return null;
   const plan = carryDefinitions(source, current);

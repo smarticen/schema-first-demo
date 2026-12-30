@@ -7,12 +7,13 @@ import (
 	"encoding/hex"
 	"strings"
 
-	gen "example.com/wiki/internal/biz"
+	ops "example.com/wiki/gen/operations"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	kerrors "github.com/go-kratos/kratos/v3/errors"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// All four values belong to one SQLite snapshot. Read them again at the
+// All four values belong to one database snapshot. Read them again at the
 // boundary after work that may have yielded to a connector or model.
 type readCut struct {
 	Generation int64
@@ -23,7 +24,13 @@ type readCut struct {
 
 func (work *Workspace) cut(ctx context.Context, space string) (readCut, error) {
 	var c readCut
-	err := work.store.One(ctx, gen.QueryCutEpochs, space).Scan(&c.Generation, &c.Inputs, &c.Permission, &c.Published)
+	cutEpochsRow, err := work.store.Q(ctx).CutEpochs(ctx, space)
+	if err == nil {
+		c.Generation = cutEpochsRow.Generation
+		c.Inputs = cutEpochsRow.InputGeneration
+		c.Permission = cutEpochsRow.PermissionEpoch
+		c.Published = cutEpochsRow.PublishedInput
+	}
 	return c, err
 }
 
@@ -45,8 +52,8 @@ func (work *Workspace) recheck(ctx context.Context, space string) error {
 	if g.session == "" {
 		return nil
 	} // Case operations verify their folder grant in the write transaction.
-	var role string
-	if err := work.store.One(ctx, gen.QuerySessionGrant, g.session, space).Scan(&role); err != nil || role != g.role {
+	role, err := ops.SpaceID(space).SessionGrant(ctx, work.store.Q(ctx), g.session)
+	if err != nil || role != g.role {
 		return Denied()
 	}
 	c, err := work.cut(ctx, space)
@@ -61,48 +68,29 @@ func (work *Workspace) recheckAgent(ctx context.Context, token string, g grant) 
 		return Denied()
 	}
 	for _, scope := range g.permissions {
-		var valid bool
-		if err := work.store.One(ctx, gen.QueryVerifyAgent, g.space, token, scope).Scan(&valid); err != nil || !valid {
+		if valid, err := ops.SpaceID(g.space).Digest(token).VerifyAgent(ctx, work.store.Q(ctx), textParam(scope)); err != nil || !valid {
 			return Denied()
 		}
 	}
 	return nil
 }
 
-// CheckDelivery runs outside the business transaction just before a unary
-// result leaves the service. Reads that race a publication or a withdrawal
-// fail closed. Mutations intentionally advance their own observation.
-func (work *Workspace) CheckDelivery(ctx context.Context, message protoreflect.Message) error {
-	g, ok := ctx.Value(grantKey{}).(grant)
-	if !ok {
-		return nil
+func (work *Workspace) CheckAccountDelivery(ctx context.Context, _, _ protoreflect.Message) error {
+	if g, ok := ctx.Value(grantKey{}).(grant); ok && g.space == "" {
+		return work.activeAccount(ctx)
 	}
-	method := strings.TrimSuffix(string(message.Descriptor().Name()), "Request")
-	if g.space == "" {
-		switch method {
-		case "ListSpaces", "MySpaces", "AcceptInvitation":
-			return work.checkHomeRead(ctx, g.home)
-		case "CurrentAccount":
-			return work.activeAccount(ctx)
-		}
-		return nil
-	}
-	switch method {
-	case "BrowseDirectory", "ReadPublishedPage", "GetWikiPage", "ListWikiPages", "GetPageGraph", "SpaceGraph",
-		"SearchKnowledge", "ReadRawSource", "GetRawFile", "GetRawAsset", "InspectGovernance", "PreviewEvolution", "PreviewWithdrawal",
-		"GetSource", "ListSources", "DescribeConnector", "ListRefreshRuns", "ComputeSchemaDiff":
+	return nil
+}
+
+func (work *Workspace) CheckContentDelivery(ctx context.Context, _, _ protoreflect.Message) error {
+	if g, _ := ctx.Value(grantKey{}).(grant); g.space != "" {
 		return work.checkResult(ctx, g, true)
-	case "ListCaseReviews":
-		return work.checkInboxDelivery(ctx, g)
-	case "WriteCase":
-		return work.checkCaseDelivery(ctx, g, message)
-	case "IssueAgentToken":
-		return work.checkTokenDelivery(ctx, g, message)
-	case "DocumentStatus", "SyncDocument", "SaveCompleteDocument":
-		return work.checkRoomResult(ctx, field(message, "space_id"), field(message, "id"))
-	case "ListLibrary":
-		return work.checkLibraryDelivery(ctx, g, field(message, "space_id"))
-	case "GetSpace", "GetMetaSchema", "ListMetaSchemas", "ListMembers", "ListAgentTokens", "ReviewCase":
+	}
+	return nil
+}
+
+func (work *Workspace) CheckPermissionDelivery(ctx context.Context, _, _ protoreflect.Message) error {
+	if g, _ := ctx.Value(grantKey{}).(grant); g.space != "" {
 		return work.checkResult(ctx, g, false)
 	}
 	return nil
@@ -118,7 +106,7 @@ func (work *Workspace) checkResult(ctx context.Context, g grant, content bool) e
 			return Denied()
 		}
 		if content && now != g.at {
-			return invalid("资料或发布已变化，请重新查询")
+			return kerrors.BadRequest("WORKSPACE_SNAPSHOT_CHANGED", "资料或发布已变化，请重新查询")
 		}
 		return nil
 	})

@@ -49,6 +49,7 @@ service MetaSchemaService {
       body: "meta_schema"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_COMMAND invalidates: "schemas" }
       policy: {
         auth: { permissions: ["schema:write"], scope_field: "meta_schema.space_id" }
         audit_log: true
@@ -62,6 +63,7 @@ service MetaSchemaService {
       get: "/v1/meta-schemas/{id}"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckPermissionDelivery" }
       policy: {
         auth: { permissions: ["schema:read"] }
       }
@@ -74,6 +76,7 @@ service MetaSchemaService {
       get: "/v1/meta-schemas"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckPermissionDelivery" view: "schemas" projection: ["meta_schemas"] }
       policy: {
         auth: { permissions: ["schema:read"], scope_field: "space_id" }
       }
@@ -87,6 +90,7 @@ service MetaSchemaService {
       body: "meta_schema"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_COMMAND invalidates: "schemas" }
       policy: {
         auth: { permissions: ["schema:write"], scope_field: "meta_schema.space_id" }
         audit_log: true
@@ -112,6 +116,7 @@ service MetaSchemaService {
   rpc InspectGovernance (InspectGovernanceRequest) returns (InspectGovernanceResponse) {
     option (google.api.http) = { get: "/v1/spaces/{space_id}/governance" };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" view: "governance" projection: ["published", "pending", "issues", "recent_changes"] }
       policy: { auth: { permissions: ["schema:read"], scope_field: "space_id" } }
     };
   }
@@ -120,6 +125,7 @@ service MetaSchemaService {
   rpc PreviewEvolution (PreviewEvolutionRequest) returns (SchemaChange) {
     option (google.api.http) = { post: "/v1/spaces/{space_id}/evolution/preview" body: "*" };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" }
       policy: { auth: { permissions: ["schema:write"], scope_field: "space_id" } }
     };
   }
@@ -138,6 +144,7 @@ service MetaSchemaService {
       body: "*"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" }
       policy: {
         auth: { roles: ["admin"], permissions: ["schema:read"] }
       }

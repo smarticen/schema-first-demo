@@ -6,21 +6,19 @@ import (
 	"errors"
 	"strings"
 
-	gen "example.com/wiki/internal/biz"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	queries "example.com/wiki/internal/queries"
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 	"github.com/google/uuid"
 )
 
-type caseDecision struct {
-	id, writer, sum, state string
-}
-
-func (work *Workspace) proposal(ctx context.Context, space, origin, key, event string) (caseDecision, error) {
-	var d caseDecision
-	err := work.store.One(ctx, gen.QueryCaseProposal, space, origin, key, event).
-		Scan(&d.id, &d.writer, &d.sum, &d.state)
-	return d, err
+func (work *Workspace) proposal(ctx context.Context, space, origin, key, event string) (queries.CaseProposalRow, error) {
+	return work.store.Q(ctx).CaseProposal(ctx, queries.CaseProposalParams{
+		SpaceID: space,
+		Origin:  origin,
+		CaseID:  key,
+		EventID: event,
+	})
 }
 
 // Once proposed, the same event cannot switch to the business-system path.
@@ -32,14 +30,14 @@ func (work *Workspace) proposedEvent(ctx context.Context, req *wiki.WriteCaseReq
 		return false, nil
 	case err != nil:
 		return false, err
-	case !a.review || a.id != d.writer:
+	case !a.review || a.id != d.TokenID:
 		return false, Denied()
-	case sum != d.sum:
+	case sum != d.PayloadDigest:
 		return false, kerrors.Conflict("CASE_EVENT", "此事件已提交核实，变更内容请使用新事件")
-	case d.state != "pending" && d.state != "declined":
+	case d.Decision != "pending" && d.Decision != "declined":
 		return false, Denied()
 	}
-	*out = wiki.WriteCaseResponse{ReviewId: d.id, Replayed: true, Pending: d.state == "pending", Declined: d.state == "declined"}
+	*out = wiki.WriteCaseResponse{ReviewId: d.ID, Replayed: true, Pending: d.Decision == "pending", Declined: d.Decision == "declined"}
 	return true, nil
 }
 
@@ -51,7 +49,16 @@ func (work *Workspace) proposeCase(ctx context.Context, req *wiki.WriteCaseReque
 		return err
 	}
 	id := uuid.NewString()
-	err := work.store.Write(ctx, gen.QueryProposeCase, id, req.SpaceId, req.System, req.CaseId, req.EventId, a.id, sum, string(definitionJSON(req)))
+	err := work.store.Q(ctx).ProposeCase(ctx, queries.ProposeCaseParams{
+		ID:            id,
+		SpaceID:       req.SpaceId,
+		Origin:        req.System,
+		CaseID:        req.CaseId,
+		EventID:       req.EventId,
+		TokenID:       a.id,
+		PayloadDigest: sum,
+		Payload:       string(definitionJSON(req)),
+	})
 	if err != nil {
 		return err
 	}
@@ -61,10 +68,10 @@ func (work *Workspace) proposeCase(ctx context.Context, req *wiki.WriteCaseReque
 
 func (work *Workspace) verifyCaseProposal(ctx context.Context, space string, a caseAccess, r *caseReceipt) error {
 	d, err := work.proposal(ctx, space, r.origin, r.key, r.event)
-	if err != nil || !a.review || d.id != r.review || d.writer != a.id || d.sum != r.sum {
+	if err != nil || !a.review || d.ID != r.review || d.TokenID != a.id || d.PayloadDigest != r.sum {
 		return Denied()
 	}
-	if r.declined && d.state == "declined" || !r.declined && d.state == "pending" {
+	if r.declined && d.Decision == "declined" || !r.declined && d.Decision == "pending" {
 		return nil
 	}
 	return Denied()

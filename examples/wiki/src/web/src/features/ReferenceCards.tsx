@@ -1,6 +1,6 @@
 import { ArrowUpRight, FileText } from "lucide-react";
 import type { SearchKnowledgeResponse } from "@gen/retrieval/v1/retrieval_pb";
-import type { WorkspaceProps } from "../app/workspace";
+import { groupByKey, type WorkspaceProps } from "../app/workspace";
 import { locate, splitRef } from "./Raw";
 
 // Only the selected evidence group is authoritative. Search ranking, reverse
@@ -16,14 +16,11 @@ export function ReferenceCards({
     !decision.evidence.length
   )
     return null;
-  const cards = new Map<string, string[]>();
-  for (const ref of new Set(decision.evidence)) {
-    const { key } = splitRef(ref);
-    if (!data.resolvedSources[key]) return null;
-    const refs = cards.get(key) ?? [];
-    refs.push(ref);
-    cards.set(key, refs);
-  }
+  const cards = groupByKey(
+    new Set(decision.evidence),
+    (ref) => splitRef(ref).key,
+  );
+  for (const key of cards.keys()) if (!data.resolvedSources[key]) return null;
   return (
     <section aria-label="采用的原文">
       <h2 className="references-title">采用的原文 · {cards.size} 份</h2>

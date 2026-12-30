@@ -39,7 +39,7 @@ export async function checkContracts() {
   const choices: WikiPageFormProps["choices"] = { title: [] };
   void [unscoped, choices];
   // @ts-expect-error the domain model uses generated field names
-  await api.saveBlueprint({ schema_key: "x" });
+  await api.saveBlueprint({ schema_key: "x" }, () => {});
   // @ts-expect-error bytes cannot be sent as pre-encoded text
   await callUnaryMethod(transport, saveLibraryItem, { initial: "AA==" });
   // @ts-expect-error response field names come from the same descriptor

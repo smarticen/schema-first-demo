@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation } from "@connectrpc/connect-query";
 import { saveLibraryItem } from "@gen/wiki/v1/wiki-WikiService_connectquery";
+import { changedName } from "@gen/wiki/rules";
 import type { LibraryItem } from "@gen/wiki/v1/wiki_pb";
 import { Check, Pencil, X } from "lucide-react";
 import { message, type WorkspaceProps } from "../app/workspace";
@@ -23,14 +24,13 @@ type Props = Pick<WorkspaceProps, "info" | "refresh"> & {
   row?: { label: string; icon: ReactNode; open: () => void };
 };
 
-export function changedName(base: LibraryItem, current: LibraryItem) {
-  return (
-    current.id !== base.id ||
-    current.title !== base.title ||
-    current.parent !== base.parent ||
-    current.kind !== base.kind ||
-    current.etag !== base.etag
-  );
+export function useDirectoryMutation(principal: string, onError?: () => void) {
+  return useMutation(saveLibraryItem, {
+    networkMode: "always",
+    retry: false,
+    onMutate: () => requireCurrentAccount(principal),
+    onError,
+  });
 }
 
 export default function LibraryName(props: Props) {
@@ -142,11 +142,7 @@ function NameField({
 }: Props & { base: LibraryItem; close: (focus: boolean) => void }) {
   const [draft, setDraft] = useState(resume?.value ?? base.title);
   const ref = useRef<HTMLTextAreaElement>(null);
-  const mutation = useMutation(saveLibraryItem, {
-    networkMode: "always",
-    retry: false,
-    onMutate: () => requireCurrentAccount(info.principal.id),
-  });
+  const mutation = useDirectoryMutation(info.principal.id);
   const stale =
     changedName(base, item) ||
     (roomTitle !== undefined && roomTitle !== base.title);

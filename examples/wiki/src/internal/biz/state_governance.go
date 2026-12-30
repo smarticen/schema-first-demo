@@ -2,45 +2,26 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"maps"
 	"slices"
 
 	gen "example.com/wiki/internal/biz"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
+	queries "example.com/wiki/internal/queries"
 )
-
-// Scan callbacks never issue nested queries. SQLite shares one connection.
-func each(ctx context.Context, db gen.Statements, query gen.Statement, read func(*sql.Rows) error, args ...any) error {
-	rows, err := db.Many(ctx, query, args...)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		if err = read(rows); err != nil {
-			return err
-		}
-	}
-	return rows.Err()
-}
 
 func publishedDefinitions(ctx context.Context, db gen.Statements, space string) (definitions, error) {
 	types := definitions{}
-	err := each(ctx, db, gen.QueryPublishedDefinitions, func(rows *sql.Rows) error {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			return err
-		}
+	err := readRows(db.Q(ctx).PublishedDefinitions(ctx, space)).each(func(record string) error {
 		var t blueprint
-		if err := json.Unmarshal([]byte(raw), &t); err != nil {
+		if err := json.Unmarshal([]byte(record), &t); err != nil {
 			return err
 		}
 		canonicalize(&t)
 		types[t.Id] = &t
 		return nil
-	}, space)
+	})
 	types.inheritMeanings(nil)
 	return types, err
 }
@@ -63,35 +44,31 @@ func (work *Workspace) evolution(ctx context.Context, space string) (*evolution,
 		e.queued[t.Id] = t
 		e.versions[t.Id] = t.Version
 	}
-	err = each(ctx, work.store, gen.QueryRetirements, func(rows *sql.Rows) error {
+	err = readRows(work.store.Q(ctx).Retirements(ctx, space)).each(func(record queries.RetirementsRow) error {
 		var id string
 		var r retirement
 		var version int64
-		if err := rows.Scan(&id, &r.strategy, &r.target, &version); err != nil {
-			return err
-		}
+		id, r.strategy, r.target, version = record.SchemaID, record.Strategy, record.TargetID, record.Version
 		e.retired[id] = r
 		e.versions[id] = version
 		return nil
-	}, space)
+	})
 	if err != nil {
 		return nil, err
 	}
-	err = each(ctx, work.store, gen.QueryTypeKeys, func(rows *sql.Rows) error {
-		var id, key string
-		if err := rows.Scan(&id, &key); err != nil {
-			return err
-		}
-		e.pages[id] = append(e.pages[id], key)
+	err = readRows(work.store.Q(ctx).TypeKeys(ctx, space)).each(func(record queries.TypeKeysRow) error {
+		e.pages[record.SchemaID] = append(e.pages[record.SchemaID], record.PageKey)
 		return nil
-	}, space)
+	})
 	if err != nil {
 		return nil, err
 	}
-	var generation int64
-	if err = work.store.One(ctx, gen.QueryPublicationFence, space).Scan(&generation, &e.inputs); err != nil {
+
+	publicationFenceRow, err := work.store.Q(ctx).PublicationFence(ctx, space)
+	if err != nil {
 		return nil, err
 	}
+	e.inputs = publicationFenceRow.InputGeneration
 	if e.topicTypes, err = work.currentTopicTypes(ctx, space); err != nil {
 		return nil, err
 	}
@@ -116,10 +93,7 @@ func (work *Workspace) currentTopicTypes(ctx context.Context, space string) (map
 
 func (work *Workspace) InspectGovernance(ctx context.Context, req *meta.InspectGovernanceRequest) (*meta.InspectGovernanceResponse, error) {
 	out := &meta.InspectGovernanceResponse{}
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.check(ctx, req.SpaceId); err != nil {
-			return err
-		}
+	err := work.withSpaceGrant(ctx, req.SpaceId, func(ctx context.Context) error {
 		current, err := work.evolution(ctx, req.SpaceId)
 		if err != nil {
 			return err
@@ -137,30 +111,35 @@ func (work *Workspace) InspectGovernance(ctx context.Context, req *meta.InspectG
 }
 
 func (work *Workspace) readHealth(ctx context.Context, space string, published definitions, out *meta.InspectGovernanceResponse) error {
-	err := each(ctx, work.store, gen.QueryIssues, func(rows *sql.Rows) error {
+	err := readRows(work.store.Q(ctx).Issues(ctx, space)).each(func(record queries.IssuesRow) error {
 		var issue meta.GovernanceIssue
 		var evidence string
-		if err := rows.Scan(&issue.Kind, &issue.PageKey, &issue.SourceId, &issue.SchemaId, &issue.Detail, &evidence); err != nil {
-			return err
-		}
+		issue.Kind = record.Kind
+		issue.PageKey = record.PageKey
+		issue.SourceId = record.SourceID
+		issue.SchemaId = record.SchemaID
+		issue.Detail = record.Detail
+		evidence = record.Evidence
 		if err := json.Unmarshal([]byte(evidence), &issue.Evidence); err != nil {
 			return err
 		}
 		out.Issues = append(out.Issues, &issue)
 		return nil
-	}, space)
+	})
 	if err != nil {
 		return err
 	}
 	if err = work.collectHealth(ctx, space, published, out); err != nil {
 		return err
 	}
-	return each(ctx, work.store, gen.QueryChanges, func(rows *sql.Rows) error {
+	out.RecentChanges, err = collect(readRows(work.store.Q(ctx).Changes(ctx, space)), func(record queries.ChangesRow) (*meta.PageChange, error) {
 		var c meta.PageChange
-		if err := rows.Scan(&c.RunId, &c.PageKey, &c.EntryId, &c.Operation, &c.Reason); err != nil {
-			return err
-		}
-		out.RecentChanges = append(out.RecentChanges, &c)
-		return nil
-	}, space)
+		c.RunId = record.RunID
+		c.PageKey = record.PageKey
+		c.EntryId = record.EntryID
+		c.Operation = record.Operation
+		c.Reason = record.Reason
+		return &c, nil
+	})
+	return err
 }

@@ -35,7 +35,10 @@ export function isPipe(entry: Line | undefined) {
   return entry?.kind === "段落" && entry.text.toString().startsWith("|");
 }
 
-export function pipeTables<T extends Line>(entries: (T | undefined)[]) {
+export function pipeTables<T extends Line>(
+  entries: (T | undefined)[],
+  budget = cellBudget,
+) {
   const result = new Map<number, PipeTable<T>>();
   let fence = "";
   for (let index = 0; index < entries.length;) {
@@ -54,7 +57,7 @@ export function pipeTables<T extends Line>(entries: (T | undefined)[]) {
     for (let i = index; i < end; i++) {
       const row = readRow(
         entries[i]!,
-        rows[0]?.cells.length ?? Math.floor(cellBudget / (end - index)),
+        rows[0]?.cells.length ?? Math.floor(budget / (end - index)),
       );
       if (!row || (i !== index && row.cells.length !== rows[0]!.cells.length))
         break;

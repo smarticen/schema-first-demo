@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"example.com/wiki/app/internal/connector"
+	"example.com/wiki/gen/wikirules"
 	gen "example.com/wiki/internal/biz"
 	source "example.com/wiki/internal/biz/contracts/source"
 )
@@ -17,7 +18,7 @@ func isSystemField(name string) bool {
 	return strings.HasPrefix(name, "@")
 }
 func (work *Workspace) validateInput(ctx context.Context, source, previous *gen.Source) error {
-	if source.SourceType == "library" || source.SourceType == "reference" || source.SourceType == "file" {
+	if wikirules.IsOriginalSource(source.SourceType) {
 		return invalid("请在文档库中管理原稿")
 	}
 	if err := work.check(ctx, source.SpaceId); err != nil {

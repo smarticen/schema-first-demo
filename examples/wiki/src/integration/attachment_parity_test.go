@@ -41,7 +41,6 @@ func (f *workbookFeed) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func TestConnectorWorksheetAttachmentParity(t *testing.T) {
-	t.Setenv("WIKI_PG_DSN", "")
 	t.Setenv("WIKI_EMBED_URL", "")
 	books := [2][]byte{sampleBook(t, "SKU_155"), sampleBook(t, "SKU_210")}
 	for _, platform := range []struct{ kind, base, root, parent, file string }{

@@ -42,6 +42,23 @@ export default function DraftRecoveryPanel({ recovery, read }: Props) {
     }
   }
 
+  function button(
+    label: React.ReactNode,
+    action: RecoveryAction | (() => void),
+    className = "btn btn-primary",
+  ) {
+    return (
+      <button
+        className={className}
+        disabled={pending}
+        onClick={typeof action === "function" ? action : () => void act(action)}
+      >
+        {label}
+      </button>
+    );
+  }
+  const discard = () => confirm(true);
+
   return (
     <section className="draft-recovery" aria-label="恢复未同步的草稿">
       <strong>{held ? "请确认以前的本地修改" : "服务器未接收这次修改"}</strong>
@@ -71,66 +88,35 @@ export default function DraftRecoveryPanel({ recovery, read }: Props) {
             这会舍弃当前页尚未同步的修改，服务器上的草稿和完整修订都会保留。
           </p>
           <div>
-            <button
-              disabled={pending}
-              className="btn btn-outline"
-              onClick={() => confirm(false)}
-            >
-              取消
-            </button>
-            <button
-              disabled={pending}
-              className="btn danger-text"
-              onClick={() => void act("restore")}
-            >
-              确认舍弃本地修改
-            </button>
+            {button("取消", () => confirm(false), "btn btn-outline")}
+            {button("确认舍弃本地修改", "restore", "btn danger-text")}
           </div>
         </>
       ) : held ? (
         <div>
-          <button
-            className="btn btn-primary"
-            disabled={pending}
-            onClick={() =>
-              void act(preview === undefined ? "inspect" : "retry")
-            }
-          >
-            {preview === undefined ? "查看合并预览" : "确认合并并同步"}
-          </button>
-          <button
-            disabled={pending}
-            className="plain-action"
-            onClick={() => confirm(true)}
-          >
-            舍弃旧稿
-          </button>
+          {preview === undefined
+            ? button("查看合并预览", "inspect")
+            : button("确认合并并同步", "retry")}
+          {button("舍弃旧稿", discard, "plain-action")}
         </div>
       ) : (
         <div>
-          <button
-            disabled={pending}
-            className="btn btn-outline"
-            onClick={() => void act("copy")}
-          >
-            <Clipboard size={14} />
-            复制本地文字
-          </button>
-          <button
-            disabled={pending}
-            className="btn btn-primary"
-            onClick={() => void act("retry")}
-          >
-            <RefreshCw size={14} />
-            重试同步
-          </button>
-          <button
-            disabled={pending}
-            className="plain-action"
-            onClick={() => confirm(true)}
-          >
-            重新载入服务器草稿
-          </button>
+          {button(
+            <>
+              <Clipboard size={14} />
+              复制本地文字
+            </>,
+            "copy",
+            "btn btn-outline",
+          )}
+          {button(
+            <>
+              <RefreshCw size={14} />
+              重试同步
+            </>,
+            "retry",
+          )}
+          {button("重新载入服务器草稿", discard, "plain-action")}
         </div>
       )}
       {status && <p role="status">{status}</p>}

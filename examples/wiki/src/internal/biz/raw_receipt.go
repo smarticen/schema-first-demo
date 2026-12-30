@@ -5,7 +5,8 @@ import (
 	"errors"
 
 	"example.com/wiki/app/internal/connector"
-	gen "example.com/wiki/internal/biz"
+	ops "example.com/wiki/gen/operations"
+	queries "example.com/wiki/internal/queries"
 )
 
 // The transport returns a nil body on a short read, failure, or denial.
@@ -31,27 +32,42 @@ func (r *importRun) retainOriginal(ctx context.Context, item connector.Item) err
 		}
 	}
 	db, space := r.work.store, r.root.SpaceId
-	if err := db.Write(ctx, gen.QueryStoreObject, space, sha, item.Body); err != nil {
+	if err := ops.SpaceID(space).Digest(sha).StoreObject(ctx, db.Q(ctx), item.Body); err != nil {
 		return err
 	}
 	if _, err := readObject(ctx, db, space, sha); err != nil {
 		return err
 	}
-	return db.Write(ctx, gen.QuerySaveReceipt, r.id, item.Key, item.Revision, space, sha, item.Filename)
+	return db.Q(ctx).SaveReceipt(ctx, queries.SaveReceiptParams{
+		SourceID:   r.id,
+		ExternalID: item.Key,
+		Revision:   item.Revision,
+		SpaceID:    space,
+		Digest:     sha,
+		Filename:   item.Filename,
+	})
 }
 
 // Consult the same identity as checkRevision. There is no successful
 // parser fingerprint yet, so no observed_parses or file_revisions row.
 func (r *importRun) bindOriginal(ctx context.Context, item connector.Item, sha string) error {
 	db := r.work.store
-	if err := db.Write(ctx, gen.QueryNoteRemote, r.id, item.Key, item.Revision, sha, item.Ordinal); err != nil {
+	if err := db.Q(ctx).NoteRemote(ctx, queries.NoteRemoteParams{
+		SourceID:       r.id,
+		ExternalID:     item.Key,
+		Revision:       item.Revision,
+		OriginalDigest: sha,
+		Ordinal:        item.Ordinal,
+	}); err != nil {
 		return err
 	}
 	var stored string
 	var ordinal int64
-	if err := db.One(ctx, gen.QueryRemoteIdentity, r.id, item.Key, item.Revision).Scan(&stored, &ordinal); err != nil {
+	remoteIdentityRow, err := ops.SourceID(r.id).ExternalID(item.Key).RemoteIdentity(ctx, db.Q(ctx), item.Revision)
+	if err != nil {
 		return err
 	}
+	stored, ordinal = remoteIdentityRow.OriginalDigest, remoteIdentityRow.Ordinal
 	if stored != sha || ordinal != item.Ordinal {
 		return errRevisionConflict
 	}

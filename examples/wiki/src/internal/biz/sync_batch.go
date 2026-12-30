@@ -9,7 +9,8 @@ import (
 
 	"example.com/wiki/app/internal/connector"
 	"example.com/wiki/app/internal/ingest"
-	gen "example.com/wiki/internal/biz"
+	ops "example.com/wiki/gen/operations"
+	queries "example.com/wiki/internal/queries"
 	"github.com/google/uuid"
 )
 
@@ -213,17 +214,39 @@ func (r *importRun) checkRevision(ctx context.Context, item connector.Item, f or
 	// A provider may rotate its locator without changing the original.
 	fingerprint := digest(string(definitionJSON([]any{f.SHA, f.MIME, f.Content, media, f.Locations})))
 	db := r.work.store
-	if err := db.Write(ctx, gen.QueryNoteRemote, r.id, item.Key, item.Revision, f.SHA, item.Ordinal); err != nil {
+	if err := db.Q(ctx).NoteRemote(ctx, queries.NoteRemoteParams{
+		SourceID:       r.id,
+		ExternalID:     item.Key,
+		Revision:       item.Revision,
+		OriginalDigest: f.SHA,
+		Ordinal:        item.Ordinal,
+	}); err != nil {
 		return err
 	}
-	if err := db.Write(ctx, gen.QueryNoteParse, r.id, item.Key, item.Revision, ingest.Revision, fingerprint); err != nil {
+	if err := db.Q(ctx).NoteParse(ctx, queries.NoteParseParams{
+		SourceID:   r.id,
+		ExternalID: item.Key,
+		Revision:   item.Revision,
+		Parser:     ingest.Revision,
+		Digest:     fingerprint,
+	}); err != nil {
 		return err
 	}
 	var originalSHA, observed string
 	var ordinal, latest int64
-	if err := db.One(ctx, gen.QueryRemoteDigest, r.id, item.Key, item.Revision, ingest.Revision).Scan(&originalSHA, &observed, &ordinal, &latest); err != nil {
+	remoteDigestRow, err := db.Q(ctx).RemoteDigest(ctx, queries.RemoteDigestParams{
+		SourceID:   r.id,
+		ExternalID: item.Key,
+		Revision:   item.Revision,
+		Parser:     ingest.Revision,
+	})
+	if err != nil {
 		return err
 	}
+	originalSHA = remoteDigestRow.OriginalDigest
+	observed = remoteDigestRow.Digest
+	ordinal = remoteDigestRow.Ordinal
+	latest = remoteDigestRow.LatestOrdinal
 	if originalSHA != f.SHA || observed != fingerprint || ordinal != item.Ordinal || item.Ordinal < latest {
 		return errRevisionConflict
 	}
@@ -312,5 +335,5 @@ func (r *importRun) incomplete(ctx context.Context, walkErr error) error {
 			return err
 		}
 	}
-	return r.work.store.Write(ctx, gen.QueryParentIssue, r.id, "", encodeProblem(walkErr))
+	return ops.ParentID(r.id).ExternalID("").ParentIssue(ctx, r.work.store.Q(ctx), encodeProblem(walkErr))
 }

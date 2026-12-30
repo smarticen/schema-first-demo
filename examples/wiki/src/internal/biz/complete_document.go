@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	ops "example.com/wiki/gen/operations"
+	queries "example.com/wiki/internal/queries"
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 
 	"example.com/wiki/app/internal/document"
@@ -33,7 +35,12 @@ func bodyDigest(title string, lines []document.Line) string {
 func (data *State) documentRevision(ctx context.Context, key realtime.Key) (draft, string, error) {
 	d := draft{key: key}
 	var saved string
-	err := data.One(ctx, gen.QueryDocumentRevision, key.ID, key.Space).Scan(&d.title, &saved, &d.version)
+	documentRevisionRow, err := ops.SpaceID(key.Space).DocumentRevision(ctx, data.Q(ctx), key.ID)
+	if err == nil {
+		d.title = documentRevisionRow.Title
+		saved = documentRevisionRow.CompletedBody
+		d.version = documentRevisionRow.SyncCursor
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return d, "", gen.ErrSourceNotFound
 	}
@@ -146,16 +153,31 @@ func (data *State) completeDraft(ctx context.Context, d draft, basis *caseBasis)
 	if err = data.saveOriginal(ctx, snap, previous); err != nil {
 		return "", err
 	}
-	return snap.Cursor, data.Write(ctx, gen.QueryCompleteBody, fingerprint, key.ID, key.Space)
+	return snap.Cursor, ops.SpaceID(key.Space).ID(key.ID).CompleteBody(ctx, data.Q(ctx), fingerprint)
 }
 
 func (data *State) saveOriginal(ctx context.Context, snap Snapshot, previous string) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	var err error
 	if previous == "" {
-		err = data.Write(ctx, gen.QueryStmtInsertEntry, snap.ID, snap.Space, snap.Name, snap.SourceType, "{}", snap.Cursor, now, now)
+		err = data.Q(ctx).InsertLibrarySource(ctx, queries.InsertLibrarySourceParams{
+			ID:         snap.ID,
+			SpaceID:    snap.Space,
+			Name:       snap.Name,
+			SourceType: snap.SourceType,
+			Config:     "{}",
+			SyncCursor: snap.Cursor,
+			CreatedAt:  now,
+			UpdatedAt:  now,
+		})
 	} else {
-		err = data.Write(ctx, gen.QuerySaveDocumentCursor, snap.Name, snap.Cursor, now, snap.ID, snap.Space)
+		err = data.Q(ctx).SaveDocumentCursor(ctx, queries.SaveDocumentCursorParams{
+			Name:       snap.Name,
+			SyncCursor: snap.Cursor,
+			UpdatedAt:  now,
+			ID:         snap.ID,
+			SpaceID:    snap.Space,
+		})
 	}
 	if err != nil {
 		return err
@@ -163,7 +185,7 @@ func (data *State) saveOriginal(ctx context.Context, snap Snapshot, previous str
 	if err = data.Save(ctx, snap); err != nil {
 		return err
 	}
-	if err = data.Write(ctx, gen.QueryMarkOutdated, snap.Space, snap.ID, snap.ID, snap.Cursor); err != nil {
+	if err = invalidateRevision(ctx, data.Q(ctx), ops.SpaceID(snap.Space), ops.SourceID(snap.ID), snap.Cursor); err != nil {
 		return err
 	}
 	return data.invalidateCopies(ctx, snap)

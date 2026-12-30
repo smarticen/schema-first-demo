@@ -21,7 +21,6 @@ func classifyingModel(t *testing.T, reply func(string) []float64) scenario {
 	// Build the fixture without the background search indexer. It uses
 	// the same deployment encoder and can legitimately encode any raw
 	// document. Here we observe only the compiler's classification calls.
-	t.Setenv("WIKI_PG_DSN", "")
 	t.Setenv("WIKI_EMBED_URL", "")
 	s := example(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -198,7 +197,6 @@ func TestSemanticRoutingNativeCLIP(t *testing.T) {
 	if model == "" {
 		model = "cn-clip-b16-v1-1e714f39979de72da95299fb"
 	}
-	t.Setenv("WIKI_PG_DSN", "")
 	t.Setenv("WIKI_EMBED_URL", endpoint)
 	t.Setenv("WIKI_EMBED_MODEL", model)
 	t.Setenv("WIKI_EMBED_BATCH_TIMEOUT", "3m")

@@ -90,14 +90,30 @@ func sdkModule(file protoreflect.FileDescriptor) string {
 	return "./" + strings.TrimSuffix(file.Path(), ".proto") + "_pb.js"
 }
 
-// Resource names use the standard lower_snake_case proto spelling. Escaping
-// follows Protobuf-ES's safe object properties for generated request members.
+func esMethod(name string) string {
+	return safeProperty(strings.ToLower(name[:1]) + name[1:])
+}
+
 func esProperty(name string) string {
-	parts := strings.Split(name, "_")
-	for i := 1; i < len(parts); i++ {
-		parts[i] = strings.ToUpper(parts[i][:1]) + parts[i][1:]
+	return safeProperty(protoCamelCase(name))
+}
+
+// Protobuf-ES local names use the proto spelling even with custom json_name.
+func protoCamelCase(name string) string {
+	var result strings.Builder
+	upper := false
+	for _, c := range name {
+		if c == '_' {
+			upper = true
+			continue
+		}
+		if upper && c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		result.WriteRune(c)
+		upper = false
 	}
-	return safeProperty(strings.Join(parts, ""))
+	return result.String()
 }
 
 func safeProperty(prop string) string {

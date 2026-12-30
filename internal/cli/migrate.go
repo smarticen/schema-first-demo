@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +13,14 @@ import (
 	"github.com/spf13/cobra"
 )
 
+func (cfg *ProjectConfig) migrationDir(root string) string {
+	if cfg.sourceSQL != "" && isSchemaOnlyDir(root) {
+		return filepath.Join(root, cfg.sourceSQL, "migrations")
+	}
+	return migrationDir(root)
+}
+
+// Fresh scaffolds use the original layout until a source dialect directory exists.
 func migrationDir(root string) string {
 	if isSchemaOnlyDir(root) {
 		return filepath.Join(root, "schema", "sql", "migrations")
@@ -44,22 +50,7 @@ func inspectHistory(dir string, cfg *ProjectConfig, starters ...*resourceSpec) (
 	if cfg.DB == "sqlite" {
 		return migration.Atlas(findAtlasBin()).ReplaySQLite(dir, cfg.Name, starters...)
 	}
-	if err := checkHistory(dir); err != nil {
-		return nil, nil, err
-	}
-	dev := atlasDevURL(cfg.DB)
-	if dev == "" {
-		return nil, nil, fmt.Errorf("unsupported dialect %q", cfg.DB)
-	}
-	out, err := atlas("", "schema", "inspect", "--url", migrationURL(dir), "--dev-url", dev, "--format", "{{ json . }}\n{{ sql . }}")
-	if err != nil {
-		return nil, nil, err
-	}
-	data, raw, ok := bytes.Cut(out, []byte("\n"))
-	if !ok || !json.Valid(data) {
-		return nil, nil, fmt.Errorf("invalid Atlas inspection response")
-	}
-	return raw, data, nil
+	return migration.Atlas(findAtlasBin()).InspectServer(dir, cfg.DB)
 }
 
 func writeSnapshot(dir string, ddl, data []byte) error {
@@ -74,6 +65,11 @@ func writeSnapshot(dir string, ddl, data []byte) error {
 }
 
 func applyHistory(work, dir, target, baseline string) error {
+	dir, cleanup, err := migration.MaterializedHistory(dir)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	if err := checkHistory(dir); err != nil {
 		return err
 	}
@@ -87,7 +83,7 @@ func applyHistory(work, dir, target, baseline string) error {
 }
 
 func newMigrateCmd() *cobra.Command {
-	var root, target, baseline string
+	var root, target, baseline, dialect string
 	parent := &cobra.Command{Use: "migrate", Short: "Plan, validate and apply versioned Atlas migrations"}
 	var source string
 	var preview bool
@@ -97,6 +93,7 @@ func newMigrateCmd() *cobra.Command {
 	diff.Flags().BoolVar(&preview, "dry-run", false, "print the proposed SQL without publishing files")
 	diff.Flags().StringVar(&source, "source", "", "use a separate Protobuf source directory with the application's target and database")
 	parent.AddCommand(diff)
+
 	parent.PersistentFlags().StringVarP(&root, "dir", "d", ".", "project or schema source directory")
 	for _, spec := range []struct{ use, help string }{
 		{"new <name>", "Create an empty versioned SQL migration"},
@@ -107,6 +104,7 @@ func newMigrateCmd() *cobra.Command {
 		{"apply", "Apply pending migrations to the specified database"},
 	} {
 		sub := &cobra.Command{Use: spec.use, Short: spec.help, Args: cobra.NoArgs}
+		sub.Flags().StringVar(&dialect, "db", "", "select a source database dialect")
 		if sub.Name() == "new" {
 			sub.Args = cobra.ExactArgs(1)
 		}
@@ -125,7 +123,22 @@ func newMigrateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			dir := migrationDir(abs)
+			if dialect != "" {
+				if !isSchemaOnlyDir(abs) || (!serverDB(dialect) && dialect != "sqlite") {
+					return fmt.Errorf("--db requires a schema source and sqlite, postgres or mysql")
+				}
+				cfg.DB = dialect
+				cfg.sourceSQL, err = migration.SourceSQLDir(os.DirFS(abs), dialect)
+				if err != nil {
+					return err
+				}
+			}
+			original := cfg.migrationDir(abs)
+			dir, cleanup, err := migration.MaterializedHistory(original)
+			if err != nil {
+				return err
+			}
+			defer cleanup()
 			op := cmd.Name()
 			params := []string{"migrate", op, "--dir", migrationURL(dir)}
 			switch op {
@@ -172,6 +185,24 @@ func newMigrateCmd() *cobra.Command {
 				params = append(params, "--url", target)
 			}
 			out, err := atlas("", params...)
+			if err == nil && original != dir && (op == "hash" || op == "new") {
+				entries, readErr := os.ReadDir(dir)
+				if readErr != nil {
+					return readErr
+				}
+				for _, e := range entries {
+					if e.Name() != "atlas.sum" && (op != "new" || fileExists(filepath.Join(original, e.Name())) || dirExists(filepath.Join(original, strings.TrimSuffix(e.Name(), ".sql"))) || dirExists(filepath.Join(abs, "schema/sql/migrations", strings.TrimSuffix(e.Name(), ".sql")))) {
+						continue
+					}
+					body, readErr := os.ReadFile(filepath.Join(dir, e.Name()))
+					if readErr != nil {
+						return readErr
+					}
+					if err := os.WriteFile(filepath.Join(original, e.Name()), body, 0644); err != nil {
+						return err
+					}
+				}
+			}
 			fmt.Print(string(out))
 			return err
 		}

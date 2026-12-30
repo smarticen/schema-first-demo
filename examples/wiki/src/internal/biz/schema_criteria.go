@@ -26,7 +26,7 @@ func diffCriteria(change *meta.SchemaChange, old, next *blueprint) {
 		mark(change, "lazy", "有序清单变化，复核各分支、区间与已有声明")
 	}
 	for _, field := range old.Properties {
-		if field.ValueType != "range" && field.ValueType != "ordered_set" {
+		if !orderedProperty(field) {
 			continue
 		}
 		after := propertyByKey(next, field.Key)
@@ -217,7 +217,7 @@ func needsReview(before, after *blueprint) bool {
 		return false
 	}
 	for _, f := range before.Properties {
-		if f.ValueType != "range" && f.ValueType != "ordered_set" {
+		if !orderedProperty(f) {
 			continue
 		}
 		next := propertyByKey(after, f.Key)

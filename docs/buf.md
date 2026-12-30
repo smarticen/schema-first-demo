@@ -41,7 +41,9 @@ go -C examples/wiki/src test ./...
 
 手写模块 `example.com/<应用名>/app` 在 `src/go.mod` 中用 `replace example.com/<应用名> => ../out/<应用名>` 引用生成模块，无需依赖框架源码。[Todo 入口](../examples/todo/src/cmd/server/main.go)和 [Wiki 入口](../examples/wiki/src/cmd/server/main.go)都调用 `bootstrap.Run(biz.Build, web.Files())` 注入业务和静态文件。只在 `src/` 修改实现，禁止手改生成模块。
 
-直接启动可运行 `task --dir examples/todo dev` 或 `task --dir examples/wiki dev`。不用 CLI 时，在仓库根目录执行以下命令，用应用的 `schema/sql/migrations/` 初始化临时数据库，再从生成目录加载配置。将 `app=todo` 改为 `app=wiki` 即可验证 Wiki。
+Wiki 把[共享查询](../examples/wiki/schema/sql/queries/)和各自的方言查询交给 sqlc。Buf 生成一个 Go 查询接口，启动时[选择 SQLite 或 PostgreSQL](../examples/wiki/README.md#选择数据库)。业务数据、全文索引和向量都在选定的数据库中，图文编码器的配置见[检索说明](../examples/wiki/docs/retrieval.md)。
+
+直接启动可运行 `task --dir examples/todo dev` 或 `task --dir examples/wiki dev`。不用 CLI 时，在仓库根目录执行以下命令，用各应用的 SQLite 迁移脚本初始化临时数据库，再从生成目录加载配置。将 `app=todo` 改为 `app=wiki` 即可验证 Wiki。
 
 ```sh
 app=todo
@@ -52,7 +54,9 @@ app=todo
   run_dir=$(mktemp -d)
   export KRATOS_DATABASE_SOURCE="$run_dir/$app.db"
   export KRATOS_HTTP_ADDR=127.0.0.1:8000 KRATOS_GRPC_ADDR=127.0.0.1:9000
-  atlas migrate apply --dir file://schema/sql/migrations --url "sqlite://file:$KRATOS_DATABASE_SOURCE?_fk=1"
+  migrations=schema/sql/migrations
+  if [ -d schema/sql/sqlite/migrations ]; then migrations=schema/sql/sqlite/migrations; fi
+  atlas migrate apply --dir "file://$migrations" --url "sqlite://file:$KRATOS_DATABASE_SOURCE?_fk=1"
   cd "out/$app"
   SF_DEV_LOCAL=1 WIKI_DEV_MAIL=1 ../../bin/server -conf ./configs
 )

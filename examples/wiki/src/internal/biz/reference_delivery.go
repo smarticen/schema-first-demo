@@ -18,7 +18,7 @@ func (q *searchSet) collectReferences(ctx context.Context, work *Workspace, w *f
 		return nil
 	}
 	k := requestedFact(d.Key)
-	if k.Owner != k.Topic || k.Primary.Kind == "member" || w.decide(k, factView{budget: math.MaxInt}).Status != "certain" {
+	if k.Owner != k.Topic || k.Primary.Kind == "member" || w.decideNormalized(k, factView{budget: math.MaxInt}).Status != "certain" {
 		return nil
 	}
 	gate := referenceGateFor(w, k)
@@ -43,14 +43,7 @@ type referenceGate struct {
 }
 
 func referenceGateFor(w *factWorld, k factKey) referenceGate {
-	def, _ := w.catalog.Question(k.Question)
-	gate := referenceGate{w, k.Topic, w.catalog.topics[k.Topic].key, map[string]string{}, map[string]bool{}}
-	if k.Primary.Kind == "text" {
-		gate.values[def.PrimaryField] = k.Primary.Text
-	}
-	for _, axis := range k.Axes {
-		gate.values[axis.Id] = axis.Value
-	}
+	gate := referenceGate{w, k.Topic, w.catalog.topics[k.Topic].key, w.catalog.literalConditions(k), map[string]bool{}}
 	gate.reserve(w.inv.prior)
 	gate.reserve(w.now)
 	return gate

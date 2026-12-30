@@ -29,7 +29,7 @@ func TestDirectoryVisibleLinksAndExactKeys(t *testing.T) {
 	origin, archived := pages[6].PageKey, pages[0].PageKey
 	for _, dest := range pages[:6] {
 		for _, kind := range []string{"relation", "inline"} {
-			_, err := s.db.ExecContext(t.Context(), "INSERT OR IGNORE INTO page_links(space_id,from_key,to_key,kind) VALUES(?,?,?,?)", s.space, origin, dest.PageKey, kind)
+			_, err := s.db.ExecContext(t.Context(), "INSERT INTO page_links(space_id,from_key,to_key,kind) VALUES(?,?,?,?) ON CONFLICT DO NOTHING", s.space, origin, dest.PageKey, kind)
 			checkCall(t, err)
 		}
 	}

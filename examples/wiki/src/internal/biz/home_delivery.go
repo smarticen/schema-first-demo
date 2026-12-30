@@ -2,11 +2,12 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"maps"
 
 	gen "example.com/wiki/internal/biz"
 	space "example.com/wiki/internal/biz/contracts/space"
+	queries "example.com/wiki/internal/queries"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 // Requests spanning multiple spaces carry only this account's membership
@@ -35,18 +36,16 @@ func (work *Workspace) authorizeAccount(ctx context.Context, method, id, session
 
 func (work *Workspace) accountMemberships(ctx context.Context) (map[string]int64, error) {
 	grants := make(map[string]int64)
-	err := each(ctx, work.store, gen.QueryAccountMemberships, func(row *sql.Rows) error {
+	err := readRows(work.store.Q(ctx).AccountMemberships(ctx, User(ctx).Email)).each(func(record queries.AccountMembershipsRow) error {
 		var id string
 		var lifetime int64
-		if err := row.Scan(&id, &lifetime); err != nil {
-			return err
-		}
+		id, lifetime = record.SpaceID, record.ID
 		if id == "" || lifetime <= 0 {
 			return Denied()
 		}
 		grants[id] = lifetime
 		return nil
-	}, User(ctx).Email)
+	})
 	return grants, err
 }
 
@@ -109,7 +108,12 @@ func (work *Workspace) activeAccount(ctx context.Context) error {
 	return nil
 }
 
-func (work *Workspace) checkHomeRead(ctx context.Context, h *homeRead) error {
+func (work *Workspace) CheckHomeDelivery(ctx context.Context, _, _ protoreflect.Message) error {
+	g, ok := ctx.Value(grantKey{}).(grant)
+	if !ok || g.space != "" {
+		return nil
+	}
+	h := g.home
 	if h == nil || h.visible == nil {
 		return Denied()
 	}
@@ -135,16 +139,14 @@ func (work *Workspace) checkHomeRead(ctx context.Context, h *homeRead) error {
 
 func (work *Workspace) checkInvitations(ctx context.Context, expected map[string]int64) error {
 	pending := maps.Clone(expected)
-	err := each(ctx, work.store, gen.QueryInvitationsFor, func(row *sql.Rows) error {
+	err := readRows(work.store.Q(ctx).InvitationsFor(ctx, User(ctx).Email)).each(func(record queries.InvitationsForRow) error {
 		var item space.SpaceInvitation
-		if err := scanInvitation(row, &item); err != nil {
-			return err
-		}
+		fillInvitation(record, &item)
 		if expires, ok := pending[item.Id]; ok && item.Expires == expires {
 			delete(pending, item.Id)
 		}
 		return nil
-	}, User(ctx).Email)
+	})
 	if err != nil {
 		return err
 	}
@@ -154,8 +156,8 @@ func (work *Workspace) checkInvitations(ctx context.Context, expected map[string
 	return nil
 }
 
-func scanInvitation(row *sql.Rows, item *space.SpaceInvitation) error {
-	return row.Scan(&item.Id, &item.Name, &item.InvitedBy, &item.Role, &item.Expires)
+func fillInvitation(row queries.InvitationsForRow, item *space.SpaceInvitation) {
+	item.Id, item.Name, item.InvitedBy, item.Role, item.Expires = row.ID, row.Name, row.Name_2, row.Role, row.Expires
 }
 
 func (work *Workspace) acceptDigest(ctx context.Context, key string) (string, string, error) {

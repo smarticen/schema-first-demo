@@ -15,7 +15,12 @@ import {
   Trash2,
 } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { blockKinds, slashChoices } from "../data/blockEditing";
+import {
+  blockKinds,
+  formats,
+  slashChoices,
+  type BlockKind,
+} from "../data/blockEditing";
 import "../styles/blockActions.css";
 
 const formatIcons = {
@@ -27,20 +32,11 @@ const formatIcons = {
   代码: Code2,
   表格: Table2,
 };
-const hints = {
-  段落: "写一段普通文字",
-  标题: "标出一个小节",
-  列表: "逐项列出要点",
-  待办: "添加可勾选的任务",
-  提示: "突出一段重要说明",
-  代码: "保留空格和缩进",
-  表格: "逐格记录和比较数据",
-};
 export function FormatLabel({
   kind,
   detailed = false,
 }: {
-  kind: (typeof blockKinds)[number];
+  kind: BlockKind;
   detailed?: boolean;
 }) {
   const Icon = formatIcons[kind];
@@ -52,7 +48,7 @@ export function FormatLabel({
         </span>
         <span className="format-text">
           {kind}
-          <small>{hints[kind]}</small>
+          <small>{formats[kind].hint}</small>
         </span>
       </>
     );
@@ -222,16 +218,21 @@ function mark(drag: Drag, pointerX: number, y: number) {
   drag.target = target;
 }
 
-export default function BlockTools({
-  kind,
-  index,
-  total,
-  insert,
-  remove,
-  transform,
-  annotate,
-  move,
-}: Actions) {
+// Keep focus on the new editor when an action replaces the current block.
+export function editorPopup(focusMoved: React.RefObject<boolean>) {
+  return {
+    align: "start" as const,
+    sideOffset: 5,
+    collisionPadding: 10,
+    onCloseAutoFocus(event: Event) {
+      if (focusMoved.current) event.preventDefault();
+      focusMoved.current = false;
+    },
+  };
+}
+
+export default function BlockTools({ insert, ...actions }: Actions) {
+  const { index, move } = actions;
   const targetAfterMenu = useRef(false);
   const [open, toggle] = useState(false);
   const current = useRef<Drag | undefined>(undefined);
@@ -324,13 +325,7 @@ export default function BlockTools({
             className="popup block-choices"
             aria-labelledby={undefined}
             aria-label="选择区块"
-            align="start"
-            sideOffset={5}
-            collisionPadding={10}
-            onCloseAutoFocus={(event) => {
-              if (targetAfterMenu.current) event.preventDefault();
-              targetAfterMenu.current = false;
-            }}
+            {...editorPopup(targetAfterMenu)}
           >
             <DropdownMenu.Label>添加区块</DropdownMenu.Label>
             {blockKinds.map((t) => (
@@ -363,30 +358,13 @@ export default function BlockTools({
         <DropdownMenu.Portal>
           <DropdownMenu.Content
             className="popup block-actions"
-            collisionPadding={10}
+            {...editorPopup(targetAfterMenu)}
             onEscapeKeyDown={(event) => {
               if (event.isComposing || event.keyCode === 229)
                 event.preventDefault();
             }}
-            align="start"
-            sideOffset={5}
-            onCloseAutoFocus={(event) => {
-              if (targetAfterMenu.current) event.preventDefault();
-              targetAfterMenu.current = false;
-            }}
           >
-            <ActionItems
-              {...{
-                kind,
-                index,
-                total,
-                move,
-                remove,
-                transform,
-                annotate,
-                take,
-              }}
-            />
+            <ActionItems {...actions} take={take} />
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>

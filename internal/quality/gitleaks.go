@@ -7,19 +7,25 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"schema-first-demo/internal/migration"
 )
 
-const (
-	generatedSum = "internal/data/sql/migrations/atlas.sum"
-	sourceSum    = "schema/sql/migrations/atlas.sum"
-)
+const generatedSum = "internal/data/sql/migrations/atlas.sum"
+
+var atlasSums = []string{
+	generatedSum,
+	"schema/sql/migrations/atlas.sum",
+	"schema/sql/sqlite/migrations/atlas.sum",
+	"schema/sql/postgres/migrations/atlas.sum",
+	"schema/sql/mysql/migrations/atlas.sum",
+}
 
 // Staged content can differ from disk, so only verify local full-scan findings.
 func runGitleaks(rep *Report, opts CheckOptions, bin string, args ...string) {
-	if opts.Mode == "staged" || (!fileExists(filepath.Join(opts.Root, generatedSum)) && !fileExists(filepath.Join(opts.Root, sourceSum))) {
+	if opts.Mode == "staged" || !slices.ContainsFunc(atlasSums, func(p string) bool { return fileExists(filepath.Join(opts.Root, p)) }) {
 		runExternal(rep, "gitleaks", opts.Root, opts.Env, bin, args...)
 		return
 	}
@@ -52,7 +58,7 @@ func leakIssues(opts CheckOptions, raw []byte) ([]Issue, error) {
 	var issues []Issue
 	for _, f := range findings {
 		path := filepath.ToSlash(f.File)
-		if f.RuleID == "generic-api-key" && f.StartLine == f.EndLine && f.StartLine > 1 && (path == generatedSum || path == sourceSum) {
+		if f.RuleID == "generic-api-key" && f.StartLine == f.EndLine && f.StartLine > 1 && slices.Contains(atlasSums, path) {
 			rows, ok := checked[path]
 			if !ok {
 				rows = atlasChecksumRows(filepath.Join(opts.Root, path), migration.Atlas(lookPathInEnv("atlas", opts.Env)))
@@ -72,7 +78,11 @@ func leakIssues(opts CheckOptions, raw []byte) ([]Issue, error) {
 var atlasSumRow = regexp.MustCompile(`^[0-9]+(_[a-z]+)+\.sql h1:[A-Za-z0-9+/]{43}=$`)
 
 func atlasChecksumRows(path string, atlas migration.Atlas) map[int]bool {
-	dir := filepath.Dir(path)
+	dir, cleanup, err := migration.MaterializedHistory(filepath.Dir(path))
+	if err != nil {
+		return nil
+	}
+	defer cleanup()
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) < 2 {
 		return nil

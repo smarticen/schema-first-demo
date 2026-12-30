@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	gen "example.com/wiki/internal/biz"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 )
 
@@ -106,10 +105,14 @@ func (p *publicationPlan) checkSelection(ctx context.Context, work *Workspace) e
 	if err := work.check(ctx, p.space); err != nil {
 		return err
 	}
-	var generation, inputs, permissions, published int64
-	if err := work.store.One(ctx, gen.QueryCutEpochs, p.space).Scan(&generation, &inputs, &permissions, &published); err != nil {
+	var generation, inputs, permissions int64
+	cutEpochsRow, err := work.store.Q(ctx).CutEpochs(ctx, p.space)
+	if err != nil {
 		return err
 	}
+	generation = cutEpochsRow.Generation
+	inputs = cutEpochsRow.InputGeneration
+	permissions = cutEpochsRow.PermissionEpoch
 	if generation != p.generation || inputs != p.inputs || permissions != p.access {
 		return invalid("归类期间原稿、发布或权限已改变，请重试")
 	}

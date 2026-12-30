@@ -49,7 +49,7 @@ func TestGovernanceCurrentInputFailures(t *testing.T) {
 	s := example(t)
 	ctx := t.Context()
 	bad := s.source("原稿", "只有正文", nil, nil)
-	_, err := s.db.ExecContext(ctx, `UPDATE sources SET config=json_set(config,'$.content','') WHERE id=?`, bad.ID.String())
+	err := s.updateContent(ctx, bad.ID.String(), "")
 	checkCall(t, err)
 	if _, _, err = s.work.Sync(ctx, bad.ID.String(), false); err == nil {
 		t.Fatal("expected rejected observation")
@@ -58,7 +58,7 @@ func TestGovernanceCurrentInputFailures(t *testing.T) {
 	if len(issues) != 1 || issues[0].SourceId != bad.ID.String() || !strings.Contains(issues[0].Detail, "请导入来源正文") {
 		t.Fatal(issues)
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE sources SET config=json_set(config,'$.content','已修订') WHERE id=?`, bad.ID.String())
+	err = s.updateContent(ctx, bad.ID.String(), "已修订")
 	checkCall(t, err)
 	_, _, err = s.work.Sync(ctx, bad.ID.String(), false)
 	checkCall(t, err)
@@ -89,7 +89,7 @@ func TestGovernanceStaleCurrentPages(t *testing.T) {
 	s.source("新内容", "刚刚编译", typ, nil)
 	s.refresh("succeeded")
 	date := time.Now().UTC().AddDate(0, 0, -12).Format(time.RFC3339Nano)
-	_, err := s.db.ExecContext(t.Context(), `UPDATE wiki_pages SET updated_at=?,archived=title='已归档',status=title<>'已撤回' WHERE space_id=? AND title<>'新内容'`, date, s.space)
+	_, err := s.db.ExecContext(t.Context(), `UPDATE wiki_pages SET updated_at=?,archived=CASE WHEN title='已归档' THEN 1 ELSE 0 END,status=CASE WHEN title='已撤回' THEN 0 ELSE 1 END WHERE space_id=? AND title<>'新内容'`, date, s.space)
 	checkCall(t, err)
 	issues := s.findings("stale")
 	if len(issues) != 1 || issues[0].PageKey != "settings/旧内容.md" || !strings.Contains(issues[0].Detail, "10 天") {

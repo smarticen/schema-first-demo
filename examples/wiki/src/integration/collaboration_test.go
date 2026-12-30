@@ -18,7 +18,7 @@ var browserUpdates []byte
 func (s scenario) editorContext() context.Context {
 	s.Helper()
 	const email = "collaborator@example.org"
-	_, err := s.db.ExecContext(s.Context(), "INSERT OR IGNORE INTO members(space_id,email,role) VALUES(?,?,'editor')", s.space, email)
+	_, err := s.db.ExecContext(s.Context(), "INSERT INTO members(space_id,email,role) VALUES(?,?,'editor') ON CONFLICT DO NOTHING", s.space, email)
 	checkCall(s.T, err)
 	return biz.WithUser(s.Context(), biz.Account{Email: email})
 }

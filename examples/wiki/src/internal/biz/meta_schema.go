@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 
+	ops "example.com/wiki/gen/operations"
+	queries "example.com/wiki/internal/queries"
 	"github.com/go-kratos/kratos/v3/errors"
 	"github.com/google/uuid"
 
@@ -206,10 +208,7 @@ func (work *Workspace) RetireSchema(ctx context.Context, req *meta.RetireSchemaR
 		return nil, gen.ErrMetaSchemaInvalidArgument
 	}
 	var report *meta.SchemaChange
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.check(ctx, req.SpaceId); err != nil {
-			return err
-		}
+	err := work.withSpaceGrant(ctx, req.SpaceId, func(ctx context.Context) error {
 		e, err := work.evolution(ctx, req.SpaceId)
 		if err != nil {
 			return err
@@ -255,7 +254,12 @@ func (work *Workspace) finishRetirement(ctx context.Context, req *meta.RetireSch
 		}
 		return nil
 	}
-	if err := work.store.Write(ctx, gen.QueryRetire, req.SpaceId, req.Id, req.Strategy, req.TargetId); err != nil {
+	if err := work.store.Q(ctx).Retire(ctx, queries.RetireParams{
+		SpaceID:  req.SpaceId,
+		SchemaID: req.Id,
+		Strategy: req.Strategy,
+		TargetID: req.TargetId,
+	}); err != nil {
 		return err
 	}
 	if plan != nil {
@@ -287,7 +291,7 @@ func (work *Workspace) restoreType(ctx context.Context, e *evolution, req *meta.
 	if e.published[req.Id] == nil || e.queued[req.Id] != nil {
 		return nil, gen.ErrMetaSchemaNotFound
 	}
-	result, err := work.store.Execute(ctx, gen.QueryRestoreType, req.SpaceId, req.Id, req.Version)
+	result, err := ops.SpaceID(req.SpaceId).ID(req.Id).RestoreType(ctx, work.store.Q(ctx), req.Version)
 	if err != nil {
 		return nil, err
 	}
@@ -297,7 +301,7 @@ func (work *Workspace) restoreType(ctx context.Context, e *evolution, req *meta.
 	if err = work.reverseInbound(ctx, e, req.SpaceId, req.Id); err != nil {
 		return nil, err
 	}
-	if err = work.store.Write(ctx, gen.QueryUndoRetire, req.SpaceId, req.Id); err != nil {
+	if err = ops.SpaceID(req.SpaceId).UndoRetire(ctx, work.store.Q(ctx), req.Id); err != nil {
 		return nil, err
 	}
 	restored, err := work.evolution(ctx, req.SpaceId)

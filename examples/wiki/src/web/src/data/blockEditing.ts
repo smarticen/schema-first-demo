@@ -113,45 +113,52 @@ export function trackSelection(
   };
 }
 
-const formats = [
-  ["段落", "正文 text paragraph"],
-  ["标题", "heading title"],
-  ["列表", "bullet list"],
-  ["待办", "清单 todo task checkbox"],
-  ["提示", "提示框 callout quote"],
-  ["代码", "代码块 code"],
-  ["表格", "table grid"],
-] as const;
-
-export const blockKinds = formats.map(([label]) => label);
+// Menu order, slash lookup and Markdown expansion share one catalogue.
+// The first shortcut is also the one advertised in the slash menu.
+function format(
+  words: string,
+  hint: string,
+  shortcuts: string[] = [],
+  className = "",
+) {
+  return { words: words.split(" "), hint, shortcuts, className };
+}
+export const formats = {
+  段落: format("正文 text paragraph", "写一段普通文字"),
+  标题: format("heading title", "标出一个小节", ["#"], "bn-h"),
+  列表: format("bullet list", "逐项列出要点", ["-", "*"]),
+  待办: format("清单 todo task checkbox", "添加可勾选的任务", ["[]", "[ ]"]),
+  提示: format("提示框 callout quote", "突出一段重要说明", [">"], "bn-callout"),
+  代码: format("代码块 code", "保留空格和缩进", ["```"], "bn-code"),
+  表格: format("table grid", "逐格记录和比较数据"),
+};
+export type BlockKind = keyof typeof formats;
+export const blockKinds = Object.keys(formats) as BlockKind[];
 
 export function slashChoices(value: string) {
   if (!value.startsWith("/") || value.length > 32 || value.includes("\n"))
     return [];
   const query = value.slice(1).trim().toLowerCase();
-  return formats
-    .filter(
-      ([label, words]) =>
-        label.includes(query) ||
-        words.split(" ").some((word) => word.startsWith(query)),
-    )
-    .map(([label]) => label);
+  return blockKinds.filter(
+    (label) =>
+      label.includes(query) ||
+      formats[label].words.some((word) => word.startsWith(query)),
+  );
 }
-
-const markdown = new Map([
-  ["# ", "标题"],
-  ["- ", "列表"],
-  ["* ", "列表"],
-  ["[] ", "待办"],
-  ["[ ] ", "待办"],
-  ["> ", "提示"],
-  ["``` ", "代码"],
-]);
-
+const markdown = new Map(
+  blockKinds.flatMap((label) =>
+    formats[label].shortcuts.map((key) => [key + " ", label] as const),
+  ),
+);
 export function typedShortcut(value: string, key: string | null) {
   if (key === " ") return markdown.get(value);
 }
 
+export function blockClass(kind: string) {
+  return Object.hasOwn(formats, kind)
+    ? formats[kind as BlockKind].className
+    : "";
+}
 export function codeIndent(
   value: string,
   start: number,

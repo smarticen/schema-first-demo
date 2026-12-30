@@ -13,7 +13,7 @@ import (
 // regeneration keep using read-only replay. Missing or invalid checksums are
 // never repaired, and existing migration files are never opened for writing.
 func inspectResourceHistory(root string, cfg *ProjectConfig, resources []*resourceSpec, publish bool) ([]byte, []byte, error) {
-	dir := migrationDir(root)
+	dir := cfg.migrationDir(root)
 	if serverDB(cfg.DB) && len(resources) > 0 {
 		return planServerHistory(root, cfg, resources, publish, false)
 	}

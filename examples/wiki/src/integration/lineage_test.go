@@ -7,8 +7,9 @@ import (
 
 	"example.com/wiki/app/internal/biz"
 	"example.com/wiki/app/internal/document"
-	gen "example.com/wiki/internal/biz"
+
 	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
+	queries "example.com/wiki/internal/queries"
 )
 
 // An explicit reference can name another revision of the same original.
@@ -125,11 +126,13 @@ func TestCaseTemporaryHoldAndCorruptChain(t *testing.T) {
 	first := create("CASE_RECEIPT")
 	relay := create("RELAY_EVIDENCE")
 	for _, copy := range []biz.Snapshot{first, relay} {
-		checkCall(t, s.Write(ctx, gen.QueryNewCase, s.space, "legacy", copy.ID, copy.ID))
+		checkCall(t, s.Q(ctx).NewCase(ctx, queries.NewCaseParams{
+			SpaceID: s.space, Origin: "legacy",
+			CaseID: copy.ID, ItemID: copy.ID,
+		}))
 	}
 	wire := func(doc biz.Snapshot, refs string) {
-		_, err := s.db.ExecContext(ctx, `UPDATE source_metadata SET attributes=
-			json_set(attributes,'$."@case"','true','$."@upstream"',?) WHERE source_id=? AND cursor=?`, refs, doc.ID, doc.Cursor)
+		err := s.writeCaseRefs(ctx, refs, doc.ID, doc.Cursor)
 		checkCall(t, err)
 	}
 	ref := func(doc biz.Snapshot) string { return jsonString([]string{doc.ID + "@" + doc.Cursor + "#p1"}) }
@@ -154,19 +157,27 @@ func TestCaseTemporaryHoldAndCorruptChain(t *testing.T) {
 			t.Fatal("a pending copy or its references were disclosed", h)
 		}
 	}
-	hold := func(q gen.Statement) {
-		args := []any{s.space, root.ID, root.ID, "new", "input", ""}
-		if q == gen.QueryOpenObligation {
-			args = append(args, "新版等待解析")
+	hold := func(active bool) {
+		if active {
+			checkCall(t, s.Q(ctx).OpenObligation(ctx, queries.OpenObligationParams{
+				SpaceID: s.space, SourceID: root.ID, DocumentID: root.ID,
+				Revision: "new", Attempt: "input",
+				TopicID: "", Detail: "新版等待解析",
+			}))
+		} else {
+			checkCall(t, s.Q(ctx).CloseObligation(ctx, queries.CloseObligationParams{
+				SpaceID: s.space, SourceID: root.ID, DocumentID: root.ID,
+				Revision: "new", Attempt: "input",
+				TopicID: "",
+			}))
 		}
-		checkCall(t, s.Write(ctx, q, args...))
 	}
 	assertPage(true, true)
 	assertSearch(true)
-	hold(gen.QueryOpenObligation)
+	hold(true)
 	assertPage(false, true)
 	assertSearch(false)
-	hold(gen.QueryCloseObligation)
+	hold(false)
 	assertPage(true, true)
 	assertSearch(true)
 	for _, malformed := range []string{"[", "null", "{}", "[null]"} {
@@ -201,7 +212,10 @@ func TestCaseTemporaryHoldAndCorruptChain(t *testing.T) {
 	checkCall(t, err)
 	assertPage(false, false)
 	assertSearch(false)
-	checkCall(t, s.Write(ctx, gen.QueryNewCase, s.space, "legacy", first.ID, first.ID))
+	checkCall(t, s.Q(ctx).NewCase(ctx, queries.NewCaseParams{
+		SpaceID: s.space, Origin: "legacy",
+		CaseID: first.ID, ItemID: first.ID,
+	}))
 	assertPage(true, true)
 	_, err = s.work.SaveItem(ctx, s.space, biz.LibraryItem{ID: root.ID}, true, nil)
 	checkCall(t, err)

@@ -2,10 +2,9 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 
-	gen "example.com/wiki/internal/biz"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	queries "example.com/wiki/internal/queries"
 )
 
 // Match each distinct stored value with the same predicate used by the
@@ -23,8 +22,7 @@ func simpleFacet(req *wiki.BrowseDirectoryRequest, t *blueprint) (key, wanted st
 		if f == nil || f.Applicability || f.OwnerRelation != "" || f.RefRelationProp != "" || !keySyntax.MatchString(name) {
 			return "", ""
 		}
-		switch f.ValueType {
-		case "text", "enum", "date":
+		if f.ValueType == "enum" || literalProperty(f) {
 			return "$." + name, value
 		}
 	}
@@ -34,17 +32,20 @@ func simpleFacet(req *wiki.BrowseDirectoryRequest, t *blueprint) (key, wanted st
 func (work *Workspace) facetValues(ctx context.Context, req *wiki.BrowseDirectoryRequest, id, path, wanted string) ([]string, bool, error) {
 	var values []string
 	var count int
-	err := each(ctx, work.store, gen.QueryDirectoryFacetValues, func(row *sql.Rows) error {
-		var encoded sql.NullString
-		if err := row.Scan(&encoded); err != nil {
-			return err
-		}
+	err := readRows(work.store.Q(ctx).DirectoryFacetValues(ctx, queries.DirectoryFacetValuesParams{
+		AttributePath: path,
+		SpaceID:       req.SpaceId,
+		Archived:      storedFlag(req.Archived),
+		SchemaID:      id,
+		Limit:         facetDictionaryLimit + 1,
+	})).each(func(record queries.DirectoryFacetValuesRow) error {
+
 		count++
-		if encoded.Valid && attributeMatches(encoded.String, wanted) {
-			values = append(values, encoded.String)
+		if record.Valid && attributeMatches(record.Raw, wanted) {
+			values = append(values, record.Raw)
 		}
 		return nil
-	}, path, req.SpaceId, req.Archived, id, facetDictionaryLimit+1)
+	})
 	return values, count <= facetDictionaryLimit, err
 }
 
@@ -62,10 +63,26 @@ func (work *Workspace) facetWindow(ctx context.Context, req *wiki.BrowseDirector
 		return true, err
 	}
 	var ids string
-	err = work.store.One(ctx, gen.QueryDirectoryFacetSelection, req.SpaceId, req.Archived, order.id, path, string(definitionJSON(values)), stamp, order.last, order.limit+1).Scan(&out.Total, &ids)
+	directoryFacetSelectionRow, err := work.store.Q(ctx).DirectoryFacetSelection(ctx, queries.DirectoryFacetSelectionParams{
+		SpaceID:        req.SpaceId,
+		Archived:       storedFlag(req.Archived),
+		SchemaID:       order.id,
+		AttributePath:  path,
+		SelectedValues: string(definitionJSON(values)),
+		BeforeTime:     stamp,
+		BeforeID:       order.last,
+		Limit:          int64(order.limit + 1),
+	})
+	if err == nil {
+		out.Total, ids = int32(directoryFacetSelectionRow.Count), directoryFacetSelectionRow.JsonGroupArray
+	}
 	if err != nil {
 		return true, err
 	}
 	accept := func(page *wiki.PageListing, _ []byte) { appendListing(out, page, order.binding, order.limit) }
-	return true, each(ctx, work.store, gen.QueryDirectorySelection, readListings(accept), req.SpaceId, req.Archived, ids)
+	return true, readRows(work.store.Q(ctx).DirectorySelection(ctx, queries.DirectorySelectionParams{
+		SpaceID:  req.SpaceId,
+		Archived: storedFlag(req.Archived),
+		PageIds:  ids,
+	})).each(readListings[queries.DirectorySelectionRow](accept))
 }

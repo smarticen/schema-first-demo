@@ -10,9 +10,11 @@ import (
 	"strings"
 	"time"
 
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	queries "example.com/wiki/internal/queries"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -23,20 +25,13 @@ func pageTime(t time.Time) *wiki.Timestamp {
 }
 func (work *Workspace) ReadPublishedPage(ctx context.Context, req *wiki.ReadPublishedPageRequest) (*wiki.WikiPage, error) {
 	var out *wiki.WikiPage
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.check(ctx, req.SpaceId); err != nil {
-			return err
-		}
+	err := work.withSpaceGrant(ctx, req.SpaceId, func(ctx context.Context) error {
 		p := &publicationPlan{space: req.SpaceId, redirects: map[string]string{}}
 		if err := p.loadRedirects(ctx, work); err != nil {
 			return err
 		}
 		key := p.redirect(strings.TrimPrefix(req.PageKey, "/"))
-		var id string
-		err := work.store.One(ctx, gen.QueryResolveKey, req.SpaceId, key).Scan(&id)
-		if errors.Is(err, sql.ErrNoRows) {
-			return gen.ErrWikiPageNotFound
-		}
+		id, err := stringOr(gen.ErrWikiPageNotFound)(ops.SpaceID(req.SpaceId).ResolveKey(ctx, work.store.Q(ctx), key))
 		if err != nil {
 			return err
 		}
@@ -65,10 +60,7 @@ func (work *Workspace) BrowseDirectory(ctx context.Context, req *wiki.BrowseDire
 		return nil, gen.ErrWikiPageInvalidArgument
 	}
 	out := &wiki.BrowseDirectoryResponse{}
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.check(ctx, req.SpaceId); err != nil {
-			return err
-		}
+	err := work.withSpaceGrant(ctx, req.SpaceId, func(ctx context.Context) error {
 		types, err := publishedDefinitions(ctx, work.store, req.SpaceId)
 		if err != nil {
 			return err
@@ -110,29 +102,22 @@ func (work *Workspace) loadDirectory(ctx context.Context, req *wiki.BrowseDirect
 }
 
 func (work *Workspace) groups(ctx context.Context, req *wiki.BrowseDirectoryRequest, types definitions, out *wiki.BrowseDirectoryResponse) error {
-	counts := map[string]int32{}
-	for id := range types {
-		counts[id] = 0
-	}
-	err := each(ctx, work.store, gen.QueryGroupStats, func(rows *sql.Rows) error {
-		var id string
-		var count int32
-		if err := rows.Scan(&id, &count); err != nil {
-			return err
-		}
-		counts[id] = count
-		return nil
-	}, req.SpaceId, false)
+	counts, err := groupCounts(ops.SpaceID(req.SpaceId).GroupStats(ctx, work.store.Q(ctx), 0))
 	if err != nil {
 		return err
+	}
+	for id := range types {
+		if _, ok := counts[id]; !ok {
+			counts[id] = 0
+		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(counts)) {
 		group := pageGroup(types, id)
 		group.Count = counts[id]
 		if req.IncludeRecent {
-			if err = each(ctx, work.store, gen.QueryGroupRecent, readListings(func(page *wiki.PageListing, _ []byte) {
+			if err = readRows(ops.SpaceID(req.SpaceId).SchemaID(id).GroupRecent(ctx, work.store.Q(ctx), 0)).each(readListings[queries.GroupRecentRow](func(page *wiki.PageListing, _ []byte) {
 				group.Recent = append(group.Recent, page)
-			}), req.SpaceId, false, id); err != nil {
+			})); err != nil {
 				return err
 			}
 		}
@@ -155,25 +140,24 @@ func (work *Workspace) frequentEntities(ctx context.Context, space string, types
 	if len(eligible) == 0 {
 		return nil
 	}
-	return each(ctx, work.store, gen.QueryFrequentEntities, func(row *sql.Rows) error {
+	return readRows(ops.SpaceID(space).FrequentEntities(ctx, work.store.Q(ctx), string(definitionJSON(eligible)))).each(func(record queries.FrequentEntitiesRow) error {
 		var item wiki.FrequentEntity
-		if err := row.Scan(&item.TopicId, &item.Title, &item.ReferringPages, &item.PageKey); err != nil {
-			return err
-		}
+		item.TopicId = record.TopicID
+		item.Title = record.Title
+		item.ReferringPages = int32(record.N)
+		item.PageKey = record.PageKey
 		out.FrequentEntities = append(out.FrequentEntities, &item)
 		return nil
-	}, space, string(definitionJSON(eligible)))
+	})
 }
 
-func readListings(accept func(*wiki.PageListing, []byte)) func(*sql.Rows) error {
-	return func(rows *sql.Rows) error {
-		var page wiki.PageListing
-		var attrs, stamp string
-		var entries []byte
-		if err := rows.Scan(&page.Id, &page.PageKey, &page.SchemaId, &page.Title, &page.Summary, &attrs, &page.Quality, &stamp, &page.Archived, &page.TopicId, &entries); err != nil {
-			return err
-		}
-		if err := json.Unmarshal([]byte(attrs), &page.Attributes); err != nil {
+func readListings[T queries.ListingRow | queries.GroupRecentRow | queries.DirectorySelectionRow | queries.DirectoryPageKeysRow | queries.DirectoryTopicRow | queries.DirectoryWindowRow | queries.DirectoryWindowTypeRow](accept func(*wiki.PageListing, []byte)) func(T) error {
+	return func(record T) error {
+		row := queries.ListingRow(record)
+		page := wiki.PageListing{Id: row.ID, PageKey: row.PageKey, SchemaId: row.SchemaID, Title: row.Title, Summary: row.Summary, Quality: row.Quality, Archived: row.Archived != 0, TopicId: row.TopicID}
+		stamp := row.UpdatedAt
+		entries := []byte(row.Entries)
+		if err := json.Unmarshal([]byte(row.Attributes), &page.Attributes); err != nil {
 			return err
 		}
 		t, err := time.Parse(time.RFC3339Nano, stamp)
@@ -243,17 +227,37 @@ func (work *Workspace) directoryWindow(ctx context.Context, req *wiki.BrowseDire
 	if err != nil {
 		return err
 	}
-	window, count := gen.QueryDirectoryWindow, gen.QueryDirectoryCount
-	args := []any{req.SpaceId, req.Archived}
+	q := work.store.Q(ctx)
+	add := func(page *wiki.PageListing, _ []byte) { appendListing(out, page, binding, limit) }
+	archived := storedFlag(req.Archived)
+	space := ops.SpaceID(req.SpaceId)
 	if id != "" || req.NodeType == "sources" {
-		window, count = gen.QueryDirectoryWindowType, gen.QueryDirectoryCountType
-		args = append(args, id)
+		n, err := space.SchemaID(id).DirectoryCountType(ctx, q, archived)
+		if err != nil {
+			return err
+		}
+		out.Total = int32(n)
+		return readRows(q.DirectoryWindowType(ctx, queries.DirectoryWindowTypeParams{
+			SpaceID:    req.SpaceId,
+			Archived:   archived,
+			SchemaID:   id,
+			BeforeTime: stamp,
+			BeforeID:   last,
+			Limit:      int64(limit + 1),
+		})).each(readListings[queries.DirectoryWindowTypeRow](add))
 	}
-	if err := work.store.One(ctx, count, args...).Scan(&out.Total); err != nil {
+	n, err := space.DirectoryCount(ctx, q, archived)
+	if err != nil {
 		return err
 	}
-	add := func(page *wiki.PageListing, _ []byte) { appendListing(out, page, binding, limit) }
-	return each(ctx, work.store, window, readListings(add), append(args, stamp, last, limit+1)...)
+	out.Total = int32(n)
+	return readRows(q.DirectoryWindow(ctx, queries.DirectoryWindowParams{
+		SpaceID:    req.SpaceId,
+		Archived:   archived,
+		BeforeTime: stamp,
+		BeforeID:   last,
+		Limit:      int64(limit + 1),
+	})).each(readListings[queries.DirectoryWindowRow](add))
 }
 
 func appendListing(out *wiki.BrowseDirectoryResponse, page *wiki.PageListing, binding string, limit int) {
@@ -290,14 +294,26 @@ func (work *Workspace) filteredListing(ctx context.Context, req *wiki.BrowseDire
 		}
 		appendListing(out, page, order.binding, order.limit)
 	}
-	query := gen.QueryListing
-	args := []any{len(req.Filters) > 0, req.SpaceId, req.Archived}
-	if topic, err := uuid.Parse(req.Query); err == nil && len(req.Query) == 36 {
-		query = gen.QueryDirectoryTopic
-		args = append(args, topic.String())
+	q := work.store.Q(ctx)
+	params := listingParams(req, order.id)
+	if topic, parseErr := uuid.Parse(req.Query); parseErr == nil && len(req.Query) == 36 {
+		err = readRows(q.DirectoryTopic(ctx, queries.DirectoryTopicParams{
+			IncludeEntries: params.IncludeEntries,
+			SpaceID:        req.SpaceId,
+			Archived:       params.Archived,
+			TopicID:        topic.String(),
+			FilterSchema:   order.id,
+			SchemaID:       order.id,
+			LinkedTo:       req.LinkedTo,
+			BacklinkSpace:  req.SpaceId,
+			ToKey:          req.LinkedTo,
+			LinkedFrom:     req.LinkedFrom,
+			OutboundSpace:  req.SpaceId,
+			FromKey:        req.LinkedFrom,
+		})).each(readListings[queries.DirectoryTopicRow](accept))
+	} else {
+		err = readRows(q.Listing(ctx, params)).each(readListings[queries.ListingRow](accept))
 	}
-	args = append(args, linkArgs(req, order.id)...)
-	err = each(ctx, work.store, query, readListings(accept), args...)
 	if err == nil && !started {
 		return invalid("目录已更新，请从第一页开始")
 	}
@@ -368,14 +384,27 @@ func filtersMatch(schema *blueprint, attrs, filters map[string]string) bool {
 	return true
 }
 
-func (work *Workspace) directoryBoundary(ctx context.Context, req *wiki.BrowseDirectoryRequest, last string) (any, error) {
+func (work *Workspace) directoryBoundary(ctx context.Context, req *wiki.BrowseDirectoryRequest, last string) (sql.NullString, error) {
 	if last == "" {
-		return nil, nil
+		return sql.NullString{}, nil
 	}
-	var date string
-	err := work.store.One(ctx, gen.QueryDirectoryBoundary, req.SpaceId, req.Archived, last).Scan(&date)
+	date, err := ops.SpaceID(req.SpaceId).ID(last).DirectoryBoundary(ctx, work.store.Q(ctx), storedFlag(req.Archived))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, invalid("目录已更新，请从第一页开始")
+		return sql.NullString{}, invalid("目录已更新，请从第一页开始")
 	}
-	return date, err
+	return sql.NullString{String: date, Valid: err == nil}, err
+}
+
+func storedFlag(value bool) int64 {
+	if value {
+		return 1
+	}
+	return 0
+}
+func groupCounts(rows []queries.GroupStatsRow, err error) (map[string]int32, error) {
+	out := make(map[string]int32, len(rows))
+	for _, row := range rows {
+		out[row.SchemaID] = int32(row.Count)
+	}
+	return out, err
 }

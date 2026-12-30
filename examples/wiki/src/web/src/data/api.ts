@@ -1,29 +1,26 @@
-import type {
-  DescMethod,
-  MessageInitShape,
-  MessageShape,
-} from "@bufbuild/protobuf";
+import type { DescMethod, MessageShape } from "@bufbuild/protobuf";
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, type Interceptor } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-web";
 import { callUnaryMethod } from "@connectrpc/connect-query";
 import {
-  buildFieldMask as mask,
   can,
   collectPages as all,
   idempotency,
   type Principal,
 } from "@gen/sdk";
+import { isExternalSourceType } from "@gen/wiki/rules";
+import type { ViewId } from "@gen/views";
 import type { PageListing } from "@gen/wiki/v1/wiki_pb";
 import type { Account } from "@gen/space/v1/space_pb";
 import * as space from "@gen/space/v1/space-SpaceService_connectquery";
 import * as wiki from "@gen/wiki/v1/wiki-WikiService_connectquery";
-import * as source from "@gen/source/v1/source-SourceService_connectquery";
-import * as schema from "@gen/metaschema/v1/metaschema-MetaSchemaService_connectquery";
-import { listRefreshRuns } from "@gen/refresh/v1/refresh-RefreshService_connectquery";
+import {
+  readWorkspace,
+  saveSource,
+  saveMetaSchema,
+} from "@gen/pages/views/workspace";
 import { SourceSchema as Source } from "@gen/source/v1/source_pb";
-import { MetaSchemaSchema as Blueprint } from "@gen/metaschema/v1/metaschema_pb";
-
 // Notify other tabs that their shared browser session changed. Store only
 // a random marker, never an email, token, role or document.
 export const sessionChangeKey = "wiki-session-changed";
@@ -142,67 +139,14 @@ export async function load(
     roles: [account.role, roster.role],
     scopes: [id],
   };
-  const allowed = (method: DescMethod) => can(method, principal, id);
-  const [directory, sources, schemas, history, library, governance] =
-    await Promise.all([
-      allowed(wiki.browseDirectory)
-        ? callUnaryMethod(
-            transport,
-            wiki.browseDirectory,
-            { spaceId: id, includeRecent: true },
-            { signal },
-          )
-        : { groups: [], total: 0, frequentEntities: [] },
-      allowed(source.listSources) &&
-      ["Source", "ask", "governance"].includes(section)
-        ? all(
-            (pageToken) =>
-              callUnaryMethod(
-                transport,
-                source.listSources,
-                { spaceId: id, pageSize: 50, pageToken },
-                { signal },
-              ),
-            (page) => page.sources,
-          )
-        : [],
-      section !== "graph" && allowed(schema.listMetaSchemas)
-        ? all(
-            (pageToken) =>
-              callUnaryMethod(
-                transport,
-                schema.listMetaSchemas,
-                { spaceId: id, pageSize: 50, pageToken },
-                { signal },
-              ),
-            (page) => page.metaSchemas,
-          )
-        : [],
-      allowed(listRefreshRuns)
-        ? callUnaryMethod(
-            transport,
-            listRefreshRuns,
-            { spaceId: id },
-            { signal },
-          )
-        : { runs: [] },
-      section !== "graph" && allowed(wiki.listLibrary)
-        ? callUnaryMethod(
-            transport,
-            wiki.listLibrary,
-            { spaceId: id },
-            { signal },
-          )
-        : { items: [] },
-      section !== "graph" && allowed(schema.inspectGovernance)
-        ? callUnaryMethod(
-            transport,
-            schema.inspectGovernance,
-            { spaceId: id },
-            { signal },
-          )
-        : { published: [], pending: [], issues: [], recentChanges: [] },
-    ]);
+  function enabled(view: ViewId) {
+    if (view === "sources")
+      return ["Source", "ask", "governance"].includes(section);
+    if (view === "directory" || view === "history") return true;
+    return section !== "graph";
+  }
+  const { directory, sources, schemas, history, library, governance } =
+    await readWorkspace(transport, principal, id, enabled, signal);
   // The graph endpoint owns traversal, filtering and the selected window.
   // The sidebar still needs only the directory's recent leaves.
   const pages = directory.groups.flatMap((group) => group.recent);
@@ -239,55 +183,17 @@ export function image(file: FormDataEntryValue | null): Promise<string> {
   });
 }
 
-function saveSource(value: MessageInitShape<typeof Source>) {
-  return value.id
-    ? callUnaryMethod(transport, source.updateSource, {
-        source: value,
-        updateMask: mask(value, Source.field.name, Source.field.config),
-      })
-    : callUnaryMethod(transport, source.createSource, { source: value });
-}
-
 export const api = {
-  saveBlueprint(metaSchema: MessageInitShape<typeof Blueprint>) {
-    if (!metaSchema.id)
-      return callUnaryMethod(transport, schema.createMetaSchema, {
-        metaSchema,
-      });
-    const {
-      title,
-      properties,
-      blocks,
-      kind,
-      instancePolicy,
-      instanceList,
-      hint,
-      backfill,
-      questions,
-      orderedSets,
-      coverageReview,
-    } = Blueprint.field;
-    return callUnaryMethod(transport, schema.updateMetaSchema, {
-      metaSchema,
-      updateMask: mask(
-        metaSchema,
-        title,
-        properties,
-        blocks,
-        kind,
-        instancePolicy,
-        instanceList,
-        hint,
-        backfill,
-        questions,
-        orderedSets,
-        coverageReview,
-      ),
-    });
+  saveBlueprint(
+    metaSchema: Parameters<typeof saveMetaSchema>[1],
+    invalidate: (view: ViewId) => void,
+  ) {
+    return saveMetaSchema(transport, metaSchema, invalidate);
   },
   async editSource(
     spaceId: string,
     form: FormData,
+    invalidate: (view: ViewId) => void,
     current?: MessageShape<typeof Source>,
   ) {
     const sourceType = current?.sourceType || text(form, "type") || "markdown";
@@ -295,7 +201,7 @@ export const api = {
       ...current?.config,
       paused: form.has("paused") ? "true" : "false",
     };
-    if (["help", "confluence", "feishu"].includes(sourceType)) {
+    if (isExternalSourceType(sourceType)) {
       if (!current)
         for (const key of ["connection", "root", "prefix"])
           config[key] = text(form, key).trim();
@@ -308,13 +214,17 @@ export const api = {
         ? ""
         : (await image(form.get("asset"))) || config.asset || "";
     }
-    return saveSource({
-      id: current?.id ?? "",
-      name: text(form, "name"),
-      spaceId,
-      sourceType,
-      config,
-    });
+    return saveSource(
+      transport,
+      {
+        id: current?.id ?? "",
+        name: text(form, "name"),
+        spaceId,
+        sourceType,
+        config,
+      },
+      invalidate,
+    );
   },
 };
 

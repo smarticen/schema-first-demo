@@ -2,7 +2,6 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -12,6 +11,7 @@ import (
 	gen "example.com/wiki/internal/biz"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	queries "example.com/wiki/internal/queries"
 )
 
 // One space is selected at the transaction boundary. The wire selector
@@ -82,12 +82,15 @@ func (c *factCatalog) addRef(ref, topic string) {
 
 func (c *factCatalog) read(ctx context.Context, db gen.Statements, space string) error {
 	byPage := map[string]string{}
-	err := each(ctx, db, gen.QueryServingTopics, func(row *sql.Rows) error {
+	err := readRows(db.Q(ctx).ServingTopics(ctx, space)).each(func(record queries.ServingTopicsRow) error {
 		var id, attrs, raw string
 		var t servingTopic
-		if err := row.Scan(&id, &t.schema, &t.key, &t.title, &attrs, &raw); err != nil {
-			return err
-		}
+		id = record.TopicID
+		t.schema = record.SchemaID
+		t.key = record.PageKey
+		t.title = record.Title
+		attrs = record.Attributes
+		raw = record.AttributeFacts
 		if err := json.Unmarshal([]byte(attrs), &t.attrs); err != nil {
 			return err
 		}
@@ -97,18 +100,14 @@ func (c *factCatalog) read(ctx context.Context, db gen.Statements, space string)
 		c.topics[id] = t
 		byPage[t.key] = id
 		return nil
-	}, space)
+	})
 	if err != nil {
 		return err
 	}
-	return each(ctx, db, gen.QueryPublishedReferences, func(row *sql.Rows) error {
-		var id, version, page, anchor string
-		if err := row.Scan(&id, &version, &page, &anchor); err != nil {
-			return err
-		}
-		c.addRef(id+"@"+version+"#"+anchor, byPage[page])
+	return readRows(db.Q(ctx).PublishedReferences(ctx, space)).each(func(record queries.PublishedReferencesRow) error {
+		c.addRef(record.SourceID+"@"+record.Cursor+"#"+record.Anchor, byPage[record.PageKey])
 		return nil
-	}, space)
+	})
 }
 
 func (c *factCatalog) checkOwner(k factKey) error {

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"example.com/wiki/app/internal/vocabulary"
+	"example.com/wiki/gen/wikirules"
 	gen "example.com/wiki/internal/biz"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 )
@@ -16,6 +17,11 @@ type section = meta.ContentBlockDef
 type definitions map[string]*blueprint
 
 var keySyntax = regexp.MustCompile(`^[\p{L}\d_-]{1,96}$`)
+
+// Dispatch by control while preserving the stored type for identity comparisons.
+func propertyControl(f *property) string { return wikirules.PropertyControl(f.ValueType) }
+func orderedProperty(f *property) bool   { return wikirules.OrderedProperty(f.ValueType) }
+func literalProperty(f *property) bool   { return wikirules.LiteralProperty(f.ValueType) }
 
 func instanceChoices(list string) []string {
 	var result []string
@@ -156,7 +162,7 @@ func validatePropertyList(fields []*property) error {
 			return invalid("属性标识无效或重复")
 		}
 		keys[field.Key] = true
-		if field.Applicability && field.ValueType == "relation" {
+		if field.Applicability && propertyControl(field) == "relation" {
 			if owner != "" {
 				return invalid("请指定唯一的适用对象关联")
 			}
@@ -169,34 +175,35 @@ func validatePropertyList(fields []*property) error {
 	return nil
 }
 func validateProperty(field *property) error {
-	if !vocabulary.Valid(field.Comparison) || field.Comparison != "" && (field.ValueType != "text" || field.RefRelationProp != "") {
+	if !vocabulary.Valid(field.Comparison) || field.Comparison != "" && (propertyControl(field) != "text" || field.RefRelationProp != "") {
 		return invalid("自定义取值规则须由基础文本属性声明")
 	}
-	if field.Applicability && (field.ValueType == "ordered_set" || field.ValueType == "range") {
+	if field.Applicability && orderedProperty(field) {
 		return invalid("有序条件须使用对应的问题定义")
 	}
 	return validateFieldKind(field)
 }
 func validateFieldKind(field *property) error {
-	if !slices.Contains([]string{"text", "date", "relation", "ordered_set", "range"}, field.ValueType) {
+	control := propertyControl(field)
+	if control == "" {
 		return invalid("不支持的属性类型：" + field.Key)
 	}
-	if (field.ValueType == "relation") != (field.TargetType != "") {
+	if (control == "relation") != (field.TargetType != "") {
 		return invalid("请检查关联目标：" + field.Label)
 	}
-	if field.Multiple && field.ValueType == "date" {
+	if field.Multiple && control == "date" {
 		return invalid("日期只能填写一个值")
 	}
 	return validateOptions(field)
 }
 func validateOptions(field *property) error {
 	if field.RefRelationProp != "" {
-		if field.Options != "" || field.ValueType != "text" || field.ValuePolicy != "strict" {
+		if field.Options != "" || propertyControl(field) != "text" || field.ValuePolicy != "strict" {
 			return invalid("动态清单只能引用一个基础取值来源")
 		}
 		return nil
 	}
-	if field.ValueType != "text" && (field.Options != "" || field.ValuePolicy != "free") {
+	if propertyControl(field) != "text" && (field.Options != "" || field.ValuePolicy != "free") {
 		return invalid("候选值仅适用于文本")
 	}
 	if field.ValuePolicy == "free" && field.Options != "" {
@@ -256,7 +263,7 @@ func propertyByKey(item *blueprint, key string) *property {
 func (types definitions) dependencies(item *blueprint) []string {
 	var issues []string
 	for _, p := range item.Properties {
-		if p.ValueType == "relation" {
+		if propertyControl(p) == "relation" {
 			target := types[p.TargetType]
 			if target == nil || target.Kind != "entity" {
 				issues = append(issues, item.Title+" · "+relationName(p)+" 必须指向同空间的实体类型")
@@ -271,7 +278,7 @@ func (types definitions) dependencies(item *blueprint) []string {
 func (types definitions) supports(item *blueprint, field *property) bool {
 	relation, key, ok := strings.Cut(field.RefRelationProp, ".")
 	ref := propertyByKey(item, relation)
-	if !ok || ref == nil || ref.ValueType != "relation" || field.Applicability && !ref.Applicability {
+	if !ok || ref == nil || propertyControl(ref) != "relation" || field.Applicability && !ref.Applicability {
 		return false
 	}
 	target := propertyByKey(types[ref.TargetType], key)

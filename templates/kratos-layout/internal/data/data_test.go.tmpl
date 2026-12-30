@@ -8,7 +8,7 @@ import (
 {{end}}	"testing"
 
 {{if eq .DB "sqlite"}}	"{{.GoModule}}/internal/conf"
-{{end}}	"{{.GoModule}}/internal/data/db"
+{{end}}	"{{.GoModule}}/internal/{{if .SQLC}}queries{{else}}data/db{{end}}"
 
 {{if eq .DB "sqlite"}}	_ "modernc.org/sqlite"
 {{else}}	"github.com/google/uuid"

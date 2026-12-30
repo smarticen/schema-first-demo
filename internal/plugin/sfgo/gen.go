@@ -84,7 +84,37 @@ func (p *Plan) EmitWithStubs(inline func(string, []byte), emit func(string, []by
 
 // Render retains the ownership and incremental method rules of the destination.
 func (p *Plan) Render(root string) error {
-	return p.model.RenderGo(p.opts, codegen.GoOutput{Root: root})
+	opts := p.opts
+	opts.Custom = nil
+	for _, ct := range p.opts.Custom {
+		if !ct.SQLC {
+			opts.Custom = append(opts.Custom, ct)
+		}
+	}
+	return p.model.RenderGo(opts, codegen.GoOutput{Root: root})
+}
+
+// RenderSQLC runs only after sqlc and before module resolution and Wire.
+func (p *Plan) RenderSQLC(root string, generated bool) error {
+	var late []codegen.CustomTemplate
+	for _, ct := range p.opts.Custom {
+		if ct.SQLC {
+			if !generated {
+				return fmt.Errorf("custom template %q requires bindings.sqlc and fresh sqlc output", ct.Name)
+			}
+			late = append(late, ct)
+		}
+	}
+	if len(late) == 0 {
+		return nil
+	}
+	model := *p.model
+	queries, err := codegen.ReadSQLCQueries(root)
+	if err != nil {
+		return err
+	}
+	model.Queries = queries
+	return model.RenderCustom(root, late)
 }
 
 func prepare(gen *protogen.Plugin, opts codegen.Options) (*Plan, error) {
@@ -132,7 +162,7 @@ func (p *Plan) ValidateGeneration() error {
 }
 
 func (p *Plan) CheckBindings(root string) error {
-	if p.model.DB == "none" {
+	if p.model.DB == "none" || len(p.model.Operations) > 0 {
 		return p.model.LoadBindings(root)
 	}
 	return nil

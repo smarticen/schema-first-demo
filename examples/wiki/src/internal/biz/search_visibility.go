@@ -2,11 +2,10 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"slices"
 	"strings"
 
-	gen "example.com/wiki/internal/biz"
+	ops "example.com/wiki/gen/operations"
 )
 
 // Source filters accept an individual observation or a connector root.
@@ -15,27 +14,15 @@ func (q *searchSet) sourceSelection(ctx context.Context) error {
 	if q.req.SourceId == "" {
 		return nil
 	}
-	q.mirrors = map[string]bool{}
-	return each(ctx, q.db, gen.QuerySearchSources, func(row *sql.Rows) error {
-		var id string
-		if err := row.Scan(&id); err != nil {
-			return err
-		}
-		q.mirrors[id] = true
-		return nil
-	}, q.req.SpaceId, q.req.SourceId)
+	var err error
+	q.mirrors, err = querySet(ops.SpaceID(q.req.SpaceId).SearchSources(ctx, q.db.Q(ctx), q.req.SourceId))
+	return err
 }
 
 func (q *searchSet) unavailableVersions(ctx context.Context) error {
-	q.unavailable = map[string]bool{}
-	return each(ctx, q.db, gen.QueryUnavailableReferences, func(row *sql.Rows) error {
-		var ref string
-		if err := row.Scan(&ref); err != nil {
-			return err
-		}
-		q.unavailable[ref] = true
-		return nil
-	}, q.req.SpaceId)
+	var err error
+	q.unavailable, err = querySet(q.db.Q(ctx).UnavailableReferences(ctx, q.req.SpaceId))
+	return err
 }
 
 func (q *searchSet) stale(ref string) bool {
@@ -47,13 +34,8 @@ func (q *searchSet) stale(ref string) bool {
 // title or embedding must never confer relevance on those entries.
 func (q *searchSet) recheckFragment(r indexRow, unit *fragment) bool {
 	e := unit.Entry
-	if len(e.Scopes) > 0 {
-		e.Scopes = slices.DeleteFunc(e.Scopes, func(s *scope) bool {
-			return s == nil || slices.ContainsFunc(s.ContextEvidence, q.stale)
-		})
-		if len(e.Scopes) == 0 {
-			return false
-		}
+	if !retainScopes(e, q.stale) {
+		return false
 	}
 	if unit.Title != r.pageTitle || slices.ContainsFunc(e.Evidence, q.stale) {
 		unit.Title = r.pageTitle

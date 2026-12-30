@@ -1,3 +1,4 @@
+import { propertyControl, literalProperty } from "@gen/wiki/rules";
 import type { PropertyDef } from "@gen/metaschema/v1/metaschema_pb";
 import { attributeValues } from "./attributeValues";
 
@@ -26,9 +27,9 @@ export function literalInput(
   const constrained =
     !!field?.refRelationProp || field?.valuePolicy === "strict";
   let error = "";
-  if (!field || !["text", "date"].includes(field.valueType)) {
+  if (!field || !literalProperty(field.valueType)) {
     error = "这个条件已失效，请重新选择问题。";
-  } else if (field.valueType === "date") {
+  } else if (propertyControl(field.valueType) === "date") {
     if (value && !validDate(value)) error = "请填写有效的年、月、日。";
   } else if (constrained && !options.length) {
     error = field.refRelationProp

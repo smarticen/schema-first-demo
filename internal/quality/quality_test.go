@@ -1,7 +1,9 @@
 package quality
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,16 +54,86 @@ func TestJSCPDBaselineDiffOnlyFlagsNewClones(t *testing.T) {
 	}
 }
 
-func TestQualityRunsConfiguredToolsWithoutVersionProbes(t *testing.T) {
-	root, bin := t.TempDir(), t.TempDir()
-	log := filepath.Join(bin, "semgrep.calls")
-	script := `#!/bin/sh
-echo "$1" >> "$0.calls"
-echo "semgrep 1"
-`
-	if err := os.WriteFile(filepath.Join(bin, "semgrep"), []byte(script), 0755); err != nil {
+// Run the test binary under each tool name so even a PATH containing
+// only the fixture directory can execute it without a shell.
+func TestMain(m *testing.M) {
+	name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
+	args := os.Args[1:]
+	switch name {
+	case "semgrep":
+		f, err := os.OpenFile(os.Args[0]+".calls", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+		if err != nil {
+			panic(err)
+		}
+		_, writeErr := fmt.Fprintln(f, args[0])
+		if err := errors.Join(writeErr, f.Close()); err != nil {
+			panic(err)
+		}
+		fmt.Println("semgrep 1")
+	case "sg":
+		data, err := os.ReadFile(os.Args[0] + ".version")
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(string(data))
+	case "ast-grep":
+		if args[0] == "--version" {
+			return
+		}
+		if args[0] != "scan" {
+			os.Exit(2)
+		}
+		if fileExists("sgconfig.yml") {
+			if len(args) != 1 {
+				os.Exit(1)
+			}
+		} else if len(args) != 3 || args[1] != "--inline-rules" || args[2] != string(RenderASTRulesYAML()) {
+			os.Exit(1)
+		}
+	case "deadcode":
+		switch strings.Join(args, " ") {
+		case "./...":
+			fmt.Fprintln(os.Stderr, "deadcode:", os.Getenv("RESULT"))
+			os.Exit(1)
+		case "-test ./...":
+			fmt.Println("unused.go:1:1: unreachable func")
+		default:
+			os.Exit(2)
+		}
+	default:
+		os.Exit(m.Run())
+	}
+}
+
+func fixtureTool(t *testing.T, dir, name string) string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
+	path := filepath.Join(dir, name+".exe")
+	src, err := os.Open(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = io.Copy(dst, src)
+	if closeErr := dst.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestQualityRunsConfiguredToolsWithoutVersionProbes(t *testing.T) {
+	root, bin := t.TempDir(), t.TempDir()
+	log := fixtureTool(t, bin, "semgrep") + ".calls"
 	env := []string{"PATH=" + bin}
 	opts := CheckOptions{Root: root, Spec: Spec{TypeScriptOnly: true}, Env: env}
 	if _, err := Check(opts); err != nil {
@@ -84,19 +156,18 @@ echo "semgrep 1"
 
 func TestFindAstGrepIgnoresShadowUtilsSG(t *testing.T) {
 	binDir := t.TempDir()
-	fakeSG := filepath.Join(binDir, "sg")
-	if err := os.WriteFile(fakeSG, []byte("#!/bin/sh\necho 'sg (shadow-utils) 4.13'\n"), 0o755); err != nil {
+	fakeSG := fixtureTool(t, binDir, "sg")
+	if err := os.WriteFile(fakeSG+".version", []byte("sg (shadow-utils) 4.13"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if got := findAstGrep([]string{"PATH=" + binDir}); got != "" {
 		t.Fatalf("expected shadow-utils sg to be ignored, got %s", got)
 	}
 
-	fakeAst := filepath.Join(binDir, "sg")
-	if err := os.WriteFile(fakeAst, []byte("#!/bin/sh\necho 'ast-grep 0.30.0'\n"), 0o755); err != nil {
+	if err := os.WriteFile(fakeSG+".version", []byte("ast-grep 0.30.0"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got := findAstGrep([]string{"PATH=" + binDir}); got != fakeAst {
+	if got := findAstGrep([]string{"PATH=" + binDir}); got != fakeSG {
 		t.Fatalf("expected real ast-grep sg to be detected, got %q", got)
 	}
 }
@@ -124,15 +195,7 @@ func TestAstGrepChecksSeparateModuleWithoutWritingConfigs(t *testing.T) {
 		t.Fatalf("expected ast-grep %s: %+v", want, report.Steps)
 	}
 	check("fail")
-	write(filepath.Join(bin, "ast-grep"), `#!/bin/sh
-[ "$1" = "--version" ] && exit 0
-[ "$1" = "scan" ] || exit 2
-if [ -f sgconfig.yml ]; then
-  [ "$#" = 1 ]
-else
-  [ "$2" = "--inline-rules" ] && [ "$3" = '`+string(RenderASTRulesYAML())+`' ]
-fi
-`)
+	fixtureTool(t, bin, "ast-grep")
 	check("pass")
 	cfg := filepath.Join(root, "sgconfig.yml")
 	if fileExists(cfg) {
@@ -259,16 +322,7 @@ func TestNodeQualityDoesNotRequireGoTools(t *testing.T) {
 
 func TestDeadcodeOnlyUsesTestsForLibraries(t *testing.T) {
 	root := t.TempDir()
-	bin := filepath.Join(root, "deadcode")
-	if err := os.WriteFile(bin, []byte(`#!/bin/sh
-case "$*" in
-  "./...") echo "deadcode: $RESULT" >&2; exit 1 ;;
-  "-test ./...") echo "unused.go:1:1: unreachable func"; exit 0 ;;
-  *) exit 2 ;;
-esac
-`), 0755); err != nil {
-		t.Fatal(err)
-	}
+	bin := fixtureTool(t, root, "deadcode")
 	issues, err := checkDeadcode(root, Spec{}, []string{"RESULT=no main packages"}, bin)
 	if err != nil || len(issues) != 1 || issues[0].File != "unused.go" {
 		t.Fatalf("library results: %v, %v", issues, err)

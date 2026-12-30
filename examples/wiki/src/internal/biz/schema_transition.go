@@ -208,7 +208,7 @@ func (e *evolution) samePaths(old, after *blueprint, q *meta.QuestionDef, types 
 // separately checks the actual topic identity and relation for every use.
 func (e *evolution) sameOwnerPath(a, b *property, types definitions) bool {
 	move := e.retired[a.TargetType]
-	if a.ValueType != "relation" || move.strategy != "merge" || move.target != b.TargetType || types[a.TargetType] != nil {
+	if propertyControl(a) != "relation" || move.strategy != "merge" || move.target != b.TargetType || types[a.TargetType] != nil {
 		return false
 	}
 	old, target := e.published[a.TargetType], types[b.TargetType]

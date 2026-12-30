@@ -1,5 +1,4 @@
 import { useState, useEffect, useMemo, useRef, type ReactNode } from "react";
-import { create } from "@bufbuild/protobuf";
 import { Collapsible, DropdownMenu as Menu } from "radix-ui";
 import { Link } from "react-router";
 import {
@@ -13,10 +12,12 @@ import {
   Upload,
 } from "lucide-react";
 import { pageLink } from "@gen/pages/App";
-import { LibraryItemSchema, type LibraryItem } from "@gen/wiki/v1/wiki_pb";
+import type { LibraryItem } from "@gen/wiki/v1/wiki_pb";
 import { saveLibraryItem } from "@gen/wiki/v1/wiki-WikiService_connectquery";
 import { formats, useLibraryUpload } from "../data/useLibraryUpload";
 import {
+  addLibraryEntry,
+  groupByKey,
   libraryLabels,
   libraryPaths,
   type Group,
@@ -135,31 +136,18 @@ export function Branch({
       count={item.count}
       icon={<PanelsTopLeft size={15} />}
     >
-      {outside && current && (
+      {(outside && current ? [current, ...rows] : rows).map((e) => (
         <Leaf
-          space={space}
-          active={active}
-          id={current.pageKey}
-          title={current.title}
-        />
-      )}
-      {rows.map((e) => (
-        <Leaf
-          key={e.id}
+          key={e.pageKey}
           space={space}
           active={active}
           id={e.pageKey}
           title={e.title}
         />
       ))}
-      {item.count > item.items.length && (
+      {(!item.count || item.count > item.items.length) && (
         <Link to={url} className="tree-link more">
-          查看全部 {item.count} 篇
-        </Link>
-      )}
-      {!item.count && (
-        <Link className="tree-link more" to={url}>
-          暂无页面
+          {item.count ? "查看全部 " + item.count + " 篇" : "暂无页面"}
         </Link>
       )}
     </TreeBranch>
@@ -224,20 +212,15 @@ function FolderContents(props: DirectoryProps & { parent: string }) {
 }
 
 export function LibraryTree(props: WorkspaceProps) {
-  const { info, space, selected, open } = props;
+  const { info, space, selected } = props;
   const input = useRef<HTMLInputElement>(null);
   const parent = useRef("");
   const { send, busy } = useLibraryUpload(props);
   const { libraryDocs, can } = info;
-  const folders = useMemo(() => {
-    const map = new Map<string, LibraryItem[]>();
-    for (const item of libraryDocs) {
-      const entries = map.get(item.parent);
-      if (entries) entries.push(item);
-      else map.set(item.parent, [item]);
-    }
-    return map;
-  }, [libraryDocs]);
+  const folders = useMemo(
+    () => groupByKey(libraryDocs, (item) => item.parent),
+    [libraryDocs],
+  );
   const path = new Set(libraryPaths(libraryDocs)(selected).map((i) => i.id));
   const label = useMemo(() => libraryLabels(libraryDocs), [libraryDocs]);
   const writable = can(saveLibraryItem);
@@ -245,15 +228,6 @@ export function LibraryTree(props: WorkspaceProps) {
     if (!writable) return null;
     const title = folder ? label(folder) : "全部文档";
     const target = folder?.id || "";
-    const add = (kind: string) =>
-      open({
-        kind: "管理文档",
-        item: create(LibraryItemSchema, {
-          kind,
-          parent: target,
-          author: info.user.name,
-        }),
-      });
     return (
       <Menu.Root>
         <Menu.Trigger
@@ -265,11 +239,13 @@ export function LibraryTree(props: WorkspaceProps) {
         </Menu.Trigger>
         <Menu.Portal>
           <Menu.Content className="popup" align="start" sideOffset={4}>
-            <Menu.Item onSelect={() => add("doc")}>
+            <Menu.Item onSelect={() => addLibraryEntry(props, target, "doc")}>
               <FileText size={15} />
               新建在线文档
             </Menu.Item>
-            <Menu.Item onSelect={() => add("folder")}>
+            <Menu.Item
+              onSelect={() => addLibraryEntry(props, target, "folder")}
+            >
               <FolderPlus size={15} />
               新建子目录
             </Menu.Item>

@@ -33,7 +33,7 @@ func (q *searchSet) accepts(t *blueprint, id string, fields map[string]string) b
 		if field.Applicability {
 			continue
 		}
-		if field.ValueType != "relation" {
+		if propertyControl(field) != "relation" {
 			if !filtersMatch(t, fields, map[string]string{key: wanted}) {
 				return false
 			}

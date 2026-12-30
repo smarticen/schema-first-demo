@@ -1,3 +1,10 @@
+import {
+  CheckField,
+  InputField,
+  NamedOptions,
+  SelectField,
+} from "../components/controls";
+import { propertyControl } from "@gen/wiki/rules";
 import type { Ref } from "react";
 import { useId, useState } from "react";
 import { create } from "@bufbuild/protobuf";
@@ -29,7 +36,7 @@ import {
 import { literalInput } from "../data/questionCriteria";
 import { isSourceBlock, selection, sourceParagraphs } from "../data/facts";
 import { OwnerPicker, useOwner } from "./OrderedSets";
-import { Endpoint } from "./RangeFields";
+import { RangeBounds } from "./RangeFields";
 import "../styles/blueprint.css";
 
 type Original = {
@@ -69,28 +76,25 @@ export function FactForm(props: Props) {
   if (!types.length) return null;
   return (
     <div className="fact-form">
-      <label className="control">
-        {original ? "按已发布问题登记原文" : "要查什么"}
-        <select
-          className="input"
-          value={id}
-          onChange={(e) => {
-            set(e.target.value);
-            reset?.();
-          }}
-        >
-          <option value="">选择一个问题</option>
-          {groups.map(({ type: t, hints }) => (
-            <optgroup key={t.id} label={t.title}>
-              {t.questions.map((q) => (
-                <option key={q.id} value={q.id}>
-                  {questionTitle(q, hints.get(q.id))}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
-      </label>
+      <SelectField
+        label={original ? "按已发布问题登记原文" : "要查什么"}
+        value={id}
+        onChange={(e) => {
+          set(e.target.value);
+          reset?.();
+        }}
+      >
+        <option value="">选择一个问题</option>
+        {groups.map(({ type: t, hints }) => (
+          <optgroup key={t.id} label={t.title}>
+            {t.questions.map((q) => (
+              <option key={q.id} value={q.id}>
+                {questionTitle(q, hints.get(q.id))}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </SelectField>
       {question?.meaning && question.meaning !== question.label && (
         <small className="question-meaning">完整问句　{question.meaning}</small>
       )}
@@ -110,7 +114,9 @@ function Subject(props: Context) {
   const found = useOwner({ id, space: info.id, pages: info.pages });
   const current = found?.schemaId === schema.id ? found : undefined;
   const relation = schema.properties.find(
-    (f) => f.key === question.ownerRelation && f.valueType === "relation",
+    (f) =>
+      f.key === question.ownerRelation &&
+      propertyControl(f.valueType) === "relation",
   );
   const choices = [
     ...new Set(attributeValues(current?.attributes[question.ownerRelation])),
@@ -159,17 +165,15 @@ function Subject(props: Context) {
           />
         )}
         {allowSelf && (
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={self}
-              onChange={(e) => {
-                bind(e.target.checked);
-                reset?.();
-              }}
-            />
+          <CheckField
+            checked={self}
+            onChange={(e) => {
+              bind(e.target.checked);
+              reset?.();
+            }}
+          >
             使用这份原稿将生成的唯一主题
-          </label>
+          </CheckField>
         )}
       </div>
       {topicId && question.ownerRelation && (
@@ -283,25 +287,24 @@ function Conditions(props: Fields) {
   const input = (id: string) => {
     const { field: f, options, error } = fields.get(id)!;
     return (
-      <label key={id} className="control">
-        {titles.get(id) || id}
-        <input
-          className="input"
-          list={prefix + id}
-          aria-label={titles.get(id) || id}
-          aria-invalid={!!error}
-          aria-describedby={error ? prefix + "hint-" + id : undefined}
-          value={text(id)}
-          type={f?.valueType === "date" ? "date" : "text"}
-          autoComplete="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          placeholder="按原文精确填写"
-          onChange={(e) => {
-            set({ ...dims, [id]: e.target.value });
-            reset?.();
-          }}
-        />
+      <InputField
+        key={id}
+        label={titles.get(id) || id}
+        list={prefix + id}
+        aria-label={titles.get(id) || id}
+        aria-invalid={!!error}
+        aria-describedby={error ? prefix + "hint-" + id : undefined}
+        value={text(id)}
+        type={propertyControl(f?.valueType) === "date" ? "date" : "text"}
+        autoComplete="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        placeholder="按原文精确填写"
+        onChange={(e) => {
+          set({ ...dims, [id]: e.target.value });
+          reset?.();
+        }}
+      >
         <datalist id={prefix + id}>
           {options.map((v) => (
             <option key={v} value={v} />
@@ -312,7 +315,7 @@ function Conditions(props: Fields) {
             {error}
           </small>
         )}
-      </label>
+      </InputField>
     );
   };
   return (
@@ -320,68 +323,51 @@ function Conditions(props: Fields) {
       {q.primaryKind === "text" && input(q.primaryField)}
       {q.primaryKind === "member" && (
         <>
-          <label className="control">
-            {setDef?.label || "顺序清单"}
-            <select
-              className="input"
-              value={line}
-              onChange={(e) => {
-                const next = setDef?.branches.find(
-                  (x) => x.id === e.target.value,
-                );
-                branch(e.target.value);
-                select("");
-                update(next && setDef ? draftRange(setDef, next) : undefined);
-                reset?.();
-              }}
-            >
-              <option value="">
-                {setDef ? "选择分支" : "未找到该对象的清单"}
-              </option>
-              {setDef?.branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SelectField
+            label={setDef?.label || "顺序清单"}
+            value={line}
+            onChange={(e) => {
+              const next = setDef?.branches.find(
+                (x) => x.id === e.target.value,
+              );
+              branch(e.target.value);
+              select("");
+              update(next && setDef ? draftRange(setDef, next) : undefined);
+              reset?.();
+            }}
+          >
+            <option value="">
+              {setDef ? "选择分支" : "未找到该对象的清单"}
+            </option>
+            <NamedOptions items={setDef?.branches} />
+          </SelectField>
           {b && !registered.length && (
             <small role="alert">这个分支没有符合问题范围的成员。</small>
           )}
           {b && original && (
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={showRange}
-                onChange={(e) => toggle(e.target.checked)}
-              />
+            <CheckField
+              checked={showRange}
+              onChange={(e) => toggle(e.target.checked)}
+            >
               原文明确给出了区间
-            </label>
+            </CheckField>
           )}
           {b && !showRange && (
-            <label className="control">
-              成员
-              <select
-                className="input"
-                value={member}
-                onChange={(e) => {
-                  select(e.target.value);
-                  reset?.();
-                }}
-              >
-                <option value="">选择已登记成员</option>
-                {registered.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <SelectField
+              label="成员"
+              value={member}
+              onChange={(e) => {
+                select(e.target.value);
+                reset?.();
+              }}
+            >
+              <option value="">选择已登记成员</option>
+              <NamedOptions items={registered} />
+            </SelectField>
           )}
           {b && showRange && range && (
             <div className="stack">
-              <Endpoint range={range} branch={b} side="lower" patch={update} />
-              <Endpoint range={range} branch={b} side="upper" patch={update} />
+              <RangeBounds range={range} branch={b} patch={update} />
               <small>
                 {effective.length
                   ? "覆盖 " + effective.map((m) => m.label).join("、")
@@ -399,15 +385,12 @@ function Conditions(props: Fields) {
       {q.axisIds.map(input)}
       {original && (
         <>
-          <label className="control">
-            原文记录的值
-            <input
-              className="input"
-              value={value}
-              placeholder="例如，默认关闭"
-              onChange={(e) => change(e.target.value)}
-            />
-          </label>
+          <InputField
+            label="原文记录的值"
+            value={value}
+            placeholder="例如，默认关闭"
+            onChange={(e) => change(e.target.value)}
+          />
           {stale && (
             <small role="alert">
               已选原文有变化，请重新勾选依据。
@@ -429,19 +412,18 @@ function Conditions(props: Fields) {
                 const ref = "p" + (i + 1);
                 return (
                   !isSourceBlock(body) && (
-                    <label key={ref} className="check">
-                      <input
-                        type="checkbox"
-                        checked={checked.get(ref) === body}
-                        onChange={(e) => {
-                          const next = new Map(checked);
-                          if (e.target.checked) next.set(ref, body);
-                          else next.delete(ref);
-                          requireRefs(next);
-                        }}
-                      />
+                    <CheckField
+                      key={ref}
+                      checked={checked.get(ref) === body}
+                      onChange={(e) => {
+                        const next = new Map(checked);
+                        if (e.target.checked) next.set(ref, body);
+                        else next.delete(ref);
+                        requireRefs(next);
+                      }}
+                    >
                       第 {i + 1} 段 · {body.slice(0, 52)}
-                    </label>
+                    </CheckField>
                   )
                 );
               })}

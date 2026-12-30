@@ -191,7 +191,7 @@ func (plan *Plan) RenderWithStubs(overrideDir string, inline func(string, []byte
 					data.MaskedUpdates[string(m.Input.Desc.FullName())] = field
 				}
 				name := string(m.Desc.Name())
-				local := safeProperty(strings.ToLower(name[:1]) + name[1:])
+				local := esMethod(name)
 				if local == "__proto__" {
 					return fmt.Errorf("%s: method name conflicts with a JavaScript object key", m.Desc.FullName())
 				}
@@ -251,6 +251,11 @@ func (plan *Plan) RenderWithStubs(overrideDir string, inline func(string, []byte
 	}
 	if err := render("sdk.ts.tmpl", "sdk.ts", data); err != nil {
 		return err
+	}
+	if len(plan.views.Views)+len(plan.views.Commands) > 0 {
+		if err := render("views.ts.tmpl", "views.ts", plan.views); err != nil {
+			return err
+		}
 	}
 	if pages := plan.pages; len(pages) > 0 {
 		if err := render("pages/app.tsx.tmpl", "pages/App.tsx", pages); err != nil {

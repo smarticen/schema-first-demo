@@ -2,11 +2,10 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"strings"
 
-	gen "example.com/wiki/internal/biz"
+	ops "example.com/wiki/gen/operations"
 )
 
 // Local sources are observed and committed before freezing definitions.
@@ -35,20 +34,15 @@ func (work *Workspace) syncLocal(ctx context.Context, space string, full bool, i
 }
 
 func (work *Workspace) finishInput(ctx context.Context, s Snapshot) error {
-	var held bool
-	if err := work.store.One(ctx, gen.QueryInputObligations, s.Space, s.ID).Scan(&held); err != nil {
+	held, err := ops.SpaceID(s.Space).InputObligations(ctx, work.store.Q(ctx), s.ID)
+	if err != nil || !held {
 		return err
 	}
-	if !held {
-		return nil
-	}
-	return work.store.Write(ctx, gen.QueryFinishInput, s.Space, s.ID)
+	return ops.SpaceID(s.Space).FinishInput(ctx, work.store.Q(ctx), s.ID)
 }
 
 func (work *Workspace) hasCopies(ctx context.Context, space string) (bool, error) {
-	var found bool
-	err := work.store.One(ctx, gen.QueryHasCopies, space).Scan(&found)
-	return found, err
+	return work.store.Q(ctx).HasCopies(ctx, space)
 }
 
 func (p *publicationPlan) clean() bool {
@@ -67,6 +61,6 @@ func (work *Workspace) mustRetry(ctx context.Context, run *Run) (bool, error) {
 		}
 	}
 	missing := false
-	err = each(ctx, work.store, gen.QueryUnindexedCurrent, func(*sql.Rows) error { missing = true; return nil }, run.Space)
+	err = readRows(work.store.Q(ctx).UnindexedCurrent(ctx, run.Space)).each(func(string) error { missing = true; return nil })
 	return missing, err
 }

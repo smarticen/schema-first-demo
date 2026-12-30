@@ -25,7 +25,7 @@ var ProviderSet = wire.NewSet(
 // application. Wire builds them before entering the application constructor.
 type Dependencies struct {
 	Events *EventBus
-{{if .Bindings.Queries}} Statements Statements {{end}}
+{{if or .Bindings.SQLC .Bindings.Queries}} Statements Statements {{end}}
 {{range .Services}}{{if .IsCRUD}}
 	{{.Resource}} {{.Resource}}Actions
 	{{.Resource}}Repo {{.Resource}}Repo

@@ -1,13 +1,25 @@
+import {
+  CheckField,
+  ConfirmDelete,
+  ConfirmModal,
+  NamedOptions,
+  Options,
+  SelectField,
+  useLeaveGuard,
+} from "../components/controls";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@connectrpc/connect-query";
-import { Tabs, AlertDialog } from "radix-ui";
-import { useBlocker, useBeforeUnload } from "react-router";
+import { Tabs } from "radix-ui";
 import "../styles/directEditing.css";
 import { Check, RefreshCw } from "lucide-react";
 import GovernanceHealth from "./GovernanceHealth";
 import { CaseInbox } from "./CaseInbox";
 import { useAppNavigation } from "@gen/pages/App";
 import { SpaceForm, updateSpaceInput } from "@gen/pages/Space";
+import {
+  AcceptInvitationForm,
+  InviteMemberForm,
+} from "../components/AccountForms";
 import {
   acceptInvitation,
   deleteSpace,
@@ -28,7 +40,6 @@ import {
   type WorkspaceProps,
 } from "../app/workspace";
 import { Members } from "./Accounts";
-import { ConfirmDelete, Confirmation } from "../components/ConfirmDelete";
 import Blueprints, {
   Impact,
   pendingStatus,
@@ -40,7 +51,11 @@ import { RawDrawer } from "./Raw";
 import { stamp } from "../data/api";
 import { activeRead, lostAccess, visibleData } from "../data/queryAccess";
 import { historicalDetail, problemText } from "../data/problemText";
-
+import {
+  agentScopeLabels as scopes,
+  caseReviewScope,
+  writeScopes,
+} from "@gen/wiki/rules";
 import { RunProgress, runState } from "./RunProgress";
 
 const schedules: Record<string, string> = {
@@ -49,14 +64,6 @@ const schedules: Record<string, string> = {
   "0 2 * * *": "每天 02:00",
   "0 2 * * 1": "每周一 02:00",
 };
-const scopes: Record<string, string> = {
-  "wiki:read": "阅读知识页",
-  "retrieval:read": "检索与查看原文",
-  "case:create": "新建案例",
-  "case:append": "追加案例",
-  "case:update": "更新案例",
-};
-
 function Schedule({ space, info, refresh }: WorkspaceProps) {
   const [value, change] = useState(space.refreshSchedule || "manual");
   const update = useMutation(updateSpace, { onSuccess: refresh });
@@ -69,24 +76,17 @@ function Schedule({ space, info, refresh }: WorkspaceProps) {
         update.mutate(updateSpaceInput(space, { refreshSchedule: value }));
       }}
     >
-      <label className="control">
-        全局更新计划（服务器时区）
-        <select
-          className="input"
-          value={value in schedules ? value : "custom"}
-          onChange={(e) =>
-            change(e.target.value === "custom" ? "" : e.target.value)
-          }
-        >
-          {Object.entries(schedules).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-          <option value="custom">自定义时间</option>
-        </select>
-      </label>
-      {!(value in schedules) && (
+      <SelectField
+        label="全局更新计划（服务器时区）"
+        value={Object.hasOwn(schedules, value) ? value : "custom"}
+        onChange={(e) =>
+          change(e.target.value === "custom" ? "" : e.target.value)
+        }
+      >
+        <Options items={schedules} />
+        <option value="custom">自定义时间</option>
+      </SelectField>
+      {!Object.hasOwn(schedules, value) && (
         <input
           className="input"
           value={value}
@@ -298,11 +298,11 @@ function Tokens(props: WorkspaceProps) {
                   "原目录不可用")}
             <div className="muted">
               {t.scopes
-                .filter((v) => v !== "case:review")
+                .filter((v) => v !== caseReviewScope)
                 .map((v) => scopes[v])
                 .join("、")}
               {t.folderId &&
-                (t.scopes.includes("case:review")
+                (t.scopes.includes(caseReviewScope)
                   ? " · 由管理员核实"
                   : " · 由业务系统核实")}{" "}
               · {new Date(Number(t.expires) * 1000).toLocaleDateString("zh-CN")}{" "}
@@ -335,13 +335,7 @@ function SpaceDetails({
   // version. Keep its original version while the user has local edits.
   const [baseline, remember] = useState<typeof space>();
   const [reset, setReset] = useState(0);
-  const blocker = useBlocker(!!baseline);
-  useBeforeUnload((e) => {
-    if (baseline) {
-      e.preventDefault();
-      e.returnValue = true;
-    }
-  });
+  const blocker = useLeaveGuard(!!baseline);
   const initial = baseline ?? space;
   function discard() {
     remember(undefined);
@@ -385,22 +379,17 @@ function SpaceDetails({
             <small className="muted">未保存的修改</small>
           ))}
       </SpaceForm>
-      <AlertDialog.Root
+      <ConfirmModal
         open={blocker.state === "blocked"}
-        onOpenChange={(v) => {
-          if (!v) blocker.reset?.();
+        onClose={() => blocker.reset?.()}
+        title="放弃未保存的空间修改？"
+        name={initial.name}
+        action="放弃并离开"
+        onConfirm={() => {
+          remember(undefined);
+          blocker.proceed?.();
         }}
-      >
-        <Confirmation
-          title="放弃未保存的空间修改？"
-          name={initial.name}
-          action="放弃并离开"
-          onConfirm={() => {
-            remember(undefined);
-            blocker.proceed?.();
-          }}
-        />
-      </AlertDialog.Root>
+      />
     </section>
   );
 }
@@ -543,7 +532,7 @@ function Grant({ info, open, refresh }: WorkspaceProps) {
           folderId: String(f.get("folder") || ""),
           scopes: [
             ...f.getAll("scope").map(String),
-            ...(write && !trusted ? ["case:review"] : []),
+            ...(write && !trusted ? [caseReviewScope] : []),
           ],
         });
       }}
@@ -565,46 +554,30 @@ function Grant({ info, open, refresh }: WorkspaceProps) {
         <option value="write">指定目录写入案例</option>
       </select>
       {write && (
-        <label className="control">
-          文档目录
-          <select className="input" name="folder" required>
-            <option value="">
-              {folders.length ? "请选择" : "请先在文档库新建文件夹"}
-            </option>
-            {folders.map((folder) => (
-              <option key={folder.id} value={folder.id}>
-                {folder.title}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SelectField label="文档目录" name="folder" required>
+          <option value="">
+            {folders.length ? "请选择" : "请先在文档库新建文件夹"}
+          </option>
+          <NamedOptions items={folders} />
+        </SelectField>
       )}
       {Object.entries(scopes)
-        .filter(([k]) => k.startsWith("case:") === write)
+        .filter(([k]) => writeScopes.has(k) === write)
         .map(([k, v]) => (
-          <label key={k} className="check">
-            <input
-              name="scope"
-              type="checkbox"
-              value={k}
-              defaultChecked={!write}
-            />
+          <CheckField key={k} name="scope" value={k} defaultChecked={!write}>
             {v}
-          </label>
+          </CheckField>
         ))}
       {write && (
         <>
-          <label className="control">
-            核实方式
-            <select
-              className="input"
-              value={trusted ? "external" : "review"}
-              onChange={(e) => trust(e.target.value === "external")}
-            >
-              <option value="review">管理员逐条核实 · 适合 AI 助手</option>
-              <option value="external">由受托业务系统核实</option>
-            </select>
-          </label>
+          <SelectField
+            label="核实方式"
+            value={trusted ? "external" : "review"}
+            onChange={(e) => trust(e.target.value === "external")}
+          >
+            <option value="review">管理员逐条核实 · 适合 AI 助手</option>
+            <option value="external">由受托业务系统核实</option>
+          </SelectField>
           {trusted ? (
             <label className="check">
               <input type="checkbox" required />
@@ -647,55 +620,26 @@ function Invitation({
       notify("已创建邀请");
     },
   });
+  const busy = accept.isPending || invite.isPending;
+  const error = (accept.error || invite.error) && (
+    <p role="alert">{message(accept.error || invite.error)}</p>
+  );
+  if (dialog.kind === "接受邀请") {
+    return (
+      <AcceptInvitationForm
+        busy={busy}
+        error={error}
+        onSubmit={accept.mutate}
+      />
+    );
+  }
   return (
-    <form
-      className="stack"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const data = new FormData(e.currentTarget);
-        if (dialog.kind === "接受邀请")
-          accept.mutate({ token: String(data.get("token")) });
-        else
-          invite.mutate({
-            spaceId: info.id,
-            email: String(data.get("email")),
-            role: String(data.get("role")),
-          });
-      }}
-    >
-      {dialog.kind === "接受邀请" ? (
-        <label className="control">
-          邀请码
-          <input className="input" name="token" required />
-        </label>
-      ) : (
-        <>
-          <label className="control">
-            邮箱
-            <input className="input" name="email" type="email" required />
-          </label>
-          <select aria-label="成员权限" className="input" name="role">
-            <option value="viewer">读者</option>
-            {info.role === "owner" && (
-              <>
-                <option value="editor">编辑者</option>
-                <option value="admin">管理员</option>
-                <option value="owner">创建者</option>
-              </>
-            )}
-          </select>
-        </>
-      )}
-      {(accept.error || invite.error) && (
-        <p role="alert">{message(accept.error || invite.error)}</p>
-      )}
-      <button
-        className="btn btn-primary"
-        disabled={invite.isPending || accept.isPending}
-      >
-        确定
-      </button>
-    </form>
+    <InviteMemberForm
+      busy={busy}
+      error={error}
+      owner={info.role === "owner"}
+      onSubmit={(values) => invite.mutate({ spaceId: info.id, ...values })}
+    />
   );
 }
 export function Editor(props: WorkspaceProps & { dialog: EditorDialog }) {

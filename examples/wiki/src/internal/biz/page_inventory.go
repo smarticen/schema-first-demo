@@ -2,9 +2,9 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 
-	gen "example.com/wiki/internal/biz"
+	ops "example.com/wiki/gen/operations"
+	queries "example.com/wiki/internal/queries"
 )
 
 // A confirmed answer is possible only on a published subject whose own
@@ -31,18 +31,14 @@ func (work *Workspace) pageWorld(ctx context.Context, c *candidate) (*factWorld,
 	inv := &inventory{space: space, docs: map[string]*originalDocument{}, prior: empty}
 	rows := c.citedVersions()
 	if len(rows) > 0 {
-		err = each(ctx, work.store, gen.QueryReadEvidence, func(r *sql.Rows) error {
-			var id, version, name, kind, origin, head string
-			if err := r.Scan(&id, &version, &name, &kind, &origin, &head); err != nil {
-				return err
-			}
+		err = readRows(ops.SpaceID(space).ReadEvidence(ctx, work.store.Q(ctx), string(definitionJSON(rows)))).each(func(record queries.ReadEvidenceRow) error {
 			// The query returns an empty head for a pending source even
 			// while its last complete version is still on disk.
-			if head != "" && version == head {
-				inv.docs[id] = &originalDocument{id: id, revision: version}
+			if record.SyncCursor != "" && record.Cursor == record.SyncCursor {
+				inv.docs[record.SourceID] = &originalDocument{id: record.SourceID, revision: record.Cursor}
 			}
 			return nil
-		}, space, string(definitionJSON(rows)))
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -63,17 +59,12 @@ func (c *candidate) citedVersions() [][2]string {
 			}
 		}
 	}
-	add(c.page.SourceRefs)
-	c.eachEntryReference(add)
-	for _, f := range c.facts {
-		if f != nil {
-			add(f.Evidence)
-		}
-	}
+	c.eachReference(add)
 	return out
 }
 
-func (c *candidate) eachEntryReference(add func([]string)) {
+func (c *candidate) eachReference(add func([]string)) {
+	add(c.page.SourceRefs)
 	for _, e := range c.entries {
 		if e == nil {
 			continue
@@ -88,6 +79,11 @@ func (c *candidate) eachEntryReference(add func([]string)) {
 			if s != nil {
 				add(s.ContextEvidence)
 			}
+		}
+	}
+	for _, f := range c.facts {
+		if f != nil {
+			add(f.Evidence)
 		}
 	}
 }

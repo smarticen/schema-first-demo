@@ -16,6 +16,7 @@ import {
   type Style,
 } from "../data/inlineFormat";
 import { position, type LivePeer } from "../data/collaboration";
+import { blockClass } from "../data/blockEditing";
 import "../styles/liveText.css";
 
 const choices = [
@@ -335,14 +336,9 @@ export function LiveText(props: Options) {
   });
   return (
     <div
-      className={
-        "live-prose" +
-        (props.kind === "标题"
-          ? " bn-h"
-          : props.kind === "提示"
-            ? " bn-callout"
-            : "")
-      }
+      className={["live-prose", blockClass(props.kind)]
+        .filter(Boolean)
+        .join(" ")}
       ref={root}
     />
   );

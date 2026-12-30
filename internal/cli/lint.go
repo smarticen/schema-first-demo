@@ -84,7 +84,7 @@ func lintTarget(projectDir, target, db string, checkBreaking, strictAuth bool) e
 	}
 	starters := app.Storage
 	var dbTables map[string]bool
-	dir := migrationDir(absDir)
+	dir := cfg.migrationDir(absDir)
 	if len(starters) != 0 || dirExists(filepath.Dir(dir)) {
 		_, metadata, err := inspectResourceHistory(absDir, cfg, starters, false)
 		if err != nil {

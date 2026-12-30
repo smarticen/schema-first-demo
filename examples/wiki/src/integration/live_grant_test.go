@@ -82,7 +82,7 @@ func TestLiveMembershipEpoch(t *testing.T) {
 		t.Fatal("a rejoin reused the revoked membership")
 	}
 	update := document.New().Append("新的正文")
-	if s.Commit(ctx, key, session, old, update) == nil || s.work.CheckDelivery(stale, req) == nil {
+	if s.Commit(ctx, key, session, old, update) == nil || checkDelivery(s.work, stale, req) == nil {
 		t.Fatal("the former membership could still send or receive a Yjs update")
 	}
 	checkCall(t, s.Commit(ctx, key, session, fresh, update))
@@ -102,10 +102,10 @@ func (s scenario) checkLiveDelivery(token, id string) {
 	req := (&pb.SyncDocumentRequest{SpaceId: s.space, Id: id}).ProtoReflect()
 	fresh, err := s.work.Authenticate(ctx, req, token, "")
 	checkCall(s.T, err)
-	checkCall(s.T, s.work.CheckDelivery(fresh, req))
+	checkCall(s.T, checkDelivery(s.work, fresh, req))
 	_, err = s.work.SaveItem(ctx, s.space, biz.LibraryItem{ID: id}, true, nil)
 	checkCall(s.T, err)
-	if s.work.CheckDelivery(fresh, req) == nil {
+	if checkDelivery(s.work, fresh, req) == nil {
 		s.Fatal("a late response disclosed the deleted draft")
 	}
 	_, err = s.db.ExecContext(ctx, "UPDATE members SET role='viewer' WHERE space_id=? AND email=?", s.space, biz.User(fresh).Email)
@@ -131,10 +131,10 @@ func TestLiveDocumentGrantSurvivesUnrelatedMembership(t *testing.T) {
 	sync := &pb.SyncDocumentRequest{SpaceId: s.space, Id: id}
 	save := &pb.SaveCompleteDocumentRequest{SpaceId: s.space, Id: id}
 	read, edit, finish := s.accountRequest(token, status), s.accountRequest(token, sync), s.accountRequest(token, save)
-	checkDelivery := func(allowed bool) {
+	checkRoomDelivery := func(allowed bool) {
 		t.Helper()
 		for req, actor := range map[proto.Message]context.Context{status: read, sync: edit, save: finish} {
-			err := s.work.CheckDelivery(actor, req.ProtoReflect())
+			err := checkDelivery(s.work, actor, req.ProtoReflect())
 			if (err == nil) != allowed {
 				t.Fatalf("unexpected %T delivery, allowed=%t err=%v", req, allowed, err)
 			}
@@ -142,7 +142,7 @@ func TestLiveDocumentGrantSurvivesUnrelatedMembership(t *testing.T) {
 	}
 	_, err := s.db.ExecContext(ctx, "INSERT INTO members VALUES(?,'another@example.org','viewer')", s.space)
 	checkCall(t, err)
-	checkDelivery(true)
+	checkRoomDelivery(true)
 	// Each request remains bound to its room, even if the same user also
 	// has edit permission on the second document.
 	if _, err := s.work.DocumentStatus(read, &wiki.DocumentStatusRequest{SpaceId: s.space, Id: other}); err == nil {
@@ -159,17 +159,17 @@ func TestLiveDocumentGrantSurvivesUnrelatedMembership(t *testing.T) {
 	checkCall(t, err)
 	_, err = s.work.SaveCompleteDocument(finish, s.observed(id))
 	checkCall(t, err)
-	checkDelivery(true)
+	checkRoomDelivery(true)
 	for _, role := range []string{"viewer", "editor"} {
 		_, err := s.db.ExecContext(ctx, "UPDATE members SET role=? WHERE space_id=? AND email=?", role, s.space, biz.User(ctx).Email)
 		checkCall(t, err)
-		checkDelivery(false)
+		checkRoomDelivery(false)
 	}
 	if _, err := s.work.SaveCompleteDocument(finish, s.observed(id)); err == nil {
 		t.Fatal("restoring the old role revived a stale save")
 	}
 	fresh := s.accountRequest(token, status)
-	checkCall(t, s.work.CheckDelivery(fresh, status.ProtoReflect()))
+	checkCall(t, checkDelivery(s.work, fresh, status.ProtoReflect()))
 }
 
 func TestCaseGrantRequiresCurrentAdministrator(t *testing.T) {
@@ -236,10 +236,10 @@ func TestCaseReceiptStillRequiresFolderAndActorAtDelivery(t *testing.T) {
 	admin := s.accountRequest(token, issue)
 	grant, err := s.work.IssueAgentToken(admin, &space.IssueAgentTokenRequest{SpaceId: s.space, FolderId: folder, Label: issue.Label, Scopes: issue.Scopes})
 	checkCall(t, err)
-	checkCall(t, s.work.CheckDelivery(admin, issue.ProtoReflect()))
+	checkCall(t, checkDelivery(s.work, admin, issue.ProtoReflect()))
 	setRole("viewer")
 	setRole("admin")
-	if s.work.CheckDelivery(admin, issue.ProtoReflect()) == nil {
+	if checkDelivery(s.work, admin, issue.ProtoReflect()) == nil {
 		t.Fatal("issuer still received the credential after a role change")
 	}
 	req := &pb.WriteCaseRequest{SpaceId: s.space, FolderId: folder, System: "service", CaseId: "first", EventId: "checked", Action: "create"}
@@ -249,12 +249,12 @@ func TestCaseReceiptStillRequiresFolderAndActorAtDelivery(t *testing.T) {
 		checkCall(t, err)
 		out, err := s.work.WriteCase(agent, &wiki.WriteCaseRequest{SpaceId: s.space, FolderId: folder, System: req.System, CaseId: req.CaseId, EventId: req.EventId, Action: req.Action, Title: "复核案例", Solution: "重新读数", Confirmed: true, Evidence: []string{"外部原始交接记录"}})
 		checkCall(t, err)
-		checkCall(t, s.work.CheckDelivery(agent, req.ProtoReflect()))
+		checkCall(t, checkDelivery(s.work, agent, req.ProtoReflect()))
 		return agent, out
 	}
 	original, out := submit()
 	other := &pb.WriteCaseRequest{SpaceId: s.space, FolderId: folder, System: req.System, CaseId: req.CaseId, EventId: "another", Action: req.Action}
-	if s.work.CheckDelivery(original, other.ProtoReflect()) == nil {
+	if checkDelivery(s.work, original, other.ProtoReflect()) == nil {
 		t.Fatal("receipt reused for another event")
 	}
 	req.EventId = "conflicting-create"
@@ -262,7 +262,7 @@ func TestCaseReceiptStillRequiresFolderAndActorAtDelivery(t *testing.T) {
 	if !pending.Conflict || pending.Version != out.Version {
 		t.Fatal("conflict did not report the observed revision")
 	}
-	if s.work.CheckDelivery(conflict, other.ProtoReflect()) == nil {
+	if checkDelivery(s.work, conflict, other.ProtoReflect()) == nil {
 		t.Fatal("conflict reused for another missing event")
 	}
 	req.EventId = "checked"
@@ -272,7 +272,7 @@ func TestCaseReceiptStillRequiresFolderAndActorAtDelivery(t *testing.T) {
 		checkCall(t, err)
 	}
 	move("")
-	if s.work.CheckDelivery(original, req.ProtoReflect()) == nil {
+	if checkDelivery(s.work, original, req.ProtoReflect()) == nil {
 		t.Fatal("receipt outlived the assigned folder")
 	}
 	move(folder)
@@ -282,7 +282,7 @@ func TestCaseReceiptStillRequiresFolderAndActorAtDelivery(t *testing.T) {
 	}
 	_, err = s.work.RevokeAgentToken(ctx, &space.RevokeAgentTokenRequest{SpaceId: s.space, TokenId: grant.TokenId})
 	checkCall(t, err)
-	if s.work.CheckDelivery(replay, req.ProtoReflect()) == nil {
+	if checkDelivery(s.work, replay, req.ProtoReflect()) == nil {
 		t.Fatal("receipt outlived the credential")
 	}
 }

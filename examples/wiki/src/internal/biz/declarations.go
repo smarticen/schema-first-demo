@@ -12,9 +12,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	queries "example.com/wiki/internal/queries"
 	strictjson "sigs.k8s.io/json"
 )
 
@@ -173,9 +175,16 @@ func extractDeclarations(s Snapshot) ([]occurrence, error) {
 
 func (data *State) confirmObservation(ctx context.Context, s Snapshot) error {
 	var text, origin, asset, name, kind, attrs string
-	if err := data.One(ctx, gen.QueryRawObservation, s.ID, s.Cursor).Scan(&text, &origin, &asset, &name, &kind, &attrs); err != nil {
+	rawObservationRow, err := ops.SourceID(s.ID).RawObservation(ctx, data.Q(ctx), s.Cursor)
+	if err != nil {
 		return err
 	}
+	text = rawObservationRow.Content
+	origin = rawObservationRow.Origin
+	asset = rawObservationRow.Asset
+	name = rawObservationRow.Name
+	kind = rawObservationRow.SourceType
+	attrs = rawObservationRow.Attributes
 	if text != s.Content || origin != s.Origin || asset != s.Asset ||
 		name != s.Name || kind != s.SourceType || attrs != string(definitionJSON(s.Attributes)) {
 		return invalid("同一来源修订返回了不同原件，请核对来源")
@@ -192,13 +201,25 @@ func recordDeclarations(ctx context.Context, db gen.Statements, s Snapshot) erro
 		issue = err.Error()
 	}
 	raw := string(definitionJSON(rows))
-	if err = db.Write(ctx, gen.QueryRecordStatements, s.ID, s.Cursor, declarationParser, raw, issue); err != nil {
+	if err = db.Q(ctx).RecordStatements(ctx, queries.RecordStatementsParams{
+		SourceID: s.ID,
+		Cursor:   s.Cursor,
+		Parser:   declarationParser,
+		Payload:  raw,
+		Issue:    issue,
+	}); err != nil {
 		return err
 	}
 	var stored, problem string
-	if err = db.One(ctx, gen.QueryRecordedStatements, s.ID, s.Cursor, declarationParser).Scan(&stored, &problem); err != nil {
+	recordedStatementsRow, err := db.Q(ctx).RecordedStatements(ctx, queries.RecordedStatementsParams{
+		SourceID: s.ID,
+		Cursor:   s.Cursor,
+		Parser:   declarationParser,
+	})
+	if err != nil {
 		return err
 	}
+	stored, problem = recordedStatementsRow.Payload, recordedStatementsRow.Issue
 	if stored != raw || problem != issue {
 		return invalid("同一原稿的结构化声明前后不一致")
 	}
@@ -209,14 +230,12 @@ func recordDeclarations(ctx context.Context, db gen.Statements, s Snapshot) erro
 // An incomplete ledger is never evidence that no competing claim exists.
 func (work *Workspace) catchUpDeclarations(ctx context.Context, space string) error {
 	var todo [][2]string
-	err := each(ctx, work.store, gen.QueryMissingStatements, func(row *sql.Rows) error {
+	err := readRows(ops.SpaceID(space).MissingStatements(ctx, work.store.Q(ctx), declarationParser)).each(func(record queries.MissingStatementsRow) error {
 		var pair [2]string
-		if err := row.Scan(&pair[0], &pair[1]); err != nil {
-			return err
-		}
+		pair[0], pair[1] = record.ID, record.SyncCursor
 		todo = append(todo, pair)
 		return nil
-	}, declarationParser, space)
+	})
 	if err != nil {
 		return err
 	}
@@ -234,8 +253,7 @@ func (work *Workspace) catchUpDeclarations(ctx context.Context, space string) er
 
 func priorSnapshot(ctx context.Context, db gen.Statements, space string) (*evidenceSnapshot, error) {
 	last := newEvidence()
-	var raw string
-	err := db.One(ctx, gen.QueryFrozenFacts, space).Scan(&raw)
+	raw, err := db.Q(ctx).FrozenFacts(ctx, space)
 	if errors.Is(err, sql.ErrNoRows) {
 		return last, nil
 	}

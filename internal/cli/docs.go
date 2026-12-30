@@ -243,7 +243,7 @@ plugins:
 	if raw, err := os.ReadFile(filepath.Join(tmp, "topology.c4")); err == nil {
 		ref.C4 = string(raw)
 	}
-	if migrations := migrationDir(root); dirExists(migrations) {
+	if migrations := cfg.migrationDir(root); dirExists(migrations) {
 		_, meta, err := inspectHistory(migrations, cfg)
 		if err != nil {
 			return nil, err

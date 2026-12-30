@@ -8,14 +8,15 @@ import (
 {{end}}	"os"
 {{if eq .DB "sqlite"}}	"path/filepath"
 	"strings"
-{{else}}	"strconv"
+{{end}}{{if or (ne .DB "sqlite") .SQLCAlternative}}	"strconv"
 	"time"
 {{end}}
 	"{{.GoModule}}/internal/conf"
-	"{{.GoModule}}/internal/data/db"
+	"{{.GoModule}}/internal/{{if .SQLC}}queries{{else}}data/db{{end}}"
 
 	"github.com/go-kratos/kratos/v3/log"
-{{if eq .DB "postgres"}}	_ "github.com/jackc/pgx/v5/stdlib"
+{{if or (eq .DB "postgres") .SQLCAlternative}}	_ "github.com/jackc/pgx/v5/stdlib"
+{{if .SQLCAlternative}} _ "modernc.org/sqlite"{{end}}
 {{else if eq .DB "mysql"}}	_ "github.com/go-sql-driver/mysql"
 {{else}}	_ "modernc.org/sqlite"
 {{end -}}
@@ -48,10 +49,23 @@ func (d *Data) InTx(ctx context.Context, fn func(ctx context.Context) error) err
 	return tx.Commit()
 }
 
+{{if .SQLCAlternative}}
+// Dialect identifies the database selected when opening the pool.
+func (d *Data) Dialect() string {return d.dialect}
+
+// Conn reserves one physical connection until the caller releases it.
+func (d *Data) Conn(ctx context.Context) (db.Querier, func() error, error) {
+ conn,err:=d.db.Conn(ctx)
+ if err!=nil{return nil,nil,err}
+ if d.dialect=="postgres"{return db.NewPostgres(conn),conn.Close,nil}
+ return db.New(conn),conn.Close,nil
+}
+{{end}}
 // Q returns sqlc Queries bound to the active context transaction if present.
-func (d *Data) Q(ctx context.Context) *db.Queries {
+func (d *Data) Q(ctx context.Context) {{if .SQLC}}db.Querier{{else}}*db.Queries{{end}} {
 	if tx, ok := ctx.Value(ctxTxKey{}).(*sql.Tx); ok {
-		return d.queries.WithTx(tx)
+		{{if .SQLCAlternative}}if d.dialect=="postgres"{return db.NewPostgres(tx)}{{end}}
+ return d.queries.WithTx(tx)
 	}
 	return d.queries
 }
@@ -104,7 +118,7 @@ func sqliteSource(source string) (string, error) {
 	setDefault("foreign_keys", "_fk", "on")
 	return path + "?" + options.Encode(), nil
 }
-{{else}}
+{{end}}{{if or (ne .DB "sqlite") .SQLCAlternative}}
 // Size the pool per process against the database's connection budget.
 func configurePool(conn *sql.DB) error {
 	const key = "SF_DB_POOL_SIZE"
@@ -117,7 +131,8 @@ func configurePool(conn *sql.DB) error {
 		}
 		maxOpen = int(n)
 	}
-	conn.SetMaxOpenConns(maxOpen)
+	{{if .SQLCAlternative}}if maxOpen<2{return fmt.Errorf("%s must be at least 2",key)}{{end}}
+ conn.SetMaxOpenConns(maxOpen)
 	conn.SetMaxIdleConns(min(8, maxOpen))
 	conn.SetConnMaxLifetime(3 * time.Minute)
 	conn.SetConnMaxIdleTime(time.Minute)
@@ -129,6 +144,8 @@ func NewData(c *conf.Data) (*Data, func(), error) {
 	dc := c.GetDatabase()
 	driver := dc.GetDriver()
 	source := dc.GetSource()
+ {{if .SQLCAlternative}}if driver=="postgres"{driver="pgx"}
+ if driver!=""&&driver!="sqlite"&&driver!="pgx"{return nil,nil,fmt.Errorf("unsupported database driver %q",driver)}{{end}}
 	if driver == ""{{if eq .DB "postgres"}} || driver == "postgres"{{end}} {
 		driver = "{{if eq .DB "postgres"}}pgx{{else}}{{.DB}}{{end}}"
 	}
@@ -149,7 +166,7 @@ func NewData(c *conf.Data) (*Data, func(), error) {
 	}
 {{if eq .DB "sqlite"}}	if driver == "sqlite" {
 		conn.SetMaxOpenConns(1)
-	}
+	}{{if .SQLCAlternative}}else if err:=configurePool(conn);err!=nil{_ = conn.Close();return nil,nil,err}{{end}}
 {{else}}	if err := configurePool(conn); err != nil {
 		_ = conn.Close()
 		return nil, nil, err
@@ -164,9 +181,11 @@ func NewData(c *conf.Data) (*Data, func(), error) {
 			log.Error("failed closing the database", "err", err)
 		}
 	}
-	return &Data{
+	{{if .SQLCAlternative}}queries:=db.New(conn)
+ if driver=="pgx"{driver="postgres";queries=db.NewPostgres(conn)}{{end}}
+ return &Data{
 		db:      conn,
-		queries: db.New(conn),
+		queries: {{if .SQLCAlternative}}queries{{else}}db.New(conn){{end}},
 		dialect: driver,
 	}, cleanup, nil
 }

@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	gen "example.com/wiki/internal/biz"
+	queries "example.com/wiki/internal/queries"
 )
 
 // A question belongs to the space. A branch/member belongs to its full owner
@@ -53,7 +54,12 @@ func (e *evolution) persistRetiredCriteria(ctx context.Context, db gen.Statement
 			if kept[key] {
 				continue
 			}
-			if err := db.Write(ctx, gen.QueryMarkRetiredKey, space, key[0], key[1], key[2]); err != nil {
+			if err := db.Q(ctx).MarkRetiredKey(ctx, queries.MarkRetiredKeyParams{
+				SpaceID:  space,
+				SchemaID: key[0],
+				Kind:     key[1],
+				ItemKey:  key[2],
+			}); err != nil {
 				return err
 			}
 		}

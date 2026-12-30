@@ -15,7 +15,6 @@ import (
 // encoder. The session disappears but the account and membership stay valid.
 // The old search, a prepared response and an open media stream must all stop.
 func TestSearchStopsAfterSessionLogout(t *testing.T) {
-	t.Setenv("WIKI_PG_DSN", "")
 	t.Setenv("WIKI_EMBED_URL", "")
 	t.Setenv("WIKI_EMBED_MODEL", "")
 	s := example(t)
@@ -39,7 +38,7 @@ func TestSearchStopsAfterSessionLogout(t *testing.T) {
 	if len(initial.RawHits) != 1 || initial.RawHits[0].SourceId != id {
 		t.Fatal("fixture missing its private raw source", initial)
 	}
-	checkCall(t, s.work.CheckDelivery(search, message))
+	checkCall(t, checkDelivery(s.work, search, message))
 	asset, err := s.work.GetRawAsset(search, &retrieve.GetRawAssetRequest{SpaceId: s.space, AssetId: id, Version: snap.Cursor})
 	checkCall(t, err)
 	link, err := url.Parse(asset.SignedUrl)
@@ -67,7 +66,7 @@ func TestSearchStopsAfterSessionLogout(t *testing.T) {
 	if err == nil || response != nil {
 		t.Fatal("search returned after logout", response, err)
 	}
-	if s.work.CheckDelivery(search, message) == nil {
+	if checkDelivery(s.work, search, message) == nil {
 		t.Fatal("old search response deliverable after logout")
 	}
 	if s.work.CheckDownload(stream, link.Query()) == nil {

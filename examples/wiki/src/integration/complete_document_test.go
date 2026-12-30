@@ -110,7 +110,7 @@ func TestCompleteFailedWritePreservesDraftAndPreviousVersion(t *testing.T) {
 	ctx := s.editorContext()
 	id, err := s.work.SaveItem(ctx, s.space, biz.LibraryItem{Title: "巡检", Kind: "doc"}, false, document.New().Append("晚班"))
 	checkCall(t, err)
-	checkCall(t, s.exec(ctx, "CREATE TRIGGER simulated_write_failure BEFORE INSERT ON source_versions WHEN new.content LIKE '%SAVE_FAIL%' BEGIN SELECT RAISE(ABORT,'simulated failure'); END;"))
+	checkCall(t, s.rejectWrite(ctx, "simulated_write_failure", "INSERT", "source_versions", "new.content LIKE '%SAVE_FAIL%'", "simulated failure"))
 	_, err = s.work.ApplyChanges(ctx, biz.Mutation{Space: s.space, ID: id, Key: "edit", Peer: biz.Presence{Client: "editor"}, Payload: document.New().Append("SAVE_FAIL")})
 	checkCall(t, err)
 	click := s.observed(id)

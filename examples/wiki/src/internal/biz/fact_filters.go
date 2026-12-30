@@ -12,25 +12,30 @@ func (q *searchSet) matchesFact(c *factCatalog, k factKey) bool {
 	req := q.req
 	topic := c.topics[k.Topic]
 	t := c.definitions[topic.schema]
-	def, _ := c.Question(k.Question)
 	if !matchesKind(req.NodeType, t, topic.schema) || !q.factOwner(c, k, req.Subject) {
 		return false
 	}
-	literal := map[string]string{}
-	for _, d := range k.Axes {
-		literal[d.Id] = d.Value
-	}
-	// A member must be requested as a typed point. A label alone has
-	// neither its identity nor its order revision.
-	if k.Primary.Kind == "text" {
-		literal[def.PrimaryField] = k.Primary.Text
-	}
+	literal := c.literalConditions(k)
 	for field, want := range req.Conditions {
 		if literal[field] != want {
 			return false
 		}
 	}
 	return q.factFilters(c, k, literal)
+}
+
+// A member is a typed point. A label alone has neither its identity nor
+// its order revision. Only literal conditions can match a raw quotation.
+func (c *factCatalog) literalConditions(k factKey) map[string]string {
+	literal := map[string]string{}
+	for _, d := range k.Axes {
+		literal[d.Id] = d.Value
+	}
+	if k.Primary.Kind == "text" {
+		def, _ := c.Question(k.Question)
+		literal[def.PrimaryField] = k.Primary.Text
+	}
+	return literal
 }
 
 func (q *searchSet) factOwner(c *factCatalog, k factKey, want string) bool {

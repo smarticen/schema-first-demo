@@ -68,3 +68,18 @@ func TestDecisionBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestRetainScopesNeverWidensClaim(t *testing.T) {
+	expired := func(ref string) bool { return ref == "lost" }
+	if !retainScopes(&entry{}, expired) {
+		t.Fatal("originally unconditional entry was dropped")
+	}
+	live := &scope{ContextEvidence: []string{"live"}}
+	e := &entry{Scopes: []*scope{nil, {ContextEvidence: []string{"live", "lost"}}, live}}
+	if !retainScopes(e, expired) || len(e.Scopes) != 1 || e.Scopes[0] != live {
+		t.Fatalf("joint context was split or a valid alternative lost: %+v", e.Scopes)
+	}
+	if retainScopes(e, func(string) bool { return true }) {
+		t.Fatal("claim became unconditional after its final scope expired")
+	}
+}

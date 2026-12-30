@@ -115,16 +115,22 @@ func (inv *inventory) stripExpired(e *entry) bool {
 	if inv.touched(e) && !remainingSupport(e, inv.expired) {
 		return true
 	}
-	if len(e.Scopes) > 0 {
-		e.Scopes = slices.DeleteFunc(e.Scopes, func(s *scope) bool {
-			return s == nil || slices.ContainsFunc(s.ContextEvidence, inv.expired)
-		})
-		if len(e.Scopes) == 0 {
-			return true
-		}
+	if !retainScopes(e, inv.expired) {
+		return true
 	}
 	e.MediaRefs = slices.DeleteFunc(e.MediaRefs, func(ref string) bool { return !slices.Contains(e.Evidence, mediaEvidence(ref)) })
 	return false
+}
+
+// A scoped claim must never become unconditional when its last scope expires.
+func retainScopes(e *entry, expired func(string) bool) bool {
+	if len(e.Scopes) == 0 {
+		return true
+	}
+	e.Scopes = slices.DeleteFunc(e.Scopes, func(s *scope) bool {
+		return s == nil || slices.ContainsFunc(s.ContextEvidence, expired)
+	})
+	return len(e.Scopes) > 0
 }
 
 func (inv *inventory) expired(ref string) bool {
@@ -207,8 +213,11 @@ func (w *factWorld) currentAttributes(c *candidate) {
 	if !expired {
 		return
 	}
+	c.rebuildPendingFields()
+}
+
+func (c *candidate) rebuildPendingFields() {
 	c.page.Quality = "pending"
 	projection := &withdrawal{publicationPlan: &publicationPlan{}}
 	projection.rebuildFields(c)
-	c.page.AttributeFacts = definitionJSON(c.facts)
 }

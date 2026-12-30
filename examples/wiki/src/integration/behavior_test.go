@@ -224,13 +224,8 @@ func tracePage(t *testing.T, ctx context.Context, f *fixture, spaceID, ref strin
 // isolated fixture retains the actual committed sequence without polling.
 func tracePublication(t *testing.T, ctx context.Context, f *fixture, spaceID string) {
 	t.Helper()
-	checkCall(t, f.exec(ctx, `
-        CREATE TABLE observed_runs(run_id TEXT, state TEXT);
-        CREATE TRIGGER watch_run AFTER INSERT ON refresh_runs BEGIN
-            INSERT INTO observed_runs VALUES(NEW.id,NEW.state);
-        END;
-        CREATE TRIGGER offline BEFORE INSERT ON audit_log WHEN NEW.action='publish'
-        BEGIN SELECT RAISE(ABORT,'audit offline'); END;`))
+	checkCall(t, f.watchRuns(ctx))
+	checkCall(t, f.rejectWrite(ctx, "offline", "INSERT", "audit_log", "NEW.action='publish'", "audit offline"))
 
 	// The generated handlers delegate these custom RPCs to Workspace.
 	refresher := service.NewRefreshService(nil, f.work)
@@ -239,7 +234,7 @@ func tracePublication(t *testing.T, ctx context.Context, f *fixture, spaceID str
 	audit := businessTrace{state: "empty"}
 	for _, name := range []string{"offline", "publish", "unchanged", "partial"} {
 		if name == "publish" {
-			checkCall(t, f.exec(ctx, "DROP TRIGGER offline"))
+			checkCall(t, f.dropTrigger(ctx, "offline", "audit_log"))
 		}
 		if name == "partial" {
 			remote := tenant(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) })
@@ -276,8 +271,7 @@ func traceCompilation(t *testing.T, ctx context.Context, f *fixture, spaceID, na
 	t.Helper()
 	run := businessTrace{state: "pending"}
 	var records, finish string
-	checkCall(t, f.db.QueryRowContext(ctx, `SELECT group_concat(state, ',' ORDER BY rowid)
-            FROM observed_runs WHERE run_id=?`, reply.RunId).Scan(&records))
+	checkCall(t, f.db.QueryRowContext(ctx, f.statement(`SELECT group_concat(state, ',' ORDER BY rowid) FROM observed_runs WHERE run_id=?`, `SELECT string_agg(state, ',' ORDER BY rowid) FROM observed_runs WHERE run_id=?`), reply.RunId).Scan(&records))
 	var changed int
 	var reason string
 	checkCall(t, f.db.QueryRowContext(ctx, `SELECT state,changed_count,error_summary

@@ -1,9 +1,7 @@
+@reference "./theme.css";
+
 .catalog {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
-  font-size: 13px;
-  color: var(--fg-secondary);
+  @apply field-grid gap-tight text-detail text-subtitle;
 }
 .catalog > button {
   justify-self: start;
@@ -15,19 +13,14 @@
 .catalog-entry,
 .catalog-aliases,
 .catalog-alias {
-  display: flex;
-  gap: 4px;
-  align-items: center;
-  min-width: 0;
+  @apply control-row gap-tight min-w-zero;
 }
 .catalog-aliases {
   flex-wrap: wrap;
   margin: 3px 0 3px 8px;
 }
 .catalog-alias {
-  background: var(--bg-subtle);
-  border-radius: 6px;
-  max-width: 100%;
+  @apply inset-panel max-w-full;
 }
 .catalog input.input {
   background: transparent;

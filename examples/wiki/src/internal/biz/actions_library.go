@@ -3,14 +3,25 @@ package biz
 import (
 	"context"
 
+	"example.com/wiki/gen/wikirules"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
 )
+
+// Use the same projection for a listing and for comparison inside the write transaction.
+func (item LibraryItem) listing() *wiki.LibraryItem {
+	entry := &wiki.LibraryItem{
+		Id: item.ID, Title: item.Title, Kind: item.Kind, Parent: item.Parent,
+		Updated: item.Updated, Author: item.Author, Version: item.Version, MimeType: item.MimeType, IsMine: item.IsMine,
+	}
+	entry.Etag = digest(string(definitionJSON(wikirules.DirectoryVersion(entry))))
+	return entry
+}
 
 func (work *Workspace) ListLibrary(ctx context.Context, req *wiki.ListLibraryRequest) (*wiki.ListLibraryResponse, error) {
 	items, err := work.Library(ctx, req.SpaceId)
 	reply := &wiki.ListLibraryResponse{}
 	for _, item := range items {
-		reply.Items = append(reply.Items, &wiki.LibraryItem{Id: item.ID, Title: item.Title, Kind: item.Kind, Parent: item.Parent, Updated: item.Updated, Author: item.Author, Version: item.Version, MimeType: item.MimeType, IsMine: item.IsMine, Etag: item.directoryTag()})
+		reply.Items = append(reply.Items, item.listing())
 	}
 	return reply, err
 }

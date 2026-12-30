@@ -50,9 +50,8 @@ body {
     sans-serif;
   --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-family: var(--font);
-  font-size: 14px;
+  @apply text-control text-ink;
   line-height: 1.55;
-  color: var(--fg);
   background: var(--bg);
   margin: 0;
   text-rendering: optimizeLegibility;
@@ -118,7 +117,7 @@ h2 {
   font-size: 19px;
 }
 h3 {
-  font-size: 15px;
+  @apply text-section;
 }
 a,
 button,
@@ -157,16 +156,15 @@ a.text-link:hover,
 }
 summary {
   cursor: pointer;
-  color: var(--fg-secondary);
+  @apply text-subtitle text-detail;
   padding-block: 4px;
-  font-size: 13px;
 }
 details[open] > summary {
   margin-bottom: 8px;
 }
 small,
 time {
-  font-size: 12px;
+  @apply text-caption;
 }
 p,
 li,
@@ -204,7 +202,7 @@ time {
   color: var(--fg-muted);
 }
 .muted {
-  font-size: 13px;
+  @apply text-detail;
 }
 .danger-text {
   color: var(--danger);
@@ -216,11 +214,7 @@ time {
 .row,
 .bar,
 .line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  min-width: 0;
+  @apply control-row flex-wrap gap-field min-w-zero;
 }
 .bar {
   justify-content: space-between;
@@ -235,14 +229,11 @@ time {
   text-align: left;
 }
 .stack {
-  display: flex;
-  flex-direction: column;
+  @apply control-stack min-w-zero wrap-anywhere;
   gap: 16px;
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 .stack .stack {
-  gap: 12px;
+  @apply gap-group;
 }
 .stack > .btn,
 .stack > .plain-action {
@@ -303,8 +294,7 @@ time {
 .btn:hover,
 .icon-btn[data-state="open"],
 .plain-action[data-state="open"] {
-  background: var(--bg-hover);
-  color: var(--fg);
+  @apply item-hover;
 }
 .btn-primary {
   background: #2375ba;
@@ -330,17 +320,12 @@ time {
   color: var(--danger);
 }
 .input {
-  display: block;
-  font-size: 14px;
+  @apply block text-control text-ink min-w-zero max-w-full w-full;
   line-height: 1.5;
   border: 1px solid var(--border-strong);
   background: var(--bg);
-  color: var(--fg);
   border-radius: 5px;
   padding: 6px 9px;
-  min-width: 0;
-  max-width: 100%;
-  width: 100%;
   outline: none;
 }
 select.input {
@@ -366,12 +351,8 @@ textarea::placeholder {
 }
 .control,
 .field {
-  display: flex;
-  flex-direction: column;
+  @apply control-stack min-w-zero text-subtitle text-detail;
   gap: 5px;
-  min-width: 0;
-  color: var(--fg-secondary);
-  font-size: 13px;
 }
 .control {
   align-self: stretch;
@@ -385,11 +366,8 @@ textarea.input {
   line-height: 1.6;
 }
 .check {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  @apply inline-flex items-center gap-compact text-detail;
   cursor: pointer;
-  font-size: 13px;
 }
 input:is([type="checkbox"], [type="radio"]) {
   cursor: pointer;
@@ -441,12 +419,9 @@ form:has([data-field]) {
   scrollbar-width: thin;
 }
 [role="tab"] {
-  flex: none;
-  color: var(--fg-muted);
+  @apply flex-none text-quiet text-control whitespace-nowrap;
   padding: 10px 2px;
   border-bottom: 2px solid transparent;
-  font-size: 14px;
-  white-space: nowrap;
 }
 [role="tab"]:hover {
   color: var(--fg);
@@ -478,19 +453,17 @@ form:has([data-field]) {
   max-height: min(480px, 85dvh);
   overflow: auto;
   z-index: 88;
-  font-size: 14px;
+  @apply text-control;
 }
 .popup [role="menuitem"],
 .popup [role="option"],
 .popup [role="presentation"] {
-  display: flex;
-  align-items: center;
+  @apply control-row min-w-zero;
   gap: 9px;
   padding: 7px 9px;
   border-radius: 5px;
   cursor: pointer;
   outline: none;
-  min-width: 0;
 }
 .popup [data-highlighted],
 .popup [role="option"][aria-selected="true"] {
@@ -507,9 +480,7 @@ form:has([data-field]) {
 }
 .popup > div:not([role]):not(:empty) {
   padding: 6px 9px;
-  color: var(--fg-muted);
-  font-size: 12px;
-  overflow-wrap: anywhere;
+  @apply text-quiet text-caption wrap-anywhere;
 }
 .popup [role="menuitem"] > kbd,
 .nav-btn kbd,
@@ -577,23 +548,18 @@ form:has([data-field]) {
   transform: translateX(-50%);
   background: var(--fg);
   color: var(--bg);
-  font-size: 14px;
+  @apply text-control wrap-anywhere;
   max-width: 90vw;
   padding: 11px 16px;
   border-radius: 7px;
   box-shadow: var(--shadow-paper);
-  overflow-wrap: anywhere;
 }
 .empty-box {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  @apply control-row justify-center w-full text-quiet;
   text-align: center;
   flex-direction: column;
   gap: 14px;
-  width: 100%;
   padding: 56px 18px;
-  color: var(--fg-muted);
 }
 .empty-box button:not([class]),
 .empty-box a {
@@ -604,11 +570,7 @@ form:has([data-field]) {
   color: var(--warn);
   border-radius: 6px;
   padding: 11px 15px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  font-size: 14px;
+  @apply control-row gap-field flex-wrap text-control;
 }
 .file-chooser {
   position: relative;
@@ -648,7 +610,7 @@ form:has([data-field]) {
   }
   .row,
   .bar {
-    gap: 8px;
+    @apply gap-control;
   }
   .input {
     font-size: 16px;

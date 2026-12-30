@@ -115,3 +115,23 @@ func (a Atlas) ReplaySQLite(dir, name string, resources ...*codegen.ResourceSpec
 func ReplaySQLite(dir, name string) (ddl, metadata []byte, err error) {
 	return Atlas("atlas").ReplaySQLite(dir, name)
 }
+
+// InspectServer validates a versioned history before replaying it against an isolated Atlas development database.
+func (a Atlas) InspectServer(dir, db string) ([]byte, []byte, error) {
+	if err := a.CheckHistory(dir); err != nil {
+		return nil, nil, err
+	}
+	dev := DevURL(db)
+	if dev == "" {
+		return nil, nil, fmt.Errorf("unsupported dialect %q", db)
+	}
+	out, err := a.Run("", nil, "schema", "inspect", "--url", historyURL(dir), "--dev-url", dev, "--format", "{{ json . }}\n{{ sql . }}")
+	if err != nil {
+		return nil, nil, err
+	}
+	data, raw, ok := bytes.Cut(out, []byte("\n"))
+	if !ok || !json.Valid(data) {
+		return nil, nil, fmt.Errorf("invalid Atlas inspection response")
+	}
+	return raw, data, nil
+}

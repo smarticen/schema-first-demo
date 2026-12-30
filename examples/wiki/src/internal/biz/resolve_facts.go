@@ -159,8 +159,17 @@ func witness(published, current []factRecord, v factView) *factRecord {
 func (w *factWorld) decide(k factKey, v factView) *retrieve.FactDecision {
 	key, err := w.catalog.normalize(k)
 	if err != nil {
-		return &retrieve.FactDecision{Status: "incomplete", Reason: "请核对主题、所属对象、问题和完整条件"}
+		return incompleteFact()
 	}
+	return w.decideNormalized(key, v)
+}
+
+func incompleteFact() *retrieve.FactDecision {
+	return &retrieve.FactDecision{Status: "incomplete", Reason: "请核对主题、所属对象、问题和完整条件"}
+}
+
+// Resolve across all current rows before applying the caller's view.
+func (w *factWorld) decideNormalized(key factKey, v factView) *retrieve.FactDecision {
 	out := w.catalog.describe(key)
 	index := key.identity()
 	current := w.now.Rows[index]
@@ -202,23 +211,20 @@ func (work *Workspace) searchFact(ctx context.Context, q *searchSet) (*retrieve.
 	if view.budget == 0 {
 		view.budget = 64
 	}
-	key := requestedFact(req.Fact)
-	if normalized, err := world.catalog.normalize(key); err == nil && !q.matchesFact(world.catalog, normalized) {
+	key, err := world.catalog.normalize(requestedFact(req.Fact))
+	if err != nil {
+		return incompleteFact(), nil
+	}
+	if !q.matchesFact(world.catalog, key) {
 		return &retrieve.FactDecision{Status: "incomplete", Reason: "筛选条件与问题或所属对象不一致"}, nil
 	}
-	visible, err := work.factSources(ctx, world, q)
-	if err != nil {
+	if err = work.factSources(ctx, world.now.Rows[key.identity()], q); err != nil {
 		return nil, err
 	}
 	view.visible = func(refs []string) bool {
-		for _, ref := range refs {
-			if !visible[ref] {
-				return false
-			}
-		}
-		return true
+		return !slices.ContainsFunc(refs, func(ref string) bool { return !q.allowed(ref) })
 	}
-	decision := world.decide(key, view)
+	decision := world.decideNormalized(key, view)
 	if err = q.collectReferences(ctx, work, world, decision, view.budget); err != nil {
 		return nil, err
 	}
@@ -248,27 +254,21 @@ func decisionEvidence(out *retrieve.FactDecision) []string {
 	}
 	return refs
 }
-func (work *Workspace) factSources(ctx context.Context, w *factWorld, q *searchSet) (map[string]bool, error) {
-	visible := map[string]bool{}
-	k, err := w.catalog.normalize(requestedFact(q.req.Fact))
-	if err != nil {
-		return visible, nil
-	}
-	for _, row := range w.now.Rows[k.identity()] {
+func (work *Workspace) factSources(ctx context.Context, rows []factRecord, q *searchSet) error {
+	for _, row := range rows {
 		for _, ref := range row.references() {
 			id, cursor, _ := splitRef(ref)
 			key := id + "@" + cursor
 			if q.sources[key] == nil {
 				s, err := work.Read(ctx, q.req.SpaceId, id, cursor)
 				if err != nil {
-					return nil, err
+					return err
 				}
 				q.sources[key] = &retrieve.ResolvedSource{SourceId: id, Version: cursor, Title: s.Name, SourceType: s.SourceType, OriginUrl: s.Origin}
 			}
-			visible[ref] = q.allowed(ref)
 		}
 	}
-	return visible, nil
+	return nil
 }
 
 // Decorate only the delivered representation. These are never serialized

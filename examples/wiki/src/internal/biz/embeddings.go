@@ -3,7 +3,6 @@ package biz
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -16,8 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"example.com/wiki/app/internal/pgindex"
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
+	queries "example.com/wiki/internal/queries"
 	"golang.org/x/image/draw"
 )
 
@@ -264,19 +264,16 @@ func (work *Workspace) applyQueryVector(ctx context.Context, q *searchSet, provi
 }
 
 func (work *Workspace) embeddingDimension(ctx context.Context, space, model string) (int, error) {
-	var dim int
-	err := work.store.One(ctx, gen.QueryEmbeddingDimension, space, model).Scan(&dim)
-	return dim, err
+	dim, err := ops.SpaceID(space).EmbeddingDimension(ctx, work.store.Q(ctx), model)
+	return int(dim), err
 }
 
 func (work *Workspace) pendingSamples(ctx context.Context, space, model string, limit int) ([]pendingSample, error) {
 	var pending []pendingSample
-	err := each(ctx, work.store, gen.QueryPendingEmbeddings, func(rows *sql.Rows) error {
+	err := readRows(ops.SpaceID(space).Model(model).PendingEmbeddings(ctx, work.store.Q(ctx), int64(limit))).each(func(record queries.PendingEmbeddingsRow) error {
 		var item pendingSample
 		var payload string
-		if err := rows.Scan(&item.id, &payload); err != nil {
-			return err
-		}
+		item.id, payload = record.ID, record.Payload
 		if err := json.Unmarshal([]byte(payload), &item.fragment); err != nil {
 			return err
 		}
@@ -285,8 +282,14 @@ func (work *Workspace) pendingSamples(ctx context.Context, space, model string, 
 		}
 		pending = append(pending, item)
 		return nil
-	}, model, space, limit)
+	})
 	return pending, err
+}
+
+var errEmbeddingStale = errors.New("source content changed during embedding")
+
+type embeddingBatch struct {
+	Space, Snapshot, Model string
 }
 
 // Re-read a bounded batch with its current epoch. No transaction spans an
@@ -298,7 +301,7 @@ func (work *Workspace) fillEmbeddings(ctx context.Context, space string, e *enco
 		var batch []pendingSample
 		err := work.store.InTx(ctx, func(ctx context.Context) error {
 			var err error
-			token, err = (projectionSource{work.store}).Current(ctx, space)
+			token, err = work.store.Q(ctx).IndexEpoch(ctx, space)
 			if err != nil {
 				return err
 			}
@@ -312,7 +315,7 @@ func (work *Workspace) fillEmbeddings(ctx context.Context, space string, e *enco
 		if err != nil {
 			return count, err
 		}
-		if err = work.storeVectors(ctx, pgindex.Cut{Space: space, Snapshot: token, Model: e.model}, batch, vectors, dim); err != nil {
+		if err = work.storeVectors(ctx, embeddingBatch{Space: space, Snapshot: token, Model: e.model}, batch, vectors, dim); err != nil {
 			return count, err
 		}
 		count += len(batch)
@@ -321,12 +324,12 @@ func (work *Workspace) fillEmbeddings(ctx context.Context, space string, e *enco
 }
 
 func (work *Workspace) unchanged(ctx context.Context, space, expected string) error {
-	token, err := (projectionSource{work.store}).Current(ctx, space)
+	token, err := work.store.Q(ctx).IndexEpoch(ctx, space)
 	if err != nil {
 		return err
 	}
 	if token != expected {
-		return pgindex.ErrChanged
+		return errEmbeddingStale
 	}
 	return nil
 }
@@ -362,7 +365,7 @@ func (work *Workspace) evidenceFrames(ctx context.Context, space, ref, text stri
 	return sample{Text: text, Images: frames}, err
 }
 
-func (work *Workspace) storeVectors(ctx context.Context, cut pgindex.Cut, batch []pendingSample, vectors [][]float64, dim int) error {
+func (work *Workspace) storeVectors(ctx context.Context, cut embeddingBatch, batch []pendingSample, vectors [][]float64, dim int) error {
 	return work.store.InTx(ctx, func(ctx context.Context) error {
 		if err := work.unchanged(ctx, cut.Space, cut.Snapshot); err != nil {
 			return err
@@ -375,7 +378,12 @@ func (work *Workspace) storeVectors(ctx context.Context, cut pgindex.Cut, batch 
 			if dim != 0 && len(v) != dim || current != 0 && len(v) != current {
 				return errors.New("模型与索引维度不一致")
 			}
-			if err := work.store.Write(ctx, gen.QueryNewEmbedding, cut.Model, encodeVector(v), batch[i].id, cut.Space); err != nil {
+			if err := work.store.Q(ctx).NewEmbedding(ctx, queries.NewEmbeddingParams{
+				Model:     cut.Model,
+				Embedding: encodeVector(v),
+				ID:        batch[i].id,
+				SpaceID:   cut.Space,
+			}); err != nil {
 				return err
 			}
 			if err := work.storeMounts(ctx, cut, batch[i]); err != nil {
@@ -386,7 +394,7 @@ func (work *Workspace) storeVectors(ctx context.Context, cut pgindex.Cut, batch 
 	})
 }
 
-func (work *Workspace) storeMounts(ctx context.Context, cut pgindex.Cut, row pendingSample) error {
+func (work *Workspace) storeMounts(ctx context.Context, cut embeddingBatch, row pendingSample) error {
 	if len(row.Entry.MediaRefs) < 2 {
 		return nil
 	}
@@ -395,7 +403,14 @@ func (work *Workspace) storeMounts(ctx context.Context, cut pgindex.Cut, row pen
 		if len(v) == 0 {
 			return errors.New("缺少媒体引用向量")
 		}
-		if err := work.store.Write(ctx, gen.QueryNewMediaEmbedding, cut.Model, ref, encodeVector(v), row.id, cut.Space, ref); err != nil {
+		if err := work.store.Q(ctx).NewMediaEmbedding(ctx, queries.NewMediaEmbeddingParams{
+			Model:          cut.Model,
+			AssetRef:       ref,
+			Embedding:      encodeVector(v),
+			ID:             row.id,
+			SpaceID:        cut.Space,
+			AssetRefFilter: ref,
+		}); err != nil {
 			return err
 		}
 	}

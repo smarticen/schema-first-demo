@@ -9,6 +9,7 @@ import (
 	"github.com/go-kratos/kratos/v3/errors"
 	"golang.org/x/crypto/bcrypt"
 
+	"example.com/wiki/gen/wikirules"
 	gen "example.com/wiki/internal/biz"
 )
 
@@ -47,9 +48,7 @@ func Denied() error                    { return errors.Forbidden("NO_ACCESS", "�
 func LoginRequired() error             { return errors.Unauthorized("SIGN_IN", "请先登录") }
 
 // Account and internal service roles can never be assigned as memberships.
-func ValidRole(role string) bool {
-	return role == "owner" || role == "viewer" || role == "editor" || role == "admin"
-}
+func ValidRole(role string) bool { return wikirules.ValidRole(role) }
 
 const accountRole = "account"
 

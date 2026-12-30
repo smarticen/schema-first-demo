@@ -1,8 +1,9 @@
+@reference "./theme.css";
+
 /* Ordinary content keeps the same metrics while reading, hovering or
    editing. Permission and confirmation controls remain explicit. */
 .space-paper {
-  display: grid;
-  gap: 6px;
+  @apply grid gap-compact;
   max-width: var(--text-width);
 }
 .space-paper [data-label] {
@@ -18,11 +19,9 @@
 .source-title input,
 .source-prose .cm-content,
 .claim-value textarea {
-  color: var(--fg);
+  @apply text-ink w-full min-w-zero;
   font: inherit;
   font-size: var(--body-size);
-  width: 100%;
-  min-width: 0;
   border: 0;
   background: transparent;
   padding: 4px 6px;
@@ -34,10 +33,7 @@
 .space-paper [data-field="name"] input,
 .space-paper h2,
 .source-title input {
-  font-size: var(--heading-1);
-  line-height: var(--heading-line);
-  font-weight: var(--heading-weight);
-  letter-spacing: -0.02em;
+  @apply paper-heading;
   height: auto;
 }
 .space-paper [data-field="description"] :is(input, textarea) {
@@ -69,7 +65,7 @@
   display: none;
 }
 .source-paper > .bar {
-  font-size: 13px;
+  @apply text-detail;
   margin-bottom: 4px;
 }
 .source-paper > .bar button {
@@ -79,62 +75,53 @@
   position: relative;
   min-width: 0;
 }
-.source-prose .cm-editor {
+.source-prose .cm-editor,
+.source-prose .cm-content {
   min-height: 100px;
 }
 .source-prose .cm-line {
   padding: 0;
-}
-.source-prose .cm-content {
-  min-height: 100px;
 }
 .source-prose .cm-placeholder {
   color: var(--fg-muted);
 }
 .source-claim {
   margin: 14px 0;
-  display: grid;
+  @apply grid wrap-anywhere;
   gap: 7px;
   padding: 4px 0 5px 16px;
   border-left: 3px solid var(--fg);
-  overflow-wrap: anywhere;
 }
 .source-claim small {
-  color: var(--fg-muted);
-  font-size: 13px;
+  @apply text-quiet text-detail;
 }
 .source-claim strong {
   font-size: 18px;
 }
 .source-claim > div,
 .claim-value {
-  display: grid;
+  @apply grid gap-compact items-baseline;
   grid-template-columns: minmax(65px, 28%) 1fr;
-  gap: 6px;
-  align-items: baseline;
 }
 .source-claim > div > span,
 .claim-value span {
-  color: var(--fg-muted);
-  font-size: 14px;
+  @apply text-quiet text-control;
 }
 .claim-value textarea {
   font-weight: 550;
   margin-left: -6px;
+  field-sizing: content;
+  min-height: 36px;
+  resize: vertical;
 }
 .source-paper > textarea {
   font-family: var(--mono);
-  font-size: 13px;
+  @apply text-detail;
 }
 .paper-dialog:has(.source-paper-form) {
   width: min(710px, calc(100vw - 28px));
 }
 
-.claim-value textarea {
-  field-sizing: content;
-  min-height: 36px;
-  resize: vertical;
-}
 .source-paper:has(.source-claim) .source-prose :is(.cm-editor, .cm-content) {
   min-height: 36px;
 }

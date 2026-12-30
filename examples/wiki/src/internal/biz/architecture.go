@@ -34,7 +34,7 @@ type auditRequest struct {
 // Register the writer first. Shutdown drains the compiler before closing its
 // audit mailbox, so a transaction never commits without a recorded publication.
 func (work *Workspace) RegisterArchitecture(rt *gen.ArchRuntime) {
-	// Kratos constructs a single SQLite writer before exposing this API.
+	// Kratos constructs a single database writer before exposing this API.
 	// Reconcile the previous process before any job can acquire the fence.
 	if err := work.recoverRuns(); err != nil {
 		rt.Fail(err)

@@ -1,4 +1,17 @@
 package biz
+{{if .Bindings.SQLC}}
+import (
+  "context"
+  {{quote (printf "%s/internal/queries" .GoModule)}}
+)
+
+type Statements interface {
+  Transaction
+  Q(context.Context) db.Querier
+ {{if .Bindings.SQLCAlternative}}Dialect() string
+ Conn(context.Context) (db.Querier, func() error, error){{end}}
+}
+{{else}}
 import("context";"database/sql")
 type Statement string
 const({{range $name,$query:=.Bindings.Queries}}
@@ -8,3 +21,4 @@ One(context.Context,Statement,...any)*sql.Row
 Many(context.Context,Statement,...any)(*sql.Rows,error)
 Execute(context.Context,Statement,...any)(sql.Result,error)
 Write(context.Context,Statement,...any)error}
+{{end}}

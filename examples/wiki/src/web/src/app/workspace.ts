@@ -1,10 +1,15 @@
-import type { DescMethod } from "@bufbuild/protobuf";
+import { settings } from "@gen/pages/views/workspace";
+import { create, type DescMethod } from "@bufbuild/protobuf";
 import type { NavigationEntry, ResourceName } from "@gen/pages/App";
 import { ConnectError } from "@connectrpc/connect";
 import { contractMessage } from "../data/problemText";
 import type { Account, Space } from "@gen/space/v1/space_pb";
 import type { Source } from "@gen/source/v1/source_pb";
-import type { LibraryItem, WikiPage } from "@gen/wiki/v1/wiki_pb";
+import {
+  LibraryItemSchema,
+  type LibraryItem,
+  type WikiPage,
+} from "@gen/wiki/v1/wiki_pb";
 import type { load } from "../data/api";
 
 export type WorkspaceInfo = Extract<
@@ -18,15 +23,6 @@ export type WorkspaceInfo = Extract<
 
 // Keep domain-specific settings together. Visibility is decided by the
 // generated router, so a denied entry never becomes a tab.
-const settings = [
-  "Source",
-  "blueprints",
-  "governance",
-  "refresh",
-  "tokens",
-  "members",
-  "Space",
-];
 export function settingsTabs(navigation: readonly NavigationEntry[]) {
   return settings.flatMap((name) =>
     navigation.filter((entry) => entry.name === name),
@@ -78,6 +74,28 @@ export function message(error: unknown) {
       : String(error);
 }
 
+export function groupByKey<T>(items: Iterable<T>, key: (item: T) => string) {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const id = key(item);
+    const group = groups.get(id);
+    if (group) group.push(item);
+    else groups.set(id, [item]);
+  }
+  return groups;
+}
+
+export function addLibraryEntry(
+  { info, open }: WorkspaceProps,
+  parent: string,
+  kind: "doc" | "folder",
+) {
+  open({
+    kind: "管理文档",
+    item: create(LibraryItemSchema, { kind, parent, author: info.user.name }),
+  });
+}
+
 export function libraryPaths(items: LibraryItem[]) {
   const byId = new Map(items.map((item) => [item.id, item]));
   return (parent: string) => {
@@ -96,18 +114,15 @@ export function libraryPaths(items: LibraryItem[]) {
 
 // Keep navigation keyed by identity. Qualify homonyms before slicing any
 // list so that a search result, its menu and the sidebar name the same item.
-export function libraryLabels(items: LibraryItem[]) {
-  const paths = libraryPaths(items);
-  const repeated = new Set<string>();
-  const titles = new Set<string>();
-  for (const { title } of items) {
-    if (titles.has(title)) repeated.add(title);
-    titles.add(title);
-  }
+export function libraryLabels(
+  items: LibraryItem[],
+  paths = libraryPaths(items),
+) {
+  const titles = groupByKey(items, (item) => item.title);
   const nameById = new Map<string, string>();
   const counts = new Map<string, number>();
   for (const item of items) {
-    if (!repeated.has(item.title)) continue;
+    if (titles.get(item.title)!.length === 1) continue;
     const suffix =
       paths(item.parent)
         .map((x) => x.title)

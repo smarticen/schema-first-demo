@@ -9,21 +9,22 @@ import (
 	"fmt"
 	"strings"
 
+	ops "example.com/wiki/gen/operations"
+	queries "example.com/wiki/internal/queries"
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 
 	"example.com/wiki/app/internal/document"
-	gen "example.com/wiki/internal/biz"
 )
 
 // A checkpoint speeds up draft replay. Draft persistence never changes
 // the complete source, the raw index or the publication input generation.
 func (data *State) loadReplica(ctx context.Context, id string) (*document.Replica, int64, error) {
 	r := document.New()
-	var payload []byte
 	var batch Batch
-	err := data.One(ctx, gen.QueryBaseDocument, id).Scan(&batch.Cursor, &payload)
+	baseDocumentRow, err := data.Q(ctx).BaseDocument(ctx, id)
 	if err == nil {
-		if err = r.Apply(payload); err != nil {
+		batch.Cursor = baseDocumentRow.Seq
+		if err = r.Apply(baseDocumentRow.Payload); err != nil {
 			return nil, 0, invalid(err.Error())
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -46,11 +47,9 @@ func (data *State) loadReplica(ctx context.Context, id string) (*document.Replic
 }
 
 func (data *State) writeMutation(ctx context.Context, change Mutation) error {
-	var prior []byte
-	var seq int64
-	err := data.One(ctx, gen.QuerySavedMutation, change.ID, change.Key).Scan(&seq, &prior)
+	saved, err := ops.ItemID(change.ID).SavedMutation(ctx, data.Q(ctx), change.Key)
 	if err == nil {
-		if !bytes.Equal(prior, change.Payload) {
+		if !bytes.Equal(saved.Payload, change.Payload) {
 			return kerrors.Conflict("MUTATION", "同一操作标识已经用于其他内容")
 		}
 		return nil
@@ -58,10 +57,10 @@ func (data *State) writeMutation(ctx context.Context, change Mutation) error {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if err = data.Write(ctx, gen.QueryStmtSync2, change.ID, change.Key, change.Payload); err != nil {
+	if err = ops.ItemID(change.ID).Mutation(change.Key).AppendMutationIfAbsent(ctx, data.Q(ctx), change.Payload); err != nil {
 		return err
 	}
-	if err = data.Write(ctx, gen.QueryStmtSync3, change.ID); err != nil {
+	if err = data.Q(ctx).TouchLibraryItem(ctx, change.ID); err != nil {
 		return err
 	}
 	_, _, err = data.checkpoint(ctx, change.ID)
@@ -81,7 +80,11 @@ func (data *State) checkpoint(ctx context.Context, id string) ([]document.Line, 
 	if err != nil {
 		return nil, 0, invalid(err.Error())
 	}
-	return lines, seq, data.Write(ctx, gen.QuerySaveDocument, id, seq, b)
+	return lines, seq, data.Q(ctx).SaveDocument(ctx, queries.SaveDocumentParams{
+		ItemID:  id,
+		Seq:     seq,
+		Payload: b,
+	})
 }
 
 // Keep stable block references on unambiguous paragraphs. If several
@@ -109,7 +112,10 @@ func documentText(lines []document.Line, attrs map[string]string) string {
 func (data *State) documentConfig(ctx context.Context, id, space string) (string, map[string]string, error) {
 	config := map[string]string{}
 	var previous, encoded string
-	err := data.One(ctx, gen.QueryActiveDocument, id, space).Scan(&previous, &encoded)
+	activeDocumentRow, err := ops.SpaceID(space).ActiveDocument(ctx, data.Q(ctx), id)
+	if err == nil {
+		previous, encoded = activeDocumentRow.SyncCursor, activeDocumentRow.Config
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", config, nil
 	}

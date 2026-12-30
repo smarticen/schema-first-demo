@@ -1,8 +1,9 @@
+import { propertyControl, orderedProperty } from "@gen/wiki/rules";
+import { PageTurns } from "../components/controls";
 import { useState } from "react";
 import { Link } from "react-router";
 import { useQuery } from "@connectrpc/connect-query";
 import {
-  ChevronLeft,
   ChevronRight,
   FileText,
   Library,
@@ -141,18 +142,22 @@ export function Facets({ info, schema, value, onChange }: FacetsProps) {
     onChange(fields);
   }
   const only =
-    schema.properties.filter((p) => p.valueType === "relation").length === 1;
-  return schema.properties.map((p) =>
-    p.valueType === "relation" ? (
+    schema.properties.filter((p) => propertyControl(p.valueType) === "relation")
+      .length === 1;
+  return schema.properties.map((p) => {
+    const control = propertyControl(p.valueType);
+    const raw = value[p.key] || "";
+    const change = (v: string) => patch(p.key, v);
+    return control === "relation" ? (
       <Relation
         key={p.key}
         info={info}
-        value={value[p.key] || ""}
+        value={raw}
         field={p}
-        onChange={(v) => patch(p.key, v)}
+        onChange={change}
         buttons={only}
       />
-    ) : p.valueType === "ordered_set" || p.valueType === "range" ? (
+    ) : orderedProperty(control) ? (
       <div key={p.key} className="control">
         {p.label}
         <MemberField
@@ -162,20 +167,20 @@ export function Facets({ info, schema, value, onChange }: FacetsProps) {
           pages={info.pages}
           label={p.label}
           placeholder="全部成员"
-          value={value[p.key] || ""}
-          pick={(next) => patch(p.key, next?.key || "")}
+          value={raw}
+          pick={(next) => change(next?.key || "")}
         />
       </div>
     ) : (
       <label key={p.key} className="control">
         {p.label}
         <input
-          type={p.valueType === "date" ? "date" : "search"}
+          type={control === "date" ? "date" : "search"}
           className="input"
           placeholder={p.applicability ? "适用条件" : "筛选"}
           list={"opts-" + p.key}
-          value={value[p.key] || ""}
-          onChange={(e) => patch(p.key, e.target.value)}
+          value={raw}
+          onChange={(e) => change(e.target.value)}
         />
         <datalist id={"opts-" + p.key}>
           {p.options
@@ -186,8 +191,8 @@ export function Facets({ info, schema, value, onChange }: FacetsProps) {
             ))}
         </datalist>
       </label>
-    ),
-  );
+    );
+  });
 }
 // Keep the owner and branch visible even when two members have identical display names.
 export function AttributeDisplay({
@@ -393,23 +398,21 @@ function Collection({ info, selected, groups, go }: WorkspaceProps) {
       {error && <p role="alert">{message(error)}</p>}
       {(!!cursors.length || data?.nextCursor) && (
         <div className="row pager">
-          <button
-            className="btn btn-outline"
-            disabled={!cursors.length || isFetching}
-            onClick={() => turn(cursors.slice(0, -1))}
+          <PageTurns
+            mode="text"
+            previous={
+              cursors.length && !isFetching
+                ? () => turn(cursors.slice(0, -1))
+                : undefined
+            }
+            next={
+              data?.nextCursor && !isFetching
+                ? () => turn([...cursors, data.nextCursor])
+                : undefined
+            }
           >
-            <ChevronLeft size={16} />
-            上一页
-          </button>
-          {cursors.length + 1}
-          <button
-            className="btn btn-outline"
-            disabled={!data?.nextCursor || isFetching}
-            onClick={() => data && turn([...cursors, data.nextCursor])}
-          >
-            下一页
-            <ChevronRight size={16} />
-          </button>
+            {cursors.length + 1}
+          </PageTurns>
         </div>
       )}
     </article>

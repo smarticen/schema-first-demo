@@ -1,3 +1,4 @@
+import { CheckField } from "../components/controls";
 import { useState } from "react";
 import { useMutation, useQuery } from "@connectrpc/connect-query";
 import { Check, ChevronRight, RefreshCw } from "lucide-react";
@@ -8,13 +9,8 @@ import {
 import type { CaseReview } from "@gen/wiki/v1/wiki_pb";
 import { message, type WorkspaceProps } from "../app/workspace";
 import { useViewDelivery } from "../app/useViewDelivery";
+import { caseActionLabels as actionName } from "@gen/wiki/rules";
 import { locate, splitRef } from "./Raw";
-
-const actionName: Record<string, string> = {
-  create: "新建",
-  update: "替换全文",
-  append: "追加",
-};
 
 type CaseProps = Pick<WorkspaceProps, "space" | "open" | "refresh" | "notify">;
 
@@ -104,10 +100,9 @@ function Proposal({
             decide(true);
           }}
         >
-          <label className="check">
-            <input type="checkbox" required />
+          <CheckField required>
             我已核对原件和解决方案，确认{actionName[proposal.action]}这份案例
-          </label>
+          </CheckField>
           <div className="row">
             <button className="btn btn-primary" type="submit" disabled={busy}>
               <Check size={15} /> 确认并写入

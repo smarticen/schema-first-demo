@@ -25,6 +25,23 @@ export const findingKinds = {
 } as const;
 export type FindingKind = keyof typeof findingKinds;
 export const findingOrder = Object.keys(findingKinds) as FindingKind[];
+export const headline = new Set<FindingKind>([
+  "conflict",
+  "source_sync_failed",
+  "parse_error",
+  "stale",
+  "pending_entity",
+]);
+export const concerned = new Set<FindingKind>([
+  "source_sync_failed",
+  "parse_error",
+  "refresh_error",
+  "document_error",
+]);
+export function findingTone(kind: FindingKind) {
+  if (kind === "conflict" || concerned.has(kind)) return "danger";
+  return kind === "stale" ? "warn" : "accent";
+}
 
 export function findingKind(kind: string): FindingKind {
   return Object.hasOwn(findingKinds, kind) ? (kind as FindingKind) : "other";

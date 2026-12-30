@@ -36,6 +36,7 @@ type traversal struct {
 	emit        Sink
 	seen        map[string]bool
 	limit       int
+	blocked     map[string]bool
 	attachments map[string][]string
 }
 
@@ -61,12 +62,18 @@ func (t traversal) inventoryError(err error) error {
 	return ErrIncomplete
 }
 
-type kmsWalk struct {
-	traversal
-	blocked map[string]bool
+func (c *client) traversal(known map[string]string, emit Sink) traversal {
+	return traversal{known: known, emit: emit, limit: c.limit, seen: map[string]bool{}, blocked: map[string]bool{}}
 }
 
-func (t kmsWalk) suspend(parent string) error {
+func (t traversal) complete(err error) error {
+	if err == nil && len(t.blocked) != 0 {
+		return ErrIncomplete
+	}
+	return err
+}
+
+func (t traversal) suspend(parent string) error {
 	if t.blocked[parent] {
 		return nil
 	}
@@ -78,15 +85,11 @@ func (t kmsWalk) suspend(parent string) error {
 }
 
 func (c *kms) Walk(ctx context.Context, known map[string]string, emit Sink) error {
-	t := kmsWalk{traversal{known: known, emit: emit, seen: map[string]bool{}, limit: c.limit}, map[string]bool{}}
-	err := c.walk(ctx, t)
-	if err == nil && len(t.blocked) != 0 {
-		return ErrIncomplete
-	}
-	return err
+	t := c.traversal(known, emit)
+	return t.complete(c.walk(ctx, t))
 }
 
-func (c *kms) walk(ctx context.Context, t kmsWalk) error {
+func (c *kms) walk(ctx context.Context, t traversal) error {
 	if c.space != "" {
 		return t.inventoryError(c.pages(ctx, t, "?type=page&spaceKey="+url.QueryEscape(c.space), ""))
 	}
@@ -104,21 +107,25 @@ func (c *kms) walk(ctx context.Context, t kmsWalk) error {
 	return c.descendants(ctx, t, c.parent)
 }
 
-func (c *kms) descendants(ctx context.Context, t kmsWalk, id string) error {
+func (c *kms) descendants(ctx context.Context, t traversal, id string) error {
 	key := "page:" + id
 	if t.blocked[key] {
 		return nil
 	}
 	uri := "/" + id + "/child/page?type=page"
 	err := c.pages(ctx, t, uri, key)
-	// A denied child collection says nothing about its siblings.
+	return t.collectionResult(key, err)
+}
+
+// A denied collection only suspends its parent, never its siblings.
+func (t traversal) collectionResult(key string, err error) error {
 	if errors.Is(err, ErrLost) {
 		return t.suspend(key)
 	}
 	return err
 }
 
-func (c *kms) pages(ctx context.Context, t kmsWalk, uri, parent string) error {
+func (c *kms) pages(ctx context.Context, t traversal, uri, parent string) error {
 	return c.list(ctx, t, uri+"&expand=version,ancestors,body.view", "page", parent, func(v confluenceEntry) error {
 		for _, ancestor := range v.Ancestors {
 			if t.blocked["page:"+ancestor.ID] {
@@ -155,7 +162,7 @@ func (c *kms) batch(ctx context.Context, uri string, start int) (confluenceBatch
 	return page, nil
 }
 
-func (c *kms) list(ctx context.Context, t kmsWalk, uri, kind, parent string, each func(confluenceEntry) error) error {
+func (c *kms) list(ctx context.Context, t traversal, uri, kind, parent string, each func(confluenceEntry) error) error {
 	for start := 0; start <= c.limit; {
 		page, err := c.batch(ctx, uri, start)
 		if err != nil {
@@ -180,7 +187,7 @@ func (c *kms) list(ctx context.Context, t kmsWalk, uri, kind, parent string, eac
 	return ErrIncomplete
 }
 
-func (t kmsWalk) stage(rows []confluenceEntry, kind, parent string) error {
+func (t traversal) stage(rows []confluenceEntry, kind, parent string) error {
 	if t.emit.ObservePage == nil {
 		return nil
 	}
@@ -198,7 +205,7 @@ func (t kmsWalk) stage(rows []confluenceEntry, kind, parent string) error {
 	return t.emit.ObservePage(items)
 }
 
-func (t kmsWalk) metadata(v confluenceEntry, kind, parent string) (Item, error) {
+func (t traversal) metadata(v confluenceEntry, kind, parent string) (Item, error) {
 	item := Item{Key: kind + ":" + v.ID, Container: parent, Kind: kind, Title: v.Title, Filename: v.Title}
 	if !objectKey.MatchString(v.ID) || v.Title == "" {
 		return item, ErrIncomplete
@@ -211,7 +218,7 @@ func (t kmsWalk) metadata(v confluenceEntry, kind, parent string) (Item, error) 
 	return item, nil
 }
 
-func (c *kms) remoteItem(t kmsWalk, v confluenceEntry, kind, parent string) (Item, error) {
+func (c *kms) remoteItem(t traversal, v confluenceEntry, kind, parent string) (Item, error) {
 	item, err := t.metadata(v, kind, parent)
 	if err != nil {
 		return item, err
@@ -219,7 +226,7 @@ func (c *kms) remoteItem(t kmsWalk, v confluenceEntry, kind, parent string) (Ite
 	return item, t.add(item.Key)
 }
 
-func (c *kms) page(ctx context.Context, t kmsWalk, v confluenceEntry, parent string) error {
+func (c *kms) page(ctx context.Context, t traversal, v confluenceEntry, parent string) error {
 	item, err := c.remoteItem(t, v, "page", parent)
 	if err != nil {
 		return err
@@ -237,14 +244,10 @@ func (c *kms) page(ctx context.Context, t kmsWalk, v confluenceEntry, parent str
 	err = c.list(ctx, t, "/"+v.ID+"/child/attachment?expand=version", "attachment", item.Key, func(a confluenceEntry) error {
 		return c.attachment(ctx, t, a, item.Key)
 	})
-	// Loss of the attachment list does not establish loss of the entire space.
-	if errors.Is(err, ErrLost) {
-		return t.suspend(item.Key)
-	}
-	return err
+	return t.collectionResult(item.Key, err)
 }
 
-func (c *kms) attachment(ctx context.Context, t kmsWalk, a confluenceEntry, parent string) error {
+func (c *kms) attachment(ctx context.Context, t traversal, a confluenceEntry, parent string) error {
 	item, err := c.remoteItem(t, a, "attachment", parent)
 	if err != nil {
 		return err

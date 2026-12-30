@@ -1,27 +1,16 @@
+import {
+  AddRow,
+  NamedOptions,
+  PageTurns,
+  RemoveRow,
+  RowTools,
+} from "../components/controls";
 import { useState } from "react";
 import "../styles/blueprint.css";
 import type { pointOptions } from "../data/attributeValues";
-import {
-  callUnaryMethod,
-  createConnectQueryKey,
-  useQuery,
-  useTransport,
-} from "@connectrpc/connect-query";
-import { useQueries } from "@tanstack/react-query";
+import { useQuery } from "@connectrpc/connect-query";
 import { Popover } from "radix-ui";
-import {
-  ArrowDown,
-  ArrowUp,
-  Check,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  CopyPlus,
-  GitBranch,
-  Plus,
-  Search,
-  Trash2,
-} from "lucide-react";
+import { Check, ChevronDown, CopyPlus, GitBranch, Search } from "lucide-react";
 import { browseDirectory } from "@gen/wiki/v1/wiki-WikiService_connectquery";
 import type { PageListing } from "@gen/wiki/v1/wiki_pb";
 import type {
@@ -31,7 +20,7 @@ import type {
 } from "@gen/metaschema/v1/metaschema_pb";
 import type { Moves } from "../data/mergeDefinitions";
 import { useDelayed } from "../app/QuickFind";
-import { activeRead, visibleData } from "../data/queryAccess";
+import { activeRead, visibleData, useLookups } from "../data/queryAccess";
 import { useOrderPage } from "./OrderPage";
 import {
   collections,
@@ -67,32 +56,17 @@ export function useSetOwners(
   pages: PageListing[],
   sets: OrderedSet[],
 ) {
-  const transport = useTransport();
   const owners = new Map(
     pages.filter((p) => p.topicId && !p.archived).map((p) => [p.topicId, p]),
   );
   const missing = [...new Set(sets.map((s) => s.ownerId))].filter(
     (id) => id && !owners.has(id),
   );
-  const responses = useQueries({
-    queries: missing.map((id) => {
-      const input = lookup(space, id);
-      return {
-        queryKey: createConnectQueryKey({
-          schema: browseDirectory,
-          input,
-          transport,
-          cardinality: "finite",
-        }),
-        queryFn: ({ signal }: { signal: AbortSignal }) =>
-          callUnaryMethod(transport, browseDirectory, input, { signal }),
-        enabled: !!space,
-        gcTime: 0,
-        retry: false,
-        refetchOnWindowFocus: "always" as const,
-      };
-    }),
-  });
+  const responses = useLookups(
+    browseDirectory,
+    missing.map((id) => lookup(space, id)),
+    { enabled: !!space, refetchOnWindowFocus: "always" },
+  );
   for (const [i, response] of responses.entries()) {
     const page = visibleData(response)?.items.find(
       (p) => p.topicId === missing[i] && !p.archived,
@@ -230,11 +204,7 @@ function OwnerResults(props: PickerProps) {
             }}
           >
             <option value="*">全部类型</option>
-            {available.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.title}
-              </option>
-            ))}
+            <NamedOptions items={available} />
           </select>
         )}
       </div>
@@ -285,24 +255,12 @@ function OwnerResults(props: PickerProps) {
             第 {history.length + 1} 页
             {receiving ? " · 按合并后类型筛选" : " · 共 " + data.total + " 项"}
           </small>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="上一页"
-            disabled={!cursor}
-            onClick={() => setHistory(history.slice(0, -1))}
-          >
-            <ChevronLeft size={16} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="下一页"
-            disabled={!next}
-            onClick={() => next && setHistory([...history, next])}
-          >
-            <ChevronRight size={16} />
-          </button>
+          <PageTurns
+            previous={
+              cursor ? () => setHistory(history.slice(0, -1)) : undefined
+            }
+            next={next ? () => setHistory([...history, next]) : undefined}
+          />
         </div>
       )}
     </>
@@ -389,14 +347,7 @@ function Branch({ branch, live, set, remove, duplicate }: BranchProps) {
         <small className={changed ? "revision-change" : "muted"}>
           {changed ? "待复核 · " : ""}顺序修订 {branch.revision}
         </small>
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="删除分支"
-          onClick={remove}
-        >
-          <Trash2 size={14} />
-        </button>
+        <RemoveRow label="删除分支" onClick={remove} />
       </div>
       {duplicate && <small role="alert">同一清单里的分支名称不能重复。</small>}
       {live && revise(branch, live).revision !== branch.revision && (
@@ -428,34 +379,12 @@ function Branch({ branch, live, set, remove, duplicate }: BranchProps) {
                 })
               }
             />
-            <div className="member-tools">
-              <button
-                type="button"
-                className="icon-btn"
-                disabled={!i}
-                aria-label={"上移成员 " + (i + 1)}
-                onClick={() => edit({ members: reorder(members, i, -1) })}
-              >
-                <ArrowUp size={14} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                disabled={i === members.length - 1}
-                aria-label={"下移成员 " + (i + 1)}
-                onClick={() => edit({ members: reorder(members, i, 1) })}
-              >
-                <ArrowDown size={14} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={"删除成员 " + (i + 1)}
-                onClick={() => edit({ members: reorder(members, i) })}
-              >
-                <Trash2 size={14} />
-              </button>
-            </div>
+            <RowTools
+              member
+              index={i}
+              size={members.length}
+              move={(delta) => edit({ members: reorder(members, i, delta) })}
+            />
           </li>
         ))}
       </ol>
@@ -464,14 +393,12 @@ function Branch({ branch, live, set, remove, duplicate }: BranchProps) {
           本分支有重名成员，请修改「{[...repeated].join("」「")}」。
         </small>
       )}
-      <button
-        type="button"
-        className="plain-action secondary"
+      <AddRow
+        size={14}
         onClick={() => edit({ members: [...members, draftMember()] })}
       >
-        <Plus size={14} />
         添加成员
-      </button>
+      </AddRow>
     </section>
   );
 }
@@ -549,14 +476,11 @@ export function OrderedSets({
                 value={set.label}
                 onChange={(e) => change({ label: e.target.value })}
               />
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="删除清单"
+              <RemoveRow
+                size={15}
+                label="删除清单"
                 onClick={() => patch({ orderedSets: reorder(sets, i) })}
-              >
-                <Trash2 size={15} />
-              </button>
+              />
             </div>
             <div className="set-owner">
               <span>所属对象</span>
@@ -586,36 +510,23 @@ export function OrderedSets({
               />
             ))}
             <div className="row order-actions">
-              <button
-                type="button"
-                className="plain-action secondary"
+              <AddRow
+                icon={GitBranch}
+                size={14}
                 onClick={() =>
                   change({ branches: [...set.branches, draftBranch()] })
                 }
               >
-                <GitBranch size={14} />
                 添加分支
-              </button>
-              <button
-                type="button"
-                className="plain-action secondary"
-                onClick={() => add(set)}
-              >
-                <CopyPlus size={14} />
+              </AddRow>
+              <AddRow icon={CopyPlus} size={14} onClick={() => add(set)}>
                 为另一对象单独排序
-              </button>
+              </AddRow>
             </div>
           </section>
         );
       })}
-      <button
-        className="plain-action secondary"
-        type="button"
-        onClick={() => add()}
-      >
-        <Plus size={15} />
-        新建有序清单
-      </button>
+      <AddRow onClick={() => add()}>新建有序清单</AddRow>
     </>
   );
 }

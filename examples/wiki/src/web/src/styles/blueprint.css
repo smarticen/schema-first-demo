@@ -1,3 +1,5 @@
+@reference "./theme.css";
+
 .draft > .saved-summary,
 .blueprint-issue {
   margin: 9px 0;
@@ -17,15 +19,12 @@
   color: var(--fg-secondary);
 }
 .blueprint-form .field-help {
-  color: var(--fg-muted);
-  font-size: 13px;
+  @apply text-quiet text-detail;
   margin-bottom: 7px;
 }
 .ordered-set,
 .blueprint-form .question {
-  display: grid;
-  gap: 12px;
-  grid-template-columns: minmax(0, 1fr);
+  @apply field-grid gap-group;
   border-top: 1px solid var(--border);
   padding: 16px 0;
 }
@@ -63,27 +62,20 @@
 .range-endpoint,
 .order-members li,
 .attribute-pair {
-  display: flex;
+  @apply control-row min-w-zero;
   gap: 7px;
-  align-items: center;
-  min-width: 0;
 }
 .set-owner > span,
 .order-previous,
 .range-endpoint > span,
 .attribute-input > span {
-  color: var(--fg-secondary);
-  font-size: 13px;
-  flex: none;
+  @apply text-subtitle text-detail flex-none;
 }
 .set-owner > span {
   padding-inline: 9px;
 }
 .owner-picker.input {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  @apply control-row justify-between gap-control;
   padding-block: 5px;
 }
 .owner-picker:disabled {
@@ -110,26 +102,20 @@
   padding: 6px 0;
   background: transparent;
   box-shadow: none;
-  flex: 1;
+  @apply flex-1 min-w-zero;
 }
 .order-popover select.input {
   flex: 0 1 38%;
-  min-width: 0;
+  @apply min-w-zero text-quiet;
   padding: 5px;
   border: 0;
   background: var(--bg-subtle);
-  color: var(--fg-muted);
   text-overflow: ellipsis;
 }
-.order-popover input.input {
-  min-width: 0;
-}
 .owner-pagination {
-  display: flex;
-  align-items: center;
+  @apply control-row text-quiet;
   gap: 5px;
   padding: 5px 4px 0 8px;
-  color: var(--fg-muted);
   border-top: 1px solid var(--border);
 }
 .owner-pagination small {
@@ -185,11 +171,9 @@
 }
 .order-members .position {
   width: 20px;
-  font-size: 12px;
-  color: var(--fg-muted);
+  @apply text-caption text-quiet flex-none;
   text-align: center;
   font-variant-numeric: tabular-nums;
-  flex: none;
 }
 .order-members .input {
   flex: 1 1 0;
@@ -212,12 +196,9 @@
   overflow-wrap: anywhere;
 }
 .range-segment {
-  display: grid;
+  @apply field-grid inset-panel;
   gap: 9px;
-  grid-template-columns: minmax(0, 1fr);
-  background: var(--bg-subtle);
   padding: 12px;
-  border-radius: 6px;
 }
 .range-segment .plain-action {
   justify-self: start;
@@ -235,37 +216,29 @@
 .range-preview > div,
 .question-axes,
 .shared-questions > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
+  @apply control-row flex-wrap gap-control;
   padding-top: 5px;
 }
 .range-preview span {
-  color: var(--fg);
-  background: var(--bg-active);
-  font-size: 13px;
+  @apply item-active text-detail;
   line-height: 1.4;
   padding: 2px 7px;
   border-radius: 4px;
 }
 .shared-questions,
 .question-axes > span {
-  color: var(--fg-muted);
-  font-size: 13px;
+  @apply text-quiet text-detail;
 }
 .shared-questions {
   padding-bottom: 12px;
 }
 .review-coverage {
   margin-top: 10px;
-  font-size: 13px;
+  @apply text-detail;
   line-height: 1.6;
 }
 .attribute-input {
-  display: grid;
-  gap: 6px;
-  grid-template-columns: minmax(0, 1fr);
+  @apply field-grid gap-compact;
 }
 .attribute-input .plain-action {
   justify-self: start;
@@ -282,9 +255,7 @@
   .member-tools {
     opacity: 1;
   }
-  .range-endpoint {
-    flex-wrap: wrap;
-  }
+  .range-endpoint,
   .attribute-pair {
     flex-wrap: wrap;
   }
@@ -304,12 +275,8 @@
 }
 .question-meaning,
 .question-removed {
-  overflow-wrap: anywhere;
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
+  @apply wrap-anywhere flex items-baseline flex-wrap text-control;
   gap: 4px 10px;
-  font-size: 14px;
 }
 .question-meaning small,
 .question-removed small {
@@ -326,9 +293,7 @@
 }
 .review-ranges {
   margin-block: 14px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  @apply field-grid gap-control;
 }
 .review-pair {
   display: grid;
@@ -355,7 +320,7 @@
   background: var(--bg-subtle);
   padding: 2px 7px;
   border-radius: 4px;
-  font-size: 13px;
+  @apply text-detail;
 }
 .review-members [data-change] {
   background: var(--warn-soft);
@@ -373,8 +338,7 @@
   color: var(--fg-secondary);
 }
 .range-probe {
-  color: var(--fg-secondary);
-  font-size: 13px;
+  @apply text-subtitle text-detail;
 }
 .range-probe .row,
 .range-probe p {
@@ -387,7 +351,7 @@
   padding-top: 6px;
 }
 .impact-pages > summary {
-  font-size: 14px;
+  @apply text-control;
   font-weight: 500;
   padding-block: 4px;
   cursor: pointer;
@@ -422,22 +386,21 @@
   top: var(--bar-height);
   z-index: 3;
   background: var(--bg);
-  gap: 4px;
+  @apply gap-tight;
   padding-block: 3px;
   margin-top: 5px;
   border-bottom: 1px solid var(--border);
 }
 .blueprints .draft-bar > .muted {
   margin-right: auto;
-  font-size: 13px;
+  @apply text-detail;
 }
 .blueprints .blueprint-switch {
   color: var(--fg);
 }
 
 .blueprint-page {
-  min-width: 0;
-  overflow-wrap: anywhere;
+  @apply min-w-zero wrap-anywhere;
   scroll-margin-top: 118px;
 }
 .blueprint-page :is(input, textarea, select, button, summary) {
@@ -475,10 +438,7 @@
 }
 .blueprint-line,
 .row-preview {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
+  @apply control-row gap-tight min-w-zero;
 }
 .blueprint-page .row-preview {
   flex: 1;
@@ -492,8 +452,7 @@
 .blueprint-line .row-kind,
 .row-preview span:last-child,
 .blueprint-line .row-flags {
-  font-size: 13px;
-  color: var(--fg-muted);
+  @apply text-detail text-quiet;
 }
 .blueprint-line .row-kind {
   cursor: pointer;
@@ -528,20 +487,17 @@
 .property-list .property-input,
 .property-list .row-name {
   flex: 0 1 142px;
-  min-width: 0;
-  color: var(--fg-muted);
+  @apply min-w-zero text-quiet;
 }
 /* Mirror the single-line name for height only. Wrapping never enters the
    draft, and both short and long names keep the type column aligned. */
 .property-input {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  @apply field-grid;
 }
 .property-input::after,
 .property-input textarea {
   grid-area: 1 / 1;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  @apply whitespace-pre-wrap wrap-anywhere;
 }
 .property-input::after {
   content: attr(data-name);
@@ -557,17 +513,14 @@
 }
 .property-list .row-kind,
 .property-list .row-preview span:last-child {
-  font-size: 14px;
-  color: var(--fg);
+  @apply text-control text-ink;
 }
 .property-list .row-preview span:last-child {
   padding-left: 10px;
   min-width: 0;
 }
 .property-hint {
-  color: var(--fg-muted);
-  font-size: 13px;
-  overflow-wrap: anywhere;
+  @apply text-quiet text-detail wrap-anywhere;
 }
 .page-property .property-hint {
   margin: 0 4px 5px 32px;
@@ -591,9 +544,7 @@
   margin-block: 24px;
 }
 .page-section .row-name {
-  font-size: var(--heading-2);
-  font-weight: var(--heading-weight);
-  line-height: var(--heading-line);
+  @apply section-heading;
 }
 .page-section .block-preview {
   margin: 10px 7px 0;
@@ -622,7 +573,7 @@
   flex-basis: 145px;
 }
 .blueprint-options .field-title {
-  font-size: 15px;
+  @apply text-section;
   font-weight: 500;
   margin-top: 22px;
 }
@@ -656,7 +607,7 @@
     order: 2;
     opacity: 1;
     margin-left: auto;
-    gap: 6px;
+    @apply gap-compact;
   }
   .blueprint-line .icon-btn {
     width: 34px;
@@ -668,10 +619,8 @@
   }
 }
 .block-preview .skeleton-lines {
-  flex: 1;
-  min-width: 0;
+  @apply flex-1 min-w-zero gap-control;
   min-height: 0;
-  gap: 8px;
   border: 0;
   place-items: stretch;
 }
@@ -706,24 +655,18 @@
 }
 .sample-picker,
 .sample-picker label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
+  @apply control-row gap-compact min-w-zero;
 }
 .sample-picker {
   margin: 6px;
-  flex-wrap: wrap;
-  color: var(--fg-muted);
-  font-size: 13px;
+  @apply flex-wrap text-quiet text-detail;
 }
 .sample-picker select {
-  min-width: 0;
+  @apply min-w-zero text-ink;
   max-width: min(290px, 52vw);
   overflow: hidden;
   text-overflow: ellipsis;
   padding: 4px 6px;
-  color: var(--fg);
   background: var(--bg-subtle);
   border: 0;
   border-radius: 4px;
@@ -737,6 +680,5 @@
 }
 .sample-empty {
   margin: 6px;
-  color: var(--fg-muted);
-  font-size: 14px;
+  @apply text-quiet text-control;
 }

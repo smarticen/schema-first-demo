@@ -22,7 +22,7 @@ go run ./cmd/sf tools install
 | [Todo](examples/todo/README.md) | [任务服务与审计事件](examples/todo/proto/api/todo/v1/todo.proto) | `task --dir examples/todo dev` |
 | [Wiki](examples/wiki/README.md) | [多域服务](examples/wiki/proto/api/)和[业务绑定](examples/wiki/schema/bindings/app.yaml) | `task --dir examples/wiki dev` |
 
-两个应用都使用 Go 服务和本地 SQLite，默认地址为 [127.0.0.1:8000](http://127.0.0.1:8000/)。一次启动一个，按 Ctrl+C 停止。Todo 可以直接添加任务，Wiki 首次注册后会打开自然观察手册。
+两个应用都使用 Go 服务，默认使用本地 SQLite。Wiki 也可以[选用 PostgreSQL](examples/wiki/README.md#选择数据库)保存全部业务数据。默认地址为 [127.0.0.1:8000](http://127.0.0.1:8000/)。一次启动一个，按 Ctrl+C 停止。Todo 可以直接添加任务，Wiki 首次注册后会打开自然观察手册。
 
 两个示例都在 `proto/` 定义协议，在 `schema/` 维护 SQL 和绑定。应用入口在 `src/cmd/server/main.go`，业务和测试在 `src/`，页面在 `src/web/`。开发库默认在各应用的 `data/<应用名>.db`。
 

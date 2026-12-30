@@ -1,25 +1,6 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { errorI18nKey, formatContractError } from "@gen/sdk";
-
-const labels = new Map([
-  ["err.meta_schema.not_found", "找不到这份页面蓝图，请重新加载页面类型。"],
-  [
-    "err.meta_schema.invalid_argument",
-    "蓝图内容不完整，请核对页面类型、属性和板块。",
-  ],
-  [
-    "err.meta_schema.version_conflict",
-    "这份蓝图已有新修改，请先核对最新保存的内容。",
-  ],
-  ["err.source.not_found", "这份原件已移除或暂时无法访问。"],
-  ["err.source.invalid_argument", "请核对来源名称、连接设置和原文内容。"],
-  ["err.space.not_found", "该空间已移除或暂时无法访问。"],
-  ["err.space.invalid_argument", "请核对空间名称和更新计划。"],
-  ["err.space.version_conflict", "空间设置已有新修改，请重新加载后再试。"],
-  ["err.wiki_page.not_found", "该页面已移除或暂时无法访问。"],
-  ["err.wiki_page.invalid_argument", "页面内容不完整，请核对原文和引用。"],
-  ["err.wiki_page.version_conflict", "该页面已有新修改，请重新加载后再试。"],
-]);
+import { contractErrorLabels as labels } from "@gen/wiki/rules";
 
 export function contractMessage(error: ConnectError) {
   const key = errorI18nKey(error);
