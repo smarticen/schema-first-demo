@@ -35,7 +35,7 @@ func TestMembership(test *testing.T) {
 	if err := store.Manage(ctx, "test", "alice", "create", biz.Member{}); err != nil {
 		test.Fatal(err)
 	}
-	if err := store.Invite(ctx, "id", "test", "bob", "editor", "digest"); err != nil {
+	if err := store.Invite(biz.WithUser(ctx, biz.Account{Email: "alice"}), "id", "test", "bob", "editor", "digest"); err != nil {
 		test.Fatal(err)
 	}
 	if _, _, err := store.Accept(biz.WithUser(ctx, biz.Account{Email: "alice"}), "digest"); err == nil {

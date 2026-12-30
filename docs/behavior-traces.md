@@ -1,20 +1,10 @@
 # 业务轨迹与 Lean 模型
 
-应用决定哪些业务事实可观测，例如事务已经提交、外部调用已经返回、队列消息已处理。框架只读取服务全名、实例标识和按顺序记录的状态变化。任何语言都可以产生相同的 JSON。应用无需依赖 `sf` 运行时。
+这份协议供框架维护者检查行为模型使用。运行 `task test:models` 可检查[轨迹解析和拒绝用例](../internal/modelproof/traces_test.go)。`task test:formal` 从框架的[作业契约](../proto/testdata/behavior/v1/behavior.proto)、[程序](../formal/lean/tests/Job.lean)和[固定轨迹](../formal/lean/tests/job-traces.json)独立重放证明。Todo 与 Wiki 的 `task verify` 不采集或导出轨迹。
 
-## 从测试采集
+## 独立重放
 
-在项目目录执行下列命令。第一步要求所有输入 Cell 声明行为，并用本次应用测试的输出验证这些行为。第二步从头构建并采样，与保存的证据包逐字节比对。导出路径必须是新目录。
-
-```sh
-work=$(mktemp -d)
-sf verify --require-behavior --require-traces --evidence-out "$work/observed"
-sf verify --require-behavior --require-traces --check-evidence "$work/observed"
-```
-
-`--require-traces` 启用 Lean 检查。每次验收都生成独立的临时文件路径，通过环境变量 `SF_BEHAVIOR_TRACES` 传给应用测试。Go 和 fullstack 目标在业务模块运行 `go test -count=1 -v ./...`，避免命中测试缓存。业务与生成代码同模块时就在该模块采集。TypeScript 后端通过项目的 `npm test` 采集。一次验收由应用指定一个写入者，多个测试的记录应先汇总再写入。缺文件、空文件、符号链接或无有效执行都会使验收失败。
-
-应用可在集成测试或现有观测工具中完成投影。根据请求辨认动作，从调用结果、数据库提交记录或其他独立输出确定目标状态。不要从契约枚举期望路径充当观测。测试应先核实操作与业务数据，再生成记录。失败、重试、取消等结果是否可观察由应用声明。
+按[作业模型的独立重放](../formal/lean/README.md#作业模型的独立重放)从原始描述符生成证书，再用同一份轨迹复核。作业样本覆盖重试后成功与取消两条路径。它们只用于检验框架，不代表任何线上操作已实际发生。
 
 ## 轨迹文件
 
@@ -40,16 +30,18 @@ sf verify --require-behavior --require-traces --check-evidence "$work/observed"
 - 对象字段区分大小写，必须齐全、唯一且无额外字段。所有已声明的图都要有样本，全部声明转移都要被观察到。只有初始终态且无边的模型可以单独验证模型和精化，无法提供非空执行样本。
 - 记录会进入证书和证据包。使用稳定的测试标识，避免真实主键、身份凭证、正文、时间戳和其他敏感数据。重新比对证据时，顺序和编码也要一致。
 
-## 外部采样和程序证明
+## 测试工程与程序证明
 
-如已有外部采样器，直接提供文件即可。输入作为数据读取。框架不自动执行项目里发现的脚本或证明。
+复核另一份测试输入时，先从请求确定动作，再用调用结果、提交记录等独立输出确定目标状态。只按契约枚举期望路径无法检验真实执行。轨迹可以由任意语言生成。
+
+下面假设当前目录是可信的框架测试模型，`$project` 指向已构建的对应工程，`run.json` 是预先准备的轨迹。第一条命令检查轨迹和生成产物，第二条再检查程序精化。
 
 ```sh
-sf prove --require-behavior --traces run.json
-sf prove --require-behavior --traces run.json --refinement proofs/Program.lean
+sf prove --generated "$project" --require-behavior --traces run.json
+sf prove --generated "$project" --require-behavior --traces run.json --refinement proofs/Program.lean
 ```
 
-`sf verify` 也可将 `--require-traces` 与 `--refinement proofs/Program.lean` 联用。**只对可信 Lean 文件使用 `--refinement`**。路径相对调用目录解析。复核时需要同样的选项和实现文件。
+`--generated` 会运行工程的初始化代码。**只对可信 Lean 文件使用 `--refinement`**。路径相对调用目录解析。复核时需要同样的选项和实现文件。
 
 | 输入 | Lean 给出的结论 |
 | --- | --- |
@@ -61,6 +53,6 @@ sf prove --require-behavior --traces run.json --refinement proofs/Program.lean
 
 `--evidence-out` 保存原始 `behavior-traces.json`。Lean 独立解析该文件并比对证书中的有序记录，`--check-evidence` 还会比对原始字节。在可信的证据包里运行 `sh replay.sh` 即可从源码重放。证明覆盖观测序列与给定程序模型的关系。采样器是否忠实、未记录的执行、隐藏字段是否相同，以及编译产物与 Lean 程序是否完全等价，仍需独立验证。
 
-[Lean 理论](../formal/lean/SfCore/BehaviorTrace.lean) · [接入步骤](../formal/lean/README.md#验证应用) · [Todo 示例](../examples/todo/README.md#行为契约) · [Wiki 示例](../examples/wiki/README.md#业务轨迹与-lean-证明)
+[Lean 理论](../formal/lean/SfCore/BehaviorTrace.lean) · [作业模型的独立重放](../formal/lean/README.md#作业模型的独立重放) · [精化与轨迹反例](../internal/modelproof/refinement_test.go)
 
 需要检查采样之外的输入时可[验证生产决策函数](behavior-decisions.md)，独立运行或与轨迹一起验证。

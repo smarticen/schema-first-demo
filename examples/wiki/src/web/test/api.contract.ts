@@ -49,8 +49,8 @@ export async function checkContracts() {
   const client = createBrowserClients({ baseUrl: "/rpc" })[
     "wiki.v1.WikiService"
   ];
-  // @ts-expect-error the streaming binding must be used for LiveDocument
-  client.liveDocument();
+  // @ts-expect-error standard Yjs binary frames are not RPC request fields
+  await client.documentStatus({ payload: "ignored" });
   // @ts-expect-error updates take a FieldMask, never the HTTP query string
   await client.updateWikiPage({ wikiPage: item, updateMask: "title" });
 }

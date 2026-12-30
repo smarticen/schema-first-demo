@@ -1,7 +1,6 @@
 package sfapp
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -107,8 +106,8 @@ func savedResources(previous fs.FS) ([]*codegen.ResourceSpec, error) {
 		return nil, err
 	}
 	var state projectStateFile
-	if err := json.Unmarshal(raw, &state); err != nil || state.Version != 1 || len(state.Files) == 0 {
-		return nil, fmt.Errorf("invalid %s", projectState)
+	if err := state.decode(raw); err != nil {
+		return nil, err
 	}
 	sources := map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(state.Files)) {

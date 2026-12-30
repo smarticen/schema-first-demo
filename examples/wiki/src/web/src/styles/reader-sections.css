@@ -1,0 +1,35 @@
+.reader-heading {
+  scroll-margin-top: 74px;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.reader-heading:focus {
+  outline: none;
+}
+.reader-heading.section-target {
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+.reader-heading .section-copy {
+  margin-left: 5px;
+  vertical-align: middle;
+}
+.reader-heading .section-copy:hover,
+.reader-heading .section-copy:focus-visible {
+  color: var(--accent);
+}
+@media (hover: hover) and (pointer: fine) and (min-width: 641px) {
+  .reader-heading:not(:hover, :focus-within) .section-copy {
+    opacity: 0;
+  }
+}
+@media (pointer: coarse), (max-width: 640px) {
+  .reader-heading .section-copy {
+    height: 36px;
+    width: 36px;
+  }
+}
+.reader-heading .section-manual {
+  margin-block: 6px;
+  font-weight: 400;
+}

@@ -2,44 +2,43 @@ package biz
 
 import (
 	"context"
-	"encoding/json"
-	"slices"
 	"strings"
 
+	"github.com/go-kratos/kratos/v3/errors"
 	"github.com/google/uuid"
 
 	gen "example.com/wiki/internal/biz"
+	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 )
 
 func (work *Workspace) CreateMetaSchema(ctx context.Context, item *gen.MetaSchema) (*gen.MetaSchema, error) {
-	if err := work.validateBlueprint(ctx, item); err != nil {
-		return nil, err
+	if item == nil {
+		return nil, gen.ErrMetaSchemaInvalidArgument
 	}
-	return work.schemas.CreateMetaSchema(ctx, item)
+	item.ID, item.Version = uuid.Nil, 1
+	return work.saveDefinition(ctx, item, work.schemas.CreateMetaSchema)
 }
 
 func (work *Workspace) UpdateMetaSchema(ctx context.Context, item *gen.MetaSchema) (*gen.MetaSchema, error) {
-	if item == nil || item.ID == uuid.Nil {
+	if item == nil || item.ID == uuid.Nil || item.Version < 1 {
 		return nil, gen.ErrMetaSchemaInvalidArgument
 	}
-	_, keys, err := work.Diff(ctx, item.ID.String(), item.Properties, item.Blocks)
-	if err != nil {
-		return nil, err
-	}
-	if len(keys) > 0 {
-		return nil, gen.ErrMetaSchemaInvalidArgument
-	}
-	if err := work.validateBlueprint(ctx, item); err != nil {
-		return nil, err
-	}
-	return work.schemas.UpdateMetaSchema(ctx, item)
+	return work.saveDefinition(ctx, item, work.schemas.UpdateMetaSchema)
 }
 
-func choices(list string) []string {
-	return strings.FieldsFunc(list, func(value rune) bool { return strings.ContainsRune(",，、\n", value) })
-}
-func includesChoice(list, value string) bool {
-	return slices.ContainsFunc(choices(list), func(option string) bool { return strings.TrimSpace(option) == strings.TrimSpace(value) })
+type writeDefinition func(context.Context, *gen.MetaSchema) (*gen.MetaSchema, error)
+
+func (work *Workspace) saveDefinition(ctx context.Context, item *gen.MetaSchema, write writeDefinition) (*gen.MetaSchema, error) {
+	var saved *gen.MetaSchema
+	err := work.store.InTx(ctx, func(ctx context.Context) error {
+		if err := work.validateBlueprint(ctx, item); err != nil {
+			return err
+		}
+		var err error
+		saved, err = write(ctx, item)
+		return err
+	})
+	return saved, err
 }
 
 func validInstancePolicy(policy, choices string) bool {
@@ -47,42 +46,240 @@ func validInstancePolicy(policy, choices string) bool {
 }
 
 func (work *Workspace) validateBlueprint(ctx context.Context, item *gen.MetaSchema) error {
-	if item == nil {
-		return gen.ErrMetaSchemaInvalidArgument
+	next, err := definition(item)
+	if err != nil {
+		return err
 	}
-	if item.Kind == "" {
-		item.Kind = "entity"
-	}
-	if item.InstancePolicy == "" {
-		item.InstancePolicy = "free"
-	}
-	if item.Kind != "entity" && item.Kind != "record" {
-		return invalid("请选择实体或记录")
-	}
+	item.Kind, item.InstancePolicy, item.InstanceList = next.Kind, next.InstancePolicy, next.InstanceList
 	if !validInstancePolicy(item.InstancePolicy, strings.TrimSpace(item.InstanceList)) {
 		return invalid("请填写实体清单")
 	}
-	return work.validateProperties(ctx, item)
-}
-func (work *Workspace) validateProperties(ctx context.Context, item *gen.MetaSchema) error {
-	var fields []Field
-	if len(item.Properties) > 0 && json.Unmarshal(item.Properties, &fields) != nil {
-		return gen.ErrMetaSchemaInvalidArgument
+	if item.ID == uuid.Nil {
+		next.Id = ""
 	}
-	for _, field := range fields {
-		if field.Policy == "strict" && strings.TrimSpace(field.Options) == "" {
-			return invalid("请填写固定取值")
+	report, err := work.preview(ctx, item.SpaceId, next, retirement{})
+	if err != nil {
+		return err
+	}
+	if err = blocked(report); err != nil {
+		return err
+	}
+	item.Title, item.Hint = next.Title, next.Hint
+	item.Properties, item.Blocks = definitionJSON(next.Properties), definitionJSON(next.Blocks)
+	item.Questions, item.OrderedSets = definitionJSON(next.Questions), definitionJSON(next.OrderedSets)
+	item.CoverageReview = ""
+	if report.CoverageToken != "" && next.CoverageReview != "" {
+		if report.CoverageToken != next.CoverageReview {
+			return invalid("来源或清单已变化，请重新复核区间")
 		}
-		if field.Type != "relation" {
-			continue
+		item.CoverageReview = next.CoverageReview
+	}
+	return nil
+}
+
+func blocked(report *meta.SchemaChange) error {
+	if len(report.BlockedBy) > 0 {
+		return invalid(strings.Join(report.BlockedBy, "；"))
+	}
+	return nil
+}
+
+func (work *Workspace) PreviewEvolution(ctx context.Context, req *meta.PreviewEvolutionRequest) (*meta.SchemaChange, error) {
+	if req == nil || req.Proposed == nil {
+		return nil, gen.ErrMetaSchemaInvalidArgument
+	}
+	if req.Retirement != "" || req.TargetId != "" {
+		if req.Proposed.Id == "" {
+			return nil, invalid("请先选择已保存的页面类型")
 		}
-		target, err := work.schemas.GetMetaSchema(ctx, uuidFrom(field.Target))
+		if err := validateRetirement(retirement{req.Retirement, req.TargetId}); err != nil && req.Retirement != "restore" {
+			return nil, err
+		}
+	}
+	var report *meta.SchemaChange
+	err := work.store.InTx(ctx, func(ctx context.Context) error {
+		var err error
+		report, err = work.preview(ctx, req.SpaceId, req.Proposed, retirement{req.Retirement, req.TargetId})
+		if err == nil && len(report.BlockedBy) == 0 && req.Retirement == "" {
+			return work.previewExamples(ctx, req, report)
+		}
+		return err
+	})
+	return report, err
+}
+
+func (work *Workspace) preview(ctx context.Context, space string, proposed *blueprint, r retirement) (*meta.SchemaChange, error) {
+	if proposed == nil || proposed.SpaceId != "" && proposed.SpaceId != space {
+		return nil, gen.ErrMetaSchemaInvalidArgument
+	}
+	if err := work.check(ctx, space); err != nil {
+		return nil, err
+	}
+	e, err := work.evolution(ctx, space)
+	if err != nil {
+		return nil, err
+	}
+	proposed, err = e.previewTarget(proposed, r)
+	if err != nil {
+		return nil, err
+	}
+	proposed.SpaceId = space
+	canonicalize(proposed)
+	report, _, err := work.preparedPreview(ctx, e, proposed, r)
+	return report, err
+}
+
+func (work *Workspace) preparedPreview(ctx context.Context, e *evolution, proposed *blueprint, r retirement) (*meta.SchemaChange, *inboundMerge, error) {
+	move, err := e.effectiveExit(proposed.Id, r)
+	if err != nil {
+		return nil, nil, err
+	}
+	r = move
+	plan := e.inboundPlan(proposed, r)
+	staged := *e
+	if plan != nil {
+		staged.queued = plan.types
+	}
+	report := staged.preview(e.published.previewDraft(proposed), r)
+	if plan != nil {
+		plan.report(e, report)
+	}
+	if len(report.BlockedBy) == 0 {
+		if err := work.checkMerge(ctx, &staged, proposed, r, report); err != nil {
+			return nil, nil, err
+		}
+	}
+	if len(report.BlockedBy) > 0 && r.strategy == "merge" {
+		report.CoverageToken = ""
+	}
+	if r.strategy != "" && e.ledger.archived[proposed.Id] != nil {
+		e.markObsolete(report, r)
+	}
+	return report, plan, nil
+}
+
+// A client may preview a retirement by identity alone. With an editing
+// revision, reject stale previews before comparing old and new coverage.
+func (e *evolution) previewTarget(proposed *blueprint, r retirement) (*blueprint, error) {
+	if proposed.Id == "" {
+		return proposed, nil
+	}
+	stored := e.queued[proposed.Id]
+	if stored == nil {
+		return nil, gen.ErrMetaSchemaNotFound
+	}
+	if proposed.Version > 0 && proposed.Version != stored.Version {
+		return nil, errors.Conflict("VERSION_CONFLICT", "该蓝图已有新修改。请查看最新蓝图后重新预览。")
+	}
+	if r.strategy != "" {
+		return stored, nil
+	}
+	if proposed.SchemaKey != stored.SchemaKey {
+		return nil, invalid("类型标识不可更改")
+	}
+	return proposed, nil
+}
+
+func (work *Workspace) DeleteMetaSchema(ctx context.Context, id uuid.UUID) error {
+	stored, err := work.schemas.GetMetaSchema(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, err = work.RetireSchema(ctx, &meta.RetireSchemaRequest{SpaceId: stored.SpaceId, Id: id.String(), Version: stored.Version, Strategy: "archive"})
+	return err
+}
+
+func (work *Workspace) RetireSchema(ctx context.Context, req *meta.RetireSchemaRequest) (*meta.SchemaChange, error) {
+	if req == nil {
+		return nil, gen.ErrMetaSchemaInvalidArgument
+	}
+	var report *meta.SchemaChange
+	err := work.store.InTx(ctx, func(ctx context.Context) error {
+		if err := work.check(ctx, req.SpaceId); err != nil {
+			return err
+		}
+		e, err := work.evolution(ctx, req.SpaceId)
 		if err != nil {
 			return err
 		}
-		if target.SpaceId != item.SpaceId || target.Kind == "record" || target.ID == item.ID {
-			return invalid("关联目标必须是同一空间的其他实体类型")
+		if req.Strategy == "restore" && e.ledger.archived[req.Id] == nil {
+			if req.TargetId != "" {
+				return invalid("撤销停用时请选择原页面类型")
+			}
+			report, err = work.restoreType(ctx, e, req)
+			return err
 		}
+		report, err = work.stageRetirement(ctx, e, req)
+		return err
+	})
+	return report, err
+}
+func (work *Workspace) stageRetirement(ctx context.Context, e *evolution, req *meta.RetireSchemaRequest) (*meta.SchemaChange, error) {
+	item := e.queued[req.Id]
+	if item == nil {
+		return nil, gen.ErrMetaSchemaNotFound
+	}
+	if req.Version != item.Version {
+		return nil, errors.Conflict("VERSION", "蓝图已被更新，请刷新后重试")
+	}
+	r := retirement{req.Strategy, req.TargetId}
+	report, plan, err := work.preparedPreview(ctx, e, item, r)
+	if err != nil {
+		return nil, err
+	}
+	if err = blocked(report); err != nil {
+		return report, err
+	}
+	if req.MergeReview != report.CoverageToken {
+		return report, invalid("请重新预览合并并确认受影响的关联、清单和属性")
+	}
+	if err = work.schemas.DeleteMetaSchema(ctx, uuidFrom(req.Id)); err != nil {
+		return report, err
+	}
+	if report.Strategy == "obsolete" {
+		if plan != nil {
+			err = work.applyInbound(ctx, plan)
+		}
+		return report, err
+	}
+	if err = work.store.Write(ctx, gen.QueryRetire, req.SpaceId, req.Id, r.strategy, r.target); err != nil {
+		return report, err
+	}
+	if plan != nil {
+		err = work.saveInbound(ctx, plan)
+	}
+	return report, err
+}
+func validateRetirement(r retirement) error {
+	if r.strategy != "archive" && r.strategy != "merge" && r.strategy != "delete" {
+		return invalid("请选择退役方式")
+	}
+	if (r.strategy == "merge") != (r.target != "") {
+		return invalid("请检查合并目标")
 	}
 	return nil
+}
+func (work *Workspace) restoreType(ctx context.Context, e *evolution, req *meta.RetireSchemaRequest) (*meta.SchemaChange, error) {
+	if e.published[req.Id] == nil || e.queued[req.Id] != nil {
+		return nil, gen.ErrMetaSchemaNotFound
+	}
+	result, err := work.store.Execute(ctx, gen.QueryRestoreType, req.SpaceId, req.Id, req.Version)
+	if err != nil {
+		return nil, err
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return nil, errors.Conflict("VERSION", "该蓝图已更改。请查看最新状态后再撤销停用。")
+	}
+	if err = work.reverseInbound(ctx, e, req.SpaceId, req.Id); err != nil {
+		return nil, err
+	}
+	if err = work.store.Write(ctx, gen.QueryUndoRetire, req.SpaceId, req.Id); err != nil {
+		return nil, err
+	}
+	restored, err := work.evolution(ctx, req.SpaceId)
+	if err != nil {
+		return nil, err
+	}
+	report := restored.preview(restored.queued[req.Id], retirement{})
+	return report, blocked(report)
 }

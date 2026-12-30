@@ -1,22 +1,23 @@
-name: Space Wiki
-headline: 强 Schema 驱动、自动定时编译与原生多模态检索的知识平台
+name: Ares Wiki
+headline: 知识检索、结构演进与多人协作
 intro: |
-  Space Wiki 以 Protobuf 扩展选项、SQL 迁移与产品规格作为单一事实来源，
-  验证通用脚手架在多域隔离、乐观锁并发控制、JSON 嵌套结构、事件驱动内部模块、
-  自定义模板扩展（MCP 工具与 Agent Skill）以及一键文档生成上的完整能力。
+  Ares Wiki 从获授权的原件构建知识页。每条声明保留主题、条件、原文修订与证据。
+  网页、检索与 Agent 共用同一套判断。团队可以调整蓝图，也能协作编辑下一版原稿，
+  确定答案只使用已发布且当前仍然成立的依据。
 
 overview:
-  positioning: 面向研发与支持团队的自动化知识编译平台：外部来源定时同步，蓝图强校验编译，零人工审批阻塞，原生支持多模态溯源与只读 Agent 接入。
+  positioning: 研发与支持团队使用同一份知识库。原件按计划同步，编译器按蓝图组织内容。遇到证据冲突时，读者可核对原文，系统暂停给出确定值。
   pain_points:
     - 人工参与上传、审批、发布链路过重，导致知识长期陈旧。
     - 无约束自由文本编译导致文档结构混乱、来源引用丢失。
     - 共享文档、知识库、帮助文档各自维护定时任务，运维与排查成本高。
     - 外部 AI Support 难以安全、精确地获取带版本锚点的原文证据与动图。
   principles:
-    - Space 强隔离：所有数据源、蓝图、页面与刷新记录严格按 space_id 隔离。
-    - 三原语强 Schema：以 MetaSchema 锁定属性与内容块结构，禁止模型偏离预期。
-    - 两阶段原子发布：同步与编译解耦，校验通过后一次性切换线上版本，失败保留健康快照。
-    - 默认只读凭证：对外通过通用 meta 标记 + 应用自定义模板暴露 6 项只读检索工具。
+    - 全站沿用所见即所得的页面交互。在内容所在位置编辑，预览和提交共用同一份草稿。只读知识带用户回到有权编辑的原稿。
+    - 同一空间内的来源、蓝图、页面、刷新和权限使用同一个空间标识。
+    - 每个空间通过页面类型、属性和内容板块定义结构。适用范围和确定回答须有原始依据。
+    - 先同步原件再冻结编译输入。首次导入可以分批提交，结构迁移必须整批切换。失权的内容在下一轮发布前就退出交付。
+    - 对外默认仅提供 6 项只读工具。案例写入要单独授权，AI 助手的提案还需管理员核实。
 
 personas:
   - name: Space Owner
@@ -60,7 +61,7 @@ personas:
       - refresh:trigger
   - name: Editor
     role: editor
-    description: 编辑页面和协作文档。
+    description: 在文档库协作编辑原稿，保存完整修订。编译后的 Wiki 正文由发布流程更新。
     permissions:
       - space:create
       - space:join
@@ -92,7 +93,7 @@ modules:
   - id: space
     name: 模块一：空间隔离与权限
     phase: P1
-    summary: 管理独立知识空间、成员角色、统一刷新周期与只读 Agent 凭证。
+    summary: 管理独立知识空间、成员角色、统一刷新周期、只读凭证和单独授权的案例目录。
     domains: [space, audit]
     services:
       - space.v1.SpaceService
@@ -104,7 +105,7 @@ modules:
         description: 默认只读、限定 space_id 范围的外部智能体访问凭证。
     invariants:
       - 不同空间的源数据、蓝图、刷新进度与检索结果严格隔离。
-      - Space slug 创建后不可变且全局唯一；更新携带 version 执行乐观锁校验。
+      - 空间短名称创建后不可变且全局唯一。更新携带 version 校验当前记录。
 
   - id: source
     name: 模块二：多源连接器
@@ -115,14 +116,14 @@ modules:
       - source.v1.SourceService
     concepts:
       - term: Sync Cursor
-        description: 按来源记录的增量同步成功位置，临时故障时沿用上次健康快照。
+        description: 记录最近一次成功同步的位置。已知更新、来源撤回或无法确认授权时，旧投影不能继续充当证据。
     invariants:
       - 所有数据源查询与变更强制限定在目标 space_id 范围内。
 
   - id: metaschema
     name: 模块三：三原语结构蓝图
     phase: P1
-    summary: 定义文档类型、强校验属性与内容块，支持破坏性变更 Diff 与版本并发保护。
+    summary: 定义页面类型、属性和内容板块。比较草稿、已保存目标和生效结构，预览影响并复核迁移。
     domains: [metaschema]
     services:
       - metaschema.v1.MetaSchemaService
@@ -131,12 +132,13 @@ modules:
         description: 约束编译结果的嵌套 JSON 原语定义。
     invariants:
       - 保存蓝图前必须检查被必填关系依赖的类型与影响页面。
-      - 并发更新携带 version，旧版本返回 409 Conflict，禁止静默覆盖。
+      - 并发编辑通过记录版本检测过时提交。业务发行编号按对象和明确清单建模，不参与并发控制。
+      - 变更有序集合不能扩大旧区间的证据。退役的稳定标识不得复用。
 
   - id: wiki
     name: 模块四：Wiki 编译页面与图谱
     phase: P1
-    summary: 提供强 Schema 编译后的 Wiki 页面读取、目录枚举与一跳引用关系查询。
+    summary: 按生效蓝图阅读当前页面，浏览分页目录、原文锚点、反向引用和局部关系图。
     domains: [wiki]
     services:
       - wiki.v1.WikiService
@@ -157,7 +159,8 @@ modules:
       - term: Read-Only Tool Catalog
         description: 由通用 meta 标记配合自定义模板导出的 6 项只读工具接口。
     invariants:
-      - 检索与附件读取严格过滤 space_id 与 product_version，避免跨版本误召回。
+      - 先检查空间、主题、条件、来源与访问权。排序和筛选不能缩小冲突检查范围。
+      - 确定答案需要发布时和现在都成立的完整证据。只读工具、Web 与文件下载都在交付前复核。
 
   - id: refresh
     name: 模块六：全局统一刷新引擎
@@ -169,10 +172,30 @@ modules:
       - compiler.v1.CompilerService
     concepts:
       - term: Atomic Publish
-        description: 校验通过后一次性切换 Wiki 页面、引用图谱与检索索引。
+        description: 在同一事务中提交页面、引用、授权投影、索引任务与发布审计。异步向量索引未追上时回到当前原件检索。
     invariants:
-      - CompilerService 为纯内部模块，仅通过领域事件与数据库依赖解耦编排。
+      - 编译与审计仅在应用内部运行。同一空间有一个运行中任务，多次新请求合并为一次补跑。
       - 模拟编译失败后仍保留上次有效线上内容，并在下轮重试失败项。
+
+  - id: library
+    name: 模块七 · 文档库与协作
+    phase: P2
+    summary: 在独立目录中维护团队原件，使用标准 Yjs 协作。只有明确保存的完整修订参与检索和下一轮编译。
+    domains: [wiki]
+    services:
+      - wiki.v1.WikiService
+    concepts:
+      - term: 协作草稿
+        description: 已同步到服务器的编辑状态。完整保存时核对当前授权、原稿基准和用户看到的草稿。
+    invariants:
+      - 未完整保存的修改不进入 Wiki、原文检索和下载。
+      - 案例按空间、业务系统和案例号识别，每次写入按事件去重。转述仍依赖全部上游依据。
+
+pages:
+  - slug: capabilities
+    group: 设计与验证
+    title: 应用与脚手架的分工
+    summary: 从契约生成、编辑协作到检索与发布，说明实际接线、验证方法和运行限制。
 
 workflows:
   - id: unified-refresh
@@ -202,7 +225,7 @@ workflows:
 
   - id: multimodal-retrieval
     title: 原生多模态检索与证据溯源流程
-    description: 外部智能体或成员按空间与版本检索，并回溯编译页面、原文片段与多媒体资产。
+    description: 读者或只读智能体在指定空间内按实际适用条件检索，核对原件修订、段落和图片。
     steps:
       - actor: External Agent
         target: RetrievalService
@@ -211,7 +234,7 @@ workflows:
       - actor: External Agent
         target: WikiService
         action: 读取命中的完整编译页
-        rpc: wiki.v1.WikiService.GetWikiPage
+        rpc: wiki.v1.WikiService.ReadPublishedPage
       - actor: External Agent
         target: RetrievalService
         action: 按锚点回溯原文证据
@@ -221,39 +244,207 @@ workflows:
         action: 获取对应版本动图或资产链接
         rpc: retrieval.v1.RetrievalService.GetRawAsset
 
+  - id: collaboration
+    title: 文档协作和完整修订
+    description: 两位成员加入同一房间。Yjs 合并在线编辑，服务端保存草稿。下一次全局更新读取完整修订。
+    steps:
+      - actor: Editor
+        target: WikiService
+        action: 获取当前权限和协作房间
+        rpc: wiki.v1.WikiService.DocumentStatus
+      - actor: Editor
+        target: WikiService
+        action: 确认所见正文并保存完整修订
+        rpc: wiki.v1.WikiService.SaveCompleteDocument
+      - actor: Space Admin
+        target: RefreshService
+        action: 冻结完整修订并按蓝图发布
+        rpc: refresh.v1.RefreshService.TriggerRefresh
+
+# 由 sh docs/acceptance.sh --write 从产品规格与验收对照表更新。
 acceptance:
   - id: ACC-01
     phase: P1
-    scenario: A 空间刷新中切到 B 并刷新
-    expected: 两边进度、结构、结果与更新记录完全独立
-    test_ref: TestSourceRepoCRUD
+    scenario: 'A 空间刷新中切到 B 并刷新'
+    expected: '两边进度、结构、结果与更新记录独立'
+    test_ref: TestConcurrentSpacesReceiveTheirOwnPublication
   - id: ACC-02
     phase: P1
-    scenario: 用截图查询报错，再指定产品版本
-    expected: 命中原文锚点和适用步骤，10.0 不展示 11.x 专用动图，11.0 可播放并追溯
-    test_ref: RetrievalService.SearchKnowledge
+    scenario: '用截图查询报错，再指定产品及其明确标识'
+    expected: '命中原文锚点和适用步骤，10.0 不展示 11.0 专用动图，11.0 可播放并追溯'
+    test_ref: TestJointImageRetrieval
   - id: ACC-03
     phase: P1
-    scenario: 从文档库与外部数据源 分别读取同一格式的表格
-    expected: 两者均可定位工作表和单元格，下载引用时版本
-    test_ref: RetrievalService.GetRawFile
+    scenario: '从飞书附件与 KMS 分别读取同一格式的表格'
+    expected: '两者均可定位工作表和单元格，下载引用时版本'
+    test_ref: TestConnectorWorksheetAttachmentParity
   - id: ACC-04
     phase: P1
-    scenario: 删除唯一证据并复用历史链接
-    expected: 结论不再用于回答，旧链接不可读，其他独立来源仍可用
-    test_ref: RetrievalService.ReadRawSource
+    scenario: '删除唯一证据并复用历史链接'
+    expected: '结论不再用于回答，旧链接不可读，其他独立来源仍可用'
+    test_ref: TestMediaRequiresCurrentGrant
+  - id: ACC-08
+    phase: P1
+    scenario: '两份来源为同一对象明确列出标签「春季、稳定」和「稳定、试用」，开关取值相反'
+    expected: '只有「稳定」冲突。只召回一条也不能确定回答'
+    test_ref: TestConflictOutsideRecall
+  - id: ACC-09
+    phase: P1
+    scenario: '来源仅有「6.1.4+」，查询「7.0」或另一产品的同名标签'
+    expected: '可找到原句，不能据此给出确定值或展示为适用步骤'
+    test_ref: TestExactScopeAndIdentity
+  - id: ACC-10
+    phase: P1
+    scenario: '查询主线 `[6.1.4, 7.0)`'
+    expected: '本支已登记的 6.1.4、6.1.8 命中，7.0 不命中。维护线同名成员不可比较，未登记的 6.1.5 不推断'
+    test_ref: TestFiniteBranchesAndUnion
+  - id: ACC-11
+    phase: P1
+    scenario: '对相邻成员选择双开区间，或两端来自不同分支'
+    expected: '阻止保存。相同成员双闭可保存'
+    test_ref: TestRejectMalformedRangeInUnion
+  - id: ACC-12
+    phase: P1
+    scenario: '在区间内部插入新成员，或修改顺序'
+    expected: '旧区间不能自动覆盖新成员。复核前继续使用旧发布，复核通过后整批切换'
+    test_ref: TestRebasedClaimKeepsOriginalMembers
+  - id: ACC-13
+    phase: P1
+    scenario: '主线支持 `[6.1.4, 7.0)`，另一来源声明 `[6.1.8, 7.0]` 不支持'
+    expected: '6.1.4 支持，6.1.8 冲突，7.0 有明确的不支持依据。撤回第二条依据后 7.0 回到未确定'
+    test_ref: TestRangeOverlapAndWithdrawal
+  - id: ACC-14
+    phase: P1
+    scenario: '生成的摘要改写了配置值，或新来源出现反证'
+    expected: '摘要不能写入确定值。新反证在发布前即可阻断旧回答'
+    test_ref: TestManualFeedbackIsNotAuthority
+  - id: ACC-15
+    phase: P1
+    scenario: '声明在发布时仍待处理，随后处理完成'
+    expected: '重新发布前只能提供参考材料'
+    test_ref: TestPendingUnionSurvivesPublication
+  - id: ACC-16
+    phase: P1
+    scenario: '只填必填字段名、单值字段给出两个值，或用文本冒充关联'
+    expected: '均拒绝发布'
+    test_ref: TestRecordRevisionAndInvalidOutput
+  - id: ACC-17
+    phase: P1
+    scenario: '来源列出「华东且金卡」和「华西且银卡」'
+    expected: '换序得到同一答案。漏项、重复、额外维度或交叉组合均不作答'
+    test_ref: TestExactScopeAndIdentity
+  - id: ACC-18
+    phase: P1
+    scenario: '单点反证误作普通标签，或两个问题定义复用同一标识'
+    expected: '阻止错误批次，相关问题待处理。不得返回原正向结论'
+    test_ref: TestMemberCannotBecomeLabel
+  - id: ACC-19
+    phase: P1
+    scenario: '主题退役后重建同名页面，或在退役后交付旧请求'
+    expected: '不能复用旧 ID 或旧发布的确定值'
+    test_ref: TestDispositionAndPermanentTopicIdentity
+  - id: ACC-20
+    phase: P1
+    scenario: '合并源有两个目标，或漏迁一条仍有声明的主题'
+    expected: '均拒绝发布'
+    test_ref: TestMergeCannotOmitOrStealTopic
+  - id: ACC-21
+    phase: P1
+    scenario: '撤权后收到早先拉取的成功结果'
+    expected: '拒绝旧批次，授权不会恢复'
+    test_ref: TestKnownChangeWhileDownloading
+  - id: ACC-22
+    phase: P1
+    scenario: '沿用旧主题 ID 但更换类型'
+    expected: '只有明确计划合并到的类型可承接'
+    test_ref: TestMergeCannotOmitOrStealTopic
+  - id: ACC-23
+    phase: P1
+    scenario: '撤销授权后收到已过期的编译结果'
+    expected: '已撤回内容不可读，旧结果不能替换当前发布'
+    test_ref: TestWithdrawalAfterFreezeNeverPublishes
+  - id: ACC-24
+    phase: P1
+    scenario: '本轮冻结 B 后将结构改回线上 A 并保存'
+    expected: 'B 成功后保留 A 为下一轮目标；若 B 已退役相关 ID 则 A 待调整。失败后线上和目标均为 A，重试标记独立保留'
+    test_ref: TestFrozenDefinitionPreservesNewSave
+  - id: ACC-25
+    phase: P1
+    scenario: '两个同形式板块交换位置，同时收紧枚举'
+    expected: '预览显示调序，已不合法的旧值阻止整批切换'
+    test_ref: TestReorderCannotMaskTighterEnum
+  - id: ACC-26
+    phase: P1
+    scenario: '新增选填字段时缺失一篇无结构化声明的正文页'
+    expected: '拒绝候选，保留旧发布'
+    test_ref: TestMissingOrdinaryTopicBlocksOptionalExtension
+  - id: ACC-27
+    phase: P1
+    scenario: '同一类型选择两种退役策略，或未选策略'
+    expected: '保存失败，已保存目标不变'
+    test_ref: TestDispositionAndPermanentTopicIdentity
+  - id: ACC-28
+    phase: P1
+    scenario: '复核有序集合后来源代号变化'
+    expected: '旧复核记录失效，旧任务不能切换发布'
+    test_ref: TestCoverageReviewFreezesBothDefinitionsAndSource
+  - id: ACC-29
+    phase: P1
+    scenario: '服务移除指南仍依赖的地区，或迁移遗漏仍有声明的在用主题'
+    expected: '拒绝不合法候选，保留上次发布，实时撤回仍然生效'
+    test_ref: TestDynamicWitnessNeedsOwnerAndMembership
   - id: ACC-05
     phase: P1
-    scenario: 删除被必填关系依赖的类型
-    expected: 保存前列明影响并阻止无效变更
-    test_ref: MetaSchemaService.ComputeSchemaDiff
+    scenario: '删除被必填关系依赖的类型'
+    expected: '保存前列明影响并阻止无效变更'
+    test_ref: TestDependencyValidationAndAliases
   - id: ACC-06
     phase: P1
-    scenario: 模拟编译失败后无变更刷新
-    expected: 保留有效线上内容并重试失败项
-    test_ref: RefreshService.RetryFailedItems
+    scenario: '模拟编译失败后无变更刷新'
+    expected: '保留有效线上内容并重试失败项'
+    test_ref: TestRefreshAndRetry
   - id: ACC-07
     phase: P2
-    scenario: 二期重复提交案例，随后与人工编辑并发更新
-    expected: 不重复建档，不覆盖人工修改（乐观锁 409 Conflict）
-    test_ref: TestMetaSchemaRepoCRUD
+    scenario: '二期重复提交案例，随后与人工编辑并发更新'
+    expected: '不重复建档，不覆盖人工修改'
+    test_ref: TestFolderBoundAgent
+  - id: ACC-30
+    phase: P1
+    scenario: '新增无关问题后再同步一次，漏报仍有效的反证'
+    expected: '原冲突不消失。漏报使相关主题待处理，不能转为支持'
+    test_ref: TestOmissionCannotResolveAConflict
+  - id: ACC-31
+    phase: P1
+    scenario: '同一时间两条更新、两个来源的待办涉及同一主题'
+    expected: '两条均登记。清掉一项、重试旧任务或未到末页均不能提前放行'
+    test_ref: TestPendingUnionSurvivesPublication
+  - id: ACC-32
+    phase: P1
+    scenario: '动态枚举省略依赖，或将非法日期沿用到日期字段'
+    expected: '不合法的候选不发布。合法闰日可用'
+    test_ref: TestGregorianDates
+  - id: ACC-33
+    phase: P1
+    scenario: '新增类型并同时修改其他问题或同步无关文档'
+    expected: '不自动回溯。新材料关联的其他未完成主题可跨批继续'
+    test_ref: TestBackfillOnlyWithDirectMaterialOrExplicitRequest
+  - id: ACC-34
+    phase: P1
+    scenario: '两条同值独立证据中一条撤回，另有一段归纳依赖两条'
+    expected: '确定值只引仍有效的那组，联合归纳及媒体退出。预算不足时不拆证据'
+    test_ref: TestWholeWitnessBudgetAndFreshness
+  - id: ACC-35
+    phase: P1
+    scenario: '发布后持旧游标续翻，或用户撤权后收到旧响应'
+    expected: '不混入旧结果，已撤销的分享在重新授权后仍失效'
+    test_ref: TestDirectoryCannotCrossCuts
+  - id: ACC-36
+    phase: P1
+    scenario: '两次发布后打开已归档链接，或移除最后一条可读正文'
+    expected: '前者只按授权追溯，后者从可见目录和统计退出'
+    test_ref: TestRetirementsAndStableLinks
+  - id: ACC-37
+    phase: P2
+    scenario: '二期草稿输入半句，已确认案例转述的上游原文又被撤回'
+    expected: '草稿不可搜。回写副本不独立支持确定值'
+    test_ref: TestLiveDocument

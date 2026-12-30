@@ -25,13 +25,26 @@ func TestIncrementalPublication(t *testing.T) {
 			}
 		})
 	}
-	if !createPageVersion("", "entity") || !createPageVersion("existing", "record") ||
-		createPageVersion("existing", "entity") || createPageVersion("existing", "") {
-		t.Fatal("only records and first publications get a new page ID")
+	if !createPageVersion("") || createPageVersion("existing") {
+		t.Fatal("a revised event or entity must reuse the same page")
 	}
-	if !mayRecordPublication(0) || mayRecordPublication(1) ||
-		refreshStatus(true) != "failed" || refreshStatus(false) != "succeeded" {
-		t.Fatal("incorrect publication or refresh status")
+	if !mayRecordPublication(0) || mayRecordPublication(1) {
+		t.Fatal("incorrect publication status")
+	}
+}
+
+func TestRefreshDecisionAfterCommit(t *testing.T) {
+	for _, published := range []bool{false, true} {
+		for _, pending := range []bool{false, true} {
+			want := map[bool]string{true: "partial", false: "failed"}[published]
+			if got := refreshStatus(true, published, pending); got != want {
+				t.Errorf("interrupted published=%t pending=%t: got %s, want %s", published, pending, got, want)
+			}
+			want = map[bool]string{true: "partial", false: "succeeded"}[pending]
+			if got := refreshStatus(false, published, pending); got != want {
+				t.Errorf("finished published=%t pending=%t: got %s, want %s", published, pending, got, want)
+			}
+		}
 	}
 }
 

@@ -8,8 +8,8 @@ import (
 )
 
 func TestRoleGrants(t *testing.T) {
-	if ValidRole("owner") || ValidRole("account") || ValidRole("unknown") {
-		t.Fatal("privileged and unknown roles must never be assignable")
+	if !ValidRole("owner") || ValidRole("compiler") || ValidRole("account") || ValidRole("unknown") {
+		t.Fatal("invalid membership role set")
 	}
 	viewer := []string{"space:read", "wiki:read", "retrieval:read", "refresh:read", "schema:read"}
 	editor := slices.Concat(viewer, []string{"wiki:write"})

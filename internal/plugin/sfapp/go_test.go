@@ -57,6 +57,12 @@ func TestGoLayoutFollowsStoragePlan(t *testing.T) {
 				!bytes.Contains(read("proto/conf/conf.proto"), []byte("example.org/demo/internal/conf")) {
 				t.Fatal("module paths do not agree")
 			}
+			config := read("configs/config.yaml")
+			for _, key := range []string{"HTTP_TIMEOUT", "GRPC_TIMEOUT"} {
+				if !bytes.Contains(config, []byte("${"+key+":5s}")) {
+					t.Errorf("missing overridable %s with default", key)
+				}
+			}
 			sql := db == "sqlite"
 			if bytes.Contains(read("cmd/server/wire.go"), []byte("internal/data")) != sql ||
 				bytes.Contains(read("internal/server/hooks.go"), []byte("resourceAuth")) != sql ||

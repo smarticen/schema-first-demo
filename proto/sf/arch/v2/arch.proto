@@ -48,7 +48,7 @@ message TypeContractOptions {
   TypeAlgebraKind algebra_kind = 1;
   CrdtJoinSemantics crdt_join = 2;
   MemoryLayoutHint layout = 3;
-  // Optional formal invariant summary (e.g. CEL or Lean theorem reference).
+  // Optional invariant descriptions for this type.
   repeated string invariants = 4;
   // Arbitrary key-value metadata passed to language-specific generators.
   map<string, string> meta = 5;

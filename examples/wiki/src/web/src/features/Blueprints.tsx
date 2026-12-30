@@ -1,533 +1,737 @@
-import { useState } from "react";
-import { create } from "@bufbuild/protobuf";
+import { useId, useState } from "react";
+import { create, equals } from "@bufbuild/protobuf";
 import { useMutation } from "@connectrpc/connect-query";
 import { useMutation as useAction } from "@tanstack/react-query";
+import { useBlocker, useBeforeUnload } from "react-router";
+import { AlertDialog } from "radix-ui";
 import {
-  computeSchemaDiff,
-  deleteMetaSchema,
+  Archive,
+  Check,
+  CircleAlert,
+  CornerUpLeft,
+  Eye,
+  Pencil,
+  PanelsTopLeft,
+  Plus,
+} from "lucide-react";
+import {
+  previewEvolution,
+  retireSchema,
 } from "@gen/metaschema/v1/metaschema-MetaSchemaService_connectquery";
 import {
-  type ContentBlockDef,
-  ContentBlockDefSchema,
   type MetaSchema,
   MetaSchemaSchema,
-  type PropertyDef,
-  PropertyDefSchema,
+  type SchemaChange,
 } from "@gen/metaschema/v1/metaschema_pb";
-import { ChevronDown, ChevronUp, Plus } from "lucide-react";
-import { AlertDialog } from "radix-ui";
-import { Confirmation, ConfirmDelete } from "../components/ConfirmDelete";
-import { message, type WorkspaceProps } from "../app/workspace";
+import { Confirmation } from "../components/ConfirmDelete";
+import type { WorkspaceProps } from "../app/workspace";
+import { historicalDetail, problemText } from "../data/problemText";
 import { api } from "../data/api";
-const types = {
-  string: "文本 / 标签",
-  number: "数字",
-  boolean: "布尔",
-  version: "版本 / 版本范围",
-  relation: "关联实体类型",
-  date: "日期",
-  enum: "枚举",
-};
-const rules = {
-  summary: "概述",
-  procedure: "操作步骤",
-  items: "条目列表",
-  text: "文本",
-  code: "代码",
-  media: "图片或动图",
-  table: "表格",
-};
-type Field = PropertyDef | ContentBlockDef;
-const sections: ("properties" | "blocks")[] = ["properties", "blocks"];
+import type { PageListing } from "@gen/wiki/v1/wiki_pb";
+import { useOrderPage } from "./OrderPage";
+import { pendingMerges } from "../data/mergeDefinitions";
+import { choiceTitles } from "../data/questionTitle";
+import { MergeDefinitions } from "./MergeDefinitions";
+import { RangeReview } from "./RangeReview";
+import { BlueprintFields, Published } from "./BlueprintFields";
 
-function invalid(fields: Field[]) {
+const actions: Record<string, string> = {
+  add: "新增类型",
+  lazy: "后续更新时补充",
+  migrate: "迁移已有内容",
+  rebuild: "重新核验内容",
+  unchanged: "与线上一致",
+  archive: "归档页面",
+  unresolved: "待确认处理方式",
+  merge: "合并类型",
+  delete: "移除页面",
+  obsolete: "移除过期目标",
+  restore: "移除过期目标",
+};
+export function pendingStatus(change: SchemaChange) {
+  if (change.blockedBy.length) return "待调整";
+  if (change.reviewRequired) return "待复核";
+  return "待生效";
+}
+export function pendingSummary(changes: SchemaChange[]) {
+  return ["待调整", "待复核", "待生效"]
+    .map((label) => {
+      const count = changes.filter((c) => pendingStatus(c) === label).length;
+      return count ? count + " 项" + label : "";
+    })
+    .filter(Boolean)
+    .join(" · ");
+}
+function ChangeIndicator({ change }: { change?: SchemaChange }) {
+  if (!change) return null;
+  const state = pendingStatus(change);
+  if (state === "待生效") return <span className="change-dot" title={state} />;
+  return <small className="revision-change">{state}</small>;
+}
+function ImpactPages({
+  title,
+  keys,
+  pages,
+  types,
+}: {
+  title: string;
+  keys: string[];
+  pages?: PageListing[];
+  types: MetaSchema[];
+}) {
+  const [query, search] = useState("");
+  const names = choiceTitles(
+    (pages || []).map((p) => ({ key: p.pageKey, label: p.title })),
+    "",
+  );
+  const folders = new Map(types.map((t) => [t.schemaKey, t.title] as const));
+  const label = (key: string) => {
+    const folder = folders.get(key.split("/")[0] || "");
+    const name =
+      names.get(key) || key.split("/").at(-1)?.replace(/\.md$/, "") || key;
+    return (folder ? folder + " / " : "") + name;
+  };
+  const needle = query.trim().toLocaleLowerCase();
+  const shown = needle
+    ? keys.filter(
+        (k) =>
+          label(k).toLocaleLowerCase().includes(needle) ||
+          k.toLocaleLowerCase().includes(needle),
+      )
+    : keys;
+  const page = useOrderPage(shown, title);
+  if (!keys.length) return null;
   return (
-    new Set(fields.map((field) => field.key)).size !== fields.length ||
-    fields.some(
-      (field) =>
-        !field.key ||
-        ("valueType" in field
-          ? !field.label ||
-            (field.valueType === "relation" && !field.targetType)
-          : !field.title),
-    )
+    <details className="impact-pages">
+      <summary>
+        {title} · {keys.length} 页
+      </summary>
+      {keys.length > 8 && (
+        <input
+          className="input"
+          type="search"
+          aria-label={"搜索" + title}
+          placeholder="按页面名称筛选"
+          value={query}
+          onChange={(e) => {
+            search(e.target.value);
+            page.reveal(0);
+          }}
+        />
+      )}
+      {page.controls}
+      {!shown.length && <small>未找到匹配的页面</small>}
+      <ul>
+        {page.entries.map(({ value: key }) => (
+          <li key={key} title={key}>
+            {label(key)}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
-function rearrange<T>(fields: T[], index: number, delta?: number) {
-  const next = fields.slice();
-  const removed = next.splice(index, 1);
-  if (delta !== undefined) next.splice(index + delta, 0, ...removed);
-  return next;
+export function Impact({
+  report,
+  types,
+  pages,
+}: {
+  pages?: PageListing[];
+  report: SchemaChange;
+  types: MetaSchema[];
+}) {
+  return (
+    <div className="impact">
+      <strong>
+        {report.blockedBy.length && report.strategy === "unchanged"
+          ? "待调整"
+          : actions[report.strategy]}{" "}
+        · 直接影响 {report.pageCount} 页
+        {report.indirectPageCount
+          ? "，间接涉及 " + report.indirectPageCount + " 页"
+          : ""}
+      </strong>
+      {report.affectedTypes.length > 0 && (
+        <p>
+          关联类型　
+          {report.affectedTypes
+            .map((v) => types.find((t) => t.id === v)?.title || v)
+            .join("、")}
+        </p>
+      )}
+      {report.warnings.map((warning, i) => (
+        <p key={i}>{warning}</p>
+      ))}
+      {report.blockedBy.map((reason, i) => (
+        <p role="alert" key={i}>
+          <CircleAlert size={14} />
+          {historicalDetail(reason)}
+        </p>
+      ))}
+      <ImpactPages
+        title="需复核的候选页"
+        keys={report.reviewPageKeys || []}
+        pages={pages}
+        types={types}
+      />
+      <ImpactPages
+        title="退出当前发布的旧页"
+        keys={report.exitingPageKeys || []}
+        pages={pages}
+        types={types}
+      />
+      {!!report.exitingPageKeys?.length && report.strategy === "merge" && (
+        <small>
+          原类型下的页面会退出。保留主题，在目标类型重新生成，按当前页面名称列入复核。
+        </small>
+      )}
+      {!report.exitingPageKeys?.length && !report.reviewPageKeys?.length && (
+        <ImpactPages
+          title={
+            report.pageCount > report.impactedPageKeys.length
+              ? "直接影响的页面（部分）"
+              : "直接影响的页面"
+          }
+          keys={report.impactedPageKeys}
+          pages={pages}
+          types={types}
+        />
+      )}
+    </div>
+  );
+}
+function createDraft(spaceId: string) {
+  return create(MetaSchemaSchema, {
+    spaceId,
+    schemaKey: "type_" + crypto.randomUUID().slice(0, 10),
+    kind: "entity",
+    instancePolicy: "free",
+    blocks: [{ key: "summary", title: "概述", rule: "summary" }],
+  });
 }
 
-export default function Blueprints({
-  info,
-  refresh,
-  notify,
-}: Pick<WorkspaceProps, "info" | "refresh" | "notify">) {
-  const [id, select] = useState(info.schemas[0]?.id || "");
-  const [draft, change] = useState<MetaSchema | null>(null);
-  const [pending, warn] = useState<string | null>(null);
-  const current = info.schemas.find((item) => item.id === id);
-  const model = draft ?? current;
-  const onError = (error: unknown) => notify(message(error));
-  const diff = useMutation(computeSchemaDiff, { onError });
-  const report = diff.data;
-
-  function choose(key: string) {
-    if (draft && pending === null) return warn(key);
-    diff.reset();
-    select(key);
-    change(
-      key
-        ? null
-        : create(MetaSchemaSchema, {
-            schemaKey: "type_" + crypto.randomUUID().slice(0, 8),
-          }),
-    );
+export default function Blueprints(workspace: WorkspaceProps) {
+  const { info, refresh, notify, go, selected } = workspace;
+  const {
+    schemas,
+    governance: { published, pending },
+    id: spaceId,
+  } = info;
+  // Keep live types in the same order as the Wiki sidebar, including
+  // pending renames. New types have no live location until publication.
+  const targets = new Map(schemas.map((s) => [s.id, s]));
+  const liveIds = new Set(published.map((s) => s.id));
+  const items = [
+    ...[...published]
+      .sort((a, b) => a.title.localeCompare(b.title, "zh-CN"))
+      .map((s) => targets.get(s.id) ?? s),
+    ...schemas.filter((s) => !liveIds.has(s.id)),
+  ];
+  const [key, setKey] = useState(selected || items[0]?.id || "");
+  const [draft, set] = useState<MetaSchema | null>(null);
+  const previewId = useId();
+  const [fullPage, showPage] = useState(false);
+  const [next, ask] = useState<string | null>(null);
+  const [strategy, retire] = useState("");
+  const [approval, confirm] = useState("");
+  const [target, setTarget] = useState("");
+  const saved = schemas.find((s) => s.id === key);
+  const live = published.find((s) => s.id === key);
+  const current = draft ?? saved;
+  const change = pending.find((c) => c.schemaId === key);
+  const obsolete = change?.strategy === "obsolete";
+  const dirty = !!draft && (!saved || !equals(MetaSchemaSchema, draft, saved));
+  const blocker = useBlocker(dirty);
+  useBeforeUnload((e) => {
+    if (dirty) {
+      e.preventDefault();
+      e.returnValue = true;
+    }
+  });
+  const [failure, showFailure] = useState<{
+    title: string;
+    detail: string;
+  } | null>(null);
+  const diff = useMutation(previewEvolution, {
+    onError(e) {
+      fail("暂时无法预览影响", e);
+    },
+  });
+  function fail(title: string, error: unknown) {
+    clearPreview();
+    showFailure({ title, detail: problemText(error, "blueprint") });
   }
-
-  function patch(fields: Partial<MetaSchema>) {
-    if (!model) return;
+  function clearPreview() {
     diff.reset();
-    change({ ...model, ...fields });
+    showFailure(null);
+    confirm("");
   }
-
+  function reset() {
+    clearPreview();
+    showPage(false);
+    set(null);
+    retire("");
+    setTarget("");
+    ask(null);
+  }
+  function choose(id: string) {
+    reset();
+    setKey(id);
+    if (!id) set(createDraft(spaceId));
+  }
+  function select(id: string) {
+    if (id && id === key) return;
+    if (dirty) ask(id);
+    else choose(id);
+  }
   const save = useAction({
     mutationFn: api.saveBlueprint,
-    onError,
-    onSuccess(saved) {
-      select(saved.id);
-      change(null);
-      diff.reset();
+    onError(e) {
+      fail(key ? "未能确认蓝图修改" : "未能确认新页面类型", e);
+    },
+    onSuccess(updated) {
+      const match = diff.data?.strategy === "unchanged";
+      const review = diff.data?.reviewRequired && !updated.coverageReview;
+      reset();
+      setKey(updated.id);
       refresh();
-      notify("蓝图已保存");
+      notify(
+        match
+          ? "已与线上结构一致，待生效变更已抵消"
+          : review
+            ? "已保存。请先复核覆盖范围，再刷新空间。"
+            : "蓝图已保存，将在下次全局刷新时生效",
+      );
     },
   });
-  const remove = useMutation(deleteMetaSchema, {
-    onError,
-    onSuccess() {
-      select("");
-      change(null);
-      diff.reset();
+  const remove = useMutation(retireSchema, {
+    onError(e, request) {
+      fail(
+        request.strategy === "restore"
+          ? obsolete
+            ? "未能移除过期目标"
+            : "未能撤销停用"
+          : request.strategy === "merge"
+            ? "未能合并页面类型"
+            : "未能停用页面类型",
+        e,
+      );
+    },
+    onSuccess(result) {
+      reset();
+      if (!live) setKey(items.find((t) => t.id !== key)?.id || "");
       refresh();
+      if (result.strategy === "obsolete")
+        notify("已移除过期目标，线上发布保持不变");
+      else if (result.strategy !== "unchanged")
+        notify("已保存，请在刷新前核对变更");
+      else notify("已撤销变更");
     },
   });
-  const busy = diff.isPending || save.isPending || remove.isPending;
-
-  function submit() {
-    if (!model) return;
-    const { schemaKey, properties, blocks } = model;
-    const title = model.title.trim();
-    if (!title || !schemaKey) return notify("请填写类型名称和标识");
-    if (invalid(properties) || invalid(blocks))
-      return notify("请补齐名称、唯一标识和关联类型");
-    if (current && !report) {
-      diff.mutate({
-        id,
-        proposedProperties: properties,
-        proposedBlocks: blocks,
-      });
+  const busy = save.isPending || remove.isPending || diff.isPending;
+  function patch(fields: Partial<MetaSchema>) {
+    if (!current) return;
+    clearPreview();
+    // The receipt belongs to the saved target. Restoring every edited field
+    // should return to that target without discarding its existing receipt.
+    const updated = {
+      ...current,
+      ...fields,
+      coverageReview: saved?.coverageReview || "",
+    };
+    if (saved && equals(MetaSchemaSchema, updated, saved)) {
+      set(null);
       return;
     }
-    save.mutate({
-      id: current?.id,
-      version: current?.version,
-      kind: model.kind || "entity",
-      instancePolicy:
-        model.kind === "record" ? "free" : model.instancePolicy || "free",
-      instanceList: model.kind === "record" ? "" : model.instanceList,
-      title,
-      spaceId: info.id,
-      schemaKey,
-      properties,
-      blocks,
+    set({ ...updated, coverageReview: "" });
+  }
+  function revert() {
+    reset();
+    if (!saved) setKey(items[0]?.id || "");
+  }
+  // A background update can replace the saved target while this editor
+  // keeps a private draft, or after previewing an unchanged target.
+  const stale = !!draft?.id && draft.version !== saved?.version;
+  const expired =
+    !!diff.data?.targetVersion && diff.data.targetVersion !== current?.version;
+  const report = stale || expired ? undefined : diff.data;
+  function preview() {
+    if (!current || stale) return;
+    clearPreview();
+    diff.mutate({
+      spaceId,
+      proposed: { ...current, coverageReview: "" },
+      retirement: strategy,
+      targetId: target,
     });
   }
+  function apply() {
+    if (
+      !current ||
+      !report ||
+      report.blockedBy.length > 0 ||
+      (inboundReview && !approved)
+    )
+      return;
+    if (strategy)
+      remove.mutate({
+        spaceId,
+        id: current.id,
+        version: current.version,
+        strategy,
+        targetId: target,
+        mergeReview: inboundReview ? approval : "",
+      });
+    else
+      save.mutate({
+        ...current,
+        title: current.title.trim(),
+        coverageReview: approval === report.coverageToken ? approval : "",
+      });
+  }
+  function restore() {
+    clearPreview();
+    if (change)
+      remove.mutate({
+        spaceId,
+        id: key,
+        version: change.targetVersion,
+        strategy: "restore",
+      });
+  }
+  const moves = pendingMerges(pending);
+  const incoming = published.filter(
+    (t) => current?.id && moves.get(t.id) === current.id,
+  );
+  const retired = !!live && !saved;
+  const intent = dirty || !!strategy || !!change?.reviewRequired;
+  const approved = !!report?.coverageToken && report.coverageToken === approval;
+  const inboundReview =
+    (strategy === "merge" || strategy === "restore") && !!report?.coverageToken;
+  const issue = failure && (
+    <div role="alert" className="blueprint-issue">
+      <strong>{failure.title}</strong>
+      <p>{failure.detail}</p>
+      {dirty && <small>本地草稿仍在。重新加载不会覆盖你的修改。</small>}
+      <button
+        className="plain-action"
+        disabled={busy}
+        onClick={() => {
+          clearPreview();
+          refresh();
+        }}
+      >
+        重新加载已保存的蓝图
+      </button>
+    </div>
+  );
   return (
-    <div className="blueprint-grid">
-      <AlertDialog.Root open={pending !== null} onOpenChange={() => warn(null)}>
-        <Confirmation
-          title="放弃未保存的修改？"
-          name={draft?.title || "新建类型"}
-          action="放弃"
-          onConfirm={() => pending !== null && choose(pending)}
-        />
-      </AlertDialog.Root>
-      <fieldset className="type-tree-box min-w-0" disabled={busy}>
-        {info.schemas.map((schema) => (
+    <div className="blueprints">
+      <aside>
+        <h3>页面类型</h3>
+        {items.map((t) => (
           <button
-            key={schema.id}
-            className={"type-tree-btn " + (schema.id === id ? "active" : "")}
-            onClick={() => choose(schema.id)}
+            key={t.id}
+            className="nav-btn"
+            aria-current={t.id === key ? "page" : undefined}
+            disabled={busy}
+            onClick={() => select(t.id)}
           >
-            {schema.title}
-            <small className="tag">
-              {schema.kind === "record" ? "记录" : "实体"}
-            </small>
+            <PanelsTopLeft size={16} />
+            <span className="truncate">{t.title}</span>
+            <ChangeIndicator
+              change={pending.find((c) => c.schemaId === t.id)}
+            />
           </button>
         ))}
-        <button className="type-tree-add" onClick={() => choose("")}>
-          ＋ 新建类型
+        <button
+          className="nav-btn secondary"
+          onClick={() => select("")}
+          disabled={busy}
+        >
+          <Plus size={16} />
+          新增页面类型
         </button>
-      </fieldset>
-      {model ? (
-        <fieldset disabled={busy} className="blueprint-paper min-w-0">
-          <input
-            className="bp-title-input"
-            placeholder="页面类型"
-            value={model.title}
-            onChange={(event) => patch({ title: event.target.value })}
-          />
-          <input
-            className="input"
-            aria-label="类型标识"
-            disabled={!!current}
-            value={model.schemaKey}
-            onChange={(event) => patch({ schemaKey: event.target.value })}
-          />
-          <div className="row bp-options">
-            <label>
-              类型定位{" "}
-              <select
-                className="bp-inline-sel"
-                value={model.kind || "entity"}
-                onChange={(event) => patch({ kind: event.target.value })}
+        {!!pending.length && (
+          <button className="nav-btn secondary" onClick={() => go("refresh")}>
+            {pendingSummary(pending)} →
+          </button>
+        )}
+      </aside>
+      <section className="draft">
+        {live && (
+          <details className="live-summary" open={retired || undefined}>
+            <summary>线上生效 · {live.title}</summary>
+            <Published schema={live} pages={info.pages} />
+            {saved && change && (
+              <button
+                className="plain-action"
+                disabled={busy || dirty}
+                onClick={() =>
+                  patch({
+                    ...live,
+                    id: saved.id,
+                    version: saved.version,
+                    updatedAt: saved.updatedAt,
+                  })
+                }
               >
-                <option value="entity">实体（同主题持续演进）</option>
-                <option value="record">记录（按事件独立固化）</option>
-              </select>
-            </label>
-            {model.kind !== "record" && (
-              <label>
-                实体范围{" "}
-                <select
-                  className="bp-inline-sel"
-                  value={model.instancePolicy || "free"}
-                  onChange={(event) =>
-                    patch({ instancePolicy: event.target.value })
-                  }
-                >
-                  <option value="free">自动发现新建</option>
-                  <option value="suggested">推荐清单</option>
-                  <option value="strict">仅限固定清单</option>
-                </select>
-              </label>
+                用线上结构填入草稿
+              </button>
             )}
+          </details>
+        )}
+        {dirty && saved && (
+          <details className="saved-summary" open={stale || undefined}>
+            <summary>已保存目标 · {saved.title}</summary>
+            <Published schema={saved} pages={info.pages} source="已保存清单" />
+          </details>
+        )}
+        {change && (
+          <details className="queued" open={retired || undefined}>
+            <summary>
+              {pendingStatus(change)} · {actions[change.strategy]}
+            </summary>
+            <Impact report={change} types={items} pages={info.pages} />
+          </details>
+        )}
+        {!current && issue}
+        {retired && !dirty && (
+          <button className="btn btn-outline" onClick={restore} disabled={busy}>
+            <CornerUpLeft size={14} />
+            撤销退役
+          </button>
+        )}
+        {!current && !retired && (
+          <div className="empty-box">
+            <h2>从一个页面类型开始</h2>
+            <p>描述同类页面的属性和板块，再选择原稿如何归类。</p>
+            <button className="btn btn-primary" onClick={() => choose("")}>
+              <Plus size={15} />
+              新增页面类型
+            </button>
           </div>
-          {model.kind !== "record" &&
-            ["suggested", "strict"].includes(model.instancePolicy) && (
-              <label>
-                {model.instancePolicy === "strict"
-                  ? "固定实体清单"
-                  : "推荐实体清单"}
-                <input
-                  className="input"
-                  value={model.instanceList || ""}
-                  placeholder="用逗号分隔"
-                  onChange={(event) =>
-                    patch({ instanceList: event.target.value })
-                  }
-                />
-              </label>
-            )}
-          {sections.map((key) => {
-            const property = key === "properties",
-              items = model[key];
-            return (
-              <section className="flex min-w-0 flex-col gap-3" key={key}>
-                <h3>{property ? "属性与关联" : "内容区块"}</h3>
-                {items.map((item, index) => {
-                  const isProperty = "valueType" in item;
-                  const update = (next: Field) => {
-                    if ("valueType" in next) {
-                      patch({
-                        properties: model.properties.map((entry, position) =>
-                          index === position ? next : entry,
-                        ),
-                      });
-                    } else {
-                      patch({
-                        blocks: model.blocks.map((entry, position) =>
-                          index === position ? next : entry,
-                        ),
-                      });
-                    }
-                  };
-                  const move = (delta?: number) => {
-                    if (isProperty)
-                      patch({
-                        properties: rearrange(model.properties, index, delta),
-                      });
-                    else
-                      patch({ blocks: rearrange(model.blocks, index, delta) });
-                  };
-                  return (
-                    <div
-                      className="bp-block-card flex min-w-0 flex-col gap-2.5"
-                      key={index}
-                    >
-                      <div className="row">
-                        <input
-                          className="bp-block-name"
-                          placeholder={property ? "属性名称" : "章节标题"}
-                          value={isProperty ? item.label : item.title}
-                          onChange={(event) =>
-                            isProperty
-                              ? update({ ...item, label: event.target.value })
-                              : update({ ...item, title: event.target.value })
-                          }
-                        />
-                        <select
-                          className="bp-inline-sel"
-                          aria-label={isProperty ? "属性类型" : "内容规则"}
-                          value={isProperty ? item.valueType : item.rule}
-                          onChange={(event) =>
-                            isProperty
-                              ? update({
-                                  ...item,
-                                  valueType: event.target.value,
-                                })
-                              : update({ ...item, rule: event.target.value })
-                          }
-                        >
-                          {Object.entries(isProperty ? types : rules).map(
-                            ([value, name]) => (
-                              <option key={value} value={value}>
-                                {name}
-                              </option>
-                            ),
-                          )}
-                        </select>
-                        <label>
-                          <input
-                            type="checkbox"
-                            checked={!!item.required}
-                            onChange={(event) =>
-                              update({
-                                ...item,
-                                required: event.target.checked,
-                              })
-                            }
-                          />{" "}
-                          必填
-                        </label>
-                        <button
-                          aria-label="上移"
-                          className="icon-btn disabled:opacity-30"
-                          disabled={!index}
-                          onClick={() => move(-1)}
-                        >
-                          <ChevronUp size={16} />
-                        </button>
-                        <button
-                          aria-label="下移"
-                          className="icon-btn disabled:opacity-30"
-                          disabled={index === items.length - 1}
-                          onClick={() => move(1)}
-                        >
-                          <ChevronDown size={16} />
-                        </button>
-                        <button onClick={() => move()}>移除</button>
-                      </div>
-                      <input
-                        className="input"
-                        aria-label="字段标识"
-                        value={item.key}
-                        onChange={(event) =>
-                          update({ ...item, key: event.target.value })
-                        }
-                      />
-                      {isProperty &&
-                        ["string", "enum"].includes(item.valueType) && (
-                          <div className="row">
-                            <select
-                              aria-label="取值规范"
-                              className="bp-inline-sel"
-                              value={item.valuePolicy || "free"}
-                              onChange={(event) =>
-                                update({
-                                  ...item,
-                                  valuePolicy: event.target.value,
-                                })
-                              }
-                            >
-                              <option value="free">自由填写</option>
-                              <option value="suggested">推荐取值</option>
-                              <option value="strict">固定取值</option>
-                            </select>
-                            {["suggested", "strict"].includes(
-                              item.valuePolicy,
-                            ) && (
-                              <input
-                                className="input"
-                                placeholder="取值用逗号分隔"
-                                value={item.options || ""}
-                                onChange={(event) =>
-                                  update({
-                                    ...item,
-                                    options: event.target.value,
-                                  })
-                                }
-                              />
-                            )}
-                          </div>
-                        )}
-                      {isProperty && item.valueType === "relation" && (
-                        <div className="row">
-                          <select
-                            className="input"
-                            aria-label="关联目标实体"
-                            value={item.targetType || ""}
-                            onChange={(event) =>
-                              update({
-                                ...item,
-                                targetType: event.target.value,
-                              })
-                            }
-                          >
-                            <option value="">关联类型</option>
-                            {info.schemas
-                              .filter(
-                                (entry) =>
-                                  entry.kind !== "record" && entry.id !== id,
-                              )
-                              .map((entry) => (
-                                <option value={entry.id} key={entry.id}>
-                                  {entry.title}
-                                </option>
-                              ))}
-                          </select>
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={!!item.multiple}
-                              onChange={(event) =>
-                                update({
-                                  ...item,
-                                  multiple: event.target.checked,
-                                })
-                              }
-                            />{" "}
-                            允许多选
-                          </label>
-                        </div>
-                      )}
-                      {!isProperty && (
-                        <>
-                          <textarea
-                            className="input"
-                            placeholder="编译要求"
-                            value={item.instructions || ""}
-                            onChange={(event) =>
-                              update({
-                                ...item,
-                                instructions: event.target.value,
-                              })
-                            }
-                          />
-                          <div className="bp-skeleton">
-                            {item.rule === "procedure"
-                              ? "① ━━━━━　② ━━━━"
-                              : item.rule === "media"
-                                ? "▧ 图片或动图"
-                                : "━━━━━━━　━━━━"}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
-                <div className="flex gap-2">
-                  <button
-                    className="bp-add-block-btn inline-flex items-center justify-center gap-1"
-                    onClick={() => {
-                      const key = "field_" + crypto.randomUUID().slice(0, 6);
-                      if (property)
-                        patch({
-                          properties: [
-                            ...model.properties,
-                            create(PropertyDefSchema, {
-                              key,
-                              valueType: "string",
-                            }),
-                          ],
-                        });
-                      else
-                        patch({
-                          blocks: [
-                            ...model.blocks,
-                            create(ContentBlockDefSchema, {
-                              key,
-                              rule: "summary",
-                            }),
-                          ],
-                        });
-                    }}
-                  >
-                    <Plus size={15} /> {property ? "添加属性" : "添加区块"}
-                  </button>
-                  {property && (
-                    <button
-                      className="bp-add-block-btn inline-flex items-center justify-center gap-1"
-                      onClick={() =>
-                        patch({
-                          properties: [
-                            ...model.properties,
-                            create(PropertyDefSchema, {
-                              key:
-                                "relation_" + crypto.randomUUID().slice(0, 6),
-                              valueType: "relation",
-                            }),
-                          ],
-                        })
-                      }
-                    >
-                      <Plus size={15} /> 添加关联
-                    </button>
-                  )}
-                </div>
-              </section>
-            );
-          })}
-          {report && (
-            <div role="status">
-              {report.warnings.join("、") || "未发现破坏性变更"}
-              {report.impactedPageKeys.length > 0 && (
-                <p>影响页面 {report.impactedPageKeys.join("、")}</p>
+        )}
+        {current && (
+          <>
+            <div className="draft-bar bar">
+              <span className="muted">
+                {dirty
+                  ? "未保存的本地草稿"
+                  : change
+                    ? "已保存的蓝图"
+                    : "编辑蓝图"}
+              </span>
+              {!strategy && !obsolete && (
+                <button
+                  type="button"
+                  className="plain-action blueprint-switch"
+                  aria-controls={previewId}
+                  aria-expanded={fullPage}
+                  onClick={() => showPage(!fullPage)}
+                >
+                  {fullPage ? <Pencil size={15} /> : <Eye size={15} />}
+                  {fullPage ? "返回编辑" : "整页预览"}
+                </button>
+              )}
+              {!dirty && saved && !strategy && (
+                <button
+                  className="plain-action"
+                  onClick={() => {
+                    clearPreview();
+                    showPage(false);
+                    retire(obsolete ? "restore" : "archive");
+                  }}
+                >
+                  <Archive size={14} />
+                  {obsolete ? "移除过期目标" : "停用此类型"}
+                </button>
               )}
             </div>
-          )}
-          <div className="row">
-            <button
-              className="btn btn-primary"
-              disabled={busy || !draft || !!report?.impactedPageKeys.length}
-              onClick={submit}
-            >
-              {current && !report ? "检查变更" : "保存蓝图"}
-            </button>
-            <button
-              onClick={() => {
-                change(null);
-                diff.reset();
-              }}
-            >
-              放弃修改
-            </button>
-            {current && (
-              <ConfirmDelete
-                name={current.title}
-                label="删除类型"
-                className="btn btn-danger"
-                onDelete={() => remove.mutate({ id })}
-              />
+            {obsolete && (
+              <p role="status">
+                此类型在上一轮更新时已退役。下面保留了后来保存的目标供核对。移除前请先预览，确认哪些关联需要跟随已生效的处置。
+              </p>
             )}
-          </div>
-        </fieldset>
-      ) : (
-        <div className="empty-box">请选择或新建页面类型</div>
-      )}
+            <fieldset
+              disabled={busy || !!strategy || obsolete}
+              className="blueprint-form"
+            >
+              {!fullPage &&
+                incoming.map((source) => (
+                  <MergeDefinitions
+                    key={source.id}
+                    {...{ source, current, patch }}
+                  />
+                ))}
+              <BlueprintFields
+                key={key}
+                previewId={previewId}
+                fullPage={fullPage && !obsolete && !strategy}
+                edit={() => showPage(false)}
+                moves={moves}
+                item={current}
+                types={schemas}
+                published={published}
+                workspace={workspace}
+                patch={patch}
+              />
+            </fieldset>
+            {strategy && !obsolete && (
+              <section className="retire">
+                <h3>刷新时如何处理原页面？</h3>
+                <select
+                  className="input"
+                  aria-label="停用方式"
+                  value={strategy}
+                  onChange={(e) => {
+                    clearPreview();
+                    retire(e.target.value);
+                    setTarget("");
+                  }}
+                >
+                  <option value="archive">归档 · 仍可在归档中查阅</option>
+                  {current.kind === "entity" && (
+                    <option value="merge">合并到其他主题类型</option>
+                  )}
+                  <option value="delete">删除页面 · 保留原稿</option>
+                </select>
+                {strategy === "merge" && (
+                  <select
+                    className="input"
+                    aria-label="目标类型"
+                    value={target}
+                    onChange={(e) => {
+                      clearPreview();
+                      setTarget(e.target.value);
+                    }}
+                  >
+                    <option value="">选择目标</option>
+                    {schemas
+                      .filter((t) => t.id !== key && t.kind === "entity")
+                      .map((t) => (
+                        <option value={t.id} key={t.id}>
+                          {t.title}
+                        </option>
+                      ))}
+                  </select>
+                )}
+              </section>
+            )}
+            {report && (
+              <Impact report={report} types={items} pages={info.pages} />
+            )}
+            {report?.reviewRequired &&
+              (live || incoming.length > 0) &&
+              !report.blockedBy.length && (
+                <RangeReview
+                  {...{ live, current, published, incoming }}
+                  types={schemas}
+                  pages={info.pages}
+                />
+              )}
+            {report &&
+              (report.reviewRequired || inboundReview) &&
+              !!report.coverageToken &&
+              !report.blockedBy.length && (
+                <label className="check review-coverage">
+                  <input
+                    type="checkbox"
+                    checked={approved}
+                    disabled={busy}
+                    onChange={(e) =>
+                      confirm(e.target.checked ? report.coverageToken : "")
+                    }
+                  />
+                  {inboundReview
+                    ? "已核对上述关联改向及随同转移的清单和属性。"
+                    : "已核对原有范围与新范围。新增成员仍需原文支撑。"}
+                </label>
+              )}
+            {issue}
+            {stale ? (
+              <p role="alert">
+                {saved
+                  ? "其他成员已保存新的蓝图。请先对照上方的已保存目标，保留需要的内容，再还原修改并重新编辑。"
+                  : "当前页面类型已停用。请先保留需要的内容，再取消本地草稿。"}
+              </p>
+            ) : expired ? (
+              <p role="status">蓝图已有变化，请重新预览影响。</p>
+            ) : null}
+            {(intent || !current.id) && (
+              <div className="save-bar">
+                <button
+                  className="btn btn-outline"
+                  onClick={revert}
+                  disabled={busy}
+                >
+                  {dirty && saved ? "还原修改" : "取消"}
+                </button>
+                {!report ? (
+                  <button
+                    className="btn btn-primary"
+                    disabled={
+                      busy ||
+                      stale ||
+                      !current.title.trim() ||
+                      (strategy === "merge" && !target)
+                    }
+                    onClick={preview}
+                  >
+                    预览影响
+                  </button>
+                ) : (
+                  <button
+                    className={
+                      "btn " +
+                      (strategy === "delete" ? "btn-danger" : "btn-primary")
+                    }
+                    disabled={
+                      busy ||
+                      !!report.blockedBy.length ||
+                      (inboundReview && !approved)
+                    }
+                    onClick={apply}
+                  >
+                    <Check size={15} />
+                    {strategy
+                      ? "确认" + actions[strategy]
+                      : report.reviewRequired
+                        ? approved
+                          ? "确认范围并保存"
+                          : "保存待复核"
+                        : key
+                          ? "保存更改"
+                          : "保存新类型"}
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </section>
+      <AlertDialog.Root
+        open={next !== null || blocker.state === "blocked"}
+        onOpenChange={(v) => {
+          if (!v) {
+            ask(null);
+            blocker.reset?.();
+          }
+        }}
+      >
+        <Confirmation
+          title="放弃未保存的蓝图修改？"
+          name={draft?.title || "未命名类型"}
+          action="放弃并离开"
+          onConfirm={() => {
+            if (blocker.state === "blocked") {
+              reset();
+              blocker.proceed();
+            } else if (next !== null) choose(next);
+          }}
+        />
+      </AlertDialog.Root>
     </div>
   );
 }

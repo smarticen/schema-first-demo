@@ -154,6 +154,36 @@ func TestJSCPDBaselineDiffOnlyFlagsNewClones(t *testing.T) {
 	}
 }
 
+func TestQualityRunsConfiguredToolsWithoutVersionProbes(t *testing.T) {
+	root, bin := t.TempDir(), t.TempDir()
+	log := filepath.Join(bin, "semgrep.calls")
+	script := `#!/bin/sh
+echo "$1" >> "$0.calls"
+echo "semgrep 1"
+`
+	if err := os.WriteFile(filepath.Join(bin, "semgrep"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"PATH=" + bin}
+	opts := CheckOptions{Root: root, Spec: Spec{TypeScriptOnly: true}, Env: env}
+	if _, err := Check(opts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(log); !os.IsNotExist(err) {
+		t.Fatal("unconfigured tool should not be started")
+	}
+	if err := os.WriteFile(filepath.Join(root, ".semgrep.yml"), []byte("rules: []\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Check(opts); err != nil {
+		t.Fatal(err)
+	}
+	DetectTools(env)
+	if got, err := os.ReadFile(log); err != nil || string(got) != "scan\n--version\n" {
+		t.Fatalf("check should scan once and doctor should query its version: %q, %v", got, err)
+	}
+}
+
 func TestFindAstGrepIgnoresShadowUtilsSG(t *testing.T) {
 	binDir := t.TempDir()
 	fakeSG := filepath.Join(binDir, "sg")

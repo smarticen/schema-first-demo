@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
+
+	"example.com/wiki/api/space/v1/rbac"
 )
 
 func field(message protoreflect.Message, name string) string {
@@ -48,6 +50,29 @@ func resolveID(ctx context.Context, work *Workspace, method, id string) (string,
 	}
 	return "", Denied()
 }
+
+// Check the original session and the current role inside the transaction
+// that will use them. Regaining a role never revives a pending request.
+func (work *Workspace) requireMemberPermission(ctx context.Context, space, permission string) error {
+	if err := work.recheck(ctx, space); err != nil {
+		return err
+	}
+	role, err := work.Role(ctx, space)
+	if err != nil || !rbac.HasPermission(role, permission) {
+		return Denied()
+	}
+	return nil
+}
+
+// Internal imports and provisioning also use the store without an HTTP
+// actor. Every interactive or agent request carries a principal grant.
+func (work *Workspace) checkRequestPermission(ctx context.Context, space, permission string) error {
+	if _, request := ctx.Value(grantKey{}).(grant); !request && User(ctx).Email == "" {
+		return nil
+	}
+	return work.requireMemberPermission(ctx, space, permission)
+}
+
 func (work *Workspace) Authenticate(ctx context.Context, message protoreflect.Message, token, header string) (context.Context, error) {
 	method := strings.TrimSuffix(string(message.Descriptor().Name()), "Request")
 	switch method {
@@ -65,15 +90,21 @@ func (work *Workspace) Authenticate(ctx context.Context, message protoreflect.Me
 		return nil, err
 	}
 	ctx = WithUser(ctx, actor)
-	return authorize(ctx, work, method, message)
+	return authorize(ctx, work, method, message, digest(token))
 }
 
 // A grant belongs to one request. The policy layer rechecks the RPC's own
 // role, permission and scope against it before looking up a cached result.
 type grantKey struct{}
 type grant struct {
-	id, role, space string
-	permissions     []string
+	id, role, space, session string
+	at                       readCut
+	permissions              []string
+	home                     *homeRead
+	room                     string
+	membership               int64
+	library                  map[string]bool
+	reviews                  map[string]string
 }
 
 func (work *Workspace) Principal(ctx context.Context) (string, []string, []string, []string, error) {
@@ -91,16 +122,21 @@ func (work *Workspace) Principal(ctx context.Context) (string, []string, []strin
 	return access.id, roles, access.permissions, scopes, nil
 }
 
-func authorize(ctx context.Context, work *Workspace, method string, message protoreflect.Message) (context.Context, error) {
-	id := "account/" + digest(User(ctx).Email)
+func authorize(ctx context.Context, work *Workspace, method string, message protoreflect.Message, session string) (context.Context, error) {
+	id := User(ctx).principalID()
 	switch method {
-	case "LiveDocument", "LogoutAccount", "CurrentAccount", "ChangePassword", "CreateSpace", "ListSpaces", "AcceptInvitation":
-		account := grant{id: id, role: accountRole}
-		return context.WithValue(ctx, grantKey{}, account), nil
+	case "LogoutAccount", "CurrentAccount", "ChangePassword", "CreateSpace", "ListSpaces", "MySpaces", "AcceptInvitation":
+		return work.authorizeAccount(ctx, method, id, session)
+	case "DocumentStatus", "SyncDocument", "SaveCompleteDocument":
+		return work.authorizeRoom(ctx, session, field(message, "space_id"), field(message, "id"), method)
 	}
 	space, err := resolve(ctx, work, method, message)
 	if err != nil {
 		return nil, err
+	}
+	c, err := work.cut(ctx, space)
+	if err != nil {
+		return nil, Denied()
 	}
 	role, err := work.Role(ctx, space)
 	if err != nil {
@@ -109,17 +145,30 @@ func authorize(ctx context.Context, work *Workspace, method string, message prot
 	if role != "owner" && !ValidRole(role) {
 		return nil, Denied()
 	}
-	if method == "InviteMember" && role != "owner" && field(message, "role") == "admin" {
+	if method == "InviteMember" && role != "owner" && field(message, "role") != "viewer" {
 		return nil, Denied()
 	}
-	member := grant{id: id, role: role, space: space}
+	member := grant{id: id, role: role, space: space, session: session, at: c}
+	member.trackDelivery(method)
 	return context.WithValue(ctx, grantKey{}, member), nil
 }
 
+func (g *grant) trackDelivery(method string) {
+	switch method {
+	case "ListLibrary":
+		g.library = map[string]bool{}
+	case "ListCaseReviews":
+		g.reviews = map[string]string{}
+	}
+}
+
 func agentRequest(ctx context.Context, work *Workspace, method, header string, request protoreflect.Message) (context.Context, error) {
+	if method == "WriteCase" {
+		return work.authorizeCase(ctx, header, request)
+	}
 	permission := "retrieval:read"
 	switch method {
-	case "GetWikiPage", "ListWikiPages":
+	case "GetWikiPage", "ListWikiPages", "ReadPublishedPage", "BrowseDirectory":
 		permission = "wiki:read"
 	case "ReadRawSource", "GetRawFile", "GetRawAsset", "SearchKnowledge":
 	default:
@@ -129,11 +178,19 @@ func agentRequest(ctx context.Context, work *Workspace, method, header string, r
 	if err != nil {
 		return nil, err
 	}
+	return work.agentGrant(ctx, header, space, permission)
+}
+
+func (work *Workspace) agentGrant(ctx context.Context, header, space, permission string) (context.Context, error) {
+	at, err := work.cut(ctx, space)
+	if err != nil {
+		return nil, Denied()
+	}
 	token, ok := strings.CutPrefix(header, "Bearer ")
 	if !ok || work.Authorize(ctx, token, space, permission) != nil {
 		return nil, Denied()
 	}
 	// Tokens carry explicit grants only. They never inherit a space membership.
-	agent := grant{id: "agent/" + digest(token), space: space, permissions: []string{permission}}
+	agent := grant{id: "agent/" + digest(token), space: space, permissions: []string{permission}, at: at}
 	return context.WithValue(ctx, grantKey{}, agent), nil
 }

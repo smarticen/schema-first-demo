@@ -27,15 +27,7 @@ import (
 )
 
 type step struct {
-	Source string `json:"source"`
-	Event  string `json:"event"`
-	Target string `json:"target"`
-}
-
-type trace struct {
-	Service string `json:"service"`
-	ID      string `json:"id"`
-	Steps   []step `json:"steps"`
+	Source, Event, Target string
 }
 
 // The operations below are independent of the descriptors. Compare both
@@ -155,14 +147,11 @@ func TestTodoAndAuditBehavior(t *testing.T) {
 
 	var created []*todov1.Todo
 	var writes []step
-	var traces []trace
 	todos := todov1.File_todo_v1_todo_proto.Services().ByName("TodoService")
 	for _, initial := range []string{"open", "completed"} {
 		item, steps := traceTodo(t, svc, db, initial == "completed")
 		created = append(created, item)
 		writes = append(writes, steps...)
-		// Give each row its own deterministic name. Never export the real ID.
-		traces = append(traces, trace{string(todos.FullName()), initial, steps})
 	}
 	checkBehavior(t, todos, "absent", []string{"deleted"}, writes)
 
@@ -180,18 +169,7 @@ func TestTodoAndAuditBehavior(t *testing.T) {
 	case <-deadline.Done():
 		t.Fatal(deadline.Err())
 	}
-	handled := checkAudit(t, &records, created, published)
-	if path := os.Getenv("SF_BEHAVIOR_TRACES"); path != "" {
-		audit := auditv1.File_audit_v1_audit_proto.Services().ByName("AuditService")
-		traces = append(traces, trace{string(audit.FullName()), "writer", handled})
-		data, err := json.Marshal(traces)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, data, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	checkAudit(t, &records, created, published)
 }
 
 func traceTodo(t *testing.T, svc *service.TodoService, db *sql.DB, completed bool) (*todov1.Todo, []step) {
@@ -264,7 +242,7 @@ func checkDeleted(t *testing.T, svc *service.TodoService, id string) {
 	}
 }
 
-func checkAudit(t *testing.T, records *bytes.Buffer, created []*todov1.Todo, published []*todov1.TodoCreatedEvent) []step {
+func checkAudit(t *testing.T, records *bytes.Buffer, created []*todov1.Todo, published []*todov1.TodoCreatedEvent) {
 	t.Helper()
 	if len(published) != len(created) {
 		t.Fatalf("got %d published events for %d creates", len(published), len(created))
@@ -294,5 +272,4 @@ func checkAudit(t *testing.T, records *bytes.Buffer, created []*todov1.Todo, pub
 		t.Fatal("unexpected extra audit record")
 	}
 	checkBehavior(t, auditv1.File_audit_v1_audit_proto.Services().ByName("AuditService"), "empty", nil, handled)
-	return handled
 }

@@ -12,7 +12,7 @@ option (sf.arch.v2.file_arch) = {
   manifest: {
     arch_id: "wiki-monolith"
     version: "2.0.0"
-    summary: "Space Wiki combining stateless CRUD cells, CRDT collaborative docs, durable refresh workflow, dataflow compiler, and single-writer audit log."
+    summary: "Ares Wiki combining stateless CRUD cells, CRDT collaborative docs, durable refresh workflow, dataflow compiler, and single-writer audit log."
     topology: {
       name: "wiki-core"
       combinators: [
@@ -83,12 +83,13 @@ service RefreshService {
     }
     // One persisted run ID. A retry starts a new run.
     behavior: {
-      states: ["pending", "running", "succeeded", "failed"]
+      states: ["pending", "running", "succeeded", "partial", "failed"]
       initial: "pending"
-      terminal: ["succeeded", "failed"]
+      terminal: ["succeeded", "partial", "failed"]
       transitions: [
         { source: "pending" event: "TriggerRefresh" target: "running" },
         { source: "running" event: "finish.success" target: "succeeded" },
+        { source: "running" event: "finish.partial" target: "partial" },
         { source: "running" event: "finish.failure" target: "failed" }
       ]
     }
@@ -142,6 +143,8 @@ service RefreshService {
 message TriggerRefreshRequest {
   string space_id = 1;
   bool full_rebuild = 2;
+  // Return once the durable header exists. Omit to wait for the result.
+  bool background = 3;
 }
 
 message TriggerRefreshResponse {
@@ -159,6 +162,16 @@ message RefreshRun {
   string error_summary = 7;
   google.protobuf.Timestamp started_at = 8;
   google.protobuf.Timestamp finished_at = 9;
+  // Changed pages include withdrawn pages.
+  int32 withdrawn_count = 10;
+  int32 publication_count = 11;
+  bool unchanged = 12;
+  repeated SourceProgress sources = 13;
+}
+
+message SourceProgress {
+  string source_id = 1;
+  string state = 2;
 }
 
 message ListRefreshRunsRequest {
@@ -172,6 +185,7 @@ message ListRefreshRunsResponse {
 
 message RetryFailedItemsRequest {
   string run_id = 1;
+  bool background = 2;
 }
 
 message RetryFailedItemsResponse {

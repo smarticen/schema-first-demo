@@ -44,6 +44,6 @@ client -> DTO -> service -> DO -> biz{{if ne .DB "none"}} -> DO -> data -> SQL/s
 1. **Reuse before writing**: Read the generated `ai-context` docs (or `sf docs export`), existing `internal/biz/` helpers, error helpers (`*_errors.pb.go`), and policy middleware (`*_policy.pb.go`) before implementing new code. Do not duplicate existing utilities.
 2. **Never hand-edit generated files**: Leave `*.pb.go`, `*_gen.go`, `internal/data/db/*`, `internal/data/sql/snapshot/*`, and `cmd/server/wire_gen.go` untouched. Run `sf generate` after editing `.proto` or `.sql`.
 3. **Keep functions small & clean**: Follow `.golangci.yml` thresholds (max function length / complexity) and never commit secrets or bypass layer boundaries.
-4. **Verify to exit code 0**: After every feature change, run `sf verify` (or `make verify`) and fix all lint, complexity, duplication (`jscpd` baseline), security, test, and build errors until exit code is `0`.
+4. **Verify to exit code 0**: Use targeted tests while editing. Before delivery, run `sf verify` (or `make verify`) and fix all lint, complexity, duplication (`jscpd` baseline), security, test, and build errors until exit code is `0`.
 5. Run `sf quality check --staged` for rapid feedback. Use `lefthook install` to wire both pre-commit and pre-push hooks.
 6. **Schema validation first**: express field and cross-field rules as `buf.validate` annotations in `.proto` (validated at the HTTP/gRPC boundary by the generated `NewProtoValidator()`), not hand-written format checks in `service`/`biz`. Keep only domain rules in `biz`.

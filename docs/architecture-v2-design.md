@@ -79,7 +79,7 @@ behavior: {
 
 同一事件可以对应多个结果。允许有环，也允许没有终态的常驻服务。状态和事件名不能为空或带首尾空白。每个状态必须从初始状态可达，终态无出边，其余状态至少有一条出边。生成器拒绝重复状态、重复终态、相同的转移三元组和未声明的状态引用。拓扑插件在 `topology.json` 的节点上保留行为表。
 
-从仓库根目录执行以下步骤。命令会在临时目录生成描述符与证书。
+框架维护者从仓库根目录执行以下步骤，在临时目录生成作业模型的描述符与证书。
 
 ```sh
 work=$(mktemp -d)
@@ -91,9 +91,9 @@ go run ./cmd/sf prove --descriptor-set "$work/job.binpb" \
   --out "$work/Application.lean" --evidence-out "$work/evidence"
 ```
 
-`--traces` 读取独立的轨迹文件。命令将重试后成功、取消两条轨迹关联到描述符中的服务，并验证它们能在作业程序中完整重放。自动采样与接入要求见[业务轨迹协议](behavior-traces.md)。
+`--traces` 读取独立的轨迹文件。命令将重试后成功、取消两条轨迹关联到描述符中的服务，并验证它们能在作业程序中完整重放。输入格式与拒绝条件见[业务轨迹协议](behavior-traces.md)。
 
-`--refinement` 会执行显式传入的可信 Lean 文件。框架从描述符确定要检查的服务，要求每张已声明的行为图都有具体程序、初始状态和每一步的映射证明，以及每条边的可达见证。缺少任一服务或没有行为图都会失败。见[接入与复核步骤](../formal/lean/README.md#验证应用)。
+`--refinement` 会执行显式传入的可信 Lean 文件。框架从描述符确定要检查的服务，要求每张已声明的行为图都有具体程序、初始状态和每一步的映射证明，以及每条边的可达见证。缺少任一服务或没有行为图都会失败。见[接入与复核步骤](../formal/lean/README.md#作业模型的独立重放)。
 
 `--require-behavior` 要求所有输入服务都有行为契约，包括指定其他目标语言的输入服务。仅作为依赖导入的服务无需声明。默认按实际覆盖数报告，不会给未声明的服务补一张空图。该示例显式选择了自定义业务代码，因此会报告未绑定的作业单元。需要可执行绑定时另加 `--require-bindings`。
 
@@ -132,7 +132,7 @@ Lean 从原始字节重新读取每张行为表，检查其与中间模型一致
 
 ### 5.1 从应用到定理
 
-1. `sf prove --dir <应用>` 通过 Buf 编译应用入口和传递依赖。[选项检查](../internal/sfopts/schema.go) 对照 CLI 绑定检查扩展、字段和枚举。编译完成的描述符可以通过 `--descriptor-set` 输入。原始集合不携带 `FileToGenerate` 清单。可以用 `--file-to-generate` 指定入口，用 `--target` 指定目标。默认按 Go 处理全部服务。
+1. 框架维护者使用 `sf prove --dir <测试工程>` 通过 Buf 编译应用入口和传递依赖。[选项检查](../internal/sfopts/schema.go) 对照 CLI 绑定检查扩展、字段和枚举。编译完成的描述符可以通过 `--descriptor-set` 输入。原始集合不携带 `FileToGenerate` 清单。可以用 `--file-to-generate` 指定入口，用 `--target` 指定目标。默认按 Go 处理全部服务。
 2. [中间模型](../internal/archir/inputs.go) 从应用文件选择服务和应用级部署清单，追踪显式依赖。仅导入的同进程服务没有本地提供方时会报错。远程依赖要声明传输。外部端点单独计数，排除在内部边证书之外。
 3. [独立读取器](../internal/semantics/)从原始选项重建另一份契约，逐项比对中间模型。[证书生成器](../internal/modelproof/certificate.go)写出符号表、端口声明、RPC 策略、消息及字段、边、同步秩、队列和本地工作单元。服务和类型的全名是证书数据。
 4. `--generated` 通过[产物探针](../internal/conformance/)检查已生成应用的 Go、TypeScript 代码、实际反射描述符、服务注册、SDK 与队列绑定。核对第三方消息时，沿公开 RPC、应用消息和类型化工作单元的字段追踪完整引用。
@@ -160,7 +160,12 @@ Lean 从原始字节重新读取每张行为表，检查其与中间模型一致
 
 ### 5.3 防止证明退化
 
-`task test:formal` 执行[传递公理审计](../formal/lean/SfCore/Audit.lean)，只允许 `propext`、`Classical.choice` 和 `Quot.sound`。它用[流水线](../proto/testdata/pipeline/v1/pipeline.proto)和[行为模型](../proto/testdata/behavior/v1/behavior.proto)生成一份应用证书，回读导出文件核对声明、类型和证明体，再用六个检查器独立重放。`task test:models` 对 Todo 和 Wiki 执行严格鉴权检查和模型证明。`task verify:all` 验证协议、框架与示例应用。CI 另行运行 `task test:formal` 和 `task test:polyglot`。更多测试见[消息互通、逐请求轨迹与负载对照](semantic-consistency.md#复现和定位故障)。负向测试会注入环、错误容量、缺失定理、错误预算、私有公理与占位证明。证明库与真实二进制的验证边界详见[复现步骤](../formal/lean/README.md)。
+框架维护使用 [proto/testdata](../proto/testdata/) 中的独立契约。修改行为语义时在仓库根目录执行以下两项检查。
+
+1. `task test:models` 运行 `go test -v ./internal/archir/... ./internal/semantics/... ./internal/modelproof/...`。测试从原始选项核对中间模型和证书，覆盖错误容量、遗漏转移、缺失定理、私有公理和占位证明等反例。[作业决策测试](../internal/modelproof/decisions_test.go)还会反转 Go 函数的返回值，检查一致性证明能否发现偏差。
+2. `task test:formal` 执行[传递公理审计](../formal/lean/SfCore/Audit.lean)，只允许 `propext`、`Classical.choice` 和 `Quot.sound`。[重放脚本](../formal/replay.sh)用[流水线](../proto/testdata/pipeline/v1/pipeline.proto)和[作业契约](../proto/testdata/behavior/v1/behavior.proto)生成证书，并核验[作业程序](../formal/lean/tests/Job.lean)与[两条轨迹](../formal/lean/tests/job-traces.json)。脚本回读导出文件，核对声明、类型和证明体，再用六个检查器独立重放。
+
+应用交付单独运行 `task verify`。该任务对 Todo 和 Wiki 执行严格质量验收，不参与模型证明。跨语言测试见[消息互通、逐请求轨迹与负载对照](semantic-consistency.md#复现和定位故障)。证明边界见[复现步骤](../formal/lean/README.md)。
 
 ## 6. 进一步扩展的准入条件
 

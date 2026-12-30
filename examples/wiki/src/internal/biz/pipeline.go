@@ -3,10 +3,11 @@ package biz
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,9 +16,17 @@ import (
 )
 
 func (work *Workspace) Sync(ctx context.Context, id string, full bool) (Snapshot, int32, error) {
+	initial, err := work.sources.GetSource(ctx, uuidFrom(id))
+	if err != nil {
+		return Snapshot{}, 0, err
+	}
+	if isRoot(initial) {
+		return work.pull(ctx, initial, full)
+	}
 	var snap Snapshot
 	var count int32
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
+	var rejected error
+	err = work.store.InTx(ctx, func(ctx context.Context) error {
 		source, err := work.sources.GetSource(ctx, uuidFrom(id))
 		if err != nil {
 			return err
@@ -26,8 +35,15 @@ func (work *Workspace) Sync(ctx context.Context, id string, full bool) (Snapshot
 			return err
 		}
 		snap, count, err = work.syncSource(ctx, source, full)
+		if failure, ok := err.(rejectedInput); ok {
+			rejected = failure.error
+			return work.store.Write(ctx, gen.QueryParentIssue, source.ID.String(), "", encodeProblem(rejected))
+		}
 		return err
 	})
+	if err == nil {
+		err = rejected
+	}
 	return snap, count, err
 }
 func uuidFrom(id string) uuid.UUID { value, _ := uuid.Parse(id); return value }
@@ -37,21 +53,77 @@ func skipSync(full bool, previous, next string) bool {
 }
 
 func (work *Workspace) syncSource(ctx context.Context, source *gen.Source, full bool) (Snapshot, int32, error) {
-	config := source.Config
-	raw, _ := json.Marshal([]any{source.Name, source.Tags, config})
-	snap := Snapshot{ID: source.ID.String(), Content: config["content"], Cursor: digest(string(raw))[:24], Product: config["version"], Asset: config["asset"], Origin: config["url"]}
-	if strings.TrimSpace(snap.Content) == "" {
-		return snap, 0, invalid("请导入来源正文")
+	if storedDocument(source) {
+		snap, err := work.Read(ctx, source.SpaceId, source.ID.String(), source.SyncCursor)
+		if err == nil && full {
+			err = indexDraft(ctx, work.store, source.SpaceId, snap)
+		}
+		return snap, 0, err
+	}
+	snap, paused, err := work.observe(ctx, source)
+	if err != nil || paused {
+		return snap, 0, err
+	}
+	// Recording and clearing failures share the same transaction as the observation.
+	if err = work.store.Write(ctx, gen.QueryResolveParentIssue, source.ID.String(), ""); err != nil {
+		return snap, 0, err
 	}
 	if skipSync(full, source.SyncCursor, snap.Cursor) {
-		return snap, 0, nil
+		return snap, 0, work.finishInput(ctx, snap)
+	}
+	if snap.Asset != "" {
+		if _, err := snap.Image(); err != nil {
+			return snap, 0, rejectedInput{err}
+		}
 	}
 	if err := work.store.Save(ctx, snap); err != nil {
 		return snap, 0, err
 	}
 	source.SyncCursor = snap.Cursor
-	_, err := work.sources.UpdateSource(ctx, source)
+	_, err = work.sources.UpdateSource(ctx, source)
+	if err == nil {
+		err = work.markOutdated(ctx, source.SpaceId, snap)
+	}
 	return snap, 1, err
+}
+
+// A full rebuild can reuse the same observation, but A → B → A is a new
+// occurrence. Reusing the original cursor could accidentally revive a review.
+func (work *Workspace) observe(ctx context.Context, source *gen.Source) (Snapshot, bool, error) {
+	config := source.Config
+	stable := maps.Clone(config)
+	delete(stable, "paused")
+	raw, err := json.Marshal([]any{source.Name, source.SourceType, source.Tags, stable})
+	if err != nil {
+		return Snapshot{}, false, err
+	}
+	snap := Snapshot{Space: source.SpaceId, ID: source.ID.String(), Content: config["content"], Asset: config["asset"], Origin: config["url"], Name: source.Name, SourceType: source.SourceType, Attributes: maps.Clone(config)}
+	if config["paused"] == "true" && source.SyncCursor == "" {
+		return snap, true, nil
+	}
+	if strings.TrimSpace(snap.Content) == "" {
+		return snap, false, rejectedInput{invalid("请导入来源正文")}
+	}
+	delete(snap.Attributes, "asset")
+	delete(snap.Attributes, "content")
+	identity := digest(string(raw))
+	snap.Attributes["@observation"] = identity
+	snap.Cursor = identity
+	if source.SyncCursor != "" {
+		previous, err := work.Read(ctx, snap.Space, snap.ID, source.SyncCursor)
+		if err != nil {
+			return snap, false, err
+		}
+		if config["paused"] == "true" || source.SourceType == "reference" && source.SyncCursor == "initial" {
+			return previous, true, nil
+		}
+		if previous.Attributes["@observation"] == identity || previous.Cursor == identity {
+			return previous, false, nil
+		}
+		snap.Cursor = digest(source.SyncCursor + "/" + identity)
+	}
+	snap.Latest = snap.Cursor
+	return snap, false, nil
 }
 func (work *Workspace) History(ctx context.Context, space string, limit int) ([]Run, error) {
 	if err := work.check(ctx, space); err != nil {
@@ -63,6 +135,10 @@ func (work *Workspace) History(ctx context.Context, space string, limit int) ([]
 	return work.store.History(ctx, space, limit)
 }
 func (work *Workspace) Retry(ctx context.Context, id string) (Run, int32, error) {
+	return work.retry(ctx, id, false)
+}
+
+func (work *Workspace) retry(ctx context.Context, id string, background bool) (Run, int32, error) {
 	space, ids, err := work.store.Failures(ctx, id)
 	if err != nil {
 		return Run{}, 0, err
@@ -74,230 +150,152 @@ func (work *Workspace) Retry(ctx context.Context, id string) (Run, int32, error)
 	if count > math.MaxInt32 {
 		return Run{}, 0, invalid("重试项数量超过上限")
 	}
-	run, err := work.Refresh(ctx, space, true, ids)
+	run, err := work.submitRefresh(ctx, space, true, ids, background)
 	return run, int32(count), err
 }
 func (work *Workspace) Refresh(ctx context.Context, space string, full bool, ids []string) (Run, error) {
+	return work.submitRefresh(ctx, space, full, ids, false)
+}
+
+func (work *Workspace) submitRefresh(ctx context.Context, space string, full bool, ids []string, background bool) (Run, error) {
 	if work.compilations == nil {
 		return Run{}, errRuntimeUnavailable
 	}
-	job := refreshJob{ctx: ctx, space: space, full: full, ids: slices.Clone(ids)}
-	result, err := work.compilations.Call(ctx, job)
-	if err != nil {
-		return Run{}, err
+	var lease *refreshLease
+	for {
+		if err := work.check(ctx, space); err != nil {
+			return Run{}, err
+		}
+		var fresh bool
+		lease, fresh = work.acquire(space)
+		if fresh {
+			break
+		}
+		queued, accepted, err := work.queueRefresh(ctx, lease, space, full, ids)
+		if accepted || err != nil {
+			return queued, err
+		}
+		// Completion won the race during admission. Retry with a fresh grant check.
 	}
-	return result.run, result.err
+	job := refreshJob{ctx: context.WithoutCancel(ctx), space: space, full: full, ids: slices.Clone(ids), lease: lease}
+	if !background {
+		return work.dispatchRefresh(job)
+	}
+	receipt := lease.receipt
+	go work.runBackground(job)
+	return receipt.wait(ctx)
 }
 
-func refreshStatus(failed bool) string {
-	if failed {
+func refreshStatus(interrupted, published, pending bool) string {
+	if interrupted && !published {
 		return "failed"
+	}
+	if interrupted || pending {
+		return "partial"
 	}
 	return "succeeded"
 }
 
 // Hold the space lease until the worker has finished the transaction, even if
 // the caller stops waiting for its reply.
-func (work *Workspace) refresh(ctx context.Context, space string, full bool, ids []string) (Run, error) {
-	if err := work.check(ctx, space); err != nil {
+func (work *Workspace) refresh(ctx context.Context, job refreshJob) (Run, error) {
+	run := Run{ID: job.lease.id, Space: job.space, Started: time.Now(), Phase: "sync", State: "running"}
+	if job.reserved != nil {
+		run = *job.reserved
+	}
+	err := work.startRun(ctx, run)
+	if err != nil {
+		if job.reserved != nil {
+			work.abandonRun(run, "补跑启动前权限或更新状态已变化。请重新核对后再试。")
+		}
+		job.lease.receipt.signal(Run{}, err)
 		return Run{}, err
 	}
-	work.mu.Lock()
-	if id := work.active[space]; id != "" {
-		work.mu.Unlock()
-		return Run{ID: id, State: "running"}, nil
+	run.Phase = "sync"
+	job.lease.receipt.signal(run, nil)
+	failed, err := work.compile(ctx, &run, job.full, job.ids)
+	if err != nil {
+		run.Reason = problemMessage(err)
+		if len(failed) == 0 {
+			failed = []string{"*"}
+		}
 	}
-	run := Run{ID: uuid.NewString(), Space: space, Started: time.Now(), Phase: "sync", State: "running"}
-	work.active[space] = run.ID
-	work.mu.Unlock()
-	defer func() { work.mu.Lock(); delete(work.active, space); work.mu.Unlock() }()
-	if err := work.store.Record(ctx, run, nil); err != nil {
+	slices.Sort(failed)
+	failed = slices.Compact(failed)
+	run.State = refreshStatus(err != nil, run.Publications > 0, len(failed) > 0)
+	run.Failed = int32(min(len(failed), 1<<31-1))
+	run.Finished = time.Now()
+	if err := work.closeRun(ctx, run, failed); err != nil {
+		work.abandonRun(run, "更新记录未能写入。已提交的批次继续有效，请重试以核对剩余内容。")
 		return run, err
 	}
-	failed, err := work.compile(ctx, &run, full, ids)
-	run.State = refreshStatus(err != nil)
-	run.Phase = "publish"
-	if err != nil {
-		run.Phase = "compile"
-		run.Reason = err.Error()
-		run.Changed = 0
-	}
-	run.Finished = time.Now()
-	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	return run, work.store.Record(finishCtx, run, failed)
+	return run, nil
 }
 
-// Every source must have compiled successfully, even on a run with no changes.
+// The candidate being committed may contain no failed input. A disjoint
+// component still being prepared is tracked separately in its checkpoint.
 func mayRecordPublication(failed int) bool {
 	return failed == 0
 }
 
-func (work *Workspace) compile(ctx context.Context, run *Run, full bool, ids []string) ([]string, error) {
-	var failed []string
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		sources, err := work.sources.ListSources(ctx, gen.ListScope("space_id", run.Space), gen.ListLimit(100000))
-		if err != nil {
-			return err
-		}
-		var first error
-		for _, source := range sources {
-			if ids != nil && !slices.Contains(ids, source.ID.String()) {
-				continue
-			}
-			changed, err := work.compileSource(ctx, source, full)
-			if err != nil {
-				failed = append(failed, source.ID.String())
-				if first == nil {
-					first = fmt.Errorf("%s: %w", source.Name, err)
-				}
-			} else if changed {
-				run.Changed++
-			}
-		}
-		if mayRecordPublication(len(failed)) {
-			return work.recordPublication(ctx, run.Space, run.ID)
-		}
-		return first
-	})
-	return failed, err
+type refreshLease struct {
+	gate    sync.Mutex
+	id      string
+	receipt *runReceipt
+	queued  *refreshRequest
 }
 
-func reusePublication(full bool, published, current string, schemaVersion, version int64) bool {
-	return !full && published == current && schemaVersion == version
+type refreshRequest struct {
+	reserved Run
+	ctx      context.Context
+	full     bool
+	ids      []string
 }
 
-func (work *Workspace) compileSource(ctx context.Context, source *gen.Source, full bool) (bool, error) {
-	snap, _, err := work.syncSource(ctx, source, full)
-	if err != nil {
-		return false, err
+// Caller holds the space gate. An incremental trigger must not promote two
+// targeted retries into a global rebuild. The next request carries its
+// own issuer, even if the previous issuer lost access during compilation.
+func (lease *refreshLease) request(ctx context.Context, full bool, ids []string) {
+	if lease.queued == nil {
+		lease.queued = &refreshRequest{}
 	}
-	if source.SourceType == "reference" {
-		return false, nil
+	next := lease.queued
+	next.ctx = context.WithoutCancel(ctx)
+	if !full || ids != nil && len(ids) == 0 || next.full && next.ids == nil {
+		return
 	}
-	pub, err := work.store.Published(ctx, snap.ID)
-	if err != nil {
-		return false, err
+	next.full = true
+	if ids == nil || slices.Contains(ids, "*") {
+		next.ids = nil
+		return
 	}
-	schemaID := source.Config["schema_id"]
-	version, err := work.validate(ctx, source, schemaID)
-	if err != nil {
-		return false, err
-	}
-	if reusePublication(full, pub.Cursor, snap.Cursor, pub.SchemaVersion, version) {
-		return false, nil
-	}
-	return work.publishPage(ctx, source, snap, pub, schemaID, version)
+	next.ids = append(next.ids, ids...)
+	slices.Sort(next.ids)
+	next.ids = slices.Compact(next.ids)
 }
 
-// Each new cursor for a record gets its own page. Other types update in place.
-func createPageVersion(pageID, schemaKind string) bool {
-	return pageID == "" || schemaKind == "record"
+func (work *Workspace) release(space string, lease *refreshLease) {
+	work.mu.Lock()
+	defer work.mu.Unlock()
+	if work.active[space] == lease {
+		delete(work.active, space)
+	}
 }
 
-func (work *Workspace) publishPage(ctx context.Context, source *gen.Source, snap Snapshot, pub Publication, schemaID string, version int64) (bool, error) {
-	var err error
-	page := &gen.WikiPage{SpaceId: source.SpaceId, PageKey: "sources/" + snap.ID, Title: source.Name, MarkdownBody: snap.Content, Summary: strings.SplitN(snap.Content, "\n", 2)[0], SourceRefs: []string{snap.ID + "@" + snap.Cursor}}
-	page.SourceRefs, err = Cite(snap.Content, snap)
-	if err != nil {
-		return false, err
-	}
-	var schemaKind string
-	if schemaID != "" {
-		schema, lookupErr := work.schemas.GetMetaSchema(ctx, uuidFrom(schemaID))
-		if lookupErr != nil {
-			return false, lookupErr
+func (work *Workspace) execute(job refreshJob) refreshResult {
+	defer work.release(job.space, job.lease)
+	var result refreshResult
+	for {
+		ctx, cancel := context.WithTimeout(job.ctx, refreshBudget())
+		run, err := work.refresh(ctx, job)
+		cancel()
+		if result.run.ID == "" {
+			result = refreshResult{run: run, err: err}
 		}
-		page.PageKey = schema.SchemaKey + "/" + snap.ID
-		schemaKind = schema.Kind
-		if schemaKind == "record" {
-			if pub.Cursor == snap.Cursor {
-				return false, nil
-			}
-			page.PageKey = schema.SchemaKey + "/" + snap.ID + "/" + snap.Cursor
+		next := work.advance(job.space, job.lease)
+		if next == nil {
+			return result
 		}
+		job.ctx, job.full, job.ids, job.reserved = next.ctx, next.full, next.ids, &next.reserved
 	}
-	if createPageVersion(pub.ID, schemaKind) {
-		page, err = work.pages.CreateWikiPage(ctx, page)
-	} else {
-		page.ID = uuidFrom(pub.ID)
-		page.Version = pub.Version
-		page, err = work.pages.UpdateWikiPage(ctx, page)
-	}
-	if err != nil {
-		return false, err
-	}
-	return true, work.store.Publish(ctx, snap.ID, Publication{ID: page.ID.String(), Cursor: snap.Cursor, Version: page.Version, Schema: schemaID, SchemaVersion: version})
-}
-func (work *Workspace) validate(ctx context.Context, source *gen.Source, id string) (int64, error) {
-	if id == "" {
-		return 0, nil
-	}
-	schema, err := work.schemas.GetMetaSchema(ctx, uuidFrom(id))
-	if err != nil {
-		return 0, err
-	}
-	if schema.SpaceId != source.SpaceId {
-		return 0, gen.ErrMetaSchemaNotFound
-	}
-	if schema.InstancePolicy == "strict" && !includesChoice(schema.InstanceList, source.Name) {
-		return 0, invalid("实体不在固定清单中")
-	}
-	var fields []Field
-	var blocks []Field
-	if json.Unmarshal(schema.Properties, &fields) != nil || json.Unmarshal(schema.Blocks, &blocks) != nil {
-		return 0, gen.ErrMetaSchemaInvalidArgument
-	}
-	if err := work.validateFields(ctx, source, fields); err != nil {
-		return 0, err
-	}
-
-	for _, block := range blocks {
-		if block.Required && !strings.Contains(source.Config["content"], "# "+block.Title) {
-			return 0, invalid("缺少章节 " + block.Title)
-		}
-	}
-	return schema.Version, nil
-}
-func (work *Workspace) validateLinks(ctx context.Context, space string, field Field, value string) error {
-	target, err := work.schemas.GetMetaSchema(ctx, uuidFrom(field.Target))
-	if err != nil {
-		return err
-	}
-	if target.SpaceId != space || target.Kind == "record" {
-		return invalid("关联目标不是当前空间实体")
-	}
-	keys := choices(value)
-	if !field.Multiple && len(keys) > 1 {
-		return invalid("只允许关联一个实体")
-	}
-	pages, err := work.pages.ListWikiPages(ctx, gen.ListScope("space_id", space), gen.ListLimit(100000))
-	if err != nil {
-		return err
-	}
-	for _, key := range keys {
-		if !slices.ContainsFunc(pages, func(page *gen.WikiPage) bool {
-			return page.PageKey == strings.TrimSpace(key) && strings.HasPrefix(page.PageKey, target.SchemaKey+"/")
-		}) {
-			return invalid("找不到关联实体 " + key)
-		}
-	}
-	return nil
-}
-func (work *Workspace) validateFields(ctx context.Context, source *gen.Source, fields []Field) error {
-	for _, field := range fields {
-		value := strings.TrimSpace(source.Config[field.Key])
-		if value != "" && field.Policy == "strict" && !includesChoice(field.Options, value) {
-			return invalid("属性不在固定取值内 " + field.Key)
-		}
-		if field.Type == "relation" && value != "" {
-			if err := work.validateLinks(ctx, source.SpaceId, field, value); err != nil {
-				return err
-			}
-		}
-		if field.Required && strings.TrimSpace(source.Config[field.Key]) == "" {
-			return invalid("缺少属性 " + field.Key)
-		}
-	}
-	return nil
 }

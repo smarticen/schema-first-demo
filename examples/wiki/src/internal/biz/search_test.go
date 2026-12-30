@@ -1,36 +1,47 @@
 package biz
 
 import (
-	"context"
+	"strings"
 	"testing"
 
-	"github.com/google/uuid"
-
-	gen "example.com/wiki/internal/biz"
+	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
 )
 
-type searchRepo struct {
-	gen.WikiPageRepo
-	scope string
-}
-
-func (repo *searchRepo) ListWikiPages(ctx context.Context, opts ...gen.ListOption) ([]*gen.WikiPage, error) {
-	var options gen.ListOptions
-	for _, option := range opts {
-		option(&options)
+func TestSearchTerms(t *testing.T) {
+	got := terms("FineBI报表参数：ERR_01 AND !", true)
+	for _, s := range []string{`"finebi"`, `"报表"`, `"表参"`, `"参数"`, `"err"`, `"01"`, `"and"`} {
+		if !strings.Contains(got, s) {
+			t.Fatal(s, got)
+		}
 	}
-	repo.scope = options.ScopeValue
-	return []*gen.WikiPage{{Title: "other"}, {Title: "one", MarkdownBody: "Needle"}, {Title: "needle"}}, nil
+	if terms("雨", true) != `"雨"` || !strings.Contains(terms("暴雨", false), "雨") {
+		t.Fatal("one Han character")
+	}
 }
 func TestScopedSearch(t *testing.T) {
-	repo := &searchRepo{}
-	usecase := &Workspace{pages: gen.NewWikiPageUsecase(repo, gen.NewEventBus(), nil)}
-	space := uuid.NewString()
-	hits, err := usecase.queryPages(t.Context(), space, "needle", 1)
-	if err != nil || len(hits) != 1 || hits[0].Title != "one" || repo.scope != space {
-		t.Fatalf("hits=%v scope=%q err=%v", hits, repo.scope, err)
+	query, err := newSearch(nil, &retrieve.SearchKnowledgeRequest{Subject: "FineBI", Conditions: map[string]string{"edition": "6.1.5"}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := usecase.queryPages(t.Context(), "", "needle", 1); err == nil {
-		t.Fatal("expected missing space error")
+	tpe := &blueprint{Properties: []*property{
+		{Key: "owner", ValueType: "relation", TargetType: "product", Applicability: true},
+		{Key: "edition", ValueType: "text", Applicability: true},
+	}}
+	row := func(subject, value string) *scope {
+		return &scope{Subject: subject, Values: map[string]string{"edition": value}, Comparisons: map[string]string{"edition": "literal"}}
+	}
+	pairs := []*scope{row("FineReport", "6.1.5"), row("FineBI", "6.0 ~ 6.1.3")}
+	if match, _ := query.applicable(tpe, pairs); match != nil {
+		t.Fatal("combined different products", match)
+	}
+	if m, w := query.applicable(tpe, []*scope{row("FineBI", "")}); m == nil || w.String() != "unknown" {
+		t.Fatal("unknown version excluded")
+	}
+	if match, _ := query.applicable(tpe, []*scope{row("FineBI", "6.1.4+")}); match != nil {
+		t.Fatal("a literal plus sign implied a version range")
+	}
+	query.req.Conditions["edition"] = "6.1.4+"
+	if m, w := query.applicable(tpe, []*scope{row("FineBI", "6.1.4+")}); m == nil || w.String() != "covered" {
+		t.Fatal("specific scope not promoted")
 	}
 }

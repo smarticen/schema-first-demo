@@ -1,0 +1,60 @@
+.sidebar-resize {
+  display: none;
+}
+
+@media (min-width: 821px) {
+  .shell > .sidebar[data-resized] {
+    width: clamp(204px, var(--sidebar-chosen-width), min(420px, 100vw / 3));
+  }
+  .sidebar-opener {
+    position: relative;
+  }
+  /* Extend the trigger to the window edge without covering the back button. */
+  .sidebar-opener::before {
+    content: "";
+    position: absolute;
+    inset: -8px -2px -8px -17px;
+  }
+  .collapsed > .sidebar.peek {
+    display: flex;
+    position: fixed;
+    inset: calc(var(--bar-height, 45px) + 3px) auto 10px 8px;
+    height: auto;
+    max-height: calc(100dvh - var(--bar-height, 45px) - 13px);
+    border-radius: 10px;
+    box-shadow: var(--shadow-modal);
+    background: var(--bg-card);
+  }
+  .shell:not(.collapsed) > .sidebar > .sidebar-resize {
+    display: block;
+    position: absolute;
+    inset: 0 -4px 0 auto;
+    width: 9px;
+    cursor: col-resize;
+    touch-action: none;
+    outline: none;
+  }
+  .sidebar-resize::before {
+    content: "";
+    display: block;
+    margin-inline: auto;
+    width: 2px;
+    height: 100%;
+    transition: background-color 120ms;
+  }
+  .sidebar-resize:hover::before {
+    background: var(--border-strong);
+  }
+  .sidebar-resize:is(:focus-visible, :active)::before {
+    background: var(--accent);
+  }
+}
+@media (min-width: 821px) and (pointer: coarse) {
+  .sidebar-top .space-row > .icon-btn {
+    opacity: 1;
+  }
+  .shell:not(.collapsed) > .sidebar > .sidebar-resize {
+    width: 18px;
+    right: -9px;
+  }
+}

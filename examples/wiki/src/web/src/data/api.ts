@@ -9,24 +9,42 @@ import { Code, ConnectError, type Interceptor } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-web";
 import { callUnaryMethod } from "@connectrpc/connect-query";
 import { can, idempotency, type Principal } from "@gen/sdk";
+import type { PageListing } from "@gen/wiki/v1/wiki_pb";
 import type { Account } from "@gen/space/v1/space_pb";
 import * as space from "@gen/space/v1/space-SpaceService_connectquery";
 import * as wiki from "@gen/wiki/v1/wiki-WikiService_connectquery";
 import * as source from "@gen/source/v1/source-SourceService_connectquery";
 import * as schema from "@gen/metaschema/v1/metaschema-MetaSchemaService_connectquery";
 import { listRefreshRuns } from "@gen/refresh/v1/refresh-RefreshService_connectquery";
-import type { SearchKnowledgeRequest } from "@gen/retrieval/v1/retrieval_pb";
-import { updateWikiPageInput } from "@gen/pages/WikiPage";
-import { WikiPageSchema as Page } from "@gen/wiki/v1/wiki_pb";
 import { SourceSchema as Source } from "@gen/source/v1/source_pb";
 import { MetaSchemaSchema as Blueprint } from "@gen/metaschema/v1/metaschema_pb";
+
+// Notify other tabs that their shared browser session changed. Store only
+// a random marker, never an email, token, role or document.
+export const sessionChangeKey = "wiki-session-changed";
+const changesSession = new Set<DescMethod>([
+  space.registerAccount,
+  space.loginAccount,
+  space.logoutAccount,
+  space.resetPassword,
+  space.changePassword,
+]);
+function announceSessionChange() {
+  try {
+    localStorage.setItem(sessionChangeKey, crypto.randomUUID());
+  } catch {
+    // The editor also checks CurrentAccount before connecting and saving.
+  }
+}
 
 const session: Interceptor = (next) => async (request) => {
   if (request.method === space.listDevLetters) {
     request.header.set("X-Wiki-Dev", "local");
   }
   try {
-    return await next(request);
+    const result = await next(request);
+    if (changesSession.has(request.method)) announceSessionChange();
+    return result;
   } catch (error) {
     if (ConnectError.from(error).code === Code.Unauthenticated) {
       window.dispatchEvent(new Event("expired"));
@@ -40,6 +58,20 @@ export const transport = createConnectTransport({
   useBinaryFormat: true,
   interceptors: [idempotency, session],
 });
+
+// A shared HttpOnly cookie can change underneath an already open tab.
+// Fetch the live identity instead of trusting the cached account's label.
+export async function requireCurrentAccount(expected: string) {
+  const { account } = await callUnaryMethod(
+    transport,
+    space.currentAccount,
+    {},
+  );
+  if (!expected || account?.email !== expected) {
+    window.dispatchEvent(new Event("expired"));
+    throw new ConnectError("登录账号已变化，请重新登录", Code.Unauthenticated);
+  }
+}
 
 // FieldMask paths and AIP filters use the proto field name on the wire.
 function mask(input: object, ...fields: DescField[]) {
@@ -64,16 +96,30 @@ async function all<PageSet extends { nextPageToken: string }, Item>(
   return rows;
 }
 
-function listPages(spaceId: string, filter = "", signal?: AbortSignal) {
-  return all(
-    (pageToken) =>
-      callUnaryMethod(
-        transport,
-        wiki.listWikiPages,
-        { spaceId, filter, pageSize: 50, pageToken },
-        { signal },
-      ),
-    (page) => page.wikiPages,
+export function directoryPage(page: PageListing) {
+  return { ...page, typeId: page.schemaId || "sources" };
+}
+export async function readPage(
+  spaceId: string,
+  key: string,
+  signal?: AbortSignal,
+) {
+  const req = { signal };
+  if (/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(key)) {
+    const page = await callUnaryMethod(
+      transport,
+      wiki.getWikiPage,
+      { id: key },
+      req,
+    );
+    if (page.spaceId !== spaceId) throw Error("页面不属于此空间");
+    key = page.pageKey;
+  }
+  return callUnaryMethod(
+    transport,
+    wiki.readPublishedPage,
+    { spaceId, pageKey: key },
+    req,
   );
 }
 
@@ -81,7 +127,12 @@ export function accountAccess(account: Account): Principal {
   return { id: account.email, roles: [account.role] };
 }
 
-export async function load(account: Account, id: string, signal?: AbortSignal) {
+export async function load(
+  account: Account,
+  id: string,
+  signal?: AbortSignal,
+  section = "WikiPage",
+) {
   const actor = accountAccess(account);
   if (!can(space.listSpaces, actor)) throw new Error("无权访问知识空间");
   const spaces = await all(
@@ -110,61 +161,78 @@ export async function load(account: Account, id: string, signal?: AbortSignal) {
     scopes: [id],
   };
   const allowed = (method: DescMethod) => can(method, principal, id);
-  const [pages, sources, schemas, history, library] = await Promise.all([
-    allowed(wiki.listWikiPages) ? listPages(id, "", signal) : [],
-    allowed(source.listSources)
-      ? all(
-          (pageToken) =>
-            callUnaryMethod(
-              transport,
-              source.listSources,
-              { spaceId: id, pageSize: 50, pageToken },
-              { signal },
-            ),
-          (page) => page.sources,
-        )
-      : [],
-    allowed(schema.listMetaSchemas)
-      ? all(
-          (pageToken) =>
-            callUnaryMethod(
-              transport,
-              schema.listMetaSchemas,
-              { spaceId: id, pageSize: 50, pageToken },
-              { signal },
-            ),
-          (page) => page.metaSchemas,
-        )
-      : [],
-    allowed(listRefreshRuns)
-      ? callUnaryMethod(transport, listRefreshRuns, { spaceId: id }, { signal })
-      : { runs: [] },
-    allowed(wiki.listLibrary)
-      ? callUnaryMethod(
-          transport,
-          wiki.listLibrary,
-          { spaceId: id },
-          { signal },
-        )
-      : { items: [] },
-  ]);
-  const types = new Map(
-    sources.map((entry) => ["sources/" + entry.id, entry.config.schema_id]),
-  );
+  const [directory, sources, schemas, history, library, governance] =
+    await Promise.all([
+      allowed(wiki.browseDirectory)
+        ? callUnaryMethod(
+            transport,
+            wiki.browseDirectory,
+            { spaceId: id, includeRecent: true },
+            { signal },
+          )
+        : { groups: [], total: 0, frequentEntities: [] },
+      allowed(source.listSources) &&
+      ["Source", "ask", "governance"].includes(section)
+        ? all(
+            (pageToken) =>
+              callUnaryMethod(
+                transport,
+                source.listSources,
+                { spaceId: id, pageSize: 50, pageToken },
+                { signal },
+              ),
+            (page) => page.sources,
+          )
+        : [],
+      section !== "graph" && allowed(schema.listMetaSchemas)
+        ? all(
+            (pageToken) =>
+              callUnaryMethod(
+                transport,
+                schema.listMetaSchemas,
+                { spaceId: id, pageSize: 50, pageToken },
+                { signal },
+              ),
+            (page) => page.metaSchemas,
+          )
+        : [],
+      allowed(listRefreshRuns)
+        ? callUnaryMethod(
+            transport,
+            listRefreshRuns,
+            { spaceId: id },
+            { signal },
+          )
+        : { runs: [] },
+      section !== "graph" && allowed(wiki.listLibrary)
+        ? callUnaryMethod(
+            transport,
+            wiki.listLibrary,
+            { spaceId: id },
+            { signal },
+          )
+        : { items: [] },
+      section !== "graph" && allowed(schema.inspectGovernance)
+        ? callUnaryMethod(
+            transport,
+            schema.inspectGovernance,
+            { spaceId: id },
+            { signal },
+          )
+        : { published: [], pending: [], issues: [], recentChanges: [] },
+    ]);
+  // The graph endpoint owns traversal, filtering and the selected window.
+  // The sidebar still needs only the directory's recent leaves.
+  const pages = directory.groups.flatMap((group) => group.recent);
   return {
     spaces,
     role: roster.role,
     members: roster.members,
     principal,
     id,
-    pages: pages.map((page) => ({
-      ...page,
-      typeId:
-        types.get(page.pageKey) ||
-        schemas.find((entry) => page.pageKey.startsWith(entry.schemaKey + "/"))
-          ?.id ||
-        "pages",
-    })),
+    pages: pages.map(directoryPage),
+    directory,
+    governance,
     sources,
     schemas,
     libraryDocs: library.items,
@@ -177,7 +245,7 @@ function text(form: FormData, key: string) {
   return typeof value === "string" ? value : "";
 }
 
-function image(file: FormDataEntryValue | null): Promise<string> {
+export function image(file: FormDataEntryValue | null): Promise<string> {
   if (!file || typeof file === "string" || !file.size)
     return Promise.resolve("");
   return new Promise((resolve, reject) => {
@@ -187,18 +255,6 @@ function image(file: FormDataEntryValue | null): Promise<string> {
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });
-}
-
-function attributes(value: string) {
-  const fields: unknown = JSON.parse(value || "{}");
-  if (!fields || typeof fields !== "object" || Array.isArray(fields))
-    throw Error("属性 JSON 应为键值对象");
-  const result: Record<string, string> = {};
-  for (const [key, field] of Object.entries(fields)) {
-    if (typeof field !== "string") throw Error("属性值应为字符串");
-    result[key] = field;
-  }
-  return result;
 }
 
 function saveSource(value: MessageInitShape<typeof Source>) {
@@ -216,8 +272,19 @@ export const api = {
       return callUnaryMethod(transport, schema.createMetaSchema, {
         metaSchema,
       });
-    const { title, properties, blocks, kind, instancePolicy, instanceList } =
-      Blueprint.field;
+    const {
+      title,
+      properties,
+      blocks,
+      kind,
+      instancePolicy,
+      instanceList,
+      hint,
+      backfill,
+      questions,
+      orderedSets,
+      coverageReview,
+    } = Blueprint.field;
     return callUnaryMethod(transport, schema.updateMetaSchema, {
       metaSchema,
       updateMask: mask(
@@ -228,79 +295,46 @@ export const api = {
         kind,
         instancePolicy,
         instanceList,
+        hint,
+        backfill,
+        questions,
+        orderedSets,
+        coverageReview,
       ),
     });
-  },
-  async publish(
-    spaceId: string,
-    documentId: string,
-    title: string,
-    content: string,
-    previousId: string,
-  ) {
-    const saved = await saveSource({
-      id: previousId,
-      spaceId,
-      name: title,
-      sourceType: "reference",
-      config: { content, document_id: documentId },
-    });
-    const synced = await callUnaryMethod(transport, source.syncSource, {
-      id: saved.id,
-    });
-    const pageKey = "library/" + documentId;
-    const pages = await listPages(
-      spaceId,
-      Page.field.pageKey.name + " = " + JSON.stringify(pageKey),
-    );
-    const page = pages.find((entry) => entry.pageKey === pageKey);
-    const patch = {
-      title,
-      markdownBody: content,
-      sourceRefs: [saved.id + "@" + synced.syncCursor],
-    };
-    return page
-      ? callUnaryMethod(
-          transport,
-          wiki.updateWikiPage,
-          updateWikiPageInput(page, patch),
-        )
-      : callUnaryMethod(transport, wiki.createWikiPage, {
-          wikiPage: { ...patch, pageKey, spaceId },
-        });
   },
   async editSource(
     spaceId: string,
     form: FormData,
     current?: MessageShape<typeof Source>,
   ) {
-    const config = {
-      ...attributes(text(form, "fields")),
-      content: text(form, "content"),
-      schema_id: text(form, "schemaId"),
-      url: text(form, "url"),
-      version: text(form, "version"),
-      asset: (await image(form.get("asset"))) || current?.config.asset || "",
+    const sourceType = current?.sourceType || text(form, "type") || "markdown";
+    const config: Record<string, string> = {
+      ...current?.config,
+      paused: form.has("paused") ? "true" : "false",
     };
+    if (["help", "confluence", "feishu"].includes(sourceType)) {
+      if (!current)
+        for (const key of ["connection", "root", "prefix"])
+          config[key] = text(form, key).trim();
+    } else {
+      if (!current && text(form, "boundType"))
+        config.schema_id = text(form, "boundType");
+      config.content = text(form, "content");
+      config.url = text(form, "url");
+      config.asset = form.has("removeAsset")
+        ? ""
+        : (await image(form.get("asset"))) || config.asset || "";
+    }
     return saveSource({
       id: current?.id ?? "",
       name: text(form, "name"),
       spaceId,
-      sourceType: current?.sourceType || "markdown",
+      sourceType,
       config,
     });
   },
 };
-
-export async function searchInput(spaceId: string, form: FormData) {
-  return {
-    spaceId,
-    query: text(form, "query").trim(),
-    productVersion: text(form, "version"),
-    imageData: await image(form.get("image")),
-    topK: 30,
-  } satisfies Partial<SearchKnowledgeRequest>;
-}
 
 export const stamp = (time?: Timestamp) =>
   time ? timestampDate(time).toLocaleString("zh-CN", { hour12: false }) : "";

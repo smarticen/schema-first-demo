@@ -12,7 +12,7 @@ flowchart LR
   P --> O
 ```
 
-[框架协议](../proto/sf/arch/v2/arch.proto)声明可复用的资源、策略、并发和拓扑选项。领域扩展和处理它们的插件随应用维护。应用通过 [Buf 计划](guide.md#应用自己的-protoc-插件)参与生成。需要验证模型时可另行运行 `sf prove`。
+[框架协议](../proto/sf/arch/v2/arch.proto)声明可复用的资源、策略、并发和拓扑选项。领域扩展和处理它们的插件随应用维护。应用通过 [Buf 计划](guide.md#应用自己的-protoc-插件)参与生成。
 
 ## 直接生成完整项目
 
@@ -44,7 +44,7 @@ CLI 和独立应用插件从[同一目标表](../internal/backend/plan.go)选择
 
 两条入口各自注册产物适配器。CLI 在生成 Web 后、生成 Go 前执行一次应用自定义 Buf 计划，单独生成一种产物时也只执行一次。标准 protoc 插件可独立运行。第三方插件可通过 Buf 接入，添加新的内置目标仍需在框架内注册。
 
-针对模型中使用的能力，`sf lint` 会列出[当前后端的支持情况](../internal/backend/capabilities.go)。`generated` 指有生成实现，例如本地流水线调度。`application-required` 表示需要实现处理器、持久化或其他接线。`model-only` 表示保留声明，例如可验证的行为图。`unsupported` 表示当前运行时没有对应实现。能力提示不改变原有 lint 退出状态。需要验证本地接线时，使用 `sf prove --generated <目录> --require-bindings`。
+针对模型中使用的能力，`sf lint` 会列出[当前后端的支持情况](../internal/backend/capabilities.go)。`generated` 指有生成实现，例如本地流水线调度。`application-required` 表示需要实现处理器、持久化或其他接线。`model-only` 表示保留声明，例如可验证的行为图。`unsupported` 表示当前运行时没有对应实现。能力提示不改变原有 lint 退出状态。框架维护者可用 `sf prove --generated <目录> --require-bindings` 复核本地接线。
 
 ## CLI 构建过程
 
@@ -90,6 +90,6 @@ Go 增量同步用 AST 和摘要识别已修改的方法。带 `DO NOT EDIT` 的
 
 ## 验收
 
-`sf prove` 校验源模型、消息、服务、通道与适用的本地工作单元。`sf verify --prove` 增加实际产物检查。`sf prove --generated <应用目录>` 用于复核已有构建。支持的行为、工具依赖与反例见[语义一致性](semantic-consistency.md)和[形式化模型](../formal/lean/README.md)。
+在应用目录运行 `task verify`，完成生成、测试、严格质量检查与编译。仓库根目录的 `task verify` 依次验证 Todo 和 Wiki。这些应用任务不依赖 Lean。仓库根目录的 `task verify:all` 还会检查框架和协议绑定。
 
-`task verify` 生成并验证 Todo 和 Wiki。`task verify:all` 还会检查框架和协议绑定。详见[维护说明](HANDOFF.md)。
+维护框架模型时，`task test:models` 检查解析、语义和证书，`task test:formal` 使用框架契约独立重放证明。详见[维护说明](HANDOFF.md#框架模型与证明)。需要单独研究某份模型时，可用 `sf prove` 校验源模型，或用 `sf prove --generated <应用目录>` 复核已有构建。支持的行为、工具依赖与反例见[语义一致性](semantic-consistency.md)和[形式化模型](../formal/lean/README.md)。

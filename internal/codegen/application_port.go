@@ -3,6 +3,9 @@ package codegen
 import (
 	"fmt"
 	"go/token"
+	"maps"
+	"slices"
+	"strconv"
 
 	"google.golang.org/protobuf/compiler/protogen"
 )
@@ -58,9 +61,12 @@ func (model *ProjectModel) applicationPort(b *Bindings) ([]byte, error) {
 	}{
 		{b.Principal != "", b.Principal, []any{ctx, ") (string, []string, []string, []string, error)"}},
 		{b.Middleware != "", b.Middleware, []any{ctx, ", ", protogen.GoImportPath("google.golang.org/protobuf/reflect/protoreflect").Ident("Message"), ", string, string) (", ctx, ", error)"}},
+		{b.ResponseGuard != "", b.ResponseGuard, []any{ctx, ", ", protogen.GoImportPath("google.golang.org/protobuf/reflect/protoreflect").Ident("Message"), ") error"}},
 		{b.Local != "", "LocalEnabled", []any{") bool"}},
 		{b.Local != "", "LocalData", []any{") any"}},
 		{b.Downloads != "", "Download", []any{ctx, ", ", protogen.GoImportPath("net/url").Ident("Values"), ") ([]byte, string, string, error)"}},
+		{b.DownloadAuth != "", b.DownloadAuth, []any{ctx, ", ", protogen.GoImportPath("net/url").Ident("Values"), ", string, string) (", ctx, ", error)"}},
+		{b.DownloadGuard != "", b.DownloadGuard, []any{ctx, ", ", protogen.GoImportPath("net/url").Ident("Values"), ") error"}},
 		{b.Schedule != "", "Tick", []any{ctx, ", ", protogen.GoImportPath("time").Ident("Time"), ", *", protogen.GoImportPath("log/slog").Ident("Logger"), ")"}},
 	} {
 		if !hook.enabled {
@@ -71,7 +77,20 @@ func (model *ProjectModel) applicationPort(b *Bindings) ([]byte, error) {
 		}
 		g.P(append([]any{hook.name, "("}, hook.args...)...)
 	}
+	handlers := slices.Sorted(maps.Keys(b.HTTPHandlers))
+	for _, name := range handlers {
+		if err := declare(name); err != nil {
+			return nil, err
+		}
+		g.P(name, "() ", protogen.GoImportPath("net/http").Ident("Handler"))
+	}
 	g.P("}")
+	for _, name := range handlers {
+		g.P("const ", name, "Prefix = ", strconv.Quote(b.HTTPHandlers[name]))
+	}
+	if b.Cookie != "" && len(handlers) > 0 {
+		g.P("const SessionCookieName = ", strconv.Quote(b.Cookie))
+	}
 	// Expose the default operations as injectable ports as well. A business
 	// override can delegate to the default implementation without recursion.
 	for _, svc := range model.Services {

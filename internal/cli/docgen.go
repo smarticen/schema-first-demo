@@ -360,7 +360,7 @@ func aiContextMarkdown(s *richService) string {
 	b.WriteString("- PII 脱敏与结构化日志（`Redact*`）\n")
 	b.WriteString("- 错误映射与 HTTP / gRPC 传输注册（`*_errors.pb.go`、`internal/server/register_gen.go`）\n")
 	b.WriteString("- 事务管理（`biz.Transaction`）、进程内事件总线（`biz.EventBus`）与自定义扩展钩子（`server.ServerOptions`）\n")
-	b.WriteString("- 修改前请先检查现有辅助函数避免重复造轮子；完成后运行 `sf verify`（或 `sf quality check --staged`）并修复所有报错\n")
+	b.WriteString("- 修改前先检查已有辅助函数。开发中可运行 `sf quality check --staged`。交付前运行 `sf verify` 并修复所有报错\n")
 	return b.String()
 }
 

@@ -2,6 +2,7 @@ package quality
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -98,8 +99,7 @@ func findAstGrep(env []string) string {
 		return p
 	}
 	if p := lookPathInEnv("sg", env); p != "" {
-		out, err := exec.Command(p, "--version").CombinedOutput()
-		if err == nil && strings.Contains(strings.ToLower(string(out)), "ast-grep") {
+		if strings.Contains(strings.ToLower(toolVersion(p, "--version")), "ast-grep") {
 			return p
 		}
 	}
@@ -110,7 +110,13 @@ func toolVersion(bin string, args ...string) string {
 	if bin == "" {
 		return ""
 	}
-	out, err := exec.Command(bin, args...).CombinedOutput()
+	// An optional tool can check for updates even for --version. Limit
+	// diagnostics only. Actual checks must finish and report their own result.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return ""
 	}
@@ -119,6 +125,11 @@ func toolVersion(bin string, args ...string) string {
 
 // DetectTools probes optional quality shift-left tools using env's PATH.
 func DetectTools(env []string) []ToolStatus {
+	return detectTools(env, true)
+}
+
+// Only doctor displays versions. A quality run needs the executable paths.
+func detectTools(env []string, versions bool) []ToolStatus {
 	specs := []struct {
 		name string
 		args []string
@@ -143,7 +154,7 @@ func DetectTools(env []string) []ToolStatus {
 			path = lookPathInEnv(s.name, env)
 		}
 		ver := ""
-		if path != "" && s.name != "deadcode" {
+		if versions && path != "" && s.name != "deadcode" {
 			ver = toolVersion(path, s.args...)
 		}
 		out = append(out, ToolStatus{
@@ -230,7 +241,7 @@ func Check(opts CheckOptions) (*Report, error) {
 	}
 
 	tools := map[string]ToolStatus{}
-	for _, ts := range DetectTools(opts.Env) {
+	for _, ts := range detectTools(opts.Env, false) {
 		tools[ts.Name] = ts
 	}
 
@@ -263,7 +274,7 @@ func Check(opts CheckOptions) (*Report, error) {
 		if fileExists(filepath.Join(opts.Root, ".gitleaks.toml")) {
 			args = append(args, "--config", ".gitleaks.toml")
 		}
-		runExternal(rep, "gitleaks", opts.Root, opts.Env, ts.Path, args...)
+		runGitleaks(rep, opts, ts.Path, args...)
 	}
 
 	// A separate business module may have no generated project files. Apply

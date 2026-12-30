@@ -49,5 +49,14 @@ func (work *Workspace) UpdateSpace(ctx context.Context, item *gen.Space) (*gen.S
 	if err := validateSpace(item); err != nil {
 		return nil, err
 	}
-	return work.spaces.UpdateSpace(ctx, item)
+	var updated *gen.Space
+	err := work.store.InTx(ctx, func(ctx context.Context) error {
+		if err := work.checkRequestPermission(ctx, item.ID.String(), "space:write"); err != nil {
+			return err
+		}
+		var err error
+		updated, err = work.spaces.UpdateSpace(ctx, item)
+		return err
+	})
+	return updated, err
 }

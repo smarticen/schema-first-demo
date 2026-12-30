@@ -1,0 +1,57 @@
+.catalog {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  font-size: 13px;
+  color: var(--fg-secondary);
+}
+.catalog > button {
+  justify-self: start;
+}
+.catalog-row {
+  border-top: 1px solid var(--border);
+  padding-block: 3px;
+}
+.catalog-entry,
+.catalog-aliases,
+.catalog-alias {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+}
+.catalog-aliases {
+  flex-wrap: wrap;
+  margin: 3px 0 3px 8px;
+}
+.catalog-alias {
+  background: var(--bg-subtle);
+  border-radius: 6px;
+  max-width: 100%;
+}
+.catalog input.input {
+  background: transparent;
+  padding: 4px 6px;
+  flex: 1 1 auto;
+}
+.catalog input.input:not(:focus) {
+  border-color: transparent;
+}
+.catalog input.input:hover {
+  background: var(--bg-hover);
+}
+.catalog-alias input.input {
+  field-sizing: content;
+  min-width: min(5em, 60%);
+  max-width: min(24em, 100% - 40px);
+}
+.catalog small[role] {
+  color: var(--danger);
+  margin-left: 6px;
+}
+@media (pointer: coarse) {
+  .catalog .icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+}

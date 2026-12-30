@@ -11,9 +11,9 @@
 5. **严格拓扑与分层约束**：`sf lint` 同时校验 `buf lint`、拓扑约束（未知服务/表/事件、循环依赖、`internal` 模块禁绑 HTTP 或依赖公开服务）、`modernc.org/sqlite` DDL 以及 Clean Architecture 导入边界（`service` 禁导 `data`；`biz` 禁导 `service`/`data`；`data` 禁导 `service`/`api/` DTO）。分层检查优先调用 golangci-lint `depguard`（规则由 `internal/lint.LayerBoundaries` 单一来源渲染），未安装或无法完成时回退内置 Go AST 检查。
 6. **模型与生成目录**　应用的契约在 `proto/api/`，配置在 `proto/conf/`，导入在 `proto/third_party/`，SQL 和绑定在 `schema/`。Todo、Wiki 使用 `target: fullstack` 和 `codegen.business_dir: src`。入口在 `src/cmd/server/main.go`，业务和测试在 `src/`，前端在 `src/web/`，开发库在 `data/<应用名>.db`。插件将 Go 模块和 TypeScript SDK 写入 `out/<应用名>/`，禁止手改或提交生成目录。`src/go.mod` 通过相对 `replace` 引用生成模块，手写页面使用严格 TSX，通过 `@gen/*` 引用生成的 Protobuf-ES 类型和 Connect-Query 方法。npm 清单和锁文件在各应用根目录。用 `task generate` 重建并构建前端，`task verify` 验收，`task dev` 启动。
 
-7. **协议和形式化验证**　框架源协议和测试协议放在 `proto/`，生成绑定放在 `gen/go/`，`internal/` 承载实现。修改协议后运行 `task proto:generate` 和 `task proto:check`。变更模型、插件和证明时同步验证 `task test:formal`、`task test:models` 和生成应用。不得用待证明的结论作为假设，严禁占位证明或新公理。记录投影、内核返回和调度等前提。
+7. **协议和形式化验证**　框架源协议和测试协议放在 `proto/`，生成绑定放在 `gen/go/`，`internal/` 承载实现。修改协议后运行 `task proto:generate` 和 `task proto:check`。变更框架模型、插件和证明时，用框架测试契约运行 `task test:formal`、`task test:models`。生成应用按第 6 条验收。不得用待证明的结论作为假设，严禁占位证明或新公理。记录投影、内核返回和调度等前提。
 
-8. **脚手架与应用边界**　框架面向任意应用。示例的领域状态、事件、业务守卫、采样逻辑、专用证明和存储细节必须保留在各自的应用目录。通用框架只依赖明确的协议、配置或扩展接口，不按示例名称、服务全名、业务表或文件路径做特殊处理。通用改动应有独立于示例的测试。示例可以作为端到端验收输入。
+8. **脚手架与应用边界**　框架面向任意应用。示例的领域状态、事件、业务守卫、回归测试和存储细节保留在各自的应用目录。Lean 仅用于验证框架建模。应用开发与验收不需要证明文件、轨迹导出、独立重放或 Lean 工具链。通用框架只依赖明确的协议、配置或扩展接口，不按示例名称、服务全名、业务表或文件路径做特殊处理。通用改动应有独立于示例的测试。示例可以作为端到端验收输入。
 
 9. **推送和创建 PR 前的本地验收**　每次推送（包括更新已有 PR）或创建 PR 前，必须按[本地检查清单](CONTRIBUTING.md#本地检查)确认待发布版本已在本地通过全部质量检查和测试。工具缺失先补齐，失败、超时、跳过或未运行都不能算通过。修复或修改后重新全量验证，通过前不得推送或创建 PR。定向测试、短测试和远端 CI 结果不能替代本地全量验收。
 

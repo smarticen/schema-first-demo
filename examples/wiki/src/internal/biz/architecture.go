@@ -12,10 +12,12 @@ import (
 var errRuntimeUnavailable = errors.ServiceUnavailable("RUNTIME_UNAVAILABLE", "后台任务暂时不可用")
 
 type refreshJob struct {
-	ctx   context.Context
-	space string
-	full  bool
-	ids   []string
+	reserved *Run
+	ctx      context.Context
+	space    string
+	full     bool
+	ids      []string
+	lease    *refreshLease
 }
 
 type refreshResult struct {
@@ -32,14 +34,19 @@ type auditRequest struct {
 // Register the writer first. Shutdown drains the compiler before closing its
 // audit mailbox, so a transaction never commits without a recorded publication.
 func (work *Workspace) RegisterArchitecture(rt *gen.ArchRuntime) {
+	// Kratos constructs a single SQLite writer before exposing this API.
+	// Reconcile the previous process before any job can acquire the fence.
+	if err := work.recoverRuns(); err != nil {
+		rt.Fail(err)
+		return
+	}
 	sup, writer := gen.NewAuditSupervisor(auditKernel{work}, 64)
 	rt.Supervise(sup, writer)
+	work.registerIndex(rt)
 	work.auditWriter = writer
-	work.compilations = gen.NewCompilerPipeline(64, func(job refreshJob) refreshResult {
-		run, err := work.refresh(job.ctx, job.space, job.full, job.ids)
-		return refreshResult{run: run, err: err}
-	})
+	work.compilations = gen.NewCompilerPipeline(64, work.execute)
 	rt.Add(work.compilations)
+	rt.Add(work.live)
 }
 
 type auditKernel struct{ work *Workspace }

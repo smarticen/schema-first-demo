@@ -67,7 +67,7 @@ type projection struct {
 	CompleteBehavior                          bool
 	Behaviors, Slices                         string
 	Web                                       bool
-	Raw, Roots                                string
+	Raw, Roots, FileHints                     string
 	ChunkProof                                *chunkProof
 	Target                                    int32
 	Descriptor, Methods, Server, SDK, Browser string
@@ -252,7 +252,10 @@ func generate(fds *descriptorpb.FileDescriptorSet, snapshot []byte, lang v2.Targ
 		return nil, err
 	}
 	result.data.Raw = binarySnapshot(snapshot)
-	if len(a.Cells) > servicesPerChunk {
+	if len(snapshot) >= fileWitnessThreshold {
+		result.data.FileHints = fileWitnesses(snapshot, roots)
+	}
+	if len(a.Cells) > servicesPerChunk || result.data.FileHints != "" {
 		packets, err := servicePackets(snapshot)
 		if err != nil {
 			return nil, fmt.Errorf("read service witnesses: %w", err)

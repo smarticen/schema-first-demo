@@ -1,10 +1,10 @@
 server:
   http:
     addr: ${HTTP_ADDR:0.0.0.0:8000}
-    timeout: 5s
+    timeout: ${HTTP_TIMEOUT:5s}
   grpc:
     addr: ${GRPC_ADDR:0.0.0.0:9000}
-    timeout: 5s
+    timeout: ${GRPC_TIMEOUT:5s}
 {{- if ne .DB "none"}}
 data:
   database:

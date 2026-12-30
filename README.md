@@ -4,20 +4,17 @@
 
 在 Proto 中[声明角色和继承](docs/buf.md#角色授权)后，插件同时生成 Go 的 Casbin 策略和 TypeScript 的 CASL 规则。应用只需绑定当前用户、角色和作用域。
 
-还可以为 Cell [声明状态与事件](docs/architecture-v2-design.md#行为契约)。`sf prove --require-behavior` 要求每个应用输入 Cell 都有行为契约，并用 Lean 验证可达状态和终态。加上 `--refinement FILE` 可[验证项目提供的 Lean 程序](formal/lean/README.md#验证应用)，检查每一步是否符合声明，以及每条边是否真的能从程序初始状态走到。`sf verify --require-traces` 从应用测试采集[业务执行轨迹](docs/behavior-traces.md)，检查每一步和整条路径。领域状态、采样逻辑和程序证明由项目维护。见 [Todo](examples/todo/README.md#行为契约) 和 [Wiki](examples/wiki/README.md#业务轨迹与-lean-证明) 的接入示例。
-
-`sf verify --refinement FILE --decisions DIR` 从当前构建选中的 Go 包[提取业务决策](docs/behavior-decisions.md)，核对真实调用点，证明函数对所有建模输入都满足独立规格，并把决策产生的可观测步骤关联到行为图。源码验证可单独运行，也能与轨迹验收组合。
+还可以为 Cell [声明状态与事件](docs/architecture-v2-design.md#行为契约)，在应用测试中核对真实请求、状态变化和持久化结果。
 
 ## 快速体验
 
 准备 Go、[Task](https://taskfile.dev/)、`protoc`、Node.js 和 npm。[版本要求](docs/ecosystem.md#版本基线)见工具清单。
 
-在仓库根目录安装生成工具，验证两个应用。
+在仓库根目录安装生成工具，然后选择一个示例启动。
 
 ```sh
 export PATH="$(go env GOPATH)/bin:$PATH"
 go run ./cmd/sf tools install
-task verify
 ```
 
 | 应用 | 从哪里看模型 | 如何启动 |
@@ -37,6 +34,14 @@ task --dir examples/wiki generate
 ```
 
 `src/go.mod` 引用 `out/<应用名>/` 下的 Go 模块。前端通过 `@gen/pages/App` 启动应用，按需用 `@gen/sdk` 和 `@gen/pages/<资源名>` 扩展[资源页面](docs/buf.md#资源页面)。在各应用目录执行 `task build` 可将 `src/web/dist/` 嵌入服务并编译到 `bin/`。请在 `src/` 修改代码，禁止手改 `out/`。
+
+## 应用开发与交付
+
+在应用目录定义契约和数据结构，运行 `task generate` 生成服务与客户端，再编写业务逻辑和测试。只改页面或业务逻辑时可以直接使用 `task dev` 和相关测试。
+
+应用完成后在相应目录运行一次 `task verify`。它从当前输入生成服务和客户端，检查前后端、运行测试和严格质量工具，并编译服务。以 Wiki 为例，仓库根目录的等价命令是 `task --dir examples/wiki verify`。需要复核页面交互时，使用示例自己的浏览器测试。
+
+仓库根目录的 `task verify` 依次验收 Todo 和 Wiki。`task verify:all` 还会检查脚手架本身。只有[框架维护流程](CONTRIBUTING.md#本地检查)使用 Lean 核对软件建模、跨语言实现和独立重放。开发、运行和交付应用均无需安装 Lean。
 
 ## 开发自己的应用
 

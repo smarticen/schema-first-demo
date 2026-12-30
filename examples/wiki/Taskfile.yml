@@ -21,8 +21,8 @@ tasks:
     cmds:
       - |
         if [ -f ../../cmd/protoc-gen-sf-app/main.go ] && [ -z {{.SF_BIN | default "" | shellQuote}} ]; then
-          if [ -e out/wiki/data/wiki.db ]; then
-            echo "请先备份 out/wiki/data/wiki.db 并恢复到 data/wiki.db，再重新生成。" >&2
+          if [ -e out/wiki/data ] || [ -L out/wiki/data ]; then
+            echo "检测到 out/wiki/data，已停止生成以防清理数据。请将运行数据保存在生成目录之外。" >&2
             exit 1
           fi
           npm ci --include=dev --ignore-scripts --no-fund --no-audit
@@ -40,37 +40,33 @@ tasks:
     cmds:
       - go -C src build -o ../bin/ ./cmd/server
 
+  test:browser:
+    desc: 在临时数据库中验证多用户协作、蓝图编辑与知识检索
+    deps: [build]
+    cmds:
+      - npm run test:browser
+
   dev:
     vars: *sf
     env:
       WIKI_DEV_MAIL: "1"
-    desc: 生成代码、迁移数据库并启动前后端 http://localhost:8000
+      KRATOS_HTTP_TIMEOUT: "90s"
+      KRATOS_GRPC_TIMEOUT: "90s"
+    desc: 首次建库，后续复用数据并启动前后端 http://localhost:8000
     cmds:
       - '{{.SF_CMD}} dev'
 
   lint:
     vars: *sf
-    desc: 检查契约、产品文档引用、迁移与架构分层
+    desc: 检查契约、产品文档引用、建库脚本与架构分层
     cmds:
-      - '{{.SF_CMD}} lint'
-
-  prove:
-    vars: *sf
-    desc: 用 Lean 验证所有行为契约及程序精化
-    cmds:
-      - '{{.SF_CMD}} prove --require-behavior --refinement proofs/Wiki.lean'
-
-  verify:traces:
-    vars: *sf
-    desc: 运行严格质量检查，用 Lean 验证业务决策与测试轨迹
-    cmds:
-      - '{{.SF_CMD}} verify --strict-tools --require-behavior --require-traces --refinement proofs/Wiki.lean --decisions proofs'
+      - '{{.SF_CMD}} lint --strict-auth'
 
   verify:
     vars: *sf
     desc: 在应用目录完成生成、检查、测试、编译与质量门禁
     cmds:
-      - '{{.SF_CMD}} verify --out out/wiki'
+      - '{{.SF_CMD}} verify --strict-tools --strict-auth --out out/wiki'
 
   quality:
     vars: *sf
@@ -79,7 +75,13 @@ tasks:
     cmds:
       - '{{.SF_CMD}} quality check --dir src --full'
 
+  docs:check:
+    desc: 核对产品规格、验收场景和回归入口
+    cmds:
+      - sh docs/acceptance.sh
+
   docs:build:
+    deps: [docs:check]
     vars: *sf
     desc: 独立构建完整产品与工程文档站到 out/wiki-docs
     cmds:
@@ -92,6 +94,7 @@ tasks:
       - '{{.SF_CMD}} docs serve{{range .CLI_ARGS_LIST}} {{. | shellQuote}}{{end}}'
 
   docs:export:
+    deps: [docs:check]
     vars: *sf
     desc: 导出单文件离线 Markdown PRD 到 out/wiki-prd.md
     cmds:

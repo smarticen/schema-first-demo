@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
 	"schema-first-demo/internal/semantics"
@@ -605,5 +606,20 @@ async function* reverseFrames<T>(messages: AsyncIterable<T>) {
 				t.Fatalf("want %q, got %v", tc.reason, err)
 			}
 		})
+	}
+}
+
+func TestProbeTimeout(t *testing.T) {
+	for input, want := range map[string]time.Duration{
+		"": 2 * time.Minute, "90s": 90 * time.Second, "8m15s": 8*time.Minute + 15*time.Second,
+	} {
+		if got, err := probeTimeout(input); err != nil || got != want {
+			t.Errorf("probeTimeout(%q) = %v, %v, want %v", input, got, err, want)
+		}
+	}
+	for _, input := range []string{"0", "-1m", "600", "off", "1e30h"} {
+		if _, err := probeTimeout(input); err == nil || !strings.Contains(err.Error(), "SF_TS_PROBE_TIMEOUT") {
+			t.Errorf("invalid probe budget %q: %v", input, err)
+		}
 	}
 }

@@ -1,12 +1,11 @@
-import { lazy, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Code, ConnectError } from "@connectrpc/connect";
 import { Dialog } from "radix-ui";
 import { X } from "lucide-react";
 import type { Account } from "@gen/space/v1/space_pb";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { Application, useAppRoute, pageLink } from "@gen/pages/App";
-import { SourceDetail } from "@gen/pages/Source";
+import Home from "../features/Home";
 import type { PageRoute } from "@gen/pages/controls";
 import { can } from "@gen/sdk";
 import {
@@ -22,88 +21,177 @@ import {
 import { searchKnowledge } from "@gen/retrieval/v1/retrieval-RetrievalService_connectquery";
 import { triggerRefresh } from "@gen/refresh/v1/refresh-RefreshService_connectquery";
 import { createMetaSchema } from "@gen/metaschema/v1/metaschema-MetaSchemaService_connectquery";
-import { accountAccess, load } from "../data/api";
+import { accountAccess, directoryPage, readPage } from "../data/api";
+import { activeRead, visibleData } from "../data/queryAccess";
+import { useWorkspaceAccess } from "./useWorkspaceAccess";
 import {
   message,
   type WorkspaceDialog,
   type WorkspaceProps,
 } from "./workspace";
 import { ChangeSecret } from "../features/Accounts";
-import { Reader, Overview, Ask } from "../features/Reader";
-import { Preferences, Editor } from "../features/Manage";
 import Shell from "./Shell";
+import { useRunProgress } from "./useRunProgress";
+import { useViewDelivery } from "./useViewDelivery";
 import NewSpace from "../features/NewSpace";
 
-const Library = lazy(() => import("../features/Library"));
+const Reader = lazy(async () => ({
+  default: (await import("../features/Reader")).Reader,
+}));
+const Overview = lazy(async () => ({
+  default: (await import("../features/Directory")).Overview,
+}));
+const Ask = lazy(async () => ({
+  default: (await import("../features/Search")).Ask,
+}));
+const Preferences = lazy(async () => ({
+  default: (await import("../features/Manage")).Preferences,
+}));
+const Editor = lazy(async () => ({
+  default: (await import("../features/Manage")).Editor,
+}));
+const loadLibrary = () => import("../features/Library");
+const EditItem = lazy(async () => ({
+  default: (await loadLibrary()).EditItem,
+}));
+const Library = lazy(loadLibrary);
 const Graph = lazy(() => import("../features/Graph"));
 
 export function Workspace({ user }: { user: Account }) {
+  const { pathname, hash } = useLocation();
   const route = useAppRoute();
-  const navigate = useNavigate();
-  const { state } = useLocation();
+  if (pathname === "/" && !hash) return <Home user={user} />;
   const legacy = new URLSearchParams(location.hash.slice(1));
   const id =
     route.scope ||
     legacy.get("space") ||
     localStorage.getItem("spaceWikiID") ||
     "";
+  // Account changes already remount Workspace. Give every new space a
+  // clean set of notices, dialogs and callbacks, including history visits.
+  return <OpenSpace key={id} {...{ user, id, route, legacy }} />;
+}
+
+function OpenSpace({
+  user,
+  id,
+  route,
+  legacy,
+}: {
+  user: Account;
+  id: string;
+  route: ReturnType<typeof useAppRoute>;
+  legacy: URLSearchParams;
+}) {
+  const navigate = useNavigate();
+  const { state } = useLocation();
   const view = route.name || "WikiPage";
   const selected = route.id;
   const editing = route.mode === "create" || route.mode === "edit";
   const [extra, show] = useState<WorkspaceDialog | null>(null);
-  const [notice, notify] = useState("");
+  const [notice, setNotice] = useState("");
+  const { present } = useViewDelivery(extra);
+  const notify = present((text: string) => setNotice(text));
   const cache = useQueryClient();
-  const { data, error, refetch } = useQuery({
-    queryKey: ["workspace", user.email, id],
-    queryFn: ({ signal }) => load(user, id, signal),
-    gcTime: 0,
-    retry: false,
-  });
+  const section = ["Source", "ask", "graph", "governance", "library"].includes(
+    view,
+  )
+    ? view
+    : "WikiPage";
+  const {
+    data,
+    changed,
+    blocked,
+    retired,
+    error,
+    refetch,
+    isFetching,
+    refreshInventory,
+    fetchingLibrary,
+    visit,
+  } = useWorkspaceAccess(user, id, section);
+  useEffect(() => {
+    // A direct document link needs Yjs and the editor. Fetch the module
+    // alongside the workspace, leaving all data access behind the role check.
+    // React.lazy owns error handling when this route actually renders.
+    if (section === "library") void loadLibrary().catch(() => undefined);
+  }, [section]);
+  useEffect(() => {
+    if (changed || blocked) show(null);
+  }, [changed, blocked]);
+  const progress = useRunProgress(data, visit, view === "refresh");
 
-  function refresh() {
-    void cache.invalidateQueries({ queryKey: ["workspace", user.email] });
-  }
-  function go(next: string, item = "") {
+  // A teammate can paste a link to a just-created document while this tab
+  // already has a directory. Consult the server once for a missing selection.
+  const missingDoc =
+    !!data?.id &&
+    section === "library" &&
+    can(listLibrary, data.principal, id) &&
+    !!selected &&
+    !data.libraryDocs.some((i) => i.id === selected);
+  useEffect(() => {
+    if (missingDoc) void refreshInventory();
+  }, [id, selected, missingDoc, refreshInventory]);
+
+  const readingPage =
+    !!data?.id && !!selected && view === "WikiPage" && !editing;
+  const reading = useQuery({
+    ...activeRead,
+    queryKey: [...visit, "page", selected, retired],
+    queryFn: ({ signal }) => readPage(id, selected, signal),
+    enabled: readingPage,
+  });
+  const refresh = present(() => {
+    progress.reload();
+    void cache.invalidateQueries({ queryKey: ["workspace", user.email, id] });
+  });
+  const go = present((next: string, item: string = "") => {
     route.go(next, item, id, editing);
     show(null);
-  }
-  const edit: WorkspaceProps["edit"] = (name, item) => {
+  });
+  const edit = present<Parameters<WorkspaceProps["edit"]>>((name, item) => {
     void navigate(pageLink(name, item, id, item ? "edit" : "create"), {
       state: { fromWorkspace: true },
     });
-  };
-  function open(dialog: WorkspaceDialog | null) {
+  });
+  const open = present((dialog: WorkspaceDialog | null) => {
     if (!dialog && editing && !extra) {
       if (state?.fromWorkspace) void navigate(-1);
       else route.go(view, view === "WikiPage" ? selected : "", id, true);
     }
     show(dialog);
-  }
-  function switchSpace(key: string) {
-    localStorage.setItem("spaceWikiID", key);
-    route.go("WikiPage", "", key, editing);
+  });
+  const switchSpace = present((key: string, next: string = "WikiPage") => {
+    if (!key) {
+      void navigate("/");
+      return;
+    }
+    route.go(next, "", key, editing);
     show(null);
-  }
+  });
   useEffect(() => {
+    // Persist a switch only after any unsaved-blueprint prompt is accepted.
     if (data?.id) localStorage.setItem("spaceWikiID", data.id);
     show(null);
     window.scrollTo(0, 0);
   }, [view, selected, id, route.mode, data?.id]);
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => notify(""), 4200);
+    const timer = setTimeout(() => setNotice(""), 4200);
     return () => window.clearTimeout(timer);
   }, [notice]);
-  if (
-    error &&
-    (!data || ConnectError.from(error).code === Code.PermissionDenied)
-  )
+  if (blocked || (error && !data))
     return (
       <div role="alert" className="empty-box">
-        {message(error)}
-        <button className="btn btn-outline" onClick={() => void refetch()}>
+        {error ? message(error) : "权限已变化，正在核对当前空间…"}
+        <button
+          className="btn btn-outline"
+          disabled={isFetching}
+          onClick={() => void refetch()}
+        >
           重试
         </button>
+        <a href="/">我的空间</a>
       </div>
     );
   if (!data) return <div className="empty-box">加载中…</div>;
@@ -143,23 +231,28 @@ export function Workspace({ user }: { user: Account }) {
   if (!route.scope && route.valid)
     return <Navigate replace to={scopedLink(id)} />;
 
-  const { spaces, pages, schemas, principal } = data;
-  const page =
-    view === "WikiPage" && selected
-      ? pages.find((item) => item.id === selected)
-      : pages.at(0);
-  const groups = [...schemas, { title: "其他页面", id: "pages" }]
-    .map(({ title, id }) => ({
-      name: title,
-      id,
-      items: pages.filter((item) => item.typeId === id),
+  const { spaces, principal } = data;
+  const page = visibleData(reading, readingPage);
+  const groups = data.directory.groups
+    .map((g) => ({
+      id: g.schemaId || "sources",
+      key: g.schemaKey,
+      name: g.title,
+      count: g.count,
+      items: g.recent.map(directoryPage),
     }))
-    .filter((group) => group.items.length);
+    .sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
   const props: WorkspaceProps = {
     user,
     space,
     spaces,
-    info: { ...data, user, can: (method) => can(method, principal, id) },
+    info: {
+      ...data,
+      runs: progress.runs ?? data.runs,
+      progressError: progress.error,
+      user,
+      can: (method) => can(method, principal, id),
+    },
     page,
     go,
     edit,
@@ -172,6 +265,13 @@ export function Workspace({ user }: { user: Account }) {
     view,
   };
   function modal(dialog: WorkspaceDialog) {
+    if (dialog.kind === "管理文档") {
+      return (
+        <Suspense fallback={null}>
+          <EditItem {...props} item={dialog.item} close={() => open(null)} />
+        </Suspense>
+      );
+    }
     return (
       <Dialog.Root
         open
@@ -180,10 +280,12 @@ export function Workspace({ user }: { user: Account }) {
         }}
       >
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-60 bg-black/40 backdrop-blur-xs" />
+          <Dialog.Overlay className="scrim" />
           <Dialog.Content
             aria-describedby={undefined}
-            className="fixed top-1/2 left-1/2 z-70 max-h-[90dvh] w-[min(600px,94vw)] -translate-1/2 overflow-auto overscroll-contain rounded-2xl bg-(--bg-card) shadow-(--shadow-modal)"
+            className={
+              "paper-dialog flush " + (dialog.kind === "来源" ? "drawer" : "")
+            }
           >
             <div className="flex items-center justify-between gap-3 border-b border-solid border-(--border) px-5 py-4">
               <Dialog.Title className="text-lg font-semibold">
@@ -193,13 +295,15 @@ export function Workspace({ user }: { user: Account }) {
                 <X size={16} />
               </Dialog.Close>
             </div>
-            <div className="flex max-h-[70dvh] flex-col gap-4 overflow-auto p-5">
+            <div className="dialog-inner">
               {dialog.kind === "新建空间" ? (
                 <NewSpace {...props} />
               ) : dialog.kind === "修改密码" ? (
                 <ChangeSecret />
               ) : (
-                <Editor {...props} dialog={dialog} />
+                <Suspense fallback={<p role="status">加载中…</p>}>
+                  <Editor {...props} dialog={dialog} />
+                </Suspense>
               )}
             </div>
           </Dialog.Content>
@@ -212,7 +316,10 @@ export function Workspace({ user }: { user: Account }) {
   const reader = page ? (
     <Reader key={page.id} {...props} page={page} />
   ) : selected ? (
-    <div className="empty-box">页面不存在</div>
+    <div className="empty-box">
+      {reading.isPending ? "正在读取页面…" : message(reading.error)}
+      <button onClick={() => go("WikiPage")}>返回目录</button>
+    </div>
   ) : (
     overview
   );
@@ -243,26 +350,14 @@ export function Workspace({ user }: { user: Account }) {
       scope={id}
       home="WikiPage"
       views={{
-        WikiPage: resource(
-          reader,
-          { kind: "新建页面" },
-          page && { kind: "编辑页面", item: page },
-        ),
+        WikiPage: reader,
         Space: resource(
           selected && selected !== id ? missing : settings,
           { kind: "新建空间" },
           selected === id ? { kind: "编辑空间", item: space } : undefined,
         ),
         Source: resource(
-          route.mode === "detail" ? (
-            source ? (
-              <SourceDetail value={source} />
-            ) : (
-              missing
-            )
-          ) : (
-            settings
-          ),
+          route.mode === "detail" ? (source ? settings : missing) : settings,
           { kind: "添加数据源" },
           source && { kind: "编辑来源", item: source },
         ),
@@ -278,7 +373,9 @@ export function Workspace({ user }: { user: Account }) {
           name: "library",
           title: "文档库",
           method: listLibrary,
-          element: <Library key={selected} {...props} />,
+          element: (
+            <Library key={selected} {...props} fetching={fetchingLibrary} />
+          ),
         },
         {
           name: "graph",
@@ -288,13 +385,19 @@ export function Workspace({ user }: { user: Account }) {
         },
         {
           name: "ask",
-          title: "搜索或提问",
+          title: "搜索",
           method: searchKnowledge,
-          element: <Ask {...props} />,
+          element: <Ask key={id + "/" + selected} {...props} />,
         },
         {
           name: "blueprints",
           title: "页面蓝图",
+          method: createMetaSchema,
+          element: settings,
+        },
+        {
+          name: "governance",
+          title: "知识治理",
           method: createMetaSchema,
           element: settings,
         },
@@ -318,7 +421,7 @@ export function Workspace({ user }: { user: Account }) {
         },
       ]}
       layout={({ navigation, content }) => (
-        <Shell {...props} navigation={navigation}>
+        <Shell key={id} {...props} navigation={navigation}>
           {content}
           {extra && modal(extra)}
           {(notice || error) && (

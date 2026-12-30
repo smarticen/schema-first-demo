@@ -1,5 +1,11 @@
 name: Verify
-on: [push, pull_request]
+on:
+  push:
+    paths-ignore:
+      - 'examples/**'
+  pull_request:
+    paths-ignore:
+      - 'examples/**'
 permissions:
   contents: read
 
@@ -9,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [verify, polyglot]
+        suite: [framework, polyglot]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -37,13 +43,13 @@ jobs:
           go install ./cmd/sf
           sf tools install
           sf doctor
-      - name: Verify framework, Todo and Wiki
-        if: matrix.suite == 'verify'
+      - name: Verify framework and protocol bindings
+        if: matrix.suite == 'framework'
         shell: bash
         run: |
           # Keep the complete log and surface failing Go tests in the PR checks.
           log="$RUNNER_TEMP/verify.log"
-          task verify:all 2>&1 | tee "$log" || {
+          task check:framework 2>&1 | tee "$log" || {
             status=$?
             awk '
               /^ *=== RUN / { detail = "" }
@@ -59,21 +65,6 @@ jobs:
             ' "$log"
             exit "$status"
           }
-      - name: Install required quality tools
-        if: matrix.suite == 'verify'
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -fsSLO https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-linux-amd64.tar.gz
-          curl -fsSLO https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
-          echo '9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758  golangci-lint-2.16.0-linux-amd64.tar.gz' | sha256sum -c
-          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks_8.30.1_linux_x64.tar.gz' | sha256sum -c
-          tar -xzf golangci-lint-2.16.0-linux-amd64.tar.gz -C "$(go env GOPATH)/bin" --strip-components=1 golangci-lint-2.16.0-linux-amd64/golangci-lint
-          tar -xzf gitleaks_8.30.1_linux_x64.tar.gz -C "$(go env GOPATH)/bin" gitleaks
-          go install golang.org/x/tools/cmd/deadcode@v0.54.0
-          npm install -g @ast-grep/cli@0.51.4 jscpd@5.5.0
-      - name: Verify production decisions and replay application traces
-        if: matrix.suite == 'verify'
-        run: task test:models TRACES=true
       - name: Replay formal proofs and compare Go and Node
         if: matrix.suite == 'polyglot'
         run: |

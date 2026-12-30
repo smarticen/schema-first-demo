@@ -136,7 +136,7 @@ func postLetter(client *smtp.Client, from, base string, letter Letter) error {
 	if err != nil {
 		return err
 	}
-	body := "From: " + from + "\r\nTo: " + letter.To + "\r\nSubject: " + mime.QEncoding.Encode("UTF-8", "Space Wiki · "+letter.Subject) + "\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n" + letter.Subject + "\r\n" + base + letter.Link + "\r\n"
+	body := "From: " + from + "\r\nTo: " + letter.To + "\r\nSubject: " + mime.QEncoding.Encode("UTF-8", "Ares Wiki · "+letter.Subject) + "\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n" + letter.Subject + "\r\n" + base + letter.Link + "\r\n"
 	if _, err = writer.Write([]byte(body)); err != nil {
 		return err
 	}

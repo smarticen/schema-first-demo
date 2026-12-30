@@ -19,17 +19,17 @@ type proveOptions struct {
 	dir, input, out, target, generated, peer, check, evidence, checkEvidence string
 	files                                                                    []string
 	refinement, traces, decisions                                            string
-	before                                                                   *decisionInputs
 	requirePipeline, requireBindings, requireBehavior                        bool
 }
 
 func newProveCmd() *cobra.Command {
 	var opts proveOptions
 	cmd := &cobra.Command{
-		Use:   "prove",
-		Args:  cobra.NoArgs,
-		Short: "Check the Protobuf model and optional generated Go and TypeScript contracts in Lean 4",
-		Long:  "Check deployment units, behavior contracts, effective grants, methods and typed pipelines in Lean 4. With --generated, inspect an already built, trusted application without regenerating it. Use --peer to compare a second built application with the other backend language against the very same model. This runs project initialization code and local toolchains. It does not prove custom kernels or compiled binaries.",
+		Use:    "prove",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		Short:  "Framework maintenance only. Check model and generated contracts in Lean 4",
+		Long:   "For framework maintainers only. Check deployment units, behavior contracts, effective grants, methods and typed pipelines in Lean 4. With --generated, inspect an already built, trusted application without regenerating it. Use --peer to compare a second built application with the other backend language against the very same model. This runs project initialization code and local toolchains. It does not prove custom kernels or compiled binaries.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return opts.prove(cmd.Context())
 		},
@@ -45,7 +45,9 @@ func newProveCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&opts.out, "out", "o", "", "save the verified module to a .lean file")
 	cmd.Flags().BoolVar(&opts.requireBindings, "require-bindings", false, "require an RPC or typed worker binding for every hosted API cell and no unresolved pipeline channels")
 	cmd.Flags().BoolVar(&opts.requireBehavior, "require-behavior", false, "require nonempty behavior coverage of every application input cell, including remote units")
-	proofInputFlags(cmd, &opts.refinement, &opts.checkEvidence, &opts.decisions)
+	proofPathFlag(cmd, "decisions", &opts.decisions, "verify production decisions against a trusted `directory` containing decisions.json, Rules.lean and Decisions.lean (requires --refinement)")
+	proofPathFlag(cmd, "refinement", &opts.refinement, "execute a trusted Lean `file` proving every declared behavior (combine with --require-behavior for all input cells)")
+	proofPathFlag(cmd, "check-evidence", &opts.checkEvidence, "compare the saved `directory` with fresh inputs, reports and proof sources without running its code")
 	proofPathFlag(cmd, "traces", &opts.traces, "check a JSON `file` of execution paths covering all declared behavior transitions")
 	cmd.Flags().BoolVar(&opts.requirePipeline, "require-pipeline", false, "require an executable local pipeline and no unresolved local routes")
 	cmd.MarkFlagsMutuallyExclusive("dir", "descriptor-set")
@@ -62,12 +64,6 @@ func proofPathFlag(cmd *cobra.Command, name string, path *string, usage string) 
 		*path = value
 		return nil
 	})
-}
-
-func proofInputFlags(cmd *cobra.Command, refinement, evidence, decisions *string) {
-	proofPathFlag(cmd, "decisions", decisions, "verify production decisions against a trusted `directory` containing decisions.json, Rules.lean and Decisions.lean (requires --refinement)")
-	proofPathFlag(cmd, "refinement", refinement, "execute a trusted Lean `file` proving every declared behavior (implies proof, combine with --require-behavior for all input cells)")
-	proofPathFlag(cmd, "check-evidence", evidence, "compare the saved `directory` with fresh inputs, reports and proof sources without running its code (implies proof)")
 }
 
 // A plain FileDescriptorSet has neither a project target nor a plugin's

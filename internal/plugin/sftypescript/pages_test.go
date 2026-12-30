@@ -161,7 +161,7 @@ func TestApplicationRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, code := range []string{`parent: "Team", scoped: true`, "list: rpc0.listBooks", "edit: rpc0.updateBook", "detail: rpc1.getTeam", "create: rpc1.createTeam"} {
+	for _, code := range []string{`parent: "Team", scoped: true`, "list: rpc0.listBooks", "edit: rpc0.updateBook", "detail: rpc1.getTeam", "create: rpc1.createTeam", "createHashRouter(", "<RouterProvider router={router} />"} {
 		if !strings.Contains(string(app), code) {
 			t.Errorf("missing route binding %s", code)
 		}

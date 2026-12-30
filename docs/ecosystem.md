@@ -61,7 +61,9 @@
 
 ### 严格质量验收
 
-在仓库根目录运行 `task test:models TRACES=true`。示例的生成模块与业务模块分别运行 golangci-lint、gitleaks、ast-grep、deadcode 和 jscpd。工具版本与 Linux 安装步骤见 [CI 配置](../.github/workflows/ci.yml)。在其他平台安装相同版本的本机可执行文件，放到 `PATH`，再执行 `sf verify --strict-tools`。启用的检查缺少工具时会失败。
+在 Todo 或 Wiki 目录运行 `task verify` 即可验收当前应用。仓库根目录的 `task verify` 依次运行两者。每个应用都调用 `sf verify --strict-tools --strict-auth`，在生成模块与业务模块分别运行 golangci-lint、gitleaks、ast-grep、deadcode 和 jscpd。启用的检查缺少工具时会失败。
+
+[应用 CI](../.github/workflows/applications.yml) 在仓库根目录运行 `task verify`，其中列出所用工具版本和 Linux 安装步骤。其他平台请将相同版本的本机可执行文件放到 `PATH`。[框架 CI](../.github/workflows/ci.yml) 单独验证框架和跨语言一致性，只修改 `examples/**` 的提交跳过该工作流。
 
 独立业务模块没有 `sgconfig.yml` 时，ast-grep 使用框架内置的 Go 规则。没有 `main` 的生成库以测试为 deadcode 入口，库的外部调用者在这个范围之外。可在可执行模块用 `deadcode -filter '包路径正则' ./...` 复核启动函数。jscpd 按项目配置识别生成文件，Go 使用标准生成标记，TypeScript 使用生成器头。手写文件照常检查。
 

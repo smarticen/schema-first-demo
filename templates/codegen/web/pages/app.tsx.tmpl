@@ -2,7 +2,7 @@
 /** @jsxRuntime automatic */
 import { createContext, Suspense, useCallback, useContext, useMemo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { HashRouter, Link, matchRoutes, useLocation, useNavigate } from "react-router";
+import { createHashRouter, RouterProvider, Link, matchRoutes, useLocation, useNavigate } from "react-router";
 import type { DescMethod } from "@bufbuild/protobuf";
 import type { Transport } from "@connectrpc/connect";
 import { TransportProvider, useTransport } from "@connectrpc/connect-query";
@@ -159,9 +159,11 @@ export function mountApp({ root = document.getElementById("root"), transport, cl
     }],
   });
   const app = createRoot(root);
+  // Keep deep links and enable native navigation blocking for unsaved forms.
+  const router = createHashRouter([{ path: "*", element: children ?? <Application {...props} /> }]);
   app.render(<TransportProvider transport={rpc}>
     <QueryClientProvider client={client ?? new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <HashRouter>{children ?? <Application {...props} />}</HashRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>
   </TransportProvider>);
   return app;

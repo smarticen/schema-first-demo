@@ -2,6 +2,8 @@
 
 ## 复现
 
+本页供框架维护者使用。仓库根目录的 `task test:models` 执行 `go test -v ./internal/archir/... ./internal/semantics/... ./internal/modelproof/...`，检查模型解析、语义投影和证书生成。`task test:formal` 单独验证证明库并重放导出。应用的 `task verify` 只做生成、测试、严格质量检查和编译。
+
 安装 Elan 后，从仓库根目录运行以下命令。`lean-toolchain` 固定 Lean 4.37.1，项目只依赖 Lean 随附的库。
 
 ```sh
@@ -26,33 +28,28 @@ lake build
 
 这里的通用性以给定状态和转移关系为前提。输入由动作记录，证明没有建立外部调用者可以任意时刻注入请求的性质。Lean 可以表达无限状态，Protobuf 的 `behavior` 只列出有限控制状态。框架不会从任意程序自动推导正确的抽象映射或判定其终止。
 
-## 验证应用
+## 作业模型的独立重放
 
-[生产决策验证](../../docs/behavior-decisions.md)使用 `--decisions DIR` 和 `--refinement FILE`。在规则模块独立编译后，检查器要求所提取函数与规格在所有输入上相等。[Decision.Model.sound](SfCore/Decision.lean) 将该结论传递到程序步骤和任意有限连续执行。
-
-在仓库根目录运行以下命令。第一步把 [Todo 的 Lean 程序](../../examples/todo/proofs/Todo.lean)和两张行为图一起验证。第二步从源输入重新构建证书，与已保存的证书和证据包逐字节比对。
+`task test:formal` 在同一份描述符中检查流水线和作业模型。只调试作业模型时，在仓库根目录运行以下命令。它们用[作业契约](../../proto/testdata/behavior/v1/behavior.proto)、[固定轨迹](tests/job-traces.json)和[程序证明](tests/Job.lean)生成证书，再从相同输入重新计算并逐字节比对。最后一步在新目录中重放可信的证据包。
 
 ```sh
 proof_dir=$(mktemp -d)
-sf prove --dir examples/todo --require-behavior --refinement examples/todo/proofs/Todo.lean \
-  --out "$proof_dir/Application.lean" --evidence-out "$proof_dir/model"
-sf prove --dir examples/todo --require-behavior --refinement examples/todo/proofs/Todo.lean \
-  --check "$proof_dir/Application.lean" --check-evidence "$proof_dir/model"
+buf build --config tests/buf.architecture.yaml --as-file-descriptor-set \
+  --path proto/testdata/behavior/v1/behavior.proto -o "$proof_dir/job.binpb"
+check_job_model() {
+  go run ./cmd/sf prove --descriptor-set "$proof_dir/job.binpb" \
+    --file-to-generate behavior/v1/behavior.proto --require-behavior \
+    --traces formal/lean/tests/job-traces.json \
+    --refinement formal/lean/tests/Job.lean "$@"
+}
+check_job_model --out "$proof_dir/Application.lean" --evidence-out "$proof_dir/model"
+check_job_model --check "$proof_dir/Application.lean" --check-evidence "$proof_dir/model"
+sh "$proof_dir/model/replay.sh"
 ```
 
 `--refinement FILE` **会编译并执行指定的 Lean 源码**。请只使用可信文件。相对路径从调用目录解析。工具只接收一个实现文件，不会自动加载项目中的其他证明。`--check` 和 `--check-evidence` 只读取保存的内容。证书记录实现文件和检查模块的 SHA-256，单独编译 `Application.lean` 只验证模型部分。要独立重放精化证明，请保留完整证据包。
 
-也可以在同一次验收中生成、测试和构建 Todo，检查 Go 注册和浏览器 SDK。第二条命令重新构建并采样，比对第一次导出的证据包。最后一行只在新目录中重放可信导出，无需重新运行应用。
-
-```sh
-sf verify --dir examples/todo --require-behavior --require-traces --refinement examples/todo/proofs/Todo.lean \
-  --evidence-out "$proof_dir/verified"
-sf verify --dir examples/todo --require-behavior --require-traces --refinement examples/todo/proofs/Todo.lean \
-  --check-evidence "$proof_dir/verified"
-sh "$proof_dir/verified/replay.sh"
-```
-
-`sf prove --generated` 可检查已构建且带有项目配置的完整应用。Todo 的业务与生成模块分离，请使用上面的 `sf verify` 保留验证所需的配置和业务绑定。审计实例由应用自行接线，`--require-bindings` 会报告它缺少生成的绑定。
+[生产决策验证](../../docs/behavior-decisions.md)另需单个含 Go 源码的测试工程。框架维护者可以同时指定 `--decisions DIR` 和 `--refinement FILE`。在规则模块独立编译后，检查器要求所提取函数与规格在所有输入上相等。[Decision.Model.sound](SfCore/Decision.lean) 将该结论传递到程序步骤和任意有限连续执行。
 
 ### 接入项目的程序证明
 
@@ -70,13 +67,13 @@ def Refinements.«behavior.v1.JobService» : SfCore.Behavior.Implementation Job.
   covers := SfCore.Behavior.Witness.covers Job.implementation Job.witnesses (by decide +kernel)
 ```
 
-[检查模块](../../internal/modelproof/refinement.lean.tmpl)从同一次描述符投影确定服务名单，逐项检查类型和 `Implementation.Conforms`。所有可达状态和转移的投影集合与契约相等，具体有限执行均投影为合法执行，终态没有下一步。不同边的见证可能来自不同历史，不能据此推断每条抽象路径都能完整执行。Go 的 SQLite 与审计[集成测试](../../examples/todo/src/internal/behavior/behavior_test.go)独立检查选定的运行样本。证明没有建立 Lean 程序与编译后二进制的全轨迹等价性。
+[检查模块](../../internal/modelproof/refinement.lean.tmpl)从同一次描述符投影确定服务名单，逐项检查类型和 `Implementation.Conforms`。所有可达状态和转移的投影集合与契约相等，具体有限执行均投影为合法执行，终态没有下一步。不同边的见证可能来自不同历史，不能据此推断每条抽象路径都能完整执行。证明没有建立 Lean 程序与编译后二进制的全轨迹等价性。
 
 `--refinement` 要求至少一张图，已声明的图必须全部验证。加上 `--require-behavior` 才会要求每个输入 Cell 都有图，包括分配给其他语言的 Cell。缺少行为的 Cell 计入总数。`--require-bindings` 和 `--require-pipeline` 独立检查接线与流水线。
 
-### 从业务测试到程序执行
+### 从轨迹文件到程序执行
 
-`sf verify --require-traces` 为应用测试分配新的 `SF_BEHAVIOR_TRACES` 文件路径。也可通过 `sf prove --traces FILE` 读取任意语言产生的文件。详见[业务轨迹协议](../../docs/behavior-traces.md)。
+`sf prove --traces FILE` 读取指定的[轨迹文件](../../docs/behavior-traces.md)。框架回归使用固定的[重试和取消记录](tests/job-traces.json)。
 
 [BehaviorTrace.lean](SfCore/BehaviorTrace.lean) 将每个服务的多个实例分别与同一份描述符关联。`BusinessTraces.safe` 保证按序连通、从初态出发、每步合法且覆盖全部声明边。与 `--refinement` 同时使用时，应用还需提供 `Replays.«服务全名»`，证明 `BehaviorTrace.Lifts`。对于同一抽象状态的任一具体表示，每条允许的边都有具体后继。检查器据此生成 `RefinementCheck.replayed0` 等定理，证明每条样本都能沿同一串具体状态执行。参考[作业证明](tests/Job.lean)、[完整输入](tests/job-traces.json)和[反例](tests/BehaviorTrace.lean)。
 

@@ -18,6 +18,10 @@ func TestApplicationBindings(test *testing.T) {
 	}
 	configuration := `application: Catalog
 principal: Principal
+downloads: /documents
+download_auth: CheckDocument
+download_guard: CheckPart
+http_handlers: {Events: /events/}
 overrides: [CreateArticle, GetArticle, ListArticles, UpdateArticle, DeleteArticle]
 queries:
   Count: SELECT count(*) FROM articles
@@ -52,19 +56,24 @@ queries:
 	check("internal/biz/application_gen.go", "type ArticleActions interface")
 	check("internal/biz/provider_gen.go", "wire.Bind(new(ArticleActions), new(*ArticleUsecase))")
 	const port = "internal/biz/application_gen.go"
-	check(port, "type Catalog interface",
+	check(port, "type Catalog interface", "Events() http.Handler", `const EventsPrefix = "/events/"`,
 		"CreateArticle(context.Context, *Article) (*Article, error)",
 		"GetArticle(context.Context, uuid.UUID) (*Article, error)",
 		"ListArticles(context.Context, ...ListOption) ([]*Article, error)",
 		"UpdateArticle(context.Context, *Article) (*Article, error)",
 		"DeleteArticle(context.Context, uuid.UUID) error",
+		"CheckPart(context.Context, url.Values) error",
+		"CheckDocument(context.Context, url.Values, string, string) (context.Context, error)",
 		"Preview(context.Context, *article.GetArticleRequest) (*article.Article, error)",
 		"Principal(context.Context) (string, []string, []string, []string, error)")
 	handlers := check("internal/service/article.go", "app biz.Catalog", "biz.Catalog.CreateArticle", "biz.Catalog.GetArticle", "s.app.ListArticles", "biz.Catalog.UpdateArticle", "biz.Catalog.DeleteArticle", "tx.WithArticleUpdate(ctx, apply)")
 	if strings.Contains(handlers, "*biz.Catalog") || strings.Contains(handlers, "s.app == nil") {
 		test.Fatal("service must depend on the application interface and protect updates with overrides")
 	}
-	hooks := check("internal/server/hooks.go", "work biz.Catalog", "work.Principal(ctx)", "errors.Forbidden")
+	hooks := check("internal/server/hooks.go", "work.CheckPart(ctx, query)", "writer = &checkedDownload", "func (d *checkedDownload) Write(", "srv.HandlePrefix(biz.EventsPrefix, work.Events())", "work biz.Catalog", "work.Principal(ctx)", "errors.Forbidden")
+	if guard, read := strings.Index(hooks, "work.CheckDocument("), strings.Index(hooks, "work.Download(ctx,"); guard < 0 || guard >= read || !strings.Contains(hooks, `request.Header.Get("Authorization")`) {
+		test.Fatal("downloads must check authorization before reading content")
+	}
 	if strings.Contains(hooks, "func access(") || strings.Contains(hooks, "biz.Denied") || strings.Contains(hooks, "protobuf/proto") {
 		test.Fatal("principal-only bindings included middleware dependencies")
 	}
@@ -110,16 +119,49 @@ queries:
 	}
 }
 
+func TestResponseGuard(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "schema", "bindings")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	config := "application: Catalog\nmiddleware: Access\nresponse_guard: Recheck\n"
+	if err := os.WriteFile(filepath.Join(dir, "app.yaml"), []byte(config), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Generate(root, Options{GoModule: "example.com/demo", DB: "sqlite"}, syntheticArticleFDS()); err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile(filepath.Join(root, "internal/server/hooks.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	remainder := string(src)
+	for _, call := range []string{"app.Access(ctx,", "reply, err := next(ctx, input)", "return nil, err", "app.Recheck(ctx, msg.ProtoReflect())", "return nil, err", "return reply, nil"} {
+		var ok bool
+		_, remainder, ok = strings.Cut(remainder, call)
+		if !ok {
+			t.Fatalf("missing or misplaced %q in access middleware\n%s", call, src)
+		}
+	}
+}
+
 func TestInvalidApplicationBindings(t *testing.T) {
 	for config, want := range map[string]string{
-		"application: Catalog\nproviders: [NewIndex]":                          "field providers not found",
-		"application: private":                                                 "invalid application type",
-		"application: Catalog\ncookie: sid":                                    "requires bindings.middleware",
-		"application: Catalog\nprincipal: principal":                           "invalid application method",
-		"application: Catalog\nprincipal: Authorize\nmiddleware: Authorize":    "duplicate application method",
-		"application: Catalog\noverrides: [Unknown]":                           "unknown CRUD override",
-		"application: Catalog\noverrides: [GetArticle, GetArticle]":            "duplicate CRUD override",
-		"application: Catalog\noverrides: [GetArticle]\nprincipal: GetArticle": "duplicate application method",
+		"application: Catalog\nproviders: [NewIndex]":                                           "field providers not found",
+		"application: private":                                                                  "invalid application type",
+		"application: Catalog\ncookie: sid":                                                     "requires bindings.middleware",
+		"application: Catalog\nresponse_guard: Check":                                           "requires bindings.middleware",
+		"application: Catalog\nmiddleware: Check\nresponse_guard: Check":                        "duplicate application method",
+		"application: Catalog\ndownloads: /docs\ndownload_guard: Check":                         "requires bindings.download_auth",
+		"application: Catalog\ndownloads: /docs\ndownload_auth: Verify\ndownload_guard: Verify": "duplicate application method",
+		"application: Catalog\ndownload_auth: Check":                                            "requires bindings.downloads",
+		"application: Catalog\ndownloads: /files\ndownload_auth: Download":                      "duplicate application method",
+		"application: Catalog\nprincipal: principal":                                            "invalid application method",
+		"application: Catalog\nprincipal: Authorize\nmiddleware: Authorize":                     "duplicate application method",
+		"application: Catalog\noverrides: [Unknown]":                                            "unknown CRUD override",
+		"application: Catalog\noverrides: [GetArticle, GetArticle]":                             "duplicate CRUD override",
+		"application: Catalog\noverrides: [GetArticle]\nprincipal: GetArticle":                  "duplicate application method",
 	} {
 		root := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(root, "schema/bindings"), 0755); err != nil {
@@ -166,6 +208,15 @@ func TestResourceChoiceAndMap(t *testing.T) {
 	for _, expected := range []string{"payloadWrapper.Payload", "scoresWrapper.Scores", "Payload: in.Payload", "Scores: in.Scores"} {
 		if !strings.Contains(string(raw), expected) {
 			t.Errorf("missing conversion %s", expected)
+		}
+	}
+}
+
+func TestHandlerMountBoundaries(t *testing.T) {
+	for _, input := range []string{"/", "/v1/", "/rpc/feed/", "/downloads/", "/events/", "/events/nested/", "/../src/", "/v2", "/dynamic/{id}/"} {
+		b := &Bindings{Downloads: "/downloads", HTTPHandlers: map[string]string{"Events": "/events/", "Updates": input}}
+		if err := validateHTTPHandlers(b); err == nil {
+			t.Errorf("accepted invalid prefix %q", input)
 		}
 	}
 }

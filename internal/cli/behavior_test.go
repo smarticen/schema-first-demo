@@ -5,8 +5,6 @@ import (
 	"testing"
 
 	"schema-first-demo/internal/modelproof"
-
-	"github.com/spf13/cobra"
 )
 
 func TestRequireBehavior(t *testing.T) {
@@ -33,40 +31,74 @@ func TestRequireBehavior(t *testing.T) {
 }
 
 func TestRefinementFlags(t *testing.T) {
-	for _, command := range []func() *cobra.Command{newProveCmd, newVerifyCmd} {
-		for _, tc := range []struct {
-			flags []string
-			ok    bool
-		}{
-			{nil, true},
-			{[]string{"--refinement", "proofs/Program.lean", "--require-behavior", "--check-evidence", "verified"}, true},
-			{[]string{"--refinement="}, false},
-			{[]string{"--decisions="}, false},
-			{[]string{"--decisions", "a", "--decisions", "b"}, false},
-			{[]string{"--decisions", "proofs", "--refinement", "proofs/App.lean"}, true},
-			{[]string{"--check-evidence= "}, false},
-			{[]string{"--check-evidence", "a", "--check-evidence", "b"}, false},
-			{[]string{"--refinement", "first.lean", "--refinement", "second.lean"}, false},
-		} {
-			cmd := command()
-			if err := cmd.ParseFlags(tc.flags); (err == nil) != tc.ok {
-				t.Errorf("%s %q: %v", cmd.Name(), tc.flags, err)
-			}
+	for _, tc := range []struct {
+		flags []string
+		ok    bool
+	}{
+		{nil, true},
+		{[]string{"--refinement", "proofs/Program.lean", "--require-behavior", "--check-evidence", "verified"}, true},
+		{[]string{"--refinement="}, false},
+		{[]string{"--decisions="}, false},
+		{[]string{"--decisions", "a", "--decisions", "b"}, false},
+		{[]string{"--decisions", "proofs", "--refinement", "proofs/App.lean"}, true},
+		{[]string{"--check-evidence= "}, false},
+		{[]string{"--check-evidence", "a", "--check-evidence", "b"}, false},
+		{[]string{"--refinement", "first.lean", "--refinement", "second.lean"}, false},
+	} {
+		cmd := newProveCmd()
+		if err := cmd.ParseFlags(tc.flags); (err == nil) != tc.ok {
+			t.Errorf("%s %q: %v", cmd.Name(), tc.flags, err)
 		}
 	}
 }
 
-func TestVerifyProofInputs(t *testing.T) {
-	for _, opts := range []VerifyOptions{
-		{}, {Refinement: "Program.lean"}, {CheckEvidence: "archive"}, {RequireTraces: true},
-		{Refinement: "Program.lean", Decisions: "proofs", CheckEvidence: "archive", RequireBehavior: true, RequireTraces: true},
-	} {
-		proof, enabled := opts.proofOptions("source", "build")
-		if enabled != (opts != (VerifyOptions{})) || proof.dir != "source" || proof.generated != "build" ||
-			proof.refinement != opts.Refinement || proof.decisions != opts.Decisions || proof.checkEvidence != opts.CheckEvidence ||
-			proof.requireBehavior != opts.RequireBehavior {
-			t.Errorf("verify options %+v gave enabled=%v, proof=%+v", opts, enabled, proof)
+func TestApplicationQualityDoesNotEnableProofs(t *testing.T) {
+	cmd := newVerifyCmd()
+	if enabled, err := cmd.Flags().GetBool("strict-auth"); err != nil || enabled {
+		t.Fatalf("expected opt-in strict authorization: enabled=%v, err=%v", enabled, err)
+	}
+	if err := cmd.ParseFlags([]string{
+		"--dir", "app", "--target", "fullstack", "--db", "sqlite", "--out", "out/app",
+		"--strict-tools", "--strict-auth", "--check-drift",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"strict-tools", "strict-auth", "check-drift"} {
+		if enabled, err := cmd.Flags().GetBool(name); err != nil || !enabled {
+			t.Errorf("missing application check --%s: %v", name, err)
 		}
+	}
+	if help := cmd.UsageString(); strings.Contains(help, "Lean") || strings.Contains(help, "proof") {
+		t.Fatalf("application verification advertises proof tooling: %s", help)
+	}
+}
+
+func TestVerifyRejectsProofFlags(t *testing.T) {
+	for _, arg := range []string{
+		"--prove", "--proof-out=model.lean", "--evidence-out=results", "--check-evidence=results",
+		"--refinement=Program.lean", "--decisions=bindings", "--require-behavior",
+		"--require-traces", "--require-bindings", "--require-pipeline", "--traces=run.json",
+	} {
+		if err := newVerifyCmd().ParseFlags([]string{arg}); err == nil || !strings.Contains(err.Error(), "unknown flag") {
+			t.Errorf("verify must reject %s as an unknown flag, got %v", arg, err)
+		}
+	}
+}
+
+func TestProveMaintenanceCommand(t *testing.T) {
+	root := NewRootCommand()
+	cmd, _, err := root.Find([]string{"prove"})
+	if err != nil || cmd.Name() != "prove" || !cmd.Hidden {
+		t.Fatalf("missing hidden framework command: %v", err)
+	}
+	if help := root.UsageString(); strings.Contains(help, "prove") || !strings.Contains(help, "verify") {
+		t.Fatalf("unexpected application command list: %s", help)
+	}
+	if err := cmd.ParseFlags([]string{
+		"--generated=build", "--peer=other", "--require-bindings", "--require-behavior", "--require-pipeline",
+		"--traces=run.json", "--evidence-out=results", "--out=model.lean",
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -77,9 +109,6 @@ func TestTraceFlags(t *testing.T) {
 		}
 	}
 	if err := newProveCmd().ParseFlags([]string{"--traces", "run.json"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := newVerifyCmd().ParseFlags([]string{"--require-traces"}); err != nil {
 		t.Fatal(err)
 	}
 }

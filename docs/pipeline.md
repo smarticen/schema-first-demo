@@ -24,9 +24,9 @@ sf docs export --out ../compute.md
 
 `sf add pipeline` 用阶段名称和可选并行度声明一条链。未填并行度时默认为 1。修改各阶段的 `parallelism` 和输入容量后重新生成即可。第一段容量写在输入端口，其余各段由入边定义，输出直接返回调用者。只需要一个独立算子时用 `sf add cell scoring --paradigm pipeline --workers 4`。Go 调用 `biz.NewScoringCellStage(handle)` 后用 `Call(ctx, command)` 提交。Node 调用 `cells["scoring.v1.ScoringService"].send(command)`。独立算子只声明输入，返回类型由内核决定。两端都校验和复制命令，按端口配置限制排队和并发。`sf add cell` 创建的普通单元显式声明 `DROP_NEWEST` 和 256 个等待位，已满时拒绝新请求。手写模型省略背压时默认等待空位。
 
-### 验证这条链
+### 框架维护者复核流水线
 
-安装 [Elan](https://github.com/leanprover/elan) 后，在上面的 `compute` 目录中运行以下命令。
+应用开发使用前面的 `sf verify` 即可。框架维护者可在仓库根目录运行 `task test:formal`，重放[固定流水线](../proto/testdata/pipeline/v1/pipeline.proto)的证明。要单独检查上面的三段链，安装 [Elan](https://github.com/leanprover/elan) 后在 `compute` 目录中运行以下命令。
 
 ```sh
 sf lint --strict-auth
@@ -82,6 +82,6 @@ const result = await frames.send(
 
 ## 验证
 
-在仓库根目录执行 `task test:pipeline`。用 `PIPELINE_PASSES=0 task test:pipeline` 降低每帧工作量。脚本对比单线程直接计算、四路直接并行和四路计算的三段 Pipeline，检查输入未改动、每槽输出、完成代次、错误短路、并行上限和跨语言校验值。详见[实测方法](../tests/pipeline/README.md)和[本机对照数据](HANDOFF.md#本机验收与实测)。
+在仓库根目录执行 `task test:pipeline`。用 `PIPELINE_PASSES=0 task test:pipeline` 降低每帧工作量。脚本对比单线程直接计算、四路直接并行和四路计算的三段 Pipeline，检查输入未改动、每槽输出、完成代次、错误短路、并行上限和跨语言校验值。详见[实测方法](../tests/pipeline/README.md)。
 
 自动接线支持同进程的线性链、每段一个输入和一个输出、无状态或共享只读视图、异步消息、至多一次投递和有界阻塞。并行完成的次序可能变化。分支汇合、外部消息传输、断点恢复、窗口、水位线、跨进程共享内存以及严格一次处理需要明确的应用实现。

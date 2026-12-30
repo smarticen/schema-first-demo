@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -91,7 +92,11 @@ func CheckBrowserSDK(ctx context.Context, web string, fds *descriptorpb.FileDesc
 }
 
 func check(ctx context.Context, web string, fds *descriptorpb.FileDescriptorSet, source *semantics.Source, mode string) (*Result, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	timeout, err := probeTimeout(os.Getenv("SF_TS_PROBE_TIMEOUT"))
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	node := mode == "node"
 	refs, err := source.ReferencedTypes()
@@ -161,6 +166,19 @@ func check(ctx context.Context, web string, fds *descriptorpb.FileDescriptorSet,
 		return nil, fmt.Errorf("Protobuf-ES declarations: %w", err)
 	}
 	return &got.Result, nil
+}
+
+// One budget covers the in-memory emit, wire observations and declaration
+// comparison. An earlier caller deadline or cancellation always wins.
+func probeTimeout(value string) (time.Duration, error) {
+	if value == "" {
+		return 2 * time.Minute, nil
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("SF_TS_PROBE_TIMEOUT must be a positive duration (e.g. 5m)")
+	}
+	return d, nil
 }
 
 func runNode(ctx context.Context, web string, stdin []byte, args ...string) ([]byte, error) {

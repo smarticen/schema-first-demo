@@ -172,23 +172,53 @@ def catalog : Translation.Catalog := {{.Catalog}}
 def rawInput : Protobuf.Bytes := {{.Raw}}
 def roots : List String := {{.Roots}}
 def language : Nat := {{.Target}}
-{{with .ChunkProof}}def deployments : List Protobuf.UnitDecl := {{.Units}}
+{{if .FileHints}}-- The intermediate files are only a proposed normal form. Every byte
+-- still goes through the independent Lean reader before any use below.
+set_option maxHeartbeats 2000000 in
+def parsedFiles : List Protobuf.File := {{.FileHints}}
+set_option maxHeartbeats 2000000 in
+theorem filesExact : Protobuf.originalFiles rawInput roots = some parsedFiles :=
+  by first | decide +kernel | fail "decide failed for raw Protobuf file contents"
+{{end}}{{with .ChunkProof}}def deployments : List Protobuf.UnitDecl := {{.Units}}
 {{range $i,$ch := .Chunks}}def packets{{$i}} : List Protobuf.Packet := {{$ch.Packets}}
 def services{{$i}} : List Protobuf.Service := {{$ch.Services}}
 theorem readBlock{{$i}} : Protobuf.readServices deployments language packets{{$i}} = some services{{$i}} :=
   by first | decide +kernel | fail "decide failed for service block {{$i}}"
 {{end}}{{end}}-- Independent wire decoding checks all service and message fields together.
+{{if .FileHints}}set_option maxHeartbeats 2000000 in
+theorem planExact : Protobuf.decode rawInput roots language =
+    some ⟨catalog,descriptor.links,descriptor.boundary,methods,faults⟩ :=
+  {{with .ChunkProof}}Protobuf.decode_from_chunks
+    (by unfold Protobuf.packets; rw [filesExact]; decide +kernel)
+    {{.Decoded}}
+    (by unfold Protobuf.resolve; rw [filesExact]; decide +kernel){{else}}by
+    unfold Protobuf.decode
+    rw [filesExact]
+    decide +kernel{{end}}
 set_option maxHeartbeats 2000000 in
+theorem wireExact : Protobuf.wire rawInput roots descriptor catalog methods = some schema := by
+  unfold Protobuf.wire
+  rw [filesExact]
+  decide +kernel
+set_option maxHeartbeats 2000000 in
+theorem slotsExact : Protobuf.declarationsChecked rawInput roots = true := by
+  unfold Protobuf.declarationsChecked Protobuf.declaredSlots
+  rw [filesExact]
+  decide +kernel
+{{end}}set_option maxHeartbeats 2000000 in
 theorem fromProtobuf : Protobuf.Verified rawInput roots language descriptor catalog methods schema faults :=
-  ⟨{{with .ChunkProof}}Protobuf.decode_from_chunks
+  {{if .FileHints}}⟨planExact, by decide +kernel, wireExact, slotsExact⟩{{else}}⟨{{with .ChunkProof}}Protobuf.decode_from_chunks
       (by first | decide +kernel | fail "decide failed for Protobuf packet coverage")
       {{.Decoded}}
       (by first | decide +kernel | fail "decide failed for deployment or service links"){{else}}by first | decide +kernel | fail "decide failed for raw Protobuf service, topology or error declarations"{{end}},
     by decide +kernel,
     by first | decide +kernel | fail "decide failed for Protobuf field declarations",
-    by first | decide +kernel | fail "decide failed for Protobuf extension declarations"⟩
+    by first | decide +kernel | fail "decide failed for Protobuf extension declarations"⟩{{end}}
 theorem grantsFromProtobuf :
-    Protobuf.roleDeclarations rawInput roots = some (grants.map Roles.Grant.source) := by decide +kernel
+    Protobuf.roleDeclarations rawInput roots = some (grants.map Roles.Grant.source) := by{{if .FileHints}}
+  unfold Protobuf.roleDeclarations
+  rw [filesExact]
+  decide +kernel{{else}} decide +kernel{{end}}
 theorem completeInput : Protobuf.Reads rawInput roots := fromProtobuf.reads
 def units : List Deployment.Slice := {{.Slices}}
 set_option maxHeartbeats 2000000 in
@@ -197,7 +227,10 @@ theorem composed : Deployment.Composed rawInput roots language descriptor catalo
 def behaviors : List Behavior.Spec := {{.Behaviors}}
 set_option maxHeartbeats 2000000 in
 theorem behaviorsChecked : Behavior.Checked rawInput roots descriptor.services behaviors :=
-  by decide +kernel
+  by{{if .FileHints}}
+    unfold Behavior.Checked Behavior.read
+    rw [filesExact]
+    decide +kernel{{else}} decide +kernel{{end}}
 theorem behaviorSafety : Behavior.Safe behaviors := Behavior.sound behaviorsChecked
 {{if .CompleteBehavior}}theorem allBehaviors : behaviors ≠ [] ∧
     ∀ site ∈ catalog.sites, site.owned = true → site.name ∈ behaviors.map Behavior.Spec.service :=

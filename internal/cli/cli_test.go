@@ -359,6 +359,30 @@ func exampleFiles(t *testing.T, root string, skip ...string) []string {
 	return listFilesRel(t, root, append(skip, "bin", "src/.sf", "node_modules", "src/web/node_modules", "src/web/dist")...)
 }
 
+// An example must be usable with the application toolchain alone.
+func TestExamplesDoNotRequireFrameworkProofs(t *testing.T) {
+	for _, name := range []string{"todo", "wiki"} {
+		root := filepath.Join("..", "..", "examples", name)
+		for _, rel := range exampleFiles(t, root, "data", ".sf", ".task") {
+			switch {
+			case strings.HasSuffix(rel, ".lean"), strings.HasPrefix(rel, "proofs/"),
+				rel == "lean-toolchain", rel == "lakefile.toml":
+				t.Errorf("examples/%s includes framework research file %s", name, rel)
+			case rel == "Taskfile.yml" || strings.HasSuffix(rel, "_test.go"):
+				data, err := os.ReadFile(filepath.Join(root, rel))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, step := range []string{"SF_BEHAVIOR_TRACES", "test:formal", "test:models", "lake build", "lake env", "sf prove"} {
+					if bytes.Contains(data, []byte(step)) {
+						t.Errorf("examples/%s/%s depends on %q", name, rel, step)
+					}
+				}
+			}
+		}
+	}
+}
+
 // Keep the checkout and all previous outputs outside the test workspace.
 func isolatedExample(t *testing.T, name string, required ...string) string {
 	t.Helper()
@@ -436,7 +460,7 @@ func verifyExample(t *testing.T, sfBin, source, out string, tests ...string) {
 		// view or excluded TSX entry would silently accept the old property.
 		file, decl, field, page := "todo/v1/todo.proto", "bool completed = 4", "completed", "TodoList.tsx"
 		if name == "wiki" {
-			file, decl, field, page = "retrieval/v1/retrieval.proto", "string snippet = 3", "snippet", "Reader.tsx"
+			file, decl, field, page = "retrieval/v1/retrieval.proto", "string snippet = 3", "snippet", "Search.tsx"
 		}
 		path := filepath.Join(source, "proto/api", file)
 		raw, err := os.ReadFile(path)
@@ -461,6 +485,40 @@ func verifyExample(t *testing.T, sfBin, source, out string, tests ...string) {
 			t.Fatal("failed typecheck published a broken SDK")
 		}
 	})
+}
+
+var directRPC = regexp.MustCompile(`\bfetch\s*\(|["']/v1/`)
+var signedImageGET = regexp.MustCompile(`\bfetch\(\s*signedUrl,\s*\{\s*mode:\s*"same-origin",\s*credentials:\s*"same-origin",\s*signal,?\s*\}\s*\)`)
+
+func bypassesExampleRPC(example, rel, body string) bool {
+	// The GIF decoder reads bytes from a signed URL returned by GetRawAsset.
+	// Allow just that same-origin GET. Still inspect the rest of the component.
+	if example == "wiki" && rel == "src/web/src/features/MotionImage.tsx" {
+		body = strings.Replace(body, signedImageGET.FindString(body), "", 1)
+	}
+	return directRPC.MatchString(body)
+}
+
+func TestExampleRPCGuard(t *testing.T) {
+	const file = "src/web/src/features/MotionImage.tsx"
+	const get = `fetch(signedUrl, {mode: "same-origin", credentials: "same-origin", signal})`
+	if bypassesExampleRPC("wiki", file, get) {
+		t.Fatal("signed media download treated as an RPC")
+	}
+	for _, body := range []string{
+		get + "\n" + get,
+		get + `; fetch(endpoint)`,
+		get + `; const endpoint = "/v1/pages"`,
+		strings.Replace(get, "signal", `method: "POST", signal`, 1),
+		strings.Replace(get, "same-origin", "cors", 1),
+	} {
+		if !bypassesExampleRPC("wiki", file, body) {
+			t.Errorf("unexpected direct request allowed: %s", body)
+		}
+	}
+	if !bypassesExampleRPC("wiki", "Search.tsx", get) || !bypassesExampleRPC("todo", file, get) {
+		t.Fatal("signed media exception escaped the wiki image component")
+	}
 }
 
 func checkGeneratedExample(t *testing.T, source, out string) {
@@ -501,7 +559,6 @@ func checkGeneratedExample(t *testing.T, source, out string) {
 	// Some paths (e.g. internal/biz/todo.go) exist in both modules. Reject
 	// copies even when renamed or prefixed with a generated-file marker.
 	handwritten := make(map[string]string)
-	directRPC := regexp.MustCompile(`\bfetch\s*\(|["']/v1/`)
 	for _, rel := range exampleFiles(t, source) {
 		if !strings.HasPrefix(rel, "src/") {
 			continue
@@ -514,7 +571,7 @@ func checkGeneratedExample(t *testing.T, source, out string) {
 				if ext := filepath.Ext(rel); ext == ".jsx" || ext == ".js" {
 					t.Errorf("%s bypasses strict TypeScript checks", rel)
 				}
-				if directRPC.MatchString(body) {
+				if bypassesExampleRPC(filepath.Base(source), rel, body) {
 					t.Errorf("%s bypasses generated RPC clients", rel)
 				}
 			}
@@ -547,7 +604,7 @@ func TestSchemaOnlyExampleGenerateAndVerify(t *testing.T) {
 		"proto/api/todo/v1/todo.proto", "proto/api/todo/v1/error_reason.proto", "proto/api/audit/v1/audit.proto",
 		"proto/conf/conf.proto", "schema/sql/queries/todo.sql", "schema/sql/migrations/atlas.sum",
 		"src/internal/biz/todo.go", "src/internal/biz/principal.go", "src/internal/biz/title_test.go",
-		"proofs/Todo.lean", "src/internal/behavior/behavior_test.go",
+		"src/internal/behavior/behavior_test.go",
 		"src/internal/server/validator_test.go", "src/internal/service/todo_test.go", "src/web/index.html")
 
 	// Lint directly from the project directory.

@@ -251,8 +251,12 @@ func newLintCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&dir, "dir", "d", ".", "application or Protobuf source directory")
 	schemaTargetFlag(cmd, &target, &db)
 	cmd.Flags().BoolVar(&breaking, "breaking", false, "run buf breaking against git HEAD")
-	cmd.Flags().BoolVar(&strictAuth, "strict-auth", false, "require an explicit access policy for every external application RPC")
+	strictAuthFlag(cmd, &strictAuth)
 	return cmd
+}
+
+func strictAuthFlag(cmd *cobra.Command, enabled *bool) {
+	cmd.Flags().BoolVar(enabled, "strict-auth", false, "require an explicit access policy for every external application RPC")
 }
 
 func schemaTargetFlag(cmd *cobra.Command, target, db *string) {
@@ -296,9 +300,9 @@ func newVerifyCmd() *cobra.Command {
 	var opts VerifyOptions
 	cmd := &cobra.Command{
 		Use:   "verify",
-		Short: "Run lint, generate, optional drift check, quality check, go vet, go test, and go build",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return verifyWithContext(cmd.Context(), opts)
+		Short: "Generate, lint, test, check quality and build the application",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			return VerifyWithOptions(opts)
 		},
 	}
 	cmd.Flags().StringVarP(&opts.ProjectDir, "dir", "d", ".", "application or Protobuf source directory")
@@ -306,14 +310,7 @@ func newVerifyCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&opts.OutDir, "out", "o", "", "keep the verified application here when starting from Protobuf sources")
 	cmd.Flags().BoolVar(&opts.CheckDrift, "check-drift", false, "fail on modified or untracked generated files")
 	cmd.Flags().BoolVar(&opts.NoQuality, "no-quality", false, "skip quality shift-left checks")
-	cmd.Flags().BoolVar(&opts.Prove, "prove", false, "verify the model and inspect generated Go/TypeScript contracts with Lean")
-	cmd.Flags().StringVar(&opts.ProofOut, "proof-out", "", "save the checked application module to a .lean file (implies --prove)")
-	cmd.Flags().StringVar(&opts.EvidenceOut, "evidence-out", "", "save the proof and raw evidence to a new directory (implies --prove)")
-	cmd.Flags().BoolVar(&opts.RequireBehavior, "require-behavior", false, "require a behavior contract for each input cell (implies --prove)")
-	proofInputFlags(cmd, &opts.Refinement, &opts.CheckEvidence, &opts.Decisions)
-	cmd.Flags().BoolVar(&opts.RequireTraces, "require-traces", false, "collect fresh execution traces from application tests via SF_BEHAVIOR_TRACES and verify all declared transitions in Lean (implies --prove)")
-	cmd.Flags().BoolVar(&opts.RequireBindings, "require-bindings", false, "require generated bindings for all hosted API cells and local pipelines (implies --prove)")
-	cmd.Flags().BoolVar(&opts.RequirePipeline, "require-pipeline", false, "require all local PIPELINE routes to be executable (implies --prove)")
+	strictAuthFlag(cmd, &opts.StrictAuth)
 	cmd.Flags().BoolVar(&opts.StrictTools, "strict-tools", false, "fail if optional external quality tools are missing")
 	return cmd
 }
