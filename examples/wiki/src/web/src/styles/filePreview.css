@@ -1,8 +1,7 @@
+@reference "./theme.css";
+
 .sheet-tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+  @apply control-row flex-wrap gap-control;
 }
 .sheet-tools .input {
   width: auto;
@@ -21,8 +20,7 @@
   background: var(--bg-hover);
   text-align: center;
   font-weight: 500;
-  font-size: 12px;
-  color: var(--fg-muted);
+  @apply text-caption text-quiet;
 }
 .file-preview .sheet thead th {
   top: 0;
@@ -42,8 +40,7 @@
 }
 .preview-page figcaption {
   margin-bottom: 8px;
-  color: var(--fg-muted);
-  font-size: 13px;
+  @apply text-quiet text-detail;
 }
 .preview-paper {
   max-height: 65vh;

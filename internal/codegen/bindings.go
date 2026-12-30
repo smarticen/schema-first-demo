@@ -15,23 +15,25 @@ import (
 )
 
 type Bindings struct {
-	Application   string
-	Hooks         []string
-	Scopes        map[string]string
-	Middleware    string
-	ResponseGuard string `yaml:"response_guard"`
-	Principal     string
-	Cookie        string
-	Schedule      string
-	Routes        []string
-	HTTPHandlers  map[string]string `yaml:"http_handlers"`
-	Downloads     string
-	DownloadAuth  string `yaml:"download_auth"`
-	DownloadGuard string `yaml:"download_guard"`
-	Local         string
-	Header        string
-	Queries       map[string]string
-	port          []byte
+	SQLCAlternative string `yaml:"sqlc_alternative"`
+	SQLC            bool   `yaml:"sqlc"`
+	Application     string
+	Hooks           []string
+	Scopes          map[string]string
+	Middleware      string
+	ResponseGuard   string `yaml:"response_guard"`
+	Principal       string
+	Cookie          string
+	Schedule        string
+	Routes          []string
+	HTTPHandlers    map[string]string `yaml:"http_handlers"`
+	Downloads       string
+	DownloadAuth    string `yaml:"download_auth"`
+	DownloadGuard   string `yaml:"download_guard"`
+	Local           string
+	Header          string
+	Queries         map[string]string
+	port            []byte
 }
 
 func (config *Bindings) HasHook(name string) bool {
@@ -40,39 +42,65 @@ func (config *Bindings) HasHook(name string) bool {
 	}
 	return slices.Contains(config.Hooks, name)
 }
-func (model *ProjectModel) readBindings(root string) error {
+
+// ReadBindings reads application settings without requiring a descriptor model.
+func ReadBindings(root string) (*Bindings, error) {
 	path := filepath.Join(root, "schema", "bindings", "app.yaml")
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	binding := new(Bindings)
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
 	if err = dec.Decode(binding); err != nil {
-		return err
+		return nil, err
 	}
 	if !token.IsIdentifier(binding.Application) || !token.IsExported(binding.Application) {
-		return fmt.Errorf("invalid application type %q", binding.Application)
+		return nil, fmt.Errorf("invalid application type %q", binding.Application)
 	}
 	if binding.Cookie != "" && binding.Middleware == "" {
-		return fmt.Errorf("bindings.cookie requires bindings.middleware")
+		return nil, fmt.Errorf("bindings.cookie requires bindings.middleware")
 	}
 	if binding.ResponseGuard != "" && binding.Middleware == "" {
-		return fmt.Errorf("bindings.response_guard requires bindings.middleware")
+		return nil, fmt.Errorf("bindings.response_guard requires bindings.middleware")
 	}
 	if binding.DownloadAuth != "" && binding.Downloads == "" {
-		return fmt.Errorf("bindings.download_auth requires bindings.downloads")
+		return nil, fmt.Errorf("bindings.download_auth requires bindings.downloads")
 	}
 	if binding.DownloadGuard != "" && binding.DownloadAuth == "" {
-		return fmt.Errorf("bindings.download_guard requires bindings.download_auth")
+		return nil, fmt.Errorf("bindings.download_guard requires bindings.download_auth")
 	}
 	if err = validateHTTPHandlers(binding); err != nil {
+		return nil, err
+	}
+
+	if binding.SQLCAlternative != "" && (!binding.SQLC || binding.SQLCAlternative != "postgres") {
+		return nil, fmt.Errorf("sqlc_alternative requires sqlc: true and supports postgres only")
+	}
+	if binding.SQLC {
+		if binding.Queries != nil {
+			return nil, fmt.Errorf("bindings.sqlc and bindings.queries are mutually exclusive")
+		}
+		for resource, name := range binding.Scopes {
+			if !token.IsIdentifier(name) || !token.IsExported(name) {
+				return nil, fmt.Errorf("invalid sqlc scope for %s: %q", resource, name)
+			}
+		}
+	}
+	return binding, nil
+}
+
+func (model *ProjectModel) readBindings(root string) error {
+	model.Bindings = nil
+	binding, err := ReadBindings(root)
+	if err != nil || binding == nil {
 		return err
 	}
+	path := filepath.Join(root, "schema", "bindings", "app.yaml")
 	binding.port, err = model.applicationPort(binding)
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
@@ -100,6 +128,12 @@ func (model *ProjectModel) bind(root, dir string) error {
 	}
 	if len(binding.Queries) > 0 {
 		files["internal/data/statements_gen.go"] = "statements"
+	} else if binding.SQLC {
+		if err := removeOwnedAdapter(filepath.Join(root, "internal/data/statements_gen.go")); err != nil {
+			return err
+		}
+	}
+	if binding.SQLC || len(binding.Queries) > 0 {
 		files["internal/biz/statements_gen.go"] = "statement_port"
 	}
 	for dest, name := range files {

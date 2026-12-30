@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"context"
 
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	queries "example.com/wiki/internal/queries"
 )
 
 func linkTarget(req *wiki.BrowseDirectoryRequest) string {
@@ -24,7 +26,7 @@ func exclusiveWindow(req *wiki.BrowseDirectoryRequest) bool {
 }
 
 func (work *Workspace) exactPages(ctx context.Context, space string, keys []string, accept func(*wiki.PageListing, []byte)) error {
-	return each(ctx, work.store, gen.QueryDirectoryPageKeys, readListings(accept), space, string(definitionJSON(keys)))
+	return readRows(ops.SpaceID(space).DirectoryPageKeys(ctx, work.store.Q(ctx), string(definitionJSON(keys)))).each(readListings[queries.DirectoryPageKeysRow](accept))
 }
 
 func (work *Workspace) keyWindow(ctx context.Context, req *wiki.BrowseDirectoryRequest, out *wiki.BrowseDirectoryResponse) error {
@@ -59,8 +61,20 @@ func (work *Workspace) directoryLinkMode(ctx context.Context, req *wiki.BrowseDi
 	return !visible, err
 }
 
-func linkArgs(req *wiki.BrowseDirectoryRequest, id string) []any {
-	return []any{id, id, req.LinkedTo, req.SpaceId, req.LinkedTo, req.LinkedFrom, req.SpaceId, req.LinkedFrom}
+func listingParams(req *wiki.BrowseDirectoryRequest, id string) queries.ListingParams {
+	return queries.ListingParams{
+		IncludeEntries: len(req.Filters) > 0,
+		SpaceID:        req.SpaceId,
+		Archived:       storedFlag(req.Archived),
+		FilterSchema:   id,
+		SchemaID:       id,
+		LinkedTo:       req.LinkedTo,
+		BacklinkSpace:  req.SpaceId,
+		ToKey:          req.LinkedTo,
+		LinkedFrom:     req.LinkedFrom,
+		OutboundSpace:  req.SpaceId,
+		FromKey:        req.LinkedFrom,
+	}
 }
 
 func pageGroup(types definitions, id string) *wiki.DirectoryGroup {
@@ -75,8 +89,7 @@ func pageGroup(types definitions, id string) *wiki.DirectoryGroup {
 // if both inline text and a structured relationship refer to it.
 func (work *Workspace) groupLinks(ctx context.Context, req *wiki.BrowseDirectoryRequest, types definitions, out *wiki.BrowseDirectoryResponse) error {
 	byType := make(map[string]*wiki.DirectoryGroup)
-	args := append([]any{false, req.SpaceId, false}, linkArgs(req, "")...)
-	return each(ctx, work.store, gen.QueryListing, readListings(func(page *wiki.PageListing, _ []byte) {
+	return readRows(work.store.Q(ctx).Listing(ctx, listingParams(req, ""))).each(readListings[queries.ListingRow](func(page *wiki.PageListing, _ []byte) {
 		group := byType[page.SchemaId]
 		if group == nil {
 			group = pageGroup(types, page.SchemaId)
@@ -88,5 +101,5 @@ func (work *Workspace) groupLinks(ctx context.Context, req *wiki.BrowseDirectory
 		if len(group.Recent) < 4 {
 			group.Recent = append(group.Recent, page)
 		}
-	}), args...)
+	}))
 }

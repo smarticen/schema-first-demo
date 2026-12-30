@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	gen "example.com/wiki/internal/biz"
+	ops "example.com/wiki/gen/operations"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 )
 
@@ -15,7 +15,7 @@ import (
 // Do not charge a rolled-back insert to a preceding checkpoint.
 func (work *Workspace) publishBatch(ctx context.Context, run *Run, p *publicationPlan, more bool) error {
 	next := *run
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
+	err := work.withSpaceGrant(ctx, p.space, func(ctx context.Context) error {
 		if err := p.verifyFrozen(ctx, work); err != nil {
 			return err
 		}
@@ -32,7 +32,7 @@ func (work *Workspace) publishBatch(ctx context.Context, run *Run, p *publicatio
 			return err
 		}
 		if more {
-			return updateOneRun(ctx, work.store, gen.QueryBeginPublication, run.ID, p.space)
+			return updateOneRun(ops.SpaceID(p.space).BeginPublication(ctx, work.store.Q(ctx), run.ID))
 		}
 		return nil
 	})

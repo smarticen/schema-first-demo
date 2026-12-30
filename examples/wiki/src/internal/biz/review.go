@@ -2,48 +2,58 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"strings"
 
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	queries "example.com/wiki/internal/queries"
 	"github.com/go-kratos/kratos/v3/errors"
 )
 
 type review struct{ fingerprint, decision, reason string }
 
 func (p *publicationPlan) loadFence(ctx context.Context, db gen.Statements) error {
-	if err := db.One(ctx, gen.QueryCutEpochs, p.space).Scan(&p.generation, &p.inputs, &p.access, &p.publishedInput); err != nil {
-		return err
-	}
-	err := each(ctx, db, gen.QueryRetiredEntries, func(rows *sql.Rows) error {
-		var key, id string
-		if err := rows.Scan(&key, &id); err != nil {
-			return err
-		}
-		if p.retiredEntries[key] == nil {
-			p.retiredEntries[key] = map[string]bool{}
-		}
-		p.retiredEntries[key][id] = true
-		return nil
-	}, p.space)
+	cutEpochsRow, err := db.Q(ctx).CutEpochs(ctx, p.space)
 	if err != nil {
 		return err
 	}
-	return each(ctx, db, gen.QueryPageReviews, func(rows *sql.Rows) error {
+	p.generation = cutEpochsRow.Generation
+	p.inputs = cutEpochsRow.InputGeneration
+	p.access = cutEpochsRow.PermissionEpoch
+	p.publishedInput = cutEpochsRow.PublishedInput
+	err = readRows(db.Q(ctx).RetiredEntries(ctx, p.space)).each(func(record queries.RetiredEntriesRow) error {
+		if p.retiredEntries[record.PageKey] == nil {
+			p.retiredEntries[record.PageKey] = map[string]bool{}
+		}
+		p.retiredEntries[record.PageKey][record.EntryID] = true
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return readRows(db.Q(ctx).PageReviews(ctx, p.space)).each(func(record queries.PageReviewsRow) error {
 		var k [2]string
 		var r review
-		if err := rows.Scan(&k[0], &k[1], &r.fingerprint, &r.decision, &r.reason); err != nil {
-			return err
-		}
+		k[0] = record.PageKey
+		k[1] = record.EntryID
+		r.fingerprint = record.Fingerprint
+		r.decision = record.Decision
+		r.reason = record.Reason
 		p.reviews[k] = r
 		return nil
-	}, p.space)
+	})
 }
 
 func (p *publicationPlan) commitFence(ctx context.Context, db gen.Statements) error {
-	result, err := db.Execute(ctx, gen.QueryCommitGeneration, p.space, p.generation, p.inputs, p.runID, p.access)
+	result, err := db.Q(ctx).CommitGeneration(ctx, queries.CommitGenerationParams{
+		SpaceID:         p.space,
+		Generation:      p.generation,
+		InputGeneration: p.inputs,
+		ActiveRun:       p.runID,
+		PermissionEpoch: p.access,
+	})
 	if err != nil {
 		return err
 	}
@@ -132,10 +142,18 @@ func (work *Workspace) recordReview(ctx context.Context, req *wiki.ReviewEntryRe
 	r := review{fingerprint(e), req.Decision, strings.TrimSpace(req.Reason)}
 	if req.Decision == "clear" {
 		r = review{}
-		if err := work.store.Write(ctx, gen.QueryInvalidReview, req.SpaceId, req.PageKey, e.Id); err != nil {
+		if err := ops.SpaceID(req.SpaceId).PageKey(req.PageKey).InvalidReview(ctx, work.store.Q(ctx), e.Id); err != nil {
 			return err
 		}
-	} else if err := work.store.Write(ctx, gen.QueryWriteReview, req.SpaceId, req.PageKey, e.Id, r.fingerprint, r.decision, r.reason, email); err != nil {
+	} else if err := work.store.Q(ctx).WriteReview(ctx, queries.WriteReviewParams{
+		SpaceID:     req.SpaceId,
+		PageKey:     req.PageKey,
+		EntryID:     e.Id,
+		Fingerprint: r.fingerprint,
+		Decision:    r.decision,
+		Reason:      r.reason,
+		Author:      email,
+	}); err != nil {
 		return err
 	}
 	r.apply(e)
@@ -160,7 +178,7 @@ func (work *Workspace) saveReview(ctx context.Context, current *wiki.WikiPage) e
 	if err := work.updateProjection(ctx, page, current.Entries, schema[current.SchemaId]); err != nil {
 		return err
 	}
-	return work.store.Write(ctx, gen.QueryInvalidateInput, current.SpaceId)
+	return work.store.Q(ctx).InvalidateInput(ctx, current.SpaceId)
 }
 
 func (work *Workspace) updateProjection(ctx context.Context, page *gen.WikiPage, entries []*entry, schema *blueprint) error {
@@ -171,8 +189,10 @@ func (work *Workspace) updateProjection(ctx context.Context, page *gen.WikiPage,
 	if err = indexPage(ctx, work.store, saved, entries, schema); err != nil {
 		return err
 	}
-	if err = work.store.Write(ctx, gen.QueryRefreshRoutes, saved.Version, saved.ID.String()); err != nil {
+	q := work.store.Q(ctx)
+	id := ops.PageID(saved.ID.String())
+	if err := id.RefreshRoutes(ctx, q, saved.Version); err != nil {
 		return err
 	}
-	return work.store.Write(ctx, gen.QueryRefreshPointers, saved.Version, saved.ID.String())
+	return id.RefreshPointers(ctx, q, saved.Version)
 }

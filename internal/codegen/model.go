@@ -36,12 +36,15 @@ type ProjectModel struct {
 	GoModule              string
 	DB                    string
 	Arch                  *archir.Architecture
+	Operations            []archir.Operation
 	Services              []*ServiceModel
 	LocalPipelines        []GoPipeline
 	LocalActors           []GoActor
 	LocalStages           []GoStage
 	PipelineImports       []RequestPackageModel
 	PipelineFieldBehavior bool
+	Data                  any
+	Queries               map[string]SQLCQuery
 }
 
 // ServiceModel represents one Protobuf service and its inferred CRUD resource metadata.
@@ -1040,6 +1043,7 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 		RemoteRPCs: remote,
 		DB:         opts.DB,
 		Arch:       archModel,
+		Operations: archModel.InputOperations(),
 		Services:   ordered,
 	}
 	if opts.GoOnly {

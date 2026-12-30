@@ -12,6 +12,7 @@ import (
 	"slices"
 
 	"schema-first-demo/gen/go/sf/arch/v2"
+	"schema-first-demo/internal/backend"
 
 	"google.golang.org/protobuf/types/descriptorpb"
 )
@@ -22,6 +23,9 @@ type CustomTemplate struct {
 	TemplateDir string `yaml:"template_dir"`
 	Preset      string `yaml:"preset"`
 	Out         string `yaml:"out"`
+	Data        string `yaml:"data"`
+	DataSchema  string `yaml:"data_schema"`
+	SQLC        bool   `yaml:"sqlc"`
 }
 
 // Options configures project-level generation settings.
@@ -60,10 +64,18 @@ func (model *ProjectModel) LoadBindings(root string) error {
 }
 
 func (model *ProjectModel) checkBindings() error {
+	if err := model.validateOperations(); err != nil {
+		return err
+	}
+	for _, op := range model.Operations {
+		if op.DeliveryGuard != "" && (model.Bindings == nil || model.Bindings.Middleware == "") {
+			return fmt.Errorf("%s.%s: delivery_guard %s requires bindings.application and bindings.middleware", op.Service, op.Method, op.DeliveryGuard)
+		}
+	}
 	if model.DB != "none" {
 		return nil
 	}
-	if b := model.Bindings; b != nil && (len(b.Queries) != 0 || len(b.Scopes) != 0) {
+	if b := model.Bindings; b != nil && (b.SQLC || len(b.Queries) != 0 || len(b.Scopes) != 0) {
 		return fmt.Errorf("db: none cannot provide SQL queries or scopes in schema/bindings/app.yaml")
 	}
 	for _, service := range model.Services {
@@ -77,6 +89,26 @@ func (model *ProjectModel) checkBindings() error {
 		}
 	}
 	return nil
+}
+
+func (model *ProjectModel) validateOperations() error {
+	if len(model.Operations) == 0 {
+		return nil
+	}
+	target := backend.Go
+	if model.Connect {
+		target = backend.FullStack
+	}
+	return backend.Lookup(target).ValidateOperations(model.Arch)
+}
+
+func (model *ProjectModel) HasDeliveryGuards() bool {
+	for _, op := range model.Operations {
+		if op.DeliveryGuard != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // Generate parses fds and generates/syncs all kratos-layout layers under root.
@@ -157,6 +189,9 @@ func (out GoOutput) create(dir, template, name string, ctx serviceRenderCtx) err
 
 // ValidateGo checks whether this model can produce unambiguous Go services.
 func (model *ProjectModel) ValidateGo() error {
+	if err := model.validateOperations(); err != nil {
+		return err
+	}
 	if len(model.Services) == 0 {
 		return fmt.Errorf("no Go services in the application model, select a matching target or declare a Go cell")
 	}
@@ -297,8 +332,10 @@ func (model *ProjectModel) renderService(out GoOutput, dir string, svc *ServiceM
 	biz, service := "biz_noncrud.go.tmpl", "service_noncrud.go.tmpl"
 	if svc.IsCRUD {
 		biz, service = "biz.go.tmpl", "service.go.tmpl"
-		if err := out.create(dir, "sql_queries.sql.tmpl", "internal/data/sql/queries/"+svc.Slug+".sql", ctx); err != nil {
-			return err
+		if model.Bindings == nil || model.Bindings.SQLCAlternative == "" || !out.exists("internal/data/sql/shared/"+svc.Slug+".sql") {
+			if err := out.create(dir, "sql_queries.sql.tmpl", "internal/data/sql/queries/"+svc.Slug+".sql", ctx); err != nil {
+				return err
+			}
 		}
 	}
 	if err := out.create(dir, biz, "internal/biz/"+svc.Slug+".go", ctx); err != nil {
@@ -365,8 +402,11 @@ func (model *ProjectModel) RenderCustom(root string, custom []CustomTemplate) er
 		if ct.Out == "" || (ct.TemplateDir == "" && ct.Preset == "") {
 			continue
 		}
-		if ct.TemplateDir != "" && ct.Preset != "" {
-			return fmt.Errorf("custom template %q accepts either template_dir or preset, not both", ct.Name)
+		if err := ValidateCustomTemplate(ct); err != nil {
+			return err
+		}
+		if ct.SQLC && len(model.Queries) == 0 {
+			return fmt.Errorf("custom template %q requires Go sqlc generation", ct.Name)
 		}
 		outDir := filepath.Join(root, filepath.FromSlash(ct.Out))
 		if ct.Preset != "" {
@@ -389,9 +429,19 @@ func (model *ProjectModel) RenderCustom(root string, custom []CustomTemplate) er
 			}
 			continue
 		}
+		renderModel := model
+		if ct.Data != "" {
+			data, err := LoadCustomData(root, ct.Data, ct.DataSchema)
+			if err != nil {
+				return fmt.Errorf("custom template %q: %w", ct.Name, err)
+			}
+			cloned := *model
+			cloned.Data = data
+			renderModel = &cloned
+		}
 		srcDir := filepath.Join(root, filepath.FromSlash(ct.TemplateDir))
 		fmt.Fprintf(os.Stderr, "[codegen] rendering custom template %q (%s -> %s)\n", ct.Name, ct.TemplateDir, ct.Out)
-		if err := RenderCustomDir(srcDir, outDir, model); err != nil {
+		if err := renderCustomDir(srcDir, outDir, renderModel, ct); err != nil {
 			return fmt.Errorf("custom template %q: %w", ct.Name, err)
 		}
 	}

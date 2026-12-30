@@ -35,7 +35,7 @@ func (q *searchSet) prepareFilterOwners(owners map[string]bool) bool {
 		if f.Applicability {
 			continue
 		}
-		if f.ValueType == "range" || f.ValueType == "ordered_set" {
+		if orderedProperty(f) {
 			ordered = true
 		}
 		rel, _, ok := strings.Cut(f.RefRelationProp, ".")
@@ -57,7 +57,7 @@ func (q *searchSet) rawLinks(t *blueprint, attrs map[string]string) error {
 			continue
 		}
 		switch {
-		case f.ValueType == "relation":
+		case propertyControl(f) == "relation":
 			relations[key] = f
 		case f.RefRelationProp != "":
 			rel, _, _ := strings.Cut(f.RefRelationProp, ".")
@@ -78,7 +78,7 @@ func (q *searchSet) rawLinks(t *blueprint, attrs map[string]string) error {
 
 func (q *searchSet) rawOwners(f *property, raw string) (string, error) {
 	rows := valueRows(raw)
-	if f == nil || f.ValueType != "relation" || !f.Multiple && len(rows) > 1 {
+	if f == nil || propertyControl(f) != "relation" || !f.Multiple && len(rows) > 1 {
 		return "", invalid("原稿关联类型或数量不符")
 	}
 	var names []string
@@ -102,7 +102,7 @@ func (q *searchSet) rawFilters(t *blueprint, fields map[string]string, scopes []
 		if f == nil {
 			return invalid("原稿没有对应的筛选字段")
 		}
-		if f.Applicability || f.ValueType == "relation" {
+		if f.Applicability || propertyControl(f) == "relation" {
 			continue
 		}
 		rows := valueRows(fields[key])
@@ -119,7 +119,7 @@ func (q *searchSet) rawFilters(t *blueprint, fields map[string]string, scopes []
 }
 
 func (q *searchSet) rawChoice(f *property, row attributeChoice, fields map[string]string, scopes []*scope) bool {
-	if f.ValueType == "ordered_set" || f.ValueType == "range" {
+	if orderedProperty(f) {
 		// A raw chunk carries no attested self topic. Only an explicit
 		// relation can establish its owner before publication.
 		if f.OwnerRelation == "" || !slices.Contains(choices(fields[f.OwnerRelation]), q.topicKeys[row.Owner]) {
@@ -162,5 +162,5 @@ func validOrderedFilter(cat *criteria.Catalog, f *property, row attributeChoice)
 		return false
 	}
 	label, ok := cat.MemberLabel(row.Owner, row.Point)
-	return ok && label == row.Value && (f.ValueType != "range" || cat.Covers(row.Owner, f.Ranges, row.Point))
+	return ok && label == row.Value && (propertyControl(f) != "range" || cat.Covers(row.Owner, f.Ranges, row.Point))
 }

@@ -42,7 +42,7 @@ func newLiveTest(t *testing.T) (liveTest, *fixture, string, string) {
 	t.Cleanup(cancel)
 	store := newTestData(t)
 	store.db.SetMaxOpenConns(1)
-	if err := store.exec(ctx, "PRAGMA busy_timeout=3000"); err != nil {
+	if err := store.exec(ctx, store.statement("PRAGMA busy_timeout=3000", "SET lock_timeout='3s'")); err != nil {
 		t.Fatal(err)
 	}
 	work := store.work

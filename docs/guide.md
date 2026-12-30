@@ -156,10 +156,31 @@ codegen:
   custom:
     - name: docs
       template_dir: .sf/custom-docs
+      data: schema/specs/rules.yaml
+      data_schema: schema/specs/rules.schema.json
       out: gen/docs
 ```
 
-`__service__` 文件名按服务展开，模板可以访问 `.Service.Cell`、`.Project` 和 `.Dialect`。普通文件使用项目模型。模板输出由生成器管理，请选择独立目录。纯模型工程可使用 `schema/templates/` 和 `schema/custom_templates/`。自定义模板和插件会在本地构建时执行，仅加载可信来源。
+普通 `*.tmpl` 文件使用项目模型，可遍历 `.Services`、各服务的 `.Methods` 和 `.ErrorReasons`。文件名中含 `__service__` 时，每个服务生成一份文件，模板可访问 `.Service`、`.Project` 和 `.Dialect`。单个下划线开头的 `_config.yml.tmpl` 仍生成 `_config.yml`。共享定义写入 `*.partial`，用 `{{define "header"}}…{{end}}` 声明，在同一模板目录内用 `{{template "header" .}}` 调用。`.partial` 文件本身不输出。
+
+使用 `template_dir` 时，可在 `data` 中指定相对项目根目录的 YAML 或 JSON 文件。项目模板通过 `.Data` 读取，按服务展开的模板通过 `.Project.Data` 读取。可选的 `data_schema` 指向 JSON Schema，生成前校验数据，支持文档内引用，禁止加载外部文件。`{{toJSON .Data}}` 可将数据编码为 JSON，`{{fail "说明"}}` 可终止渲染并报告错误。`preset` 不接受数据文件。
+
+使用 `bindings.sqlc: true` 的 Go 或全栈应用可在需要查询类型的 `codegen.custom` 条目中启用 `sqlc: true`。以下配置可追加到该列表。
+
+```yaml
+- name: stock-operations
+  template_dir: schema/templates/stock
+  sqlc: true
+  out: gen/stock
+```
+
+`sf generate` 和带应用源目录的应用插件会在 sqlc 生成后、Go 模块整理和 Wire 之前渲染这些模板。项目模板可用 `{{with .Query "ListStock"}}{{.Params.WarehouseID}}{{end}}` 读取参数的 Go 类型，按服务展开时使用 `.Project.Query`。查询不存在时生成失败。也可以遍历按方法名索引的 `.Queries`。每项提供 `Name`、`ParamType`、`ResultType` 以及结构体的字段名到类型映射 `Params`、`ResultFields`。结果类型不含尾部的 `error`，无返回值的写入对应空字符串。类型沿用 sqlc 包内的拼写，跨包引用需在模板中加上包名。
+
+元数据来自本次生成的 `internal/queries` 中的 Go 接口和结构体。输出须与该目录分开，独立 `sf _plugin template` 和仅 TypeScript 的目标不提供这一步。
+
+`{{.ScopedQueries "WarehouseID" "ItemID"}}` 按 sqlc 参数结构体推导分组。两个字段时匹配 `WarehouseID string`，三个字段时还需匹配 `ItemID string`。剩余参数的名称和类型由 `ValueField`、`ValueType` 提供。不匹配的方法不参与分组。模板可据此生成绑定参数的调用方法，无需再列查询清单。应用在 Go 中编排读写、决定事务边界并传入相应的查询对象。
+
+模板输出由生成器管理，请选择独立目录。`fullstack` 源码模式启用 `codegen.business_dir` 后，前端模块输出包含 `web/` 下的 `.ts` 文件和 `web/pages/` 下的 `.tsx` 文件。纯模型工程可使用 `schema/templates/` 和 `schema/custom_templates/`。自定义模板和插件会在本地构建时执行，仅加载可信来源。
 
 ## 内置 Multicall `protoc` 插件（可独立接入任意 `buf.gen.yaml`）
 
@@ -173,7 +194,7 @@ codegen:
 | `sf _plugin policy` | 使用 `strategy: all` 读取 `file_arch.roles`、`port.policy`、`field_contract.pii` 及旧版策略 | `*_policy.pb.go`（自包含 Kratos 中间件：Auth/RBAC、限流、幂等重放、LRU+singleflight 缓存、超时、PII 脱敏审计日志） |
 | `sf _plugin topology` | 读取 `depends_on`/`internal`/`deployment_unit`/事件 | `topology.mmd`（Mermaid）、`topology.json`（图、依赖顺序和本地流水线）、`topology.c4`（LikeC4）。`reference=true` 额外输出 `reference.json`，供 `sf docs` 生成接口、字段、权限、配置和事件文档 |
 | `sf _plugin typescript` | 与官方 `protoc-gen-es` 和 `protoc-gen-connect-query` 合作 | 服务索引、策略、客户端工厂、可选资源绑定、Node 注册表、处理器和流水线 |
-| `sf _plugin template` | 读取 `opt: dir=<tmpl_dir>,go_module=...,db=...` | 按用户模板渲染项目级或 `__service__` 级代码/文档 |
+| `sf _plugin template` | 读取 `opt: dir=<tmpl_dir>,go_module=...,db=...,data=...,data_schema=...` | 按用户模板与可选数据文件渲染项目级或 `__service__` 级代码/文档 |
 
 插件从标准输入读取 `CodeGeneratorRequest`，向标准输出写入 `CodeGeneratorResponse`，生成期错误写入响应的 `error` 字段。`FileToGenerate` 选定业务入口，导入描述符用于解析依赖。拓扑、TypeScript 和通用模板插件能接收未声明 `go_package` 的契约。Go 插件遵循 `protogen` 映射规则，CLI 为本地文件补足缺失映射，并保留用户的 `M文件名=导入路径` 选项。
 
@@ -267,7 +288,26 @@ download_guard: CheckPart
 - `Events() http.Handler` 通过生成的 `biz.EventsPrefix` 注册。前缀必须以斜线开头和结尾，且与其他绑定、`/rpc/`、`/v1/` 不重叠。自定义处理器自行检查授权、来源和消息格式。适用于采用社区协议的独立长连接。
 - `AuthorizeDownload(ctx, query, cookie, authorization)` 在读取内容前返回本次授权的上下文。`Download(ctx, query)` 返回文件、名称、媒体类型和错误。配置 `CheckPart(ctx, query) error` 后，生成的处理器在发送响应头与每段至多 32 KiB 的内容前复核原授权。支持 GET、HEAD 和 Range。响应头发出前拒绝返回 403，之后的失败则截断传输。客户端应检查响应完整性，已经发送的字节无法收回。
 
-SQLite 的 DDL 快照保留虚拟表和触发器。SQLite 自行创建的影子表不会重复写入 DDL 或业务字典，因此使用 FTS5 的项目可以回放同一份快照。
+### 库房查询与视图失效
+
+以下是全栈应用中 `inventory.v1.StockService` 的两个 RPC。已有 `(sf.arch.v2.port)` 时，把 `operation` 加到原选项中，保留原有授权策略。
+
+```proto
+rpc ListStock(ListStockRequest) returns (ListStockResponse) {
+  option (sf.arch.v2.port) = {
+    operation: { kind: KIND_QUERY delivery_guard: "CheckStock" view: "stock" projection: ["items"] }
+  };
+}
+rpc AdjustStock(AdjustStockRequest) returns (AdjustStockResponse) {
+  option (sf.arch.v2.port) = {
+    operation: { kind: KIND_COMMAND invalidates: "stock" }
+  };
+}
+```
+
+Go 端须绑定 `application` 和 `middleware`，并实现 `CheckStock(context.Context, protoreflect.Message, protoreflect.Message) error`。HTTP、gRPC 和 Connect 共用的访问中间件按完整 RPC 路径选择守卫。处理成功后，若有全局 `response_guard`，先执行它，再把认证上下文、请求和响应传给方法守卫。应用可在此复核库房访问权。复核失败时返回错误并扣留响应，已提交的写入不会自动回滚。
+
+Web 端通过 `@gen/views` 的 `views.stock.method` 取得查询方法，`views.stock.select(reply)` 只选出 `items`。客户端投影不会减少服务器发送的数据，服务器仍须完成授权和敏感字段过滤。调用 `commands["/inventory.v1.StockService/AdjustStock"].run(transport, input, invalidate)` 时，让 `invalidate` 闭包绑定当前用户和库房。命令成功后才异步通知该回调刷新 `stock`，命令失败不通知。刷新失败会记录错误，不改变命令结果。直接调用 RPC 不会触发这个 Web 回调。
 
 ## 可选的独立文档服务
 
@@ -287,11 +327,23 @@ SQLite 的 DDL 快照保留虚拟表和触发器。SQLite 自行创建的影子�
 
 ## Go 数据库版本管理
 
-数据库结构和数据变更统一保存在 `migrations/` 中，业务查询放在 `queries/` 中。独立项目使用 `internal/data/sql/`，Todo 示例使用 `examples/todo/schema/sql/`。已执行的迁移保持不变。新增脚本可以在同一版本内完成建表、历史数据转换和索引调整。
+SQLite 的 DDL 快照保留虚拟表和触发器。SQLite 自行创建的影子表不会重复写入 DDL 或业务字典，因此使用 FTS5 的项目可以回放同一份快照。
+
+应用可在 `schema/bindings/app.yaml` 中设置 `sqlc: true`，将命名查询写入应用选定的数据库对应的 `queries/*.sql`。每条查询按 sqlc 语法声明名称和返回方式，例如 `-- name: VisibleArticles :many`。业务代码通过 `Statements.Q(ctx)` 调用生成的方法，传入事务回调中的上下文以复用当前事务。已启用 sqlc 的应用不能同时配置旧的 `queries` 映射。
+
+声明 `scopes: {Article: VisibleArticles}` 时，查询应返回一列资源 ID，并接收一个作用域参数。调用 `WithVisibleArticles(ctx, value)` 设置非空作用域后，生成的列表查询将对应 SQL 放入 `id IN (...)` 并绑定参数。参考 [Wiki 的作用域查询](../examples/wiki/schema/sql/queries/shared_visibility.sql)。示例见 [Wiki 应用绑定](../examples/wiki/schema/bindings/app.yaml)。
+
+数据库结构和数据变更统一保存在 `migrations/` 中，业务查询放在 `queries/` 中。独立项目使用 `internal/data/sql/`，Todo 示例使用 `examples/todo/schema/sql/`。生成器按项目选定的方言读取 `schema/sql/<sqlite|postgres|mysql>/`，同时兼容旧的扁平布局。同一项目不要同时保留所选方言和扁平目录的两份完整迁移。可选的 `sqlc_schema.sql` 仅供 sqlc 解析虚拟表等额外声明，不参与数据库迁移。已执行的迁移保持不变。新增脚本可以在同一版本内完成建表、历史数据转换和索引调整。
+
+[Wiki](../examples/wiki/README.md#选择数据库) 在 `sf.yaml` 默认使用 `db: sqlite`，在 `schema/bindings/app.yaml` 设置 `sqlc: true` 和 `sqlc_alternative: postgres`。启动时按 `KRATOS_DATABASE_DRIVER` 选择其中一个数据库，查询和事务共用同一连接池。
+
+- 把可移植的命名查询放进 `schema/sql/queries/`，用 `sqlc.arg(name)` 声明参数。sqlc 为两个方言分别解析共享文件。专有查询放进 `schema/sql/sqlite/queries/` 和 `schema/sql/postgres/queries/`，文件名不得与共享文件重复。两套查询须有相同的名称、命令、参数数量和结果列数。应用还需保持参数顺序、结果顺序和可读写类型一致，并分别做集成测试。
+- 共享 DDL 放进 `schema/sql/migrations/<版本名>/`，差异片段放在各方言的 `migrations/<版本名>/`。生成器按文件名升序逐字节拼接成 `<版本名>.sql`，不插入换行。每个片段自行保留必要的分号及换行。可并存其他版本的完整 SQL 文件，重名片段或同版本整文件冲突会报错。
+- 审核新增迁移后分别运行 `sf migrate hash --db sqlite` 和 `sf migrate hash --db postgres`，提交各自的 `atlas.sum`。在生成模块的 `internal/data/sql/{sqlite,postgres}/migrations/` 可找到供 Atlas 直接使用的完整历史。生成时 PostgreSQL 由 sqlc 内建分析器读取迁移，无需连接数据库。`sf migrate validate --db postgres` 使用 Atlas 的隔离开发库进行实际回放。
 
 `sf generate` 在隔离库回放迁移，导出 `internal/data/sql/snapshot/schema.sql` 和 `schema.json`，sqlc 读取 SQL 快照。手写历史由应用维护。纯资源模型按[新增资源](#在已有应用新增资源)规则追加表。SQLite 使用临时文件，PostgreSQL 和 MySQL 的快照需要 Atlas 可用的 Docker 开发库。
 
-`sf dev` 启动前应用待执行版本。Go 应用的 SQLite 路径可用 `KRATOS_DATABASE_SOURCE` 覆盖。其他数据库需将 `ATLAS_DATABASE_URL` 指向与应用相同的开发库。生产部署独立运行 `sf migrate status` 和 `sf migrate apply`，通过 `--url` 或 `ATLAS_DATABASE_URL` 指定数据库。应用本身不会修改数据库结构。旧库接入步骤见 [Todo 说明](../examples/todo/README.md)。
+`sf dev` 启动前应用待执行版本。Go 应用的 SQLite 路径可用 `KRATOS_DATABASE_SOURCE` 覆盖。使用 `postgres://` 连接地址时可直接复用该地址执行迁移，其他服务器连接需将 `ATLAS_DATABASE_URL` 指向与应用相同的开发库。生产部署独立运行 `sf migrate status` 和 `sf migrate apply`，通过 `--url` 或 `ATLAS_DATABASE_URL` 指定数据库。应用本身不会修改数据库结构。旧库接入步骤见 [Todo 说明](../examples/todo/README.md)。
 
 ### 并发更新和数据库测试
 

@@ -26,7 +26,7 @@ func (p *publicationPlan) incomingEvidence(target string) mergeEvidence {
 			continue
 		}
 		for _, rel := range before.Properties {
-			if rel.ValueType != "relation" || !p.checksIdentity(rel.TargetType, target) {
+			if propertyControl(rel) != "relation" || !p.checksIdentity(rel.TargetType, target) {
 				continue
 			}
 			next := propertyByKey(after, rel.Key)
@@ -112,7 +112,7 @@ func (p *publicationPlan) resolveRelation(s Snapshot, f *property, raw string) (
 		return value, nil
 	}
 	old := propertyByKey(p.schema.published[prior.SchemaId], f.Key)
-	if old == nil || old.ValueType != "relation" || old.TargetType != f.TargetType && !p.mergedInto(old.TargetType, f.TargetType) {
+	if old == nil || propertyControl(old) != "relation" || old.TargetType != f.TargetType && !p.mergedInto(old.TargetType, f.TargetType) {
 		return value, nil
 	}
 	before := previousSelection(prior, s, f.Key)

@@ -1,3 +1,12 @@
+import {
+  AddRow,
+  RemoveRow,
+  CheckField,
+  InputField,
+  NamedOptions,
+  SelectField,
+} from "../components/controls";
+import { propertyControl } from "@gen/wiki/rules";
 import { useState } from "react";
 import { create, fromJsonString } from "@bufbuild/protobuf";
 import { useQuery, useMutation } from "@connectrpc/connect-query";
@@ -112,7 +121,9 @@ function Condition({
   pages: PageListing[];
 }) {
   const dimensions = schema.properties.filter((f) => f.applicability);
-  const relation = dimensions.find((f) => f.valueType === "relation");
+  const relation = dimensions.find(
+    (f) => propertyControl(f.valueType) === "relation",
+  );
   const isId = (value: string) => /^[0-9a-f-]{36}$/i.test(value);
   const stable = useOwner({
     space: schema.spaceId,
@@ -131,59 +142,52 @@ function Condition({
   return (
     <section className="condition-row">
       <div className="bar">
-        <label className="control">
-          适用位置
-          <select
-            className="input"
-            value={row.anchor || "*"}
-            onChange={(e) => patch({ anchor: e.target.value })}
-          >
-            <option value="*">全部选中段落</option>
-            {row.anchor &&
-              row.anchor !== "*" &&
-              !locations.some((v) => v.anchor === row.anchor) && (
-                <option value={row.anchor} disabled>
-                  {locate(row.anchor)} · 不在选中段落中，请重选
-                </option>
-              )}
-            {locations.map((v) => (
-              <option key={v.anchor} value={v.anchor}>
-                {locate(v.locator || v.anchor)} · {excerpt(v).slice(0, 32)}
+        <SelectField
+          label="适用位置"
+          value={row.anchor || "*"}
+          onChange={(e) => patch({ anchor: e.target.value })}
+        >
+          <option value="*">全部选中段落</option>
+          {row.anchor &&
+            row.anchor !== "*" &&
+            !locations.some((v) => v.anchor === row.anchor) && (
+              <option value={row.anchor} disabled>
+                {locate(row.anchor)} · 不在选中段落中，请重选
               </option>
-            ))}
-          </select>
-        </label>
-        <button className="icon-btn" aria-label="移除条件" onClick={remove}>
-          <X size={15} />
-        </button>
+            )}
+          {locations.map((v) => (
+            <option key={v.anchor} value={v.anchor}>
+              {locate(v.locator || v.anchor)} · {excerpt(v).slice(0, 32)}
+            </option>
+          ))}
+        </SelectField>
+        <RemoveRow icon={X} size={15} label="移除条件" onClick={remove} />
       </div>
       {dimensions.map((f) => {
-        if (f.valueType === "relation")
+        if (propertyControl(f.valueType) === "relation")
           return (
-            <label key={f.key} className="control">
-              {f.label}
-              <select
-                className="input"
-                value={row.subject}
-                onChange={(e) => patch({ subject: e.target.value })}
-              >
-                <option value="">请选择对应对象</option>
-                {subjects.map((v) => {
-                  const known =
-                    byRef(v) || (v === row.subject ? target : undefined);
-                  return (
-                    <option key={v} value={v}>
-                      {known || isId(v) ? ownerCaption(known, candidates) : v}
-                    </option>
-                  );
-                })}
-                {row.subject && !subjects.includes(row.subject) && (
-                  <option value={row.subject}>
-                    {ownerCaption(target, candidates)} · 请重选
+            <SelectField
+              key={f.key}
+              label={f.label}
+              value={row.subject}
+              onChange={(e) => patch({ subject: e.target.value })}
+            >
+              <option value="">请选择对应对象</option>
+              {subjects.map((v) => {
+                const known =
+                  byRef(v) || (v === row.subject ? target : undefined);
+                return (
+                  <option key={v} value={v}>
+                    {known || isId(v) ? ownerCaption(known, candidates) : v}
                   </option>
-                )}
-              </select>
-            </label>
+                );
+              })}
+              {row.subject && !subjects.includes(row.subject) && (
+                <option value={row.subject}>
+                  {ownerCaption(target, candidates)} · 请重选
+                </option>
+              )}
+            </SelectField>
           );
         const policy = row.unknown.includes(f.key)
           ? "unknown"
@@ -219,7 +223,9 @@ function Condition({
                 </select>
               ) : (
                 <input
-                  type={f.valueType === "date" ? "date" : "text"}
+                  type={
+                    propertyControl(f.valueType) === "date" ? "date" : "text"
+                  }
                   className="input"
                   disabled={policy !== "value"}
                   placeholder="留空沿用上层范围"
@@ -228,33 +234,30 @@ function Condition({
                 />
               )}
             </label>
-            <label className="control">
-              适用方式
-              <select
-                className="input"
-                aria-label={f.label + "适用方式"}
-                value={policy}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  const without = (a: string[]) => a.filter((k) => k !== f.key);
-                  patch({
-                    values: replace(row.values, f.key, ""),
-                    unrestricted:
-                      v === "all"
-                        ? [...without(row.unrestricted), f.key]
-                        : without(row.unrestricted),
-                    unknown:
-                      v === "unknown"
-                        ? [...without(row.unknown), f.key]
-                        : without(row.unknown),
-                  });
-                }}
-              >
-                <option value="value">填写或沿用</option>
-                <option value="unknown">原文未明确</option>
-                <option value="all">定义范围内不限</option>
-              </select>
-            </label>
+            <SelectField
+              label="适用方式"
+              aria-label={f.label + "适用方式"}
+              value={policy}
+              onChange={(e) => {
+                const v = e.target.value;
+                const without = (a: string[]) => a.filter((k) => k !== f.key);
+                patch({
+                  values: replace(row.values, f.key, ""),
+                  unrestricted:
+                    v === "all"
+                      ? [...without(row.unrestricted), f.key]
+                      : without(row.unrestricted),
+                  unknown:
+                    v === "unknown"
+                      ? [...without(row.unknown), f.key]
+                      : without(row.unknown),
+                });
+              }}
+            >
+              <option value="value">填写或沿用</option>
+              <option value="unknown">原文未明确</option>
+              <option value="all">定义范围内不限</option>
+            </SelectField>
           </div>
         );
       })}
@@ -284,7 +287,7 @@ function Target({
   const schema = types.find((t) => t.id === item.schemaId);
   const applicable = schema?.properties.some((p) => p.applicability);
   const owner = schema?.properties.find(
-    (f) => f.applicability && f.valueType === "relation",
+    (f) => f.applicability && propertyControl(f.valueType) === "relation",
   );
   const subjects = owner
     ? attributeValues(item.values[owner.key]).filter(Boolean)
@@ -297,40 +300,32 @@ function Target({
   const all = !!locations.length && selected.length === locations.length;
   return (
     <div className="stack">
-      <label className="control">
-        页面类型
-        <select
-          className="input"
-          value={item.schemaId}
-          onChange={(e) =>
-            patch({
-              ...create(ClassificationSchema),
-              key: item.key,
-              schemaId: e.target.value,
-              anchors: item.anchors,
-            })
-          }
-        >
-          <option value="">请选择</option>
-          {types.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.title}
-            </option>
-          ))}
-        </select>
-      </label>
+      <SelectField
+        label="页面类型"
+        value={item.schemaId}
+        onChange={(e) =>
+          patch({
+            ...create(ClassificationSchema),
+            key: item.key,
+            schemaId: e.target.value,
+            anchors: item.anchors,
+          })
+        }
+      >
+        <option value="">请选择</option>
+        <NamedOptions items={types} />
+      </SelectField>
       {schema && (
         <>
-          <label className="control">
-            页面主题
-            <input
-              list={"subjects-" + item.key}
-              className="input target-title"
-              value={item.topic}
-              placeholder={sourceTitle || "留空使用原稿标题"}
-              title="留空使用原稿标题"
-              onChange={(e) => patch({ topic: e.target.value })}
-            />
+          <InputField
+            label="页面主题"
+            list={"subjects-" + item.key}
+            className="input target-title"
+            value={item.topic}
+            placeholder={sourceTitle || "留空使用原稿标题"}
+            title="留空使用原稿标题"
+            onChange={(e) => patch({ topic: e.target.value })}
+          >
             <datalist id={"subjects-" + item.key}>
               {schema.instanceList
                 .split("\n")
@@ -339,7 +334,7 @@ function Target({
                   <option key={v} value={v.split("|")[0]} />
                 ))}
             </datalist>
-          </label>
+          </InputField>
           <details className="target-evidence" open={multiple || undefined}>
             <summary>
               {whole
@@ -371,15 +366,13 @@ function Target({
             </summary>
             <div className="row">
               {!multiple && (
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={whole}
-                    disabled={!!missing.length}
-                    onChange={(e) => patch({ anchors: [] }, e.target.checked)}
-                  />
+                <CheckField
+                  checked={whole}
+                  disabled={!!missing.length}
+                  onChange={(e) => patch({ anchors: [] }, e.target.checked)}
+                >
                   整份原稿（含后续新增段落）
-                </label>
+                </CheckField>
               )}
               {!!locations.length && (
                 <button
@@ -396,30 +389,28 @@ function Target({
             </div>
             <div className="anchor-list">
               {missing.map((key) => (
-                <label key={key} className="check">
-                  <input
-                    type="checkbox"
-                    checked
-                    onChange={() => pick(item.anchors.filter((k) => k !== key))}
-                  />
+                <CheckField
+                  key={key}
+                  checked
+                  onChange={() => pick(item.anchors.filter((k) => k !== key))}
+                >
                   {locate(key)} 已不存在，请重新选择
-                </label>
+                </CheckField>
               ))}
               {locations.map((l) => (
-                <label key={l.anchor} className="check">
-                  <input
-                    type="checkbox"
-                    checked={checked.has(l.anchor)}
-                    onChange={(e) =>
-                      pick(
-                        e.target.checked
-                          ? [...checked, l.anchor]
-                          : [...checked].filter((k) => k !== l.anchor),
-                      )
-                    }
-                  />
+                <CheckField
+                  key={l.anchor}
+                  checked={checked.has(l.anchor)}
+                  onChange={(e) =>
+                    pick(
+                      e.target.checked
+                        ? [...checked, l.anchor]
+                        : [...checked].filter((k) => k !== l.anchor),
+                    )
+                  }
+                >
                   {locate(l.locator || l.anchor)} · {excerpt(l)}
-                </label>
+                </CheckField>
               ))}
             </div>
           </details>
@@ -432,15 +423,12 @@ function Target({
             </p>
           )}
           {schema.kind === "record" && (
-            <label className="control">
-              事件标识
-              <input
-                className="input"
-                value={item.eventId}
-                onChange={(e) => patch({ eventId: e.target.value })}
-                placeholder="同一事件保持不变"
-              />
-            </label>
+            <InputField
+              label="事件标识"
+              value={item.eventId}
+              onChange={(e) => patch({ eventId: e.target.value })}
+              placeholder="同一事件保持不变"
+            />
           )}
           <AttributeFields
             {...{ item, types, pages, schema }}
@@ -518,8 +506,7 @@ function Target({
                   }
                 />
               ))}
-              <button
-                className="plain-action secondary"
+              <AddRow
                 disabled={!selected.length || !applicable}
                 onClick={() =>
                   patch({
@@ -530,9 +517,8 @@ function Target({
                   })
                 }
               >
-                <Plus size={15} />
                 添加适用条件
-              </button>
+              </AddRow>
             </>
           )}
         </>
@@ -584,18 +570,17 @@ export default function ClassificationEditor({
         <section className="target" key={t.key}>
           <div className="bar">
             <h3>目标页面 {i + 1}</h3>
-            <button
-              className="icon-btn"
-              aria-label="取消此归类"
+            <RemoveRow
+              icon={X}
+              size={15}
+              label="取消此归类"
               onClick={() =>
                 change({
                   whole: false,
                   targets: targets.filter((q) => q !== t),
                 })
               }
-            >
-              <X size={15} />
-            </button>
+            />
           </div>
           <Target
             item={t}

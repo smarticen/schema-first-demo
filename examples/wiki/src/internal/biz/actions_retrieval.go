@@ -2,10 +2,10 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"slices"
 	"strings"
 
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
 )
@@ -33,14 +33,15 @@ func (work *Workspace) SearchKnowledge(ctx context.Context, req *retrieve.Search
 	if err != nil {
 		return nil, err
 	}
-	if err = work.prepareQuery(ctx, q); err != nil {
+	// Run the encoder before opening the read transaction. Recheck access and
+	// the input asset against the same database snapshot used to rank candidates.
+	if req.Fact != nil && strings.TrimSpace(req.Query) == "" && req.ImageData == "" && req.ImageAssetId == "" {
+		q.mode = "fact"
+	} else if err = work.prepareEmbedding(ctx, q); err != nil {
 		return nil, err
 	}
 	var result *retrieve.SearchKnowledgeResponse
-	err = work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.check(ctx, req.SpaceId); err != nil {
-			return err
-		}
+	err = work.withSpaceGrant(ctx, req.SpaceId, func(ctx context.Context) error {
 		if err := q.retrieve(ctx, work); err != nil {
 			return err
 		}
@@ -66,15 +67,12 @@ func (work *Workspace) SearchKnowledge(ctx context.Context, req *retrieve.Search
 func (work *Workspace) hydrate(ctx context.Context, q *searchSet, result *retrieve.SearchKnowledgeResponse) error {
 	for _, h := range slices.Concat(result.WikiHits, result.RawHits) {
 		if h.PageKey != "" {
-			if err := each(ctx, work.store, gen.QueryLinksForHit, func(rows *sql.Rows) error {
-				var key string
-				if err := rows.Scan(&key); err != nil {
-					return err
-				}
-				h.LinkedPages = uniqueAppend(h.LinkedPages, key)
-				return nil
-			}, q.req.SpaceId, h.PageKey); err != nil {
+			links, err := ops.SpaceID(q.req.SpaceId).LinksForHit(ctx, work.store.Q(ctx), h.PageKey)
+			if err != nil {
 				return err
+			}
+			for _, key := range links {
+				h.LinkedPages = uniqueAppend(h.LinkedPages, key)
 			}
 		}
 		if snap, err := work.Read(ctx, q.req.SpaceId, h.SourceId, h.Version); err == nil {
@@ -135,16 +133,7 @@ func (work *Workspace) GetRawAsset(ctx context.Context, req *retrieve.GetRawAsse
 }
 
 func (work *Workspace) citations(ctx context.Context, space string, s Snapshot) ([]string, error) {
-	var keys []string
-	err := each(ctx, work.store, gen.QuerySourceBacklinks, func(row *sql.Rows) error {
-		var key string
-		if err := row.Scan(&key); err != nil {
-			return err
-		}
-		keys = append(keys, key)
-		return nil
-	}, space, s.ID, s.Cursor)
-	return keys, err
+	return ops.SpaceID(space).SourceID(s.ID).SourceBacklinks(ctx, work.store.Q(ctx), s.Cursor)
 }
 func (work *Workspace) GetRawFile(ctx context.Context, req *retrieve.GetRawFileRequest) (*retrieve.GetRawFileResponse, error) {
 	snap, err := work.Read(ctx, req.SpaceId, req.FileId, req.Version)

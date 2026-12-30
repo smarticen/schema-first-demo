@@ -2,10 +2,13 @@ package biz
 
 import (
 	"context"
+	"database/sql"
 	"sync"
 	"time"
 
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
+	queries "example.com/wiki/internal/queries"
 )
 
 // Fixed-width UTC timestamps preserve chronological order in a TEXT index.
@@ -23,8 +26,7 @@ type SourceProgress struct {
 
 // A stale completion never replaces an already settled history row. When
 // advancing a checkpoint a mismatch must also roll back the publication.
-func updateOneRun(ctx context.Context, db gen.Statements, statement gen.Statement, args ...any) error {
-	result, err := db.Execute(ctx, statement, args...)
+func updateOneRun(result sql.Result, err error) error {
 	if err != nil {
 		return err
 	}
@@ -38,24 +40,35 @@ func updateOneRun(ctx context.Context, db gen.Statements, statement gen.Statemen
 	return nil
 }
 
-func (work *Workspace) recoverRuns() error {
-	ctx, cancel := context.WithTimeout(context.Background(), receiptTimeout)
+func (work *Workspace) settleReceipt(parent context.Context, write func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), receiptTimeout)
 	defer cancel()
-	return work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.store.Write(ctx, gen.QueryRecoverRetry); err != nil {
+	return work.store.InTx(ctx, write)
+}
+
+func (work *Workspace) recoverRuns() error {
+	return work.settleReceipt(context.Background(), func(ctx context.Context) error {
+		if err := work.store.Q(ctx).RecoverRetry(ctx); err != nil {
 			return err
 		}
-		if err := work.store.Write(ctx, gen.QueryRecoverFences); err != nil {
+		if err := work.store.Q(ctx).RecoverFences(ctx); err != nil {
 			return err
 		}
-		return work.store.Write(ctx, gen.QueryRecoverRuns, time.Now().UTC().Format(runClock),
-			"服务重启时更新尚未结束。已提交的批次继续有效，请重试以核对剩余内容。")
+		return work.store.Q(ctx).RecoverRuns(ctx, queries.RecoverRunsParams{
+			FinishedAt:   time.Now().UTC().Format(runClock),
+			ErrorSummary: "服务重启时更新尚未结束。已提交的批次继续有效，请重试以核对剩余内容。",
+		})
 	})
 }
 
 func (work *Workspace) checkpoint(ctx context.Context, run *Run) error {
-	err := updateOneRun(ctx, work.store, gen.QueryCheckpointRun,
-		run.Changed, run.Withdrawn, run.ID, run.Space, run.Publications)
+	err := updateOneRun(work.store.Q(ctx).CheckpointRun(ctx, queries.CheckpointRunParams{
+		ChangedCount:     int64(run.Changed),
+		WithdrawnCount:   int64(run.Withdrawn),
+		ID:               run.ID,
+		SpaceID:          run.Space,
+		PublicationCount: int64(run.Publications),
+	}))
 	if err == nil {
 		run.Publications++
 	}
@@ -63,7 +76,7 @@ func (work *Workspace) checkpoint(ctx context.Context, run *Run) error {
 }
 
 func (work *Workspace) setPhase(ctx context.Context, run *Run, phase string) error {
-	if err := updateOneRun(ctx, work.store, gen.QuerySetRunPhase, phase, run.ID, run.Space); err != nil {
+	if err := updateOneRun(ops.SpaceID(run.Space).ID(run.ID).SetRunPhase(ctx, work.store.Q(ctx), phase)); err != nil {
 		return err
 	}
 	run.Phase = phase
@@ -78,7 +91,7 @@ type progressWriter struct {
 }
 
 func (w *progressWriter) save(ctx context.Context) error {
-	return updateOneRun(ctx, w.db, gen.QuerySetSourceProgress, string(definitionJSON(w.run.Sources)), w.run.ID, w.run.Space)
+	return updateOneRun(ops.SpaceID(w.run.Space).ID(w.run.ID).SetSourceProgress(ctx, w.db.Q(ctx), string(definitionJSON(w.run.Sources))))
 }
 
 func (w *progressWriter) complete(ctx context.Context, i int, err error) error {
@@ -92,35 +105,22 @@ func (w *progressWriter) complete(ctx context.Context, i int, err error) error {
 	return w.save(ctx)
 }
 
-// Queue admission and publication start must both authorize the caller
-// inside the transaction that creates or promotes the run receipt.
-func (work *Workspace) withRunGrant(ctx context.Context, space string, action func(context.Context) error) error {
-	return work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.check(ctx, space); err != nil {
-			return err
-		}
-		return action(ctx)
-	})
-}
-
 func (work *Workspace) startRun(ctx context.Context, run Run) error {
-	return work.withRunGrant(ctx, run.Space, func(ctx context.Context) error {
+	return work.withSpaceGrant(ctx, run.Space, func(ctx context.Context) error {
 		if run.Phase == "queued" {
-			if err := updateOneRun(ctx, work.store, gen.QueryPromoteQueuedRun, run.ID, run.Space); err != nil {
+			if err := updateOneRun(ops.SpaceID(run.Space).PromoteQueuedRun(ctx, work.store.Q(ctx), run.ID)); err != nil {
 				return err
 			}
 		} else if err := work.store.Record(ctx, run, nil); err != nil {
 			return err
 		}
-		return updateOneRun(ctx, work.store, gen.QueryBeginPublication, run.ID, run.Space)
+		return updateOneRun(ops.SpaceID(run.Space).BeginPublication(ctx, work.store.Q(ctx), run.ID))
 	})
 }
 
 func (work *Workspace) closeRun(ctx context.Context, run Run, failed []string) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), receiptTimeout)
-	defer cancel()
-	return work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.store.Write(ctx, gen.QueryEndPublication, run.Space, run.ID); err != nil {
+	return work.settleReceipt(ctx, func(ctx context.Context) error {
+		if err := ops.SpaceID(run.Space).EndPublication(ctx, work.store.Q(ctx), run.ID); err != nil {
 			return err
 		}
 		return work.store.Record(ctx, run, failed)

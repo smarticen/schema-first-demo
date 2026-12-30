@@ -29,7 +29,7 @@ func planServerHistory(root string, cfg *ProjectConfig, resources []*resourceSpe
 	if err != nil {
 		return nil, nil, err
 	}
-	dir := migrationDir(root)
+	dir := cfg.migrationDir(root)
 	model := modelSchema(cfg.DB, resources)
 	manifest := filepath.Join(filepath.Dir(dir), "crud-model.json")
 	raw, err := os.ReadFile(manifest)

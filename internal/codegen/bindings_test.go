@@ -218,3 +218,82 @@ func TestHandlerMountBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestSQLCBindings(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "schema", "bindings")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(extra string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "app.yaml"), []byte("application: Catalog\nsqlc: true\n"+extra), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, invalid := range []string{"sqlc_alternative: mysql", "queries: {Count: SELECT 1}", "scopes: {Article: bad-name}", "scopes: {Article: private}"} {
+		write(invalid)
+		if _, err := ReadBindings(root); err == nil {
+			t.Errorf("accepted %q", invalid)
+		}
+	}
+	write("scopes: {Article: VisibleArticles}\n")
+	b, err := ReadBindings(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !b.SQLC {
+		t.Fatalf("unexpected bindings %+v", b)
+	}
+	if err := (&ProjectModel{DB: "none", Bindings: b}).checkBindings(); err == nil {
+		t.Fatal("sqlc without a database")
+	}
+	legacy := filepath.Join(root, "internal/data/statements_gen.go")
+	if err := os.MkdirAll(filepath.Dir(legacy), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte(generatedHeader+"package data\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Generate(root, Options{GoModule: "example.com/demo", DB: "sqlite"}, syntheticArticleFDS()); err != nil {
+		t.Fatal(err)
+	}
+	for path, fragments := range map[string][]string{
+		"internal/biz/statements_gen.go": {"Transaction", "Q(context.Context) db.Querier", "example.com/demo/internal/queries"},
+		"internal/biz/provider_gen.go":   {"Statements", "WithVisibleArticles"},
+		"cmd/server/wire.go":             {"wire.Bind(new(biz.Statements), new(*data.Data))"},
+		"internal/data/article.go":       {"example.com/demo/internal/queries", "id IN (", "db.VisibleArticles", "append(baseArgs, value)"},
+	} {
+		raw, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, fragment := range fragments {
+			if !strings.Contains(string(raw), fragment) {
+				t.Errorf("%s missing %q", path, fragment)
+			}
+		}
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("legacy statements adapter remains: %v", err)
+	}
+}
+
+func TestSQLCScopeWithoutSoftDelete(t *testing.T) {
+	project := &ProjectModel{GoModule: "example.org/catalog", DB: "postgres", Bindings: &Bindings{
+		SQLC: true, Scopes: map[string]string{"Article": "VisibleArticles"},
+	}}
+	service := &ServiceModel{
+		Resource: "Article", ResourcePlural: "Articles", TableName: "articles",
+		ScopeField: "tenant_id", ResourceMsg: &MessageModel{},
+	}
+	repo, err := RenderTemplate("", "data.go.tmpl", serviceRenderCtx{project, service, project.DB})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"db.VisibleArticles", "scope.bind(options.ScopeValue)"} {
+		if !strings.Contains(string(repo), want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}

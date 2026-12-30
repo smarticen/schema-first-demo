@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"example.com/wiki/gen/wikirules"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 )
 
@@ -16,7 +17,7 @@ func validOwner(key string, fields map[string]*meta.PropertyDef) bool {
 		return true
 	}
 	rel := fields[key]
-	return rel != nil && rel.ValueType == "relation" && rel.TargetType != ""
+	return rel != nil && wikirules.PropertyControl(rel.ValueType) == "relation" && rel.TargetType != ""
 }
 func (c *Catalog) addQuestion(b binding) error {
 	q := b.question
@@ -48,14 +49,14 @@ func (b binding) validPrimary() bool {
 	case "none":
 		return q.PrimaryField == "" && q.OrderedSetId == ""
 	case "text":
-		return f != nil && f.ValueType == "text" && q.OrderedSetId == "" && b.matchesOwner(f)
+		return f != nil && wikirules.PropertyControl(f.ValueType) == "text" && q.OrderedSetId == "" && b.matchesOwner(f)
 	case "member":
 		return orderedField(f, q)
 	}
 	return false
 }
 func orderedField(f *meta.PropertyDef, q *meta.QuestionDef) bool {
-	return f != nil && (f.ValueType == "ordered_set" || f.ValueType == "range") &&
+	return f != nil && wikirules.OrderedProperty(f.ValueType) &&
 		f.OrderedSetId == q.OrderedSetId && f.OwnerRelation == q.OwnerRelation
 }
 func (b binding) matchesOwner(f *meta.PropertyDef) bool {
@@ -70,7 +71,7 @@ func (b binding) validAxes() error {
 	seen := map[string]bool{q.PrimaryField: true}
 	for _, key := range q.AxisIds {
 		f := b.fields[key]
-		if seen[key] || f == nil || (f.ValueType != "text" && f.ValueType != "date") {
+		if seen[key] || f == nil || !wikirules.LiteralProperty(f.ValueType) {
 			return fmt.Errorf("问题「%s」的附加条件重复、缺失或类型错误", q.Label)
 		}
 		if !b.matchesOwner(f) {
@@ -124,7 +125,7 @@ func (c *Catalog) checkMember(b binding, owner string, p *meta.Point) error {
 		return err
 	}
 	f := b.fields[b.question.PrimaryField]
-	if f.ValueType == "range" && !c.Covers(owner, f.Ranges, p) {
+	if wikirules.PropertyControl(f.ValueType) == "range" && !c.Covers(owner, f.Ranges, p) {
 		return fmt.Errorf("该点不在字段定义的区间内")
 	}
 	return nil
@@ -183,10 +184,10 @@ func ValidLiteral(field *meta.PropertyDef, value string) bool {
 	if field == nil || blank(value) {
 		return false
 	}
-	if field.ValueType == "date" {
+	if wikirules.PropertyControl(field.ValueType) == "date" {
 		return ValidDate(value)
 	}
-	if field.ValueType != "text" {
+	if wikirules.PropertyControl(field.ValueType) != "text" {
 		return false
 	}
 	if field.ValuePolicy == "strict" && field.RefRelationProp == "" {

@@ -4,16 +4,18 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"example.com/wiki/app/internal/realtime"
 	"fmt"
 	"net/mail"
 	"strings"
 	"sync"
 	"time"
 
+	"example.com/wiki/app/internal/realtime"
+
 	"github.com/go-kratos/kratos/v3/errors"
 	"github.com/google/uuid"
 
+	"example.com/wiki/gen/wikirules"
 	gen "example.com/wiki/internal/biz"
 )
 
@@ -87,6 +89,18 @@ func Build(d gen.Dependencies) gen.Application {
 
 func invalid(message string) error { return errors.BadRequest("INVALID_INPUT", message) }
 func digest(text string) string    { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
+
+// Check access on the transaction snapshot used by the protected operation.
+// Refresh admission and publication start each require a fresh check.
+func (work *Workspace) withSpaceGrant(ctx context.Context, space string, action func(context.Context) error) error {
+	return work.store.InTx(ctx, func(ctx context.Context) error {
+		if err := work.check(ctx, space); err != nil {
+			return err
+		}
+		return action(ctx)
+	})
+}
+
 func (work *Workspace) check(ctx context.Context, space string) error {
 	id, err := uuid.Parse(space)
 	if err != nil {
@@ -125,7 +139,7 @@ func (work *Workspace) Issue(ctx context.Context, space, label string, scopes []
 		return "", "", invalid("请输入名称并选择只读权限")
 	}
 	for _, scope := range scopes {
-		if scope != "wiki:read" && scope != "retrieval:read" {
+		if wikirules.ScopeKind(scope) != "read" {
 			return "", "", invalid("仅允许只读权限")
 		}
 	}

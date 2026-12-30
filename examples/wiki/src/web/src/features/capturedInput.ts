@@ -1,4 +1,11 @@
-import type { SyntheticEvent } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  type RefObject,
+  type SyntheticEvent,
+} from "react";
+import type { Text } from "yjs";
+import { trackSelection } from "../data/blockEditing";
 
 // The browser has already changed the control at this point. An unrelated
 // render (for example, peer presence) can restore its old controlled value
@@ -13,4 +20,50 @@ export function capturedInput<
       if (event.nativeEvent.type !== "input") update(event);
     },
   };
+}
+
+// Subscribe only while focused. Cell offsets belong to the whole Y.Text row,
+// so read the latest DOM offset both before the transaction and before paint.
+export function useTextSelection(
+  text: Text,
+  composing: RefObject<unknown>,
+  mounted = true,
+) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const tracker = useRef<ReturnType<typeof trackSelection> | null>(null);
+  function stop() {
+    tracker.current?.destroy();
+    tracker.current = null;
+  }
+  function start() {
+    const box = ref.current;
+    if (!box) return;
+    stop();
+    tracker.current = trackSelection(text, () => {
+      if (composing.current) return;
+      const offset = Number(box.dataset.cellStart ?? 0);
+      return {
+        start: offset + box.selectionStart,
+        end: offset + box.selectionEnd,
+        direction: box.selectionDirection,
+      };
+    });
+  }
+  useLayoutEffect(() => {
+    if (mounted && ref.current === document.activeElement) start();
+    return stop;
+  }, [text, composing, mounted]);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    const range = tracker.current?.consume();
+    if (!box || !range || box !== document.activeElement || composing.current)
+      return;
+    const offset = Number(box.dataset.cellStart ?? 0);
+    box.setSelectionRange(
+      Math.max(0, range.start - offset),
+      Math.max(0, range.end - offset),
+      range.direction,
+    );
+  });
+  return { ref, onFocusCapture: start, onBlurCapture: stop };
 }

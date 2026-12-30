@@ -1,3 +1,4 @@
+import { propertyControl } from "@gen/wiki/rules";
 import type { PropertyDef } from "@gen/metaschema/v1/metaschema_pb";
 import type { Applicability } from "@gen/wiki/v1/wiki_pb";
 import { attributeValues } from "./attributeValues";
@@ -25,8 +26,8 @@ export function scopeText(
     return "清单内 " + names.length + " 项均适用";
   }
   if (!all) return literalInput(field, value, {}).valid ? value : "取值待核对";
-  if (field.valueType === "date") return "有效日期均适用";
-  if (field.valueType !== "text") return "范围待核对";
+  if (propertyControl(field.valueType) === "date") return "有效日期均适用";
+  if (propertyControl(field.valueType) !== "text") return "范围待核对";
   if (field.valuePolicy !== "strict") return "原文明确不限";
   const count = field.options.split("\n").filter(Boolean).length;
   return count ? "清单内 " + count + " 项均适用" : "清单待核对";

@@ -103,13 +103,13 @@ func TestCaseReviewNeedsIndependentApproval(t *testing.T) {
 	if d.decide(wrong, d.owner, true) == nil {
 		t.Fatal("changed review tag accepted")
 	}
-	checkCall(t, d.storage.exec(d.ctx, `CREATE TRIGGER refuse_approval BEFORE UPDATE ON case_reviews WHEN NEW.decision='approved' BEGIN SELECT RAISE(ABORT,'no approval receipt'); END`))
+	checkCall(t, d.storage.rejectWrite(d.ctx, "refuse_approval", "UPDATE", "case_reviews", "NEW.decision='approved'", "no approval receipt"))
 	if d.decide(item, d.owner, true) == nil {
 		t.Fatal("mutation committed without receipt")
 	}
 	d.countRows("SELECT COUNT(*) FROM case_documents", 0)
 	d.countRows("SELECT COUNT(*) FROM case_events", 0)
-	checkCall(t, d.storage.exec(d.ctx, "DROP TRIGGER refuse_approval"))
+	checkCall(t, d.storage.dropTrigger(d.ctx, "refuse_approval", "case_reviews"))
 	checkCall(t, d.decide(item, d.owner, true))
 	if d.decide(item, d.owner, true) == nil || len(d.inbox()) != 0 {
 		t.Fatal("double approval")
@@ -177,10 +177,10 @@ func TestCaseReviewDeliveryAndRevocation(t *testing.T) {
 	if len(seen.Items) != 1 || seen.Items[0].Id != item.Id {
 		t.Fatal(seen)
 	}
-	checkCall(t, d.work.CheckDelivery(admin, rpc.ProtoReflect()))
+	checkCall(t, checkDelivery(d.work, admin, rpc.ProtoReflect()))
 	_, err = d.work.RevokeAgentToken(d.ctx, &space.RevokeAgentTokenRequest{SpaceId: d.space, TokenId: d.tokenID})
 	checkCall(t, err)
-	if d.work.CheckDelivery(admin, rpc.ProtoReflect()) == nil || d.decide(item, d.owner, true) == nil {
+	if checkDelivery(d.work, admin, rpc.ProtoReflect()) == nil || d.decide(item, d.owner, true) == nil {
 		t.Fatal("revoked material reached delivery or approval")
 	}
 	d.countRows("SELECT COUNT(*) FROM case_reviews WHERE payload<>''", 0)
@@ -209,10 +209,10 @@ func TestCaseReviewReceiptTracksCurrentParent(t *testing.T) {
 	if !handle.Pending || handle.Id != "" || handle.Version != "" {
 		t.Fatal(handle)
 	}
-	checkCall(t, d.work.CheckDelivery(agent, r.ProtoReflect()))
+	checkCall(t, checkDelivery(d.work, agent, r.ProtoReflect()))
 	_, err = d.storage.db.ExecContext(d.ctx, "UPDATE library_items SET parent='' WHERE id=? AND space_id=?", saved.Id, d.space)
 	checkCall(t, err)
-	if d.work.CheckDelivery(agent, r.ProtoReflect()) == nil {
+	if checkDelivery(d.work, agent, r.ProtoReflect()) == nil {
 		t.Fatal("receipt left the granted folder")
 	}
 	if _, err = d.submit(r); err == nil {

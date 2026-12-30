@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	ops "example.com/wiki/gen/operations"
+	queries "example.com/wiki/internal/queries"
 	"github.com/go-kratos/kratos/v3/errors"
 	"github.com/google/uuid"
 
@@ -91,8 +93,8 @@ func (work *Workspace) saveOriginal(ctx context.Context, f original, config map[
 	if previous != "" {
 		// A branch awaiting reconfirmation cannot serve the original.
 		// Compare only its stored signature after checking the current head.
-		var prior string
-		if err := work.store.One(ctx, gen.QueryPreviousFileHash, f.Space, f.ID, previous).Scan(&prior); err != nil {
+		prior, err := ops.SpaceID(f.Space).ID(f.ID).PreviousFileHash(ctx, work.store.Q(ctx), previous)
+		if err != nil {
 			return "", err
 		}
 		if prior == signature {
@@ -107,22 +109,30 @@ func (work *Workspace) saveOriginal(ctx context.Context, f original, config map[
 	var err error
 	raw := string(definitionJSON(config))
 	if previous == "" {
-		err = work.store.Write(ctx, gen.QueryStmtInsertEntry, f.ID, f.Space, f.Name, f.SourceType, raw, f.Cursor, now, now)
+		err = f.createSource(ctx, work.store.Q(ctx), raw, now)
 	} else {
-		err = work.store.Write(ctx, gen.QuerySetSourceMetadata, raw, f.Cursor, now, f.Name, f.Space, f.ID)
+		err = f.updateSource(ctx, work.store.Q(ctx), raw, now)
 	}
 	if err != nil {
 		return "", err
 	}
 	for key, b := range f.Objects {
-		if err = work.store.Write(ctx, gen.QueryStoreObject, f.Space, key, b); err != nil {
+		if err = ops.SpaceID(f.Space).Digest(key).StoreObject(ctx, work.store.Q(ctx), b); err != nil {
 			return "", err
 		}
 	}
 	if err = work.store.Save(ctx, f.Snapshot); err != nil {
 		return "", err
 	}
-	if err = work.store.Write(ctx, gen.QueryStoreFile, f.ID, f.Cursor, f.Space, f.Filename, f.MIME, f.SHA, ingest.Revision); err != nil {
+	if err = work.store.Q(ctx).StoreFile(ctx, queries.StoreFileParams{
+		SourceID: f.ID,
+		Cursor:   f.Cursor,
+		SpaceID:  f.Space,
+		Filename: f.Filename,
+		MimeType: f.MIME,
+		Digest:   f.SHA,
+		Parser:   ingest.Revision,
+	}); err != nil {
 		return "", err
 	}
 	return f.Cursor, work.markOutdated(ctx, f.Space, f.Snapshot)

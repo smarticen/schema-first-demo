@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
+	"schema-first-demo/internal/backend"
 	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/plugin"
 
@@ -15,6 +16,7 @@ type Plan struct {
 	plugin.Application
 	Services ServicePlan
 	pages    []Page
+	views    viewPlan
 	gen      *protogen.Plugin
 	node     bool
 	db       string
@@ -28,6 +30,13 @@ func Prepare(gen *protogen.Plugin, lang v2.TargetLanguage, db string) (*Plan, er
 	}
 	arch, err := plugin.Architecture(gen, lang)
 	if err != nil {
+		return nil, err
+	}
+	target := backend.FullStack
+	if lang == v2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT {
+		target = backend.TypeScript
+	}
+	if err := backend.Lookup(target).ValidateOperations(arch); err != nil {
 		return nil, err
 	}
 	resources, err := codegen.StarterResources(arch, lang)
@@ -45,6 +54,10 @@ func Prepare(gen *protogen.Plugin, lang v2.TargetLanguage, db string) (*Plan, er
 	plan := &Plan{
 		Application: app, Services: PlanServices(gen.Request.GetProtoFile(), arch, lang),
 		gen: gen, node: lang == v2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT, db: db,
+	}
+	plan.views, err = plan.bindViews()
+	if err != nil {
+		return nil, err
 	}
 	plan.pages, err = plan.Pages()
 	if err != nil {

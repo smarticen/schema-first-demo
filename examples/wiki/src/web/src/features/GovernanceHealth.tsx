@@ -9,6 +9,9 @@ import { triggerRefresh } from "@gen/refresh/v1/refresh-RefreshService_connectqu
 import type { WorkspaceProps } from "../app/workspace";
 import {
   filterFindings,
+  concerned,
+  headline,
+  findingTone,
   findingKinds,
   findingOriginal,
   findingOrder,
@@ -22,19 +25,6 @@ import { historicalDetail } from "../data/problemText";
 
 type Filter = "all" | FindingKind;
 const pageSize = 20;
-const headline = new Set<FindingKind>([
-  "conflict",
-  "source_sync_failed",
-  "parse_error",
-  "stale",
-  "pending_entity",
-]);
-const concerned = new Set<FindingKind>([
-  "source_sync_failed",
-  "parse_error",
-  "refresh_error",
-  "document_error",
-]);
 
 function FindingRow({
   row,
@@ -66,12 +56,7 @@ function FindingRow({
       ? [source.id + "@" + source.syncCursor]
       : [];
   const target = concerned.has(kind) && parent ? parent : source;
-  const tone =
-    kind === "conflict" || concerned.has(kind)
-      ? "danger"
-      : kind === "stale"
-        ? "warn"
-        : "accent";
+  const tone = findingTone(kind);
   return (
     <article className="health-item">
       <div className={"health-tag " + tone}>{label}</div>

@@ -2,11 +2,12 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"maps"
 	"slices"
 
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
+	queries "example.com/wiki/internal/queries"
 	"github.com/google/uuid"
 )
 
@@ -20,14 +21,12 @@ type topicRegistry map[string]topicRow
 
 func loadTopics(ctx context.Context, db gen.Statements, space string) (topicRegistry, error) {
 	rows := topicRegistry{}
-	err := each(ctx, db, gen.QueryTopicRegistry, func(row *sql.Rows) error {
+	err := readRows(db.Q(ctx).TopicRegistry(ctx, space)).each(func(record queries.TopicRegistryRow) error {
 		var t topicRow
-		if err := row.Scan(&t.ID, &t.Schema, &t.Name, &t.Key, &t.Retired); err != nil {
-			return err
-		}
+		t.ID, t.Schema, t.Name, t.Key, t.Retired = record.TopicID, record.SchemaID, record.IdentityKey, record.PageKey, record.Retired != 0
 		rows[t.ID] = t
 		return nil
-	}, space)
+	})
 	return rows, err
 }
 
@@ -238,11 +237,23 @@ func (p *publicationPlan) persistTopics(ctx context.Context, db gen.Statements) 
 		var err error
 		switch {
 		case t.Retired:
-			err = db.Write(ctx, gen.QueryRetireTopic, p.space, id)
+			err = ops.SpaceID(p.space).RetireTopic(ctx, db.Q(ctx), id)
 		case !ok:
-			err = db.Write(ctx, gen.QueryNewTopic, p.space, id, t.Schema, t.Name, t.Key)
+			err = db.Q(ctx).NewTopic(ctx, queries.NewTopicParams{
+				SpaceID:     p.space,
+				TopicID:     id,
+				SchemaID:    t.Schema,
+				IdentityKey: t.Name,
+				PageKey:     t.Key,
+			})
 		default:
-			err = db.Write(ctx, gen.QueryRenameTopic, t.Schema, t.Name, t.Key, p.space, id)
+			err = db.Q(ctx).RenameTopic(ctx, queries.RenameTopicParams{
+				SchemaID:    t.Schema,
+				IdentityKey: t.Name,
+				PageKey:     t.Key,
+				SpaceID:     p.space,
+				TopicID:     id,
+			})
 		}
 		if err != nil {
 			return err

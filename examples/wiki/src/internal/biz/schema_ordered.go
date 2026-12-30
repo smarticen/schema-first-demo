@@ -41,7 +41,7 @@ func (p *publicationPlan) checkOrdered(c *candidate, f *property, row *attribute
 		}
 		row.Value = label
 	}
-	if f.ValueType == "range" && !cat.Covers(row.Owner, f.Ranges, row.Point) {
+	if propertyControl(f) == "range" && !cat.Covers(row.Owner, f.Ranges, row.Point) {
 		return invalid("成员未落在「" + f.Label + "」声明的区间内")
 	}
 	return nil

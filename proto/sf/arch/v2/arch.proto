@@ -354,6 +354,25 @@ message PolicySpec {
   string compensation_method = 9; // Short or fully qualified RPC in this service
 }
 
+// Logical behavior of a public unary RPC. Scope comes from policy.auth.scope_field.
+message OperationSpec {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_QUERY = 1;
+    KIND_COMMAND = 2;
+  }
+
+  Kind kind = 1;
+  // Application guard checked before delivering a successful response. Fail closed.
+  string delivery_guard = 2;
+  // Globally unique logical view produced by a query.
+  string view = 3;
+  // Views invalidated after a successful command.
+  repeated string invalidates = 4;
+  // Top-level response field names projected by the view.
+  repeated string projection = 5;
+}
+
 // Method-level port & interaction metadata extending google.protobuf.MethodOptions.
 message PortOptions {
   string port_name = 1;
@@ -364,6 +383,7 @@ message PortOptions {
   PolicySpec policy = 6;
   repeated string emits_events = 7;
   map<string, string> meta = 8;
+  OperationSpec operation = 9;
 }
 
 // ============================================================================

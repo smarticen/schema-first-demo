@@ -9,14 +9,14 @@ import (
 	"strings"
 	"time"
 
+	ops "example.com/wiki/gen/operations"
+	queries "example.com/wiki/internal/queries"
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 	"github.com/google/uuid"
-
-	gen "example.com/wiki/internal/biz"
 )
 
 func (data *State) IssueAction(ctx context.Context, email, purpose, digest string) (bool, error) {
-	result, err := data.Execute(ctx, gen.QueryStmtIssueAction, purpose, digest, email)
+	result, err := ops.Email(email).Digest(digest).IssueEmailAction(ctx, data.Q(ctx), purpose)
 	if err != nil {
 		return false, err
 	}
@@ -25,33 +25,37 @@ func (data *State) IssueAction(ctx context.Context, email, purpose, digest strin
 }
 func (data *State) FinishAction(ctx context.Context, purpose, digest, hash string) error {
 	return data.InTx(ctx, func(ctx context.Context) error {
-		var email string
-		err := data.One(ctx, gen.QueryStmtFinishAction, digest, purpose).Scan(&email)
+		email, err := ops.Digest(digest).ConsumeEmailAction(ctx, data.Q(ctx), purpose)
 		if errors.Is(err, sql.ErrNoRows) {
 			return kerrors.BadRequest("EXPIRED", "链接已使用或过期，请重新申请")
 		}
 		if err != nil {
 			return err
 		}
-		if err = data.Write(ctx, gen.QueryStmtFinishAction2, hash, email); err != nil {
+		if err = ops.Email(email).ResetVerifier(ctx, data.Q(ctx), hash); err != nil {
 			return err
 		}
-		if err = data.Write(ctx, gen.QueryStmtFinishAction3, email); err != nil {
-			return err
-		}
-		return data.Write(ctx, gen.QueryStmtFinishAction4, email)
+		return resetSessions(ctx, data.Q(ctx), email)
 	})
 }
 func (data *State) welcome(ctx context.Context, email string) error {
 	space := uuid.NewString()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if err := data.Write(ctx, gen.QueryStmtWelcome, space, "guide-"+space, "自然观察手册", now, now); err != nil {
+	q := data.Q(ctx)
+	if err := q.CreatePersonalSpace(ctx, queries.CreatePersonalSpaceParams{
+		ID:        space,
+		Slug:      "guide-" + space,
+		Name:      "自然观察手册",
+		CreatedAt: now,
+		UpdatedAt: now,
+	}); err != nil {
 		return err
 	}
-	if err := data.Write(ctx, gen.QueryStmtWelcome2, space, email); err != nil {
+	personal := ops.SpaceID(space)
+	if err := personal.AddSpaceOwner(ctx, q, email); err != nil {
 		return err
 	}
-	if err := data.Write(ctx, gen.QueryPersonalSpace, email, space); err != nil {
+	if err := personal.PersonalSpace(ctx, q, email); err != nil {
 		return err
 	}
 	if err := data.starterPages(ctx, space, now); err != nil {
@@ -61,14 +65,23 @@ func (data *State) welcome(ctx context.Context, email string) error {
 }
 func (data *State) starterPages(ctx context.Context, space, now string) error {
 	for key, title := range map[string]string{"sky": "天空观察", "plants": "植物物候", "birds": "鸟类观察", "water": "溪流与湿地", "notes": "野外笔记"} {
-		if err := data.Write(ctx, gen.QueryStmtStarterPages, uuid.NewString(), space, key, title, `[{"key":"owner","label":"观察者","value_type":"text"}]`, `[{"key":"intro","title":"现场观察","rule":"summary","required":true},{"key":"steps","title":"记录与比较","rule":"procedure"},{"key":"see","title":"延伸阅读","rule":"items"}]`, now, now); err != nil {
+		if err := data.Q(ctx).InsertStarterSchema(ctx, queries.InsertStarterSchemaParams{
+			ID:         uuid.NewString(),
+			SpaceID:    space,
+			SchemaKey:  key,
+			Title:      title,
+			Properties: `[{"key":"owner","label":"观察者","value_type":"text"}]`,
+			Blocks:     `[{"key":"intro","title":"现场观察","rule":"summary","required":true},{"key":"steps","title":"记录与比较","rule":"procedure"},{"key":"see","title":"延伸阅读","rule":"items"}]`,
+			CreatedAt:  now,
+			UpdatedAt:  now,
+		}); err != nil {
 			return err
 		}
 	}
-	if err := data.Write(ctx, gen.QueryStmtStarterPages2, space, space); err != nil {
+	if err := ops.SpaceID(space).LinkStarterSchemas(ctx, data.Q(ctx), space); err != nil {
 		return err
 	}
-	return data.Write(ctx, gen.QueryPublishDefinitions, space)
+	return data.Q(ctx).PublishDefinitions(ctx, space)
 }
 
 //go:embed handbook.json
@@ -126,21 +139,21 @@ func (data *State) seedDocument(ctx context.Context, space, now string, e fieldE
 	if err := data.SaveItem(ctx, space, item, false, nil); err != nil {
 		return Snapshot{}, err
 	}
-	if err := data.Write(ctx, gen.QueryStmtSaveEntry3, id, "initial", e.Initial); err != nil {
+	if err := ops.ItemID(id).Mutation("initial").InsertInitialMutation(ctx, data.Q(ctx), e.Initial); err != nil {
 		return Snapshot{}, err
 	}
 	lines, _, err := data.checkpoint(ctx, id)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if err = data.Write(ctx, gen.QueryCompleteBody, bodyDigest(item.Title, lines), id, space); err != nil {
+	if err = ops.SpaceID(space).ID(id).CompleteBody(ctx, data.Q(ctx), bodyDigest(item.Title, lines)); err != nil {
 		return Snapshot{}, err
 	}
 	attrs := map[string]string{"schema_id": t.Id, "topic": e.Title}
 	config := string(definitionJSON(attrs))
 	snap := nativeSnapshot(space, id, item.Title, documentText(lines, attrs), attrs)
 	snap.Cursor = "initial"
-	if err = data.Write(ctx, gen.QueryStmtInsertEntry, id, space, item.Title, snap.SourceType, config, snap.Cursor, now, now); err != nil {
+	if err = snap.createSource(ctx, data.Q(ctx), config, now); err != nil {
 		return Snapshot{}, err
 	}
 	return snap, data.Save(ctx, snap)
@@ -148,10 +161,26 @@ func (data *State) seedDocument(ctx context.Context, space, now string, e fieldE
 func (data *State) seedProjection(ctx context.Context, c *candidate, now string) error {
 	page := c.page
 	id := uuid.NewString()
-	if err := data.Write(ctx, gen.QueryStmtInsertEntry2, id, page.SpaceId, page.PageKey, page.Title, page.Summary, page.MarkdownBody, string(definitionJSON(page.SourceRefs)), now, now); err != nil {
+	if err := data.Q(ctx).InsertLibraryPage(ctx, queries.InsertLibraryPageParams{
+		ID:           id,
+		SpaceID:      page.SpaceId,
+		PageKey:      page.PageKey,
+		Title:        page.Title,
+		Summary:      page.Summary,
+		MarkdownBody: page.MarkdownBody,
+		SourceRefs:   string(definitionJSON(page.SourceRefs)),
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}); err != nil {
 		return err
 	}
-	if err := data.Write(ctx, gen.QueryInitializePage, page.SchemaId, page.IdentityKey, string(page.Entries), page.TopicId, id); err != nil {
+	if err := data.Q(ctx).InitializePage(ctx, queries.InitializePageParams{
+		SchemaID:    page.SchemaId,
+		IdentityKey: page.IdentityKey,
+		Entries:     string(page.Entries),
+		TopicID:     page.TopicId,
+		ID:          id,
+	}); err != nil {
 		return err
 	}
 	if err := indexPage(ctx, data, page, c.entries, c.schema); err != nil {

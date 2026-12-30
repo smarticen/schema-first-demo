@@ -1,5 +1,11 @@
 import type { SpaceGraphResponse } from "@gen/wiki/v1/wiki_pb";
 
+export const graphHighlights = new Map([
+  ["全部", ""],
+  ["孤岛页", "isolated"],
+  ["来源冲突页", "conflict"],
+]);
+
 type Selection = {
   focus: string;
   hidden: readonly string[];
@@ -17,12 +23,7 @@ export function graphRequest(spaceId: string, opts: Selection) {
     hiddenTypes: [...opts.hidden].sort(),
     hops: opts.focus ? opts.hops : 0,
     limit: Math.min(300, (opts.focus ? 30 : 120) + opts.more),
-    highlight:
-      opts.highlight === "来源冲突页"
-        ? "conflict"
-        : opts.highlight === "孤岛页"
-          ? "isolated"
-          : "",
+    highlight: graphHighlights.get(opts.highlight) ?? "",
   };
 }
 

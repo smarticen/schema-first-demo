@@ -23,7 +23,7 @@ func (s scenario) heldLibrary(token, id string) func(bool) {
 	}
 	return func(want bool) {
 		s.Helper()
-		err := s.work.CheckDelivery(ctx, req.ProtoReflect())
+		err := checkDelivery(s.work, ctx, req.ProtoReflect())
 		if (err == nil) != want {
 			s.Fatalf("inventory delivery for %s: want allowed=%t, got %v", id, want, err)
 		}

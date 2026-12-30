@@ -17,6 +17,7 @@ type Architecture struct {
 	Version        string
 	Summary        string
 	Cells          []*Cell
+	Operations     []Operation
 	CellByFullName map[string]*Cell
 	Channels       []*Channel
 	Messages       map[string]*TypeContract

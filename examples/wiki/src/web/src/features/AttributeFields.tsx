@@ -1,4 +1,6 @@
-import { Plus, X } from "lucide-react";
+import { propertyControl, orderedProperty } from "@gen/wiki/rules";
+import { RemoveRow, AddRow } from "../components/controls";
+import { X } from "lucide-react";
 import type { MetaSchema, PropertyDef } from "@gen/metaschema/v1/metaschema_pb";
 import type { PageListing } from "@gen/wiki/v1/wiki_pb";
 import type { Classification } from "@gen/source/v1/source_pb";
@@ -25,7 +27,7 @@ type Props = {
 };
 
 function suggestions(field: PropertyDef, types: MetaSchema[]) {
-  if (field.valueType === "relation") {
+  if (propertyControl(field.valueType) === "relation") {
     const target = types.find((t) => t.id === field.targetType);
     return (target?.instanceList || "")
       .split("\n")
@@ -47,8 +49,8 @@ function Attribute({
   const source = item.values[field.key];
   const values = attributeRows(source);
   const rows = values.length ? values : [{ value: "" }];
-  const ordered =
-    field.valueType === "ordered_set" || field.valueType === "range";
+  const ordered = orderedProperty(field.valueType);
+  const control = propertyControl(field.valueType);
   const relation = schema.properties.find(
     (p) => p.key === field.refRelationProp.split(".")[0],
   );
@@ -65,7 +67,7 @@ function Attribute({
       {rows.map((row, i) => {
         const selected = row.point ? selectedPoint(row) : "";
         const linked =
-          field.valueType === "relation"
+          control === "relation"
             ? linkedTopic(row.value, field.targetType, pages)
             : "";
         const edit = (next: AttributeRow) => store(updateAt(rows, i, next));
@@ -84,7 +86,7 @@ function Attribute({
                 targetType={relation.targetType}
               />
             )}
-            {field.valueType === "relation" && (
+            {control === "relation" && (
               <OwnerPicker
                 space={schema.spaceId}
                 label={label + " · 从目录选择"}
@@ -115,11 +117,11 @@ function Attribute({
                 <input
                   aria-label={label}
                   className="input grow"
-                  type={field.valueType === "date" ? "date" : "text"}
+                  type={control === "date" ? "date" : "text"}
                   list={choices.length ? listId : undefined}
                   value={row.value}
                   placeholder={
-                    field.valueType === "relation"
+                    control === "relation"
                       ? "页面名称或别名"
                       : field.multiple
                         ? "每项单独填写"
@@ -130,14 +132,12 @@ function Attribute({
               )
             )}
             {(rows.length > 1 || row.owner || row.point || linked) && (
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={"移除" + label}
+              <RemoveRow
+                icon={X}
+
+                label={"移除" + label}
                 onClick={() => store(reorder(rows, i))}
-              >
-                <X size={14} />
-              </button>
+              />
             )}
           </div>
         );
@@ -150,15 +150,13 @@ function Attribute({
         </datalist>
       )}
       {field.multiple && (
-        <button
-          type="button"
-          className="plain-action secondary"
+        <AddRow
+          size={14}
           disabled={rows.some((row) => !row.value.trim())}
           onClick={() => store([...rows, { value: "" }])}
         >
-          <Plus size={14} />
           添加一项
-        </button>
+        </AddRow>
       )}
     </section>
   );

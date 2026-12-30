@@ -33,7 +33,6 @@ func testAnimation(t *testing.T) (string, []byte) {
 	return "data:image/gif;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()), buf.Bytes()
 }
 func TestMediaRequiresCurrentGrant(t *testing.T) {
-	t.Setenv("WIKI_PG_DSN", "")
 	t.Setenv("WIKI_EMBED_URL", "")
 	l, f, owner, _ := newLiveTest(t)
 	media, original := testAnimation(t)
@@ -88,7 +87,6 @@ func checkRange(t *testing.T, req *http.Request, status int, want []byte) {
 }
 
 func TestJointImageRetrieval(t *testing.T) {
-	t.Setenv("WIKI_PG_DSN", "")
 	t.Setenv("WIKI_EMBED_URL", "")
 	s := example(t)
 	media, _ := testAnimation(t)

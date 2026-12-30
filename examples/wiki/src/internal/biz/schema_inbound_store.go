@@ -2,13 +2,13 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"maps"
 	"reflect"
 	"slices"
 
-	gen "example.com/wiki/internal/biz"
+	ops "example.com/wiki/gen/operations"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
+	queries "example.com/wiki/internal/queries"
 	"github.com/go-kratos/kratos/v3/errors"
 )
 
@@ -19,8 +19,14 @@ func (work *Workspace) saveInbound(ctx context.Context, m *inboundMerge) error {
 		return err
 	}
 	for _, row := range m.edits {
-		if err := work.store.Write(ctx, gen.QueryTrackInboundEdit, m.source.SpaceId, m.source.Id,
-			row.consumer, row.kind, row.owner, row.key); err != nil {
+		if err := work.store.Q(ctx).TrackInboundEdit(ctx, queries.TrackInboundEditParams{
+			SpaceID:        m.source.SpaceId,
+			SourceSchema:   m.source.Id,
+			ConsumerSchema: row.consumer,
+			SlotKind:       row.kind,
+			OwnerID:        row.owner,
+			SlotID:         row.key,
+		}); err != nil {
 			return err
 		}
 	}
@@ -49,14 +55,15 @@ func (work *Workspace) applyInbound(ctx context.Context, m *inboundMerge) error 
 
 func (work *Workspace) reverseInbound(ctx context.Context, e *evolution, space, id string) error {
 	rows := []inboundEdit{}
-	err := each(ctx, work.store, gen.QueryPendingInboundEdits, func(r *sql.Rows) error {
+	err := readRows(ops.SpaceID(space).PendingInboundEdits(ctx, work.store.Q(ctx), id)).each(func(record queries.PendingInboundEditsRow) error {
 		var row inboundEdit
-		if err := r.Scan(&row.consumer, &row.kind, &row.owner, &row.key); err != nil {
-			return err
-		}
+		row.consumer = record.ConsumerSchema
+		row.kind = record.SlotKind
+		row.owner = record.OwnerID
+		row.key = record.SlotID
 		rows = append(rows, row)
 		return nil
-	}, space, id)
+	})
 	if err != nil || len(rows) == 0 {
 		return err
 	}
@@ -77,7 +84,7 @@ func (work *Workspace) reverseInbound(ctx context.Context, e *evolution, space, 
 	if err = work.applyInbound(ctx, m); err != nil {
 		return err
 	}
-	return work.store.Write(ctx, gen.QueryForgetInboundEdits, space, id)
+	return ops.SpaceID(space).ForgetInboundEdits(ctx, work.store.Q(ctx), id)
 }
 
 func (m *inboundMerge) undo(row inboundEdit) error {
@@ -110,7 +117,7 @@ func (m *inboundMerge) undo(row inboundEdit) error {
 
 func (m *inboundMerge) undoRelation(t *blueprint, key string) {
 	for i, f := range t.Properties {
-		if f.Key == key && f.ValueType == "relation" && f.TargetType == m.target.Id {
+		if f.Key == key && propertyControl(f) == "relation" && f.TargetType == m.target.Id {
 			old := *f
 			old.TargetType = m.source.Id
 			m.edit(t.Id).Properties[i] = &old

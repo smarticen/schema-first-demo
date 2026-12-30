@@ -7,15 +7,11 @@
 .sidebar {
   position: sticky;
   top: 0;
-  display: flex;
-  flex-direction: column;
-  flex: none;
+  @apply control-stack flex-none min-w-zero text-subtitle;
   width: 244px;
-  min-width: 0;
   height: 100dvh;
   background: var(--bg-sidebar);
   box-shadow: inset -1px 0 var(--border);
-  color: var(--fg-secondary);
   user-select: none;
   z-index: 32;
 }
@@ -29,9 +25,7 @@
 .tree-row,
 .tree-row > a,
 .sidebar-footer {
-  display: flex;
-  align-items: center;
-  min-width: 0;
+  @apply control-row min-w-zero;
 }
 .space-row {
   gap: 2px;
@@ -41,19 +35,12 @@
   font-weight: 600;
   padding: 6px;
   border-radius: 5px;
-  gap: 8px;
-  flex: 1;
-  color: var(--fg);
+  @apply gap-control flex-1 text-ink;
 }
 .space-avatar,
 .space-glyph {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  @apply flex-none inline-flex items-center justify-center text-subtitle text-detail;
   background: var(--bg-active);
-  color: var(--fg-secondary);
-  font-size: 13px;
   font-weight: 600;
   width: 22px;
   height: 22px;
@@ -76,14 +63,12 @@
 .nav-btn,
 .tree-row,
 .tree-link {
-  width: 100%;
+  @apply w-full text-subtitle text-control;
   min-height: 32px;
   text-align: left;
   line-height: 1.3;
   gap: 9px;
   border-radius: 5px;
-  color: var(--fg-secondary);
-  font-size: 14px;
   cursor: pointer;
   padding: 6px 9px;
 }
@@ -92,8 +77,7 @@
 }
 .nav-btn.secondary,
 .tree-link.more {
-  color: var(--fg-muted);
-  font-size: 13px;
+  @apply text-quiet text-detail;
   font-weight: 400;
 }
 .nav-btn svg,
@@ -110,14 +94,12 @@
 .crumbs button:hover,
 .finder-list [aria-selected="true"],
 .profile > .nav-btn[data-state="open"] {
-  background: var(--bg-hover);
-  color: var(--fg);
+  @apply item-hover;
 }
 .nav-btn[aria-current],
 .tree-link[aria-current],
 .tree-row[aria-current] {
-  background: var(--bg-active);
-  color: var(--fg);
+  @apply item-active;
   font-weight: 600;
 }
 .sidebar-tree {
@@ -128,9 +110,8 @@
 }
 .sidebar-tree h2,
 .blueprints > aside h3 {
-  font-size: 12px;
+  @apply text-caption text-quiet;
   font-weight: 500;
-  color: var(--fg-muted);
   margin: 23px 9px 7px;
 }
 .tree-row {
@@ -149,12 +130,10 @@
   font-size: 11px;
 }
 .caret {
-  display: grid;
-  place-items: center;
+  @apply grid place-items-center flex-none;
   width: 19px;
   height: 21px;
   border-radius: 4px;
-  flex: none;
 }
 .caret:hover {
   background: var(--bg-active);
@@ -184,25 +163,18 @@
   min-width: 0;
 }
 .profile .nav-btn {
-  display: block;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  @apply truncate block;
   font-weight: 500;
 }
 .canvas {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
+  @apply control-stack flex-1 min-w-zero;
 }
 .topbar,
 .topbar-actions,
 .history-actions,
-.crumbs {
-  display: flex;
-  align-items: center;
-  min-width: 0;
+.crumbs,
+.crumbs .parent-folder {
+  @apply control-row min-w-zero;
 }
 .topbar {
   position: sticky;
@@ -219,8 +191,7 @@
   gap: 3px;
 }
 .crumbs {
-  color: var(--fg);
-  font-size: 14px;
+  @apply text-ink text-control;
   gap: 3px;
   line-height: 20px;
 }
@@ -229,9 +200,6 @@
   opacity: 0.6;
 }
 .crumbs .parent-folder {
-  display: flex;
-  min-width: 0;
-  align-items: center;
   color: inherit;
   gap: 3px;
   opacity: 1;
@@ -276,9 +244,7 @@
 }
 .finder-input,
 .finder-list [role="option"] {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+  @apply control-row gap-group;
 }
 .finder-input {
   padding: 14px 18px;
@@ -290,8 +256,7 @@
   outline: none;
   border: 0;
   padding: 3px 0;
-  flex: 1;
-  min-width: 0;
+  @apply flex-1 min-w-zero;
   background: none;
   box-shadow: none;
 }
@@ -335,10 +300,7 @@
 .space-line,
 .invite-line,
 .shelf-find {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
+  @apply control-row gap-field min-w-zero;
 }
 .shelf-bar {
   padding: 11px clamp(16px, 3vw, 44px);
@@ -357,8 +319,7 @@
 .shelf-find {
   border: 1px solid var(--border-strong);
   padding: 3px 9px;
-  gap: 8px;
-  font-size: 14px;
+  @apply gap-control text-control;
   min-height: 33px;
   border-radius: 6px;
   background: var(--bg);
@@ -398,13 +359,10 @@
 }
 .space-name,
 .invite-line span {
-  display: flex;
-  flex-direction: column;
+  @apply control-stack min-w-zero wrap-anywhere;
   gap: 3px;
-  min-width: 0;
   font-size: 16px;
   font-weight: 550;
-  overflow-wrap: anywhere;
 }
 .space-name small,
 .space-date,
@@ -428,8 +386,7 @@
 }
 .sign-in {
   min-height: 100dvh;
-  display: grid;
-  place-items: center;
+  @apply grid place-items-center;
   background: var(--bg);
 }
 .sign-in > .panel {
@@ -447,33 +404,28 @@
   letter-spacing: -0.025em;
 }
 .sign-in form label {
-  font-size: 13px;
-  color: var(--fg-secondary);
+  @apply text-detail text-subtitle;
 }
 .sign-in .input {
   margin-top: 5px;
   min-height: 39px;
-  font-size: 15px;
-  color: var(--fg);
+  @apply text-section text-ink;
 }
 .sign-in .btn {
-  width: 100%;
+  @apply w-full text-control;
   min-height: 37px;
-  font-size: 14px;
 }
 .sign-in .row {
-  font-size: 13px;
-  justify-content: space-between;
+  @apply text-detail justify-between;
   color: var(--accent);
 }
 .mail-preview {
   max-height: 220px;
   overflow: auto;
-  font-size: 12px;
-  color: var(--fg-muted);
+  @apply text-caption text-quiet;
 }
 .mail-preview summary {
-  font-size: 12px;
+  @apply text-caption;
 }
 .mail-preview button {
   color: var(--accent);
@@ -523,7 +475,7 @@
   }
   .topbar {
     padding: 5px 12px;
-    gap: 6px;
+    @apply gap-compact;
   }
   .nav-btn,
   .tree-link,
@@ -558,14 +510,11 @@
     padding: 32px 20px 72px;
   }
   .space-entry {
-    gap: 10px;
+    @apply gap-field;
     padding: 12px 4px;
   }
   .space-line {
-    gap: 4px;
-  }
-  .space-entry > svg:last-child {
-    display: none;
+    @apply gap-tight;
   }
   .topbar {
     padding: 6px 8px;
@@ -574,6 +523,7 @@
   .topbar-actions {
     gap: 0;
   }
+  .space-entry > svg:last-child,
   .crumbs button,
   .crumbs .parent-folder,
   .crumbs span {
@@ -604,14 +554,12 @@
 .tree-row .tree-add {
   width: 23px;
   height: 23px;
-  flex: none;
+  @apply flex-none text-quiet;
   margin-right: 5px;
-  color: var(--fg-muted);
 }
 .tree-row .tree-add:hover,
 .tree-row .tree-add[data-state="open"] {
-  color: var(--fg);
-  background: var(--bg-active);
+  @apply item-active;
 }
 @media (hover: hover) and (pointer: fine) {
   .tree-row:not(:hover, :focus-within) .tree-add:not([data-state="open"]) {
@@ -639,11 +587,8 @@
   border-radius: 7px;
 }
 .view-switch .nav-btn {
-  flex: 1;
+  @apply flex-1 justify-center text-detail gap-compact;
   min-height: 29px;
-  justify-content: center;
-  font-size: 13px;
-  gap: 6px;
   padding: 4px 6px;
   border-radius: 5px;
 }

@@ -9,6 +9,7 @@ import (
 	api "example.com/wiki/api/source/v1"
 	gen "example.com/wiki/internal/biz"
 	refresh "example.com/wiki/internal/biz/contracts/refresh"
+	queries "example.com/wiki/internal/queries"
 	"example.com/wiki/internal/service"
 )
 
@@ -29,7 +30,11 @@ func TestSourceVisibilityDuringProviderReview(t *testing.T) {
 	if before.Documents != 2 || before.Pages != 2 || before.Entries < 2 {
 		t.Fatal(before)
 	}
-	checkCall(t, s.Write(ctx, gen.QueryOpenObligation, s.space, root.ID.String(), file.ExternalId, "", "access:preview", "", "核对权限"))
+	checkCall(t, s.Q(ctx).OpenObligation(ctx, queries.OpenObligationParams{
+		SpaceID: s.space, SourceID: root.ID.String(), DocumentID: file.ExternalId,
+		Revision: "", Attempt: "access:preview",
+		TopicID: "", Detail: "核对权限",
+	}))
 	_, err = s.db.ExecContext(ctx, `INSERT INTO connector_issues(parent_id,external_id,detail) VALUES(?,?,'附件.txt')`, root.ID.String(), file.ExternalId)
 	checkCall(t, err)
 	assertSourceInventory(s, root.ID.String(), page.SourceId)

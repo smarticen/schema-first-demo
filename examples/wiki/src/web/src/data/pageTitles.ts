@@ -1,9 +1,4 @@
-import {
-  callUnaryMethod,
-  createConnectQueryKey,
-  useTransport,
-} from "@connectrpc/connect-query";
-import { useQueries } from "@tanstack/react-query";
+import { pollingRead, visibleData, useLookups } from "./queryAccess";
 import type { PageListing } from "@gen/wiki/v1/wiki_pb";
 import { browseDirectory } from "@gen/wiki/v1/wiki-WikiService_connectquery";
 
@@ -18,33 +13,18 @@ export function keyBatches(keys: readonly string[]) {
 }
 
 export function usePageTitleLookup(spaceId: string, keys: readonly string[]) {
-  const transport = useTransport();
   const batches = keyBatches(keys);
-  const results = useQueries({
-    queries: batches.map((pageKeys) => {
-      const input = { spaceId, pageKeys };
-      return {
-        queryKey: createConnectQueryKey({
-          schema: browseDirectory,
-          input,
-          transport,
-          cardinality: "finite",
-        }),
-        queryFn: ({ signal }: { signal: AbortSignal }) =>
-          callUnaryMethod(transport, browseDirectory, input, { signal }),
-        enabled: !!spaceId,
-        gcTime: 0,
-        retry: false,
-        refetchInterval: 30_000,
-        refetchOnWindowFocus: "always" as const,
-      };
-    }),
-  });
+  const results = useLookups(
+    browseDirectory,
+    batches.map((pageKeys) => ({ spaceId, pageKeys })),
+    { ...pollingRead, enabled: !!spaceId, refetchOnWindowFocus: "always" },
+  );
   const pages = new Map<string, PageListing>();
   for (const [index, result] of results.entries()) {
-    if (!result.isSuccess || result.isPlaceholderData) continue;
+    const data = visibleData(result);
+    if (!data) continue;
     const requested = new Set(batches[index]);
-    for (const page of result.data.items)
+    for (const page of data.items)
       if (!page.archived && requested.has(page.pageKey))
         pages.set(page.pageKey, page);
   }

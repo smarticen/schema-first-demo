@@ -4,10 +4,87 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import {
   activeRead,
+  retryInitialWorkspace,
   reviewRole,
   visibleData,
   workspaceKey,
 } from "../src/data/queryAccess";
+
+function snapshotChanged(code = Code.InvalidArgument) {
+  return new ConnectError("a localized message", code, {
+    "X-Error-Reason": "WORKSPACE_SNAPSHOT_CHANGED",
+  });
+}
+
+test("a stale first read reloads membership and discards the entire earlier snapshot", async () => {
+  const client = new QueryClient();
+  const key = [...workspaceKey("user", "a"), "ask"];
+  let reads = 0;
+  try {
+    const data = await client.fetchQuery({
+      queryKey: key,
+      retry: retryInitialWorkspace(client, key),
+      retryDelay: 0,
+      queryFn: async () => {
+        const role = ++reads === 1 ? "owner" : "viewer";
+        const sources = role === "owner" ? ["withdrawn"] : [];
+        if (reads === 1) throw snapshotChanged();
+        assert.equal(client.getQueryData(key), undefined);
+        return { role, sources };
+      },
+    });
+    assert.equal(reads, 2);
+    assert.deepEqual(data, { role: "viewer", sources: [] });
+    assert.equal(client.getQueryData(key), data);
+    await assert.rejects(
+      client.fetchQuery({
+        queryKey: key,
+        retry: retryInitialWorkspace(client, key),
+        retryDelay: 0,
+        queryFn: async () => {
+          reads++;
+          throw snapshotChanged();
+        },
+      }),
+    );
+    assert.equal(reads, 3);
+  } finally {
+    client.clear();
+  }
+});
+
+test("only the first snapshot mismatch can retry and a failed retry exposes no data", async () => {
+  const client = new QueryClient();
+  try {
+    for (const errors of [
+      [snapshotChanged(), snapshotChanged()],
+      [snapshotChanged(), new ConnectError("revoked", Code.PermissionDenied)],
+      [snapshotChanged(Code.PermissionDenied)],
+      [snapshotChanged(Code.Unauthenticated)],
+      [snapshotChanged(Code.NotFound)],
+      [snapshotChanged(Code.Unavailable)],
+      [new ConnectError("资料或发布已变化，请重新查询", Code.InvalidArgument)],
+    ]) {
+      const key = [...workspaceKey("user", "a"), "ask"];
+      let reads = 0;
+      await assert.rejects(
+        client.fetchQuery({
+          queryKey: key,
+          retry: retryInitialWorkspace(client, key),
+          retryDelay: 0,
+          queryFn: async () => {
+            throw errors[reads++];
+          },
+        }),
+        (error) => error === errors.at(-1),
+      );
+      assert.equal(reads, errors.length);
+      assert.equal(client.getQueryData(key), undefined);
+    }
+  } finally {
+    client.clear();
+  }
+});
 
 test("a denied refetch keeps TanStack's previous value out of every visible projection", async () => {
   const client = new QueryClient();

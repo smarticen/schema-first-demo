@@ -12,6 +12,7 @@ import (
 	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
 	source "example.com/wiki/internal/biz/contracts/source"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	queries "example.com/wiki/internal/queries"
 )
 
 func mountPair(s scenario, text string) *wiki.UploadDocumentResponse {
@@ -25,7 +26,6 @@ func mountPair(s scenario, text string) *wiki.UploadDocumentResponse {
 
 func TestMediaAttachmentsNeedUniqueSteps(t *testing.T) {
 	t.Setenv("WIKI_EMBED_URL", "")
-	t.Setenv("WIKI_PG_DSN", "")
 	s := example(t)
 	kind := s.schema(&gen.MetaSchema{Title: "说明", SchemaKey: "guides",
 		Blocks: json.RawMessage(`[{"key":"steps","title":"操作","rule":"procedure"}]`)})
@@ -66,7 +66,6 @@ func TestMediaAttachmentsNeedUniqueSteps(t *testing.T) {
 // threshold rules out their pooled vector. Only the second mount matches.
 func TestSemanticMediaOrderAndRemoval(t *testing.T) {
 	t.Setenv("WIKI_EMBED_URL", "")
-	t.Setenv("WIKI_PG_DSN", "")
 	s := example(t)
 	doc := mountPair(s, "![封面]("+shapeData(t, false)+") ![录屏]("+movingSquare(t)+")")
 	s.refresh("succeeded")
@@ -137,7 +136,7 @@ func assertFirstMount(s scenario, id string, h *retrieve.SearchKnowledgeResponse
 	}
 }
 
-func TestPostgresNativeMultiAttachment(t *testing.T) {
+func TestNativeMultiAttachment(t *testing.T) {
 	endpoint := os.Getenv("WIKI_TEST_CLIP_URL")
 	if endpoint == "" {
 		t.Skip("set WIKI_TEST_CLIP_URL to the reference encoder")
@@ -148,21 +147,21 @@ func TestPostgresNativeMultiAttachment(t *testing.T) {
 	}
 	t.Setenv("WIKI_EMBED_QUERY_TIMEOUT", "90s")
 	t.Setenv("WIKI_EMBED_BATCH_TIMEOUT", "3m")
-	s, pg := projectionFixture(t, endpoint, model)
+	s := embeddingFixture(t, endpoint, model)
 	doc := mountPair(s, "![图案]("+shapeData(t, false)+") ![图案]("+movingSquare(t)+")")
 	s.refresh("succeeded")
-	waitForProjection(s, pg, 2)
+	waitForEmbeddings(s, 2)
 	for _, pair := range [][2]string{{"蓝色圆形", doc.Id}, {"红色正方形", doc.Id + "~2"}} {
 		h := s.query(&retrieve.SearchKnowledgeRequest{Query: pair[0]})
-		if !strings.Contains(h.RetrievalMode, "pgvector") {
+		if !strings.Contains(h.RetrievalMode, "multimodal-rrf") {
 			t.Fatal(h.RetrievalMode)
 		}
 		assertFirstMount(s, pair[1], h, "图案")
 	}
 }
 
-func TestPostgresMixedPageIndependentRecall(t *testing.T) {
-	s, _ := projectionFixture(t, "", "")
+func TestMixedPageIndependentRecall(t *testing.T) {
+	s := embeddingFixture(t, "", "")
 	kind := s.schema(&gen.MetaSchema{Title: "操作", SchemaKey: "operations"})
 	a := s.source("不可用", "HIDE_803", kind, map[string]string{"topic": "备份"})
 	b := s.source("独立原件", "KEEP_802", kind, map[string]string{"topic": "备份"})
@@ -170,9 +169,11 @@ func TestPostgresMixedPageIndependentRecall(t *testing.T) {
 	setVisibilityHold(s, a.ID.String(), true)
 	// Simulate a missing rebuildable raw projection. With no reverse lift,
 	// the remaining Wiki observation must still be independently searchable.
-	checkCall(t, s.Write(t.Context(), gen.QueryClearRawSearch, s.space, b.ID.String()))
+	checkCall(t, s.Q(t.Context()).ClearRawSearch(t.Context(), queries.ClearRawSearchParams{
+		SpaceID: s.space, Subject: b.ID.String(),
+	}))
 	h := s.query(&retrieve.SearchKnowledgeRequest{Query: "KEEP_802"})
-	if !strings.Contains(h.RetrievalMode, "postgresql") || len(h.WikiHits) != 1 || len(h.RawHits) != 0 ||
+	if !strings.Contains(h.RetrievalMode, s.lexicalMode()) || len(h.WikiHits) != 1 || len(h.RawHits) != 0 ||
 		h.WikiHits[0].SourceId != b.ID.String() || len(h.ResolvedSources) != 1 {
 		t.Fatal("independent Wiki recall lost", h)
 	}

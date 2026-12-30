@@ -1,28 +1,33 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
+	gen "example.com/wiki/internal/biz"
 	"github.com/gofrs/flock"
 )
 
-var errWriterActive = errors.New("another Wiki server already owns this SQLite database")
+var errWriterActive = errors.New("another Wiki server already owns this database")
 
 // The generated factory has no error return. Unwind only our admission
 // failures, preserving bootstrap's own panic handling and deferred cleanup.
 type admissionFailure struct{ err error }
 
-// Hold the descriptor across registration, serving, worker drain and database
-// close. A process crash releases the kernel lock without a stale PID file.
-func runAsWriter(start func(admit func(string, error))) (err error) {
-	var held *flock.Flock
+type writerAdmission func(release func() error, err error)
+
+// Hold the database lease across registration, serving and worker drain.
+func runAsWriter(start func(writerAdmission)) (err error) {
+	var release func() error
 	defer func() {
-		if held != nil {
-			err = held.Close()
+		if release != nil {
+			err = release()
 		}
 		if fault := recover(); fault != nil {
 			failed, ok := fault.(admissionFailure)
@@ -32,20 +37,67 @@ func runAsWriter(start func(admit func(string, error))) (err error) {
 			err = errors.Join(failed.err, err)
 		}
 	}()
-	start(func(path string, lookupErr error) {
-		if lookupErr != nil {
-			panic(admissionFailure{fmt.Errorf("locate SQLite main database: %w", lookupErr)})
-		}
-		if held != nil {
-			panic(admissionFailure{errWriterActive})
-		}
-		var failure error
-		held, failure = acquireWriter(path)
+	start(func(closeWriter func() error, failure error) {
 		if failure != nil {
 			panic(admissionFailure{failure})
 		}
+		if release != nil {
+			panic(admissionFailure{errors.Join(errWriterActive, closeWriter())})
+		}
+		release = closeWriter
 	})
 	return nil
+}
+
+func acquireDatabaseWriter(store gen.Statements) (func() error, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	switch store.Dialect() {
+	case "sqlite":
+		return acquireSQLiteWriter(store.Q(ctx).WriterTarget(ctx))
+	case "postgres":
+		return acquirePostgresWriter(ctx, store)
+	default:
+		return nil, fmt.Errorf("unsupported writer dialect %q", store.Dialect())
+	}
+}
+
+func acquireSQLiteWriter(path string, lookupErr error) (func() error, error) {
+	if lookupErr != nil {
+		return nil, fmt.Errorf("locate SQLite main database: %w", lookupErr)
+	}
+	lock, err := acquireWriter(path)
+	if err != nil {
+		return nil, err
+	}
+	if lock == nil {
+		return func() error { return nil }, nil
+	}
+	return lock.Close, nil
+}
+
+// PostgreSQL advisory locks belong to a session. Keep the connection pinned
+// until shutdown and explicitly unlock it before returning it to the pool.
+func acquirePostgresWriter(ctx context.Context, store gen.Statements) (func() error, error) {
+	session, closeConn, err := store.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = session.WriterTarget(ctx); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			err = errWriterActive
+		}
+		return nil, errors.Join(err, closeConn())
+	}
+	return func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		released, err := session.WriterRelease(ctx)
+		if err == nil && !released {
+			err = errors.New("PostgreSQL writer lock no longer held")
+		}
+		return errors.Join(err, closeConn())
+	}, nil
 }
 
 func acquireWriter(filename string) (*flock.Flock, error) {
@@ -97,6 +149,11 @@ func writerFileInfo(path string) (os.FileInfo, error) {
 		return nil, err
 	}
 	info, err := parent.Lstat(filepath.Base(path))
+	// Windows resolves file IDs lazily by name. Force the lookup before
+	// returning the snapshot so a later rename cannot change its identity.
+	if err == nil && runtime.GOOS == "windows" && !os.SameFile(info, info) {
+		err = errors.New("cannot determine SQLite writer file identity")
+	}
 	return info, errors.Join(err, parent.Close())
 }
 

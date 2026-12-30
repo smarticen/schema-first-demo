@@ -123,7 +123,7 @@ func moduleFile(name string) bool {
 		return false
 	}
 	if strings.HasPrefix(name, sqlRoot+"/") {
-		return strings.HasPrefix(name, sqlRoot+"/snapshot/")
+		return strings.HasPrefix(name, sqlRoot+"/snapshot/") || strings.HasPrefix(name, sqlRoot+"/sqlite/migrations/") || strings.HasPrefix(name, sqlRoot+"/postgres/migrations/")
 	}
 	if strings.HasPrefix(name, "web/") {
 		return strings.HasSuffix(name, ".ts") || strings.HasPrefix(name, "web/pages/") && strings.HasSuffix(name, ".tsx")

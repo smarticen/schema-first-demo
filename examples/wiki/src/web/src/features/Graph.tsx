@@ -9,7 +9,8 @@ import { useQuery } from "@connectrpc/connect-query";
 import { Toggle, ToggleGroup } from "radix-ui";
 import { spaceGraph } from "@gen/wiki/v1/wiki-WikiService_connectquery";
 import { message, type WorkspaceProps } from "../app/workspace";
-import { graphRequest, graphView } from "../data/graph";
+import { pollingRead, visibleData } from "../data/queryAccess";
+import { graphHighlights, graphRequest, graphView } from "../data/graph";
 import { useDelayed } from "../app/QuickFind";
 import {
   type SimulationNodeDatum,
@@ -29,11 +30,9 @@ const palette = [
   "#d74369",
   "#677585",
 ];
+type Projection = ReturnType<typeof graphView>;
 type GraphNode = SimulationNodeDatum &
-  Pick<
-    WorkspaceProps["info"]["pages"][number],
-    "id" | "title" | "typeId" | "pageKey"
-  > & { highlighted: boolean; label: string; halfWidth: number };
+  Projection["pages"][number] & { label: string; halfWidth: number };
 const zoomLevels: [string, number][] = [
   ["−", 0.8],
   ["+", 1.25],
@@ -43,8 +42,8 @@ const zoomLevels: [string, number][] = [
 // Keep the focus fixed. D3 mutates nodes and edges, so work on the visible
 // projection only. Reserve label width for small graphs where all titles show.
 export function layoutGraph(
-  pages: ReturnType<typeof graphView>["pages"],
-  edges: ReturnType<typeof graphView>["edges"],
+  pages: Projection["pages"],
+  edges: Projection["edges"],
   focus: string,
   compact: boolean,
 ) {
@@ -93,7 +92,7 @@ export function layoutGraph(
     ),
     208 / Math.max(1, ...nodes.map((node) => Math.abs(node.y ?? 0))),
   );
-  return { nodes, lines, fit };
+  return { nodes, lines, fit, visible, labelled };
 }
 
 // The SVG keeps an 860 x 510 viewBox even on a narrow screen. Its letterbox
@@ -128,27 +127,32 @@ export default function Graph({ info, selected, groups, go }: WorkspaceProps) {
     more,
     highlight: filter,
   });
-  const { data, error, isPending } = useQuery(spaceGraph, req, {
-    gcTime: 0,
-    retry: false,
-    refetchInterval: 30_000,
-  });
-  const loading = isPending || query.trim() !== delayed;
+  const result = useQuery(spaceGraph, req, pollingRead);
+  const { error } = result;
+  const loading = result.isPending || query.trim() !== delayed;
+  const data = visibleData(result, !loading);
   const { pages, edges, matching, highlighted } = useMemo(
-    () => graphView(error || loading ? undefined : data),
-    [data, error, loading],
+    () => graphView(data),
+    [data],
   );
-  const { nodes, lines, fit } = useMemo(
+  const { nodes, lines, fit, visible, labelled } = useMemo(
     () => layoutGraph(pages, edges, focus, compact),
     [edges, focus, compact, pages],
   );
-  const marked = filter !== "全部";
-  const markColor = filter === "来源冲突页" ? "var(--danger)" : "var(--warn)";
-  const current = nodes.find((entry) => entry.id === inspect);
+  const marked = !!req.highlight;
+  const markColor =
+    req.highlight === "conflict" ? "var(--danger)" : "var(--warn)";
+  const current = visible.get(inspect);
   const tabStop = current ?? nodes[0];
-  const byID = useMemo(
-    () => new Map(pages.map((page) => [page.id, page])),
-    [pages],
+  const colors = useMemo(
+    () =>
+      new Map(
+        groups.map((group, index) => [
+          group.id,
+          palette[index % palette.length],
+        ]),
+      ),
+    [groups],
   );
   const related = useMemo(
     () =>
@@ -243,7 +247,7 @@ export default function Graph({ info, selected, groups, go }: WorkspaceProps) {
           aria-label="高亮节点"
           className="flex flex-wrap gap-2"
         >
-          {["全部", "孤岛页", "来源冲突页"].map((label) => (
+          {Array.from(graphHighlights.keys(), (label) => (
             <ToggleGroup.Item
               key={label}
               value={label}
@@ -288,7 +292,7 @@ export default function Graph({ info, selected, groups, go }: WorkspaceProps) {
         )}
       </div>
       <div className="row">
-        {groups.map((group, index) => (
+        {groups.map((group) => (
           <button
             key={group.id}
             className="graph-type-pill aria-[pressed=false]:opacity-40"
@@ -303,7 +307,7 @@ export default function Graph({ info, selected, groups, go }: WorkspaceProps) {
           >
             <i
               className="graph-dot"
-              style={{ background: palette[index % 6] }}
+              style={{ background: colors.get(group.id) }}
             />
             {group.name}
           </button>
@@ -455,13 +459,9 @@ export default function Graph({ info, selected, groups, go }: WorkspaceProps) {
                 )}
                 <circle
                   r={node.id === inspect ? 12 : 7}
-                  fill={
-                    palette[
-                      groups.findIndex((group) => group.id === node.typeId) % 6
-                    ] || "#6d7891"
-                  }
+                  fill={colors.get(node.typeId) || "#6d7891"}
                 />
-                {(nodes.length < 26 ||
+                {(labelled ||
                   node === tabStop ||
                   zoom > 1.4 ||
                   (node.highlighted && highlighted <= 12)) && (
@@ -519,7 +519,7 @@ export default function Graph({ info, selected, groups, go }: WorkspaceProps) {
           </div>
           {related.slice(0, 30 + more).map(([from, to], index) => {
             const id = from === inspect ? to : from;
-            const entry = id ? byID.get(id) : undefined;
+            const entry = id ? visible.get(id) : undefined;
             return (
               <button
                 key={index}

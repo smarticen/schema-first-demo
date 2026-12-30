@@ -102,7 +102,7 @@ func (p *publicationPlan) checkReusedLinks(c *candidate) error {
 	}
 	var fields []*property
 	for _, f := range c.schema.Properties {
-		if f.ValueType == "relation" && p.strategies[f.TargetType] == "rebuild" {
+		if propertyControl(f) == "relation" && p.strategies[f.TargetType] == "rebuild" {
 			fields = append(fields, f)
 		}
 	}

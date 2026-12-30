@@ -7,15 +7,17 @@ import (
 	"slices"
 	"strings"
 
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
+	queries "example.com/wiki/internal/queries"
 )
 
 func (work *Workspace) commit(ctx context.Context, run *Run, p *publicationPlan) error {
 	if err := p.persistTopics(ctx, work.store); err != nil {
 		return err
 	}
-	if err := work.store.Write(ctx, gen.QueryPublishFacts, p.space, string(definitionJSON(p.ledger))); err != nil {
+	if err := ops.SpaceID(p.space).PublishFacts(ctx, work.store.Q(ctx), string(definitionJSON(p.ledger))); err != nil {
 		return err
 	}
 	if err := p.clearObsoleteRoutes(ctx, work.store); err != nil {
@@ -30,7 +32,7 @@ func (work *Workspace) commit(ctx context.Context, run *Run, p *publicationPlan)
 		}
 	}
 	for from, to := range p.redirects {
-		if err := work.store.Write(ctx, gen.QueryRedirect, p.space, from, to); err != nil {
+		if err := ops.SpaceID(p.space).OldKey(from).Redirect(ctx, work.store.Q(ctx), to); err != nil {
 			return err
 		}
 	}
@@ -48,11 +50,11 @@ func (work *Workspace) publishDefinitions(ctx context.Context, p *publicationPla
 	if err := p.schema.persist(ctx, work.store, p.space); err != nil {
 		return err
 	}
-	if err := work.store.Write(ctx, gen.QueryClearDefinitions, p.space); err != nil {
+	if err := work.store.Q(ctx).ClearDefinitions(ctx, p.space); err != nil {
 		return err
 	}
 	for id, t := range p.schema.queued {
-		if err := work.store.Write(ctx, gen.QueryPublishFrozen, p.space, id, string(definitionJSON(t))); err != nil {
+		if err := ops.SpaceID(p.space).SchemaID(id).PublishFrozen(ctx, work.store.Q(ctx), string(definitionJSON(t))); err != nil {
 			return err
 		}
 	}
@@ -68,7 +70,7 @@ func (work *Workspace) retirePages(ctx context.Context, run *Run, p *publication
 		if err := work.removeProjection(ctx, old); err != nil {
 			return err
 		}
-		if err := work.store.Write(ctx, gen.QueryAddChange, p.space, run.ID, key, "", "retract", "页面退役或证据撤回"); err != nil {
+		if err := work.logChange(ctx, old, run.ID, "", "retract", "页面退役或证据撤回"); err != nil {
 			return err
 		}
 		if p.redirects[key] == "" {
@@ -79,24 +81,36 @@ func (work *Workspace) retirePages(ctx context.Context, run *Run, p *publication
 	return nil
 }
 
+func clearPageIndex(ctx context.Context, q queries.Querier, page *gen.WikiPage) error {
+	space := ops.SpaceID(page.SpaceId)
+	if err := space.ClearEvidence(ctx, q, page.PageKey); err != nil {
+		return err
+	}
+	if err := space.ClearLinks(ctx, q, page.PageKey); err != nil {
+		return err
+	}
+	return space.ClearWikiSearch(ctx, q, page.PageKey)
+}
+
 func (work *Workspace) removeProjection(ctx context.Context, page *gen.WikiPage) error {
-	if err := clearPageIndex(ctx, work.store, page); err != nil {
+	q := work.store.Q(ctx)
+	if err := clearPageIndex(ctx, q, page); err != nil {
 		return err
 	}
-	if err := work.store.Write(ctx, gen.QueryRetireRoutes, page.ID.String()); err != nil {
+	if err := q.RetireRoutes(ctx, page.ID.String()); err != nil {
 		return err
 	}
-	if err := work.store.Write(ctx, gen.QueryClearRetiredPointers, page.ID.String()); err != nil {
+	if err := q.ClearRetiredPointers(ctx, page.ID.String()); err != nil {
 		return err
 	}
-	if err := work.store.Write(ctx, gen.QueryRemoveReviews, page.SpaceId, page.PageKey); err != nil {
+	if err := ops.SpaceID(page.SpaceId).RemoveReviews(ctx, q, page.PageKey); err != nil {
 		return err
 	}
 	return work.pages.DeleteWikiPage(ctx, page.ID)
 }
 
 func (work *Workspace) commitIssues(ctx context.Context, p *publicationPlan) error {
-	if err := work.store.Write(ctx, gen.QueryClearIssues, p.space); err != nil {
+	if err := work.store.Q(ctx).ClearIssues(ctx, p.space); err != nil {
 		return err
 	}
 	for _, issue := range p.issues {
@@ -108,7 +122,15 @@ func (work *Workspace) commitIssues(ctx context.Context, p *publicationPlan) err
 }
 
 func storeIssue(ctx context.Context, db gen.Statements, space string, issue *meta.GovernanceIssue) error {
-	return db.Write(ctx, gen.QueryAddIssue, space, issue.Kind, issue.PageKey, issue.SourceId, issue.SchemaId, issue.Detail, string(definitionJSON(issue.Evidence)))
+	return db.Q(ctx).AddIssue(ctx, queries.AddIssueParams{
+		SpaceID:  space,
+		Kind:     issue.Kind,
+		PageKey:  issue.PageKey,
+		SourceID: issue.SourceId,
+		SchemaID: issue.SchemaId,
+		Detail:   issue.Detail,
+		Evidence: string(definitionJSON(issue.Evidence)),
+	})
 }
 
 // Routing selects a canonical identity before this decision. An event is an
@@ -163,17 +185,8 @@ func (run *Run) recordPageChange(before, after *gen.WikiPage) {
 	}
 }
 
-func clearPageIndex(ctx context.Context, db gen.Statements, page *gen.WikiPage) error {
-	for _, q := range []gen.Statement{gen.QueryClearEvidence, gen.QueryClearLinks, gen.QueryClearWikiSearch} {
-		if err := db.Write(ctx, q, page.SpaceId, page.PageKey); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func indexPage(ctx context.Context, db gen.Statements, page *gen.WikiPage, entries []*entry, t *blueprint) error {
-	if err := clearPageIndex(ctx, db, page); err != nil {
+	if err := clearPageIndex(ctx, db.Q(ctx), page); err != nil {
 		return err
 	}
 	if page.Archived {
@@ -188,13 +201,25 @@ func indexPage(ctx context.Context, db gen.Statements, page *gen.WikiPage, entri
 		}
 		for _, ref := range e.Evidence {
 			id, version, anchor := splitRef(ref)
-			if err := db.Write(ctx, gen.QueryNewEvidence, page.SpaceId, page.PageKey, e.Id, id, version, anchor); err != nil {
+			if err := db.Q(ctx).NewEvidence(ctx, queries.NewEvidenceParams{
+				SpaceID:  page.SpaceId,
+				PageKey:  page.PageKey,
+				EntryID:  e.Id,
+				SourceID: id,
+				Cursor:   version,
+				Anchor:   anchor,
+			}); err != nil {
 				return err
 			}
 		}
 	}
 	for _, link := range pageEdges(page, t) {
-		if err := db.Write(ctx, gen.QueryNewLink, page.SpaceId, link.From, link.To, link.Kind); err != nil {
+		if err := db.Q(ctx).NewLink(ctx, queries.NewLinkParams{
+			SpaceID: page.SpaceId,
+			FromKey: link.From,
+			ToKey:   link.To,
+			Kind:    link.Kind,
+		}); err != nil {
 			return err
 		}
 	}
@@ -211,7 +236,7 @@ func pageEdges(page *gen.WikiPage, t *blueprint) []Edge {
 		return edges
 	}
 	for _, f := range t.Properties {
-		if f.ValueType != "relation" {
+		if propertyControl(f) != "relation" {
 			continue
 		}
 		for _, ref := range choices(page.Attributes[f.Key]) {
@@ -221,9 +246,20 @@ func pageEdges(page *gen.WikiPage, t *blueprint) []Edge {
 	return edges
 }
 
+func (work *Workspace) logChange(ctx context.Context, page *gen.WikiPage, run, id, operation, reason string) error {
+	return work.store.Q(ctx).AddChange(ctx, queries.AddChangeParams{
+		SpaceID:   page.SpaceId,
+		RunID:     run,
+		PageKey:   page.PageKey,
+		EntryID:   id,
+		Operation: operation,
+		Reason:    reason,
+	})
+}
+
 func (work *Workspace) logChanges(ctx context.Context, run string, c *candidate) error {
 	write := func(id, op, reason string) error {
-		return work.store.Write(ctx, gen.QueryAddChange, c.page.SpaceId, run, c.page.PageKey, id, op, reason)
+		return work.logChange(ctx, c.page, run, id, op, reason)
 	}
 	if c.previous != nil && !c.previous.Archived && c.page.Archived {
 		return write("", "archive", "页面归档，退出当前目录与检索")
@@ -242,7 +278,7 @@ func (work *Workspace) logEntryChanges(ctx context.Context, c *candidate, write 
 		}
 		op, why := changeReason(prior, e)
 		if e.Quality != "questioned" {
-			if err := work.store.Write(ctx, gen.QueryInvalidReview, c.page.SpaceId, c.page.PageKey, e.Id); err != nil {
+			if err := ops.SpaceID(c.page.SpaceId).PageKey(c.page.PageKey).InvalidReview(ctx, work.store.Q(ctx), e.Id); err != nil {
 				return err
 			}
 		}
@@ -283,16 +319,26 @@ func changeReason(prior, e *entry) (string, string) {
 	return "update", "原文、适用范围或蓝图已更新"
 }
 func (work *Workspace) forgetEntry(ctx context.Context, page *gen.WikiPage, id string) error {
-	if err := work.store.Write(ctx, gen.QueryInvalidReview, page.SpaceId, page.PageKey, id); err != nil {
+	q := work.store.Q(ctx)
+	key := ops.SpaceID(page.SpaceId).PageKey(page.PageKey)
+	if err := key.InvalidReview(ctx, q, id); err != nil {
 		return err
 	}
-	return work.store.Write(ctx, gen.QueryMarkRetiredEntry, page.SpaceId, page.PageKey, id)
+	return key.MarkRetiredEntry(ctx, q, id)
 }
 func (work *Workspace) publishPointer(ctx context.Context, s Snapshot, pub Publication) error {
 	if s.Route == "" {
 		return work.store.Publish(ctx, s.ID, pub)
 	}
-	return work.store.Write(ctx, gen.QueryPublishRoute, s.ID, s.Route, pub.ID, pub.Cursor, pub.Version, pub.Schema, pub.SchemaVersion)
+	return work.store.Q(ctx).PublishRoute(ctx, queries.PublishRouteParams{
+		SourceID:      s.ID,
+		RouteKey:      s.Route,
+		PageID:        pub.ID,
+		Cursor:        pub.Cursor,
+		PageVersion:   pub.Version,
+		SchemaID:      pub.Schema,
+		SchemaVersion: pub.SchemaVersion,
+	})
 }
 func (p *publicationPlan) clearObsoleteRoutes(ctx context.Context, db gen.Statements) error {
 	used := map[string]bool{}
@@ -307,10 +353,10 @@ func (p *publicationPlan) clearObsoleteRoutes(ctx context.Context, db gen.Statem
 		}
 		id, route, _ := strings.Cut(key, "#")
 		if route == "" {
-			if err := db.Write(ctx, gen.QueryClearPointer, id); err != nil {
+			if err := db.Q(ctx).ClearPointer(ctx, id); err != nil {
 				return err
 			}
-		} else if err := db.Write(ctx, gen.QueryClearOldRoute, id, route); err != nil {
+		} else if err := ops.SourceID(id).ClearOldRoute(ctx, db.Q(ctx), route); err != nil {
 			return err
 		}
 	}

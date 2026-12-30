@@ -20,7 +20,7 @@ require (
 	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
 {{if ne .DB "none"}}	modernc.org/sqlite v1.64.0
-{{end}}{{if eq .DB "postgres"}}	github.com/jackc/pgx/v5 v5.14.0
+{{end}}{{if or (eq .DB "postgres") .SQLCAlternative}}	github.com/jackc/pgx/v5 v5.14.0
 {{end}}{{if eq .DB "mysql"}}	github.com/go-sql-driver/mysql v1.11.0
 {{end}})
 

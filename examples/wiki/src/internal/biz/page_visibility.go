@@ -2,12 +2,12 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"slices"
 	"strings"
 
 	gen "example.com/wiki/internal/biz"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	queries "example.com/wiki/internal/queries"
 )
 
 // Identity survives a normal edit. A link known before publication can
@@ -25,15 +25,13 @@ type pageChanges map[string]pageChange
 
 func deliveryChanges(ctx context.Context, db gen.Statements, space string) (pageChanges, error) {
 	changes := pageChanges{}
-	err := each(ctx, db, gen.QueryDeliveryChanges, func(row *sql.Rows) error {
-		var id, key string
+	err := readRows(db.Q(ctx).DeliveryChanges(ctx, space)).each(func(record queries.DeliveryChangesRow) error {
+		var key string
 		var hidden, denied bool
-		if err := row.Scan(&id, &key, &hidden, &denied); err != nil {
-			return err
-		}
+		key, hidden, denied = record.PageKey, record.Suspended, record.Affected
 		changes[key] = pageChange{hidden, hidden && denied}
 		return nil
-	}, space)
+	})
 	return changes, err
 }
 
@@ -80,10 +78,7 @@ func (changes pageChanges) cleanPage(c *candidate) {
 	}
 	if edited {
 		c.facts = slices.DeleteFunc(c.facts, func(f *wiki.AttributeFact) bool { return f == nil || f.Value == "" })
-		c.page.Quality = "pending"
-		projection := &withdrawal{publicationPlan: &publicationPlan{}}
-		projection.rebuildFields(c)
-		c.page.AttributeFacts = definitionJSON(c.facts)
+		c.rebuildPendingFields()
 	}
 }
 
@@ -95,7 +90,7 @@ func (changes pageChanges) pruneAttribute(t *blueprint, f *wiki.AttributeFact) b
 	rows := valueRows(f.Value)
 	old := len(rows)
 	rows = slices.DeleteFunc(rows, func(row attributeChoice) bool {
-		return changes[row.Owner].hidden || (field.ValueType == "relation" && changes[row.Value].hidden)
+		return changes[row.Owner].hidden || (propertyControl(field) == "relation" && changes[row.Value].hidden)
 	})
 	if len(rows) == old {
 		return false

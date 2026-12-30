@@ -59,7 +59,7 @@ func (m *inboundMerge) edit(id string) *blueprint {
 
 func (m *inboundMerge) redirect(e *evolution, t *blueprint) {
 	for i, f := range t.Properties {
-		if f.ValueType != "relation" || f.TargetType != m.source.Id {
+		if propertyControl(f) != "relation" || f.TargetType != m.source.Id {
 			continue
 		}
 		copy := *f
@@ -80,7 +80,7 @@ func (m *inboundMerge) copyChoice(e *evolution, key, uses string) {
 	from := propertyByKey(m.source, key)
 	to := m.types[m.target.Id]
 	found := propertyByKey(to, key)
-	if from == nil || from.ValueType != "text" || from.RefRelationProp != "" {
+	if from == nil || propertyControl(from) != "text" || from.RefRelationProp != "" {
 		m.conflicts = append(m.conflicts, uses+" 的候选值缺少可核对的基础属性")
 		return
 	}

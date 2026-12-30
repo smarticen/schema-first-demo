@@ -19,8 +19,8 @@ func writerFixture(t *testing.T) string {
 }
 
 func bootWriter(path string, readErr error, register func()) error {
-	return runAsWriter(func(admit func(string, error)) {
-		admit(path, readErr)
+	return runAsWriter(func(admit writerAdmission) {
+		admit(acquireSQLiteWriter(path, readErr))
 		register()
 	})
 }
@@ -43,8 +43,8 @@ func TestWriterLifetime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	err := runAsWriter(func(admit func(string, error)) {
-		admit(path, nil)
+	err := runAsWriter(func(admit writerAdmission) {
+		admit(acquireSQLiteWriter(path, nil))
 		// Like the defers inside bootstrap.Run, these execute before it returns.
 		defer checkContention(t, path)
 		checkContention(t, path)
@@ -108,7 +108,7 @@ func TestWriterRefusesUnknownDatabase(t *testing.T) {
 
 func TestWriterRejectsReplacedPath(t *testing.T) {
 	path := writerFixture(t)
-	original, err := os.Stat(path)
+	_, original, err := writerDatabase(path)
 	if err != nil {
 		t.Fatal(err)
 	}

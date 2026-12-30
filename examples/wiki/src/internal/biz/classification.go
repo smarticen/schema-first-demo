@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	queries "example.com/wiki/internal/queries"
 	"github.com/go-kratos/kratos/v3/errors"
 
 	"example.com/wiki/app/internal/criteria"
@@ -77,13 +78,18 @@ func storedDocument(s *gen.Source) bool {
 func (work *Workspace) reviseOriginal(ctx context.Context, old *gen.Source, s Snapshot) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	raw := string(definitionJSON(old.Config))
-	if err := work.store.Write(ctx, gen.QuerySetSourceMetadata, raw, s.Cursor, now, s.Name, s.Space, s.ID); err != nil {
+	if err := s.updateSource(ctx, work.store.Q(ctx), raw, now); err != nil {
 		return err
 	}
 	if err := work.store.Save(ctx, s); err != nil {
 		return err
 	}
-	if err := work.store.Write(ctx, gen.QueryCopyFile, s.Cursor, s.Space, s.ID, old.SyncCursor); err != nil {
+	if err := work.store.Q(ctx).CopyFile(ctx, queries.CopyFileParams{
+		Cursor:         s.Cursor,
+		SpaceID:        s.Space,
+		SourceID:       s.ID,
+		PreviousCursor: old.SyncCursor,
+	}); err != nil {
 		return err
 	}
 	return work.markOutdated(ctx, s.Space, s)
@@ -137,13 +143,13 @@ func validClassifiedChoice(f *property, row attributeChoice) bool {
 	if blankValue(row.Value) {
 		return false
 	}
-	if f.ValueType == "ordered_set" || f.ValueType == "range" {
+	if orderedProperty(f) {
 		return validMemberChoice(f, row)
 	}
 	if row.Point != nil || row.Owner != "" && f.RefRelationProp == "" {
 		return false
 	}
-	return f.ValueType == "relation" || criteria.ValidLiteral(f, row.Value)
+	return propertyControl(f) == "relation" || criteria.ValidLiteral(f, row.Value)
 }
 
 func validMemberChoice(f *property, row attributeChoice) bool {

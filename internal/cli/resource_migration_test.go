@@ -3,7 +3,9 @@ package cli
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -87,8 +89,25 @@ func TestDraftProtectsHistoryAndRollsBack(t *testing.T) {
 	writeDraftFixture(t, first, "UPDATE missing_table SET value=1;")
 	hash()
 	external := t.TempDir()
-	if err := os.Symlink(external, filepath.Join(root, "api")); err != nil {
+	link := filepath.Join(root, "api")
+	if runtime.GOOS == "windows" {
+		// Directory junctions exercise the same escape without symlink privileges.
+		cmd := exec.CommandContext(t.Context(), "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+			"New-Item -ItemType Junction -Path api -Target $env:SF_TEST_TARGET -ErrorAction Stop")
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "SF_TEST_TARGET="+external)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("create junction: %v\n%s", err, out)
+		}
+	} else if err := os.Symlink(external, link); err != nil {
 		t.Fatal(err)
+	}
+	target, err := os.Stat(external)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(link); err != nil || !os.SameFile(info, target) {
+		t.Fatalf("api does not point outside the project: %v", err)
 	}
 	if err := add(); err == nil {
 		t.Fatal("accepted output symlink escaping the project")
@@ -96,7 +115,7 @@ func TestDraftProtectsHistoryAndRollsBack(t *testing.T) {
 	if files, err := os.ReadDir(external); err != nil || len(files) > 0 {
 		t.Fatal("wrote outside the project")
 	}
-	if err := os.Remove(filepath.Join(root, "api")); err != nil {
+	if err := os.Remove(link); err != nil {
 		t.Fatal(err)
 	}
 	existing := filepath.Join(dir, "001_create.sql")

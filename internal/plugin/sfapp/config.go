@@ -20,9 +20,10 @@ type Config struct {
 	plan                                    backend.Plan
 	// Project opts into local reconciliation. With no project, the plugin
 	// only returns files through CodeGeneratorResponse.
-	Project     string
-	legacyFiles map[string][]byte
-	moduleOnly  bool
+	Project       string
+	legacyFiles   map[string][]byte
+	moduleOnly    bool
+	sourceHistory bool
 	// Models is a list of module-relative resource files or directories.
 	// All other FileToGenerate entries are ordinary API inputs.
 	Models []string

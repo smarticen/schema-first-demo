@@ -1,0 +1,48 @@
+// Code generated from sqlc query signatures. DO NOT EDIT.
+package operations
+
+import (
+    "context"
+    "database/sql"
+    queries "{{.GoModule}}/internal/queries"
+)
+
+{{$primary := "SpaceID ItemID Email Digest ParentID SourceID PageID TokenID"}}
+{{$secondary := "ID Email Digest Mutation ExternalID Model OldKey Origin PageKey SchemaID SourceID"}}
+{{range $scope, $groups := .ScopedQueries $primary $secondary}}
+type {{$scope}} string
+{{range $sub, $methods := $groups}}
+{{$receiver := $scope}}
+{{if $sub}}
+{{$receiver = printf "by%sAnd%s" $scope $sub}}
+type {{$receiver}} struct {
+    primary string
+    secondary string
+}
+func (id {{$scope}}) {{$sub}}(key string) {{$receiver}} {
+    return {{$receiver}}{primary: string(id), secondary: key}
+}
+{{end}}
+{{range $methods}}
+{{$result := .ResultType}}
+{{if .ResultFields}}
+    {{if eq (slice $result 0 2) "[]"}}
+        {{$result = printf "[]queries.%s" (slice $result 2)}}
+    {{else}}
+        {{$result = printf "queries.%s" $result}}
+    {{end}}
+{{end}}
+func (s {{$receiver}}) {{.Name}}(ctx context.Context, db queries.Querier, value {{.ValueType}}) {{if $result}}({{$result}}, error){{else}}error{{end}} {
+    return db.{{.Name}}(ctx, queries.{{.ParamType}}{
+        {{if $sub}}
+        {{$scope}}: s.primary,
+        {{$sub}}: s.secondary,
+        {{else}}
+        {{$scope}}: string(s),
+        {{end}}
+        {{.ValueField}}: value,
+    })
+}
+{{end}}
+{{end}}
+{{end}}

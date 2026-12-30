@@ -79,6 +79,10 @@ function SourceProse({
           },
         }),
         keymap.of([...defaultKeymap, ...historyKeymap]),
+        // Normalize Windows clipboard text before the exact declaration round trip.
+        EditorView.clipboardInputFilter.of((text) =>
+          text.replaceAll("\r\n", "\n"),
+        ),
         EditorView.clipboardOutputFilter.of((value, state) => {
           const { from, to } = state.selection.main;
           return from === to

@@ -53,8 +53,15 @@ func renderMigrations(root, db, override string, resources []*codegen.ResourceSp
 }
 
 func renderProjectMigrations(root string, cfg Config, resources []*codegen.ResourceSpec) error {
-	if cfg.sourceSQL() {
-		ddl, metadata, err := migration.ReplaySQLite(filepath.Join(root, sqlRoot, "migrations"), cfg.Name)
+	if cfg.sourceHistory {
+		dir := filepath.Join(root, sqlRoot, "migrations")
+		var ddl, metadata []byte
+		var err error
+		if cfg.DB == "sqlite" {
+			ddl, metadata, err = migration.ReplaySQLite(dir, cfg.Name)
+		} else {
+			ddl, metadata, err = migration.Atlas("atlas").InspectServer(dir, cfg.DB)
+		}
 		if err != nil {
 			return err
 		}

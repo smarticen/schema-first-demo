@@ -1,5 +1,12 @@
+import {
+  AddRow,
+  NamedOptions,
+  RemoveRow,
+  SelectField,
+} from "../components/controls";
+import { propertyControl } from "@gen/wiki/rules";
 import { useState } from "react";
-import { Plus, Trash2, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import type {
   MetaSchema,
   OrderedBranch,
@@ -34,7 +41,15 @@ type EndpointProps = {
   side: "lower" | "upper";
   patch: (range: OrderedRange) => void;
 };
-export function Endpoint({ range, side, branch, patch }: EndpointProps) {
+export function RangeBounds(props: Omit<EndpointProps, "side">) {
+  return (
+    <>
+      <Endpoint {...props} side="lower" />
+      <Endpoint {...props} side="upper" />
+    </>
+  );
+}
+function Endpoint({ range, side, branch, patch }: EndpointProps) {
   const start = side === "lower";
   const name = start ? "起点" : "终点";
   const current = range[side];
@@ -65,11 +80,7 @@ export function Endpoint({ range, side, branch, patch }: EndpointProps) {
           onChange={(e) => change(current?.mode || "closed", e.target.value)}
         >
           {!present && <option value="">重新选择成员</option>}
-          {branch.members.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.label}
-            </option>
-          ))}
+          <NamedOptions items={branch.members} />
         </select>
       )}
     </div>
@@ -116,14 +127,7 @@ function Segment({ range, sets, owners, patch, remove }: SegmentProps) {
             </option>
           ))}
         </select>
-        <button
-          type="button"
-          aria-label="删除区间"
-          className="icon-btn"
-          onClick={remove}
-        >
-          <Trash2 size={14} />
-        </button>
+        <RemoveRow label="删除区间" onClick={remove} />
       </div>
       {chosen && changed && (
         <button
@@ -137,18 +141,7 @@ function Segment({ range, sets, owners, patch, remove }: SegmentProps) {
       )}
       {chosen && !changed && (
         <>
-          <Endpoint
-            range={range}
-            branch={chosen.branch}
-            side="lower"
-            patch={patch}
-          />
-          <Endpoint
-            range={range}
-            branch={chosen.branch}
-            side="upper"
-            patch={patch}
-          />
+          <RangeBounds range={range} branch={chosen.branch} patch={patch} />
           {covered.length > 0 ? (
             <>
               <div className="range-preview" aria-live="polite">
@@ -217,7 +210,7 @@ export function RangeFields({
   const sets = all.filter((s) => s.id === item.orderedSetId);
   const titles = choiceTitles(model.properties);
   const refs = model.properties.filter(
-    (f) => f.valueType === "relation" && f.targetType,
+    (f) => propertyControl(f.valueType) === "relation" && f.targetType,
   );
   const first = sets.find(
     (s) => s.branches.length && (!many || s.ownerId === owner),
@@ -226,25 +219,22 @@ export function RangeFields({
   return (
     <>
       <div className="row">
-        <label className="control">
-          所属对象来自
-          <select
-            className="input"
-            value={item.ownerRelation}
-            onChange={(e) => patch({ ownerRelation: e.target.value })}
-          >
-            <option value="">页面主题自身</option>
-            {refs.map((r) => (
-              <option key={r.key} value={r.key}>
-                {titles.get(r.key)}
-              </option>
-            ))}
-            {item.ownerRelation &&
-              !refs.some((r) => r.key === item.ownerRelation) && (
-                <option value={item.ownerRelation}>重新选择关联</option>
-              )}
-          </select>
-        </label>
+        <SelectField
+          label="所属对象来自"
+          value={item.ownerRelation}
+          onChange={(e) => patch({ ownerRelation: e.target.value })}
+        >
+          <option value="">页面主题自身</option>
+          {refs.map((r) => (
+            <option key={r.key} value={r.key}>
+              {titles.get(r.key)}
+            </option>
+          ))}
+          {item.ownerRelation &&
+            !refs.some((r) => r.key === item.ownerRelation) && (
+              <option value={item.ownerRelation}>重新选择关联</option>
+            )}
+        </SelectField>
         {many && (
           <div className="control">
             定位所属对象
@@ -262,39 +252,34 @@ export function RangeFields({
             />
           </div>
         )}
-        <label className="control">
-          使用清单
-          <select
-            className="input"
-            value={item.orderedSetId}
-            onChange={(e) =>
-              patch({ orderedSetId: e.target.value, ranges: [] })
-            }
-          >
-            <option value="">
-              {ids.size
-                ? "选择清单"
-                : pending
-                  ? "正在核对清单"
-                  : many && !owner
-                    ? "请先定位所属对象"
-                    : "请为该类型添加清单"}
+        <SelectField
+          label="使用清单"
+          value={item.orderedSetId}
+          onChange={(e) => patch({ orderedSetId: e.target.value, ranges: [] })}
+        >
+          <option value="">
+            {ids.size
+              ? "选择清单"
+              : pending
+                ? "正在核对清单"
+                : many && !owner
+                  ? "请先定位所属对象"
+                  : "请为该类型添加清单"}
+          </option>
+          {Array.from(ids, ([id, title]) => (
+            <option key={id} value={id}>
+              {title}
             </option>
-            {Array.from(ids, ([id, title]) => (
-              <option key={id} value={id}>
-                {title}
-              </option>
-            ))}
-            {item.orderedSetId && !ids.has(item.orderedSetId) && (
-              <option value={item.orderedSetId}>
-                {pending ? "正在核对清单" : "请核对清单或所属类型"}
-              </option>
-            )}
-          </select>
-        </label>
+          ))}
+          {item.orderedSetId && !ids.has(item.orderedSetId) && (
+            <option value={item.orderedSetId}>
+              {pending ? "正在核对清单" : "请核对清单或所属类型"}
+            </option>
+          )}
+        </SelectField>
       </div>
       {failed && <small role="alert">部分对象暂时无法读取，请稍后重试。</small>}
-      {item.valueType === "range" && (
+      {propertyControl(item.valueType) === "range" && (
         <>
           {page.controls}
           {page.entries.map(({ value: r, index: i }) => (
@@ -309,9 +294,8 @@ export function RangeFields({
               remove={() => patch({ ranges: reorder(item.ranges, i) })}
             />
           ))}
-          <button
-            type="button"
-            className="plain-action secondary"
+          <AddRow
+            size={14}
             disabled={!branch}
             onClick={() => {
               if (first && branch) {
@@ -320,9 +304,8 @@ export function RangeFields({
               }
             }}
           >
-            <Plus size={14} />
             添加区间
-          </button>
+          </AddRow>
           <small className="muted">
             合并各段覆盖的成员。具体结论仍需原文明确声明。
           </small>

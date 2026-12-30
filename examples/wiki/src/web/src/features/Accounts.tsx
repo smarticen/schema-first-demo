@@ -1,10 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useState,
-  type ReactNode,
-  type SubmitEvent,
-} from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { create } from "@bufbuild/protobuf";
 import { useNavigate } from "react-router";
 import {
@@ -14,7 +8,17 @@ import {
   useTransport,
 } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertDialog, Popover } from "radix-ui";
+import { Popover } from "radix-ui";
+import { ConfirmModal, Options } from "../components/controls";
+import {
+  ChangePasswordForm,
+  ForgotPasswordForm,
+  LoginAccountForm,
+  RegisterAccountForm,
+  ResetPasswordForm,
+  labels,
+  type AuthPage,
+} from "@gen/pages/views/accounts";
 import type { Account, Member } from "@gen/space/v1/space_pb";
 import {
   acceptInvitation,
@@ -22,32 +26,19 @@ import {
   currentAccount,
   forgotPassword,
   listDevLetters,
-  inviteMember,
   loginAccount,
+  inviteMember,
   logoutAccount,
   manageMember,
   registerAccount,
   resetPassword,
 } from "@gen/space/v1/space-SpaceService_connectquery";
+import { roleLabels as roles } from "@gen/wiki/rules";
 import { sessionChangeKey } from "../data/api";
 import { clearDrafts } from "../data/drafts";
 import { message, type WorkspaceProps } from "../app/workspace";
 
-const roles: Record<string, string> = {
-  owner: "所有者",
-  admin: "管理员",
-  editor: "编辑者",
-  viewer: "读者",
-};
 const params = new URLSearchParams(location.hash.slice(1));
-const labels = {
-  login: "登录",
-  register: "注册账号",
-  forgot: "忘记密码",
-  reset: "重置密码",
-};
-type AuthPage = keyof typeof labels;
-
 function Mailbox() {
   const { data, refetch, isError } = useQuery(listDevLetters);
   if (isError || !data) return null;
@@ -99,16 +90,6 @@ export function Gate({ children }: { children: (user: Account) => ReactNode }) {
   );
   const [error, fail] = useState("");
   const [email, edit] = useState("");
-  const login = useMutation(loginAccount, { gcTime: 0 });
-  const register = useMutation(registerAccount, { gcTime: 0 });
-  const forgot = useMutation(forgotPassword);
-  const reset = useMutation(resetPassword, { gcTime: 0 });
-  const busy =
-    login.isPending ||
-    register.isPending ||
-    forgot.isPending ||
-    reset.isPending;
-
   // Keep the active session observer, but never share cached documents across accounts.
   const changeAccount = useCallback(
     (account?: Account) => {
@@ -138,41 +119,13 @@ export function Gate({ children }: { children: (user: Account) => ReactNode }) {
     };
   }, [changeAccount]);
 
-  async function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy) return;
-    const form = event.currentTarget;
-    const fields = new FormData(form);
-    const passphrase = String(fields.get("passphrase") ?? "");
+  const login = useMutation(loginAccount, { gcTime: 0 });
+  const register = useMutation(registerAccount, { gcTime: 0 });
+  const reset = useMutation(resetPassword, { gcTime: 0 });
+  const forgot = useMutation(forgotPassword);
+  async function submit<T>(request: Promise<T>, done: (value: T) => void) {
     try {
-      if (page === "login" || page === "register") {
-        const { account } =
-          page === "login"
-            ? await login.mutateAsync({ email, passphrase })
-            : await register.mutateAsync({
-                email,
-                passphrase,
-                name: String(fields.get("name") ?? ""),
-              });
-        if (!account) throw Error("未获取到账号");
-        changeAccount(account);
-        fail("");
-        show("login");
-        return;
-      }
-      if (page === "reset") {
-        await reset.mutateAsync({
-          token: params.get("reset") ?? "",
-          replacement: String(fields.get("replacement") ?? ""),
-        });
-        void navigate("/", { replace: true });
-        localStorage.removeItem("spaceWikiID");
-        changeAccount();
-        fail("密码已重置，请登录");
-      } else {
-        await forgot.mutateAsync({ email });
-        fail("如账号存在，请查收重置邮件");
-      }
+      done(await request);
       show("login");
     } catch (reason) {
       fail(message(reason));
@@ -182,12 +135,63 @@ export function Gate({ children }: { children: (user: Account) => ReactNode }) {
       reset.reset();
     }
   }
+  function signedIn({ account }: { account?: Account }) {
+    if (!account) throw Error("未获取到账号");
+    changeAccount(account);
+    fail("");
+  }
+  function passwordChanged() {
+    void navigate("/", { replace: true });
+    localStorage.removeItem("spaceWikiID");
+    changeAccount();
+    fail("密码已重置，请登录");
+  }
   if (session.isPending) return null;
   const user = session.data?.account;
   if (user && page !== "reset") {
     if (params.has("invite")) return <Invitation user={user} />;
     return children(user);
   }
+  const status = {
+    busy: [login, register, reset, forgot].some((action) => action.isPending),
+    error: error && <small role="status">{error}</small>,
+  };
+  const address = { ...status, email, edit };
+  const forms = {
+    login: (
+      <LoginAccountForm
+        {...address}
+        onSubmit={(input) => submit(login.mutateAsync(input), signedIn)}
+      />
+    ),
+    register: (
+      <RegisterAccountForm
+        {...address}
+        onSubmit={(input) => submit(register.mutateAsync(input), signedIn)}
+      />
+    ),
+    forgot: (
+      <ForgotPasswordForm
+        {...address}
+        onSubmit={(input) =>
+          submit(forgot.mutateAsync(input), () =>
+            fail("如账号存在，请查收重置邮件"),
+          )
+        }
+      />
+    ),
+    reset: (
+      <ResetPasswordForm
+        {...status}
+        onSubmit={(input) =>
+          submit(
+            reset.mutateAsync({ ...input, token: params.get("reset") ?? "" }),
+            passwordChanged,
+          )
+        }
+      />
+    ),
+  } satisfies Record<AuthPage, ReactNode>;
   const links: AuthPage[] =
     page === "login" ? ["register", "forgot"] : ["login"];
   return (
@@ -196,57 +200,7 @@ export function Gate({ children }: { children: (user: Account) => ReactNode }) {
         <strong>Ares Wiki</strong>
         <h1>{labels[page]}</h1>
         {params.has("invite") && <small>请使用受邀邮箱登录或注册</small>}
-        <form key={page} className="stack" onSubmit={submit}>
-          {page === "register" && (
-            <label>
-              姓名
-              <input
-                autoComplete="name"
-                required
-                className="input"
-                name="name"
-              />
-            </label>
-          )}
-          {page !== "reset" && (
-            <label>
-              邮箱
-              <input
-                type="email"
-                autoComplete="email"
-                required
-                className="input"
-                name="email"
-                value={email}
-                onChange={(event) => edit(event.target.value)}
-              />
-            </label>
-          )}
-          {["login", "register", "reset"].includes(page) && (
-            <label>
-              {page === "reset" ? "新密码" : "密码"}
-              <input
-                required
-                className="input"
-                name={page === "reset" ? "replacement" : "passphrase"}
-                minLength={8}
-                type="password"
-                autoComplete={
-                  page === "login" ? "current-password" : "new-password"
-                }
-                placeholder="至少 8 位"
-              />
-            </label>
-          )}
-          {error && <small role="status">{error}</small>}
-          <button disabled={busy} className="btn btn-primary">
-            {page === "register"
-              ? "注册并登录"
-              : page === "forgot"
-                ? "发送重置邮件"
-                : labels[page]}
-          </button>
-        </form>
+        {forms[page]}
         <div className="row">
           {links.map((name) => (
             <button
@@ -365,37 +319,11 @@ export function ChangeSecret() {
     },
   });
   return (
-    <form
-      className="stack"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const fields = new FormData(event.currentTarget);
-        update.mutate({
-          passphrase: String(fields.get("passphrase") ?? ""),
-          replacement: String(fields.get("replacement") ?? ""),
-        });
-      }}
-    >
-      <input
-        required
-        className="input"
-        type="password"
-        name="passphrase"
-        placeholder="原密码"
-      />
-      <input
-        required
-        minLength={8}
-        className="input"
-        type="password"
-        name="replacement"
-        placeholder="新密码（至少 8 位）"
-      />
-      {update.error?.rawMessage}
-      <button disabled={update.isPending} className="btn btn-primary">
-        保存并重新登录
-      </button>
-    </form>
+    <ChangePasswordForm
+      busy={update.isPending}
+      error={update.error?.rawMessage}
+      onSubmit={update.mutate}
+    />
   );
 }
 const memberActions = {
@@ -404,7 +332,6 @@ const memberActions = {
   transfer: "转让所有权",
   role: "修改权限",
 };
-
 export function Members({
   info,
   open,
@@ -457,13 +384,7 @@ export function Members({
                     review({ member, action: "role", role: event.target.value })
                   }
                 >
-                  {Object.entries(roles)
-
-                    .map(([key, name]) => (
-                      <option key={key} value={key}>
-                        {name}
-                      </option>
-                    ))}
+                  <Options items={roles} />
                 </select>
               ) : (
                 roles[member.role]
@@ -492,39 +413,26 @@ export function Members({
         );
       })}
       {decision && (
-        <AlertDialog.Root open onOpenChange={() => review(null)}>
-          <AlertDialog.Portal>
-            <AlertDialog.Overlay className="fixed inset-0 z-90 bg-black/40 backdrop-blur-xs" />
-            <AlertDialog.Content className="fixed top-1/2 left-1/2 z-100 w-[min(24rem,90vw)] -translate-1/2 rounded-xl bg-(--bg-card) p-6 shadow-xl">
-              <AlertDialog.Title className="text-lg font-semibold">
-                确认{memberActions[decision.action]}？
-              </AlertDialog.Title>
-              <AlertDialog.Description className="mt-2 text-(--fg-secondary) wrap-anywhere">
-                {decision.member.email}
-                {decision.role ? " · " + roles[decision.role] : ""}
-              </AlertDialog.Description>
-              <div className="mt-6 flex justify-end gap-3">
-                <AlertDialog.Cancel className="btn btn-outline">
-                  取消
-                </AlertDialog.Cancel>
-                <AlertDialog.Action
-                  className="btn btn-primary"
-                  onClick={() =>
-                    update.mutate({
-                      spaceId: info.id,
-                      email: decision.member.email,
-                      invitationId: decision.member.invitationId,
-                      action: decision.action,
-                      role: decision.role,
-                    })
-                  }
-                >
-                  确认
-                </AlertDialog.Action>
-              </div>
-            </AlertDialog.Content>
-          </AlertDialog.Portal>
-        </AlertDialog.Root>
+        <ConfirmModal
+          open
+          onClose={() => review(null)}
+          title={"确认" + memberActions[decision.action] + "？"}
+          name={
+            decision.member.email +
+            (decision.role ? " · " + roles[decision.role] : "")
+          }
+          action="确认"
+          tone="primary"
+          onConfirm={() =>
+            update.mutate({
+              spaceId: info.id,
+              email: decision.member.email,
+              invitationId: decision.member.invitationId,
+              action: decision.action,
+              role: decision.role,
+            })
+          }
+        />
       )}
     </div>
   );

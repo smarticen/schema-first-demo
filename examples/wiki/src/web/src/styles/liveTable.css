@@ -1,3 +1,5 @@
+@reference "./theme.css";
+
 .live-table {
   min-width: 0;
   margin-block: 10px 6px;
@@ -11,12 +13,10 @@
   overflow: auto;
 }
 :is(.live-table, .rich-table) table {
-  width: 100%;
+  @apply w-full text-ink text-section;
   table-layout: fixed;
   border-collapse: collapse;
   background: var(--bg);
-  color: var(--fg);
-  font-size: 15px;
   line-height: 1.55;
 }
 :is(.live-table, .rich-table) :is(th, td) {
@@ -33,16 +33,14 @@
   font-weight: 550;
 }
 .live-table textarea {
-  display: block;
+  @apply block w-full wrap-anywhere;
   field-sizing: content;
   min-height: 37px;
   padding: 7px 10px;
   border: 0;
   margin: 0;
-  width: 100%;
   font: inherit;
   resize: none;
-  overflow-wrap: anywhere;
   color: inherit;
   background: transparent;
   scroll-margin-block: 72px;
@@ -55,36 +53,26 @@
   box-shadow: inset 0 0 0 2px var(--ok);
 }
 .live-table .cell-peer {
-  display: block;
+  @apply truncate block max-w-full;
   width: fit-content;
-  max-width: 100%;
   margin-left: auto;
   padding: 0 5px;
   color: var(--ok);
   background: var(--ok-soft);
   font-size: 11px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .live-table-tools {
-  display: flex;
-  flex-wrap: wrap;
+  @apply flex flex-wrap text-quiet;
   gap: 2px;
   margin-top: 3px;
-  color: var(--fg-muted);
 }
 .live-table-tools button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  @apply inline-flex items-center gap-tight text-caption;
   padding: 3px 6px;
-  font-size: 12px;
   border-radius: 4px;
 }
 .live-table-tools button:enabled:hover {
-  background: var(--bg-hover);
-  color: var(--fg);
+  @apply item-hover;
 }
 .live-table-tools button:disabled {
   display: none;

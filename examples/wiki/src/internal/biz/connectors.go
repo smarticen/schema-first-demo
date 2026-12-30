@@ -2,11 +2,12 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"slices"
 	"strings"
 
+	ops "example.com/wiki/gen/operations"
+	queries "example.com/wiki/internal/queries"
 	"golang.org/x/sync/errgroup"
 
 	"example.com/wiki/app/internal/connector"
@@ -78,20 +79,16 @@ func (work *Workspace) importer(ctx context.Context, root *gen.Source, full bool
 		}
 	}
 	r.originals = map[string]string{}
-	err = each(ctx, work.store, gen.QueryMirrorFiles, func(row *sql.Rows) error {
-		var key, parser, sha string
-		if err := row.Scan(&key, &parser, &sha); err != nil {
-			return err
-		}
-		r.originals[key] = sha
-		if parser != ingest.Revision {
-			if parser != "wiki-parser/1" && parser != "wiki-parser/2" && parser != "wiki-parser/3" {
+	err = readRows(work.store.Q(ctx).MirrorFiles(ctx, r.id)).each(func(record queries.MirrorFilesRow) error {
+		r.originals[record.ExternalID] = record.Digest
+		if record.Parser != ingest.Revision {
+			if record.Parser != "wiki-parser/1" && record.Parser != "wiki-parser/2" && record.Parser != "wiki-parser/3" {
 				return invalid("已保存的解析代次不可用，请核对服务版本")
 			}
-			r.retry(key)
+			r.retry(record.ExternalID)
 		}
 		return nil
-	}, r.id)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -105,17 +102,13 @@ func (work *Workspace) importer(ctx context.Context, root *gen.Source, full bool
 // A complete walk must account for every unresolved item, even when a past
 // failure had no known document or when the remote item has since vanished.
 func (r *importRun) retryFailures(ctx context.Context) error {
-	return each(ctx, r.work.store, gen.QueryRetryConnectorIssues, func(row *sql.Rows) error {
-		var key string
-		if err := row.Scan(&key); err != nil {
-			return err
-		}
-		r.problems[key] = true
-		if key != "" {
-			r.retry(key)
+	return readRows(r.work.store.Q(ctx).RetryConnectorIssues(ctx, r.id)).each(func(record string) error {
+		r.problems[record] = true
+		if record != "" {
+			r.retry(record)
 		}
 		return nil
-	}, r.id)
+	})
 }
 
 func (r *importRun) retry(key string) {
@@ -186,7 +179,7 @@ func (batch *syncBatch) pull(ctx context.Context, input *gen.Source, full bool) 
 func (batch *syncBatch) openingFailure(ctx context.Context, root *gen.Source, problem error) error {
 	r := importRun{batch: batch, work: batch.work, root: root, id: root.ID.String()}
 	err := r.transaction(ctx, func(ctx context.Context) error {
-		return batch.work.store.Write(ctx, gen.QueryParentIssue, r.id, "", encodeProblem(problem))
+		return ops.ParentID(r.id).ExternalID("").ParentIssue(ctx, batch.work.store.Q(ctx), encodeProblem(problem))
 	})
 	if err != nil {
 		return err
@@ -259,7 +252,7 @@ func (r *importRun) clearProblems(ctx context.Context) error {
 }
 func (r *importRun) resolve(ctx context.Context, key string) error {
 	delete(r.problems, key)
-	return r.work.store.Write(ctx, gen.QueryResolveParentIssue, r.id, key)
+	return ops.ParentID(r.id).ResolveParentIssue(ctx, r.work.store.Q(ctx), key)
 }
 
 func (r *importRun) retireMissing(ctx context.Context, all bool) error {
@@ -339,11 +332,11 @@ func (work *Workspace) originals(ctx context.Context, space string) ([]*gen.Sour
 	if err != nil {
 		return nil, err
 	}
-	var n int
-	if err = work.store.One(ctx, gen.QueryOriginalCount, space).Scan(&n); err != nil {
+	n, err := work.store.Q(ctx).OriginalCount(ctx, space)
+	if err != nil {
 		return nil, err
 	}
-	if n != len(sources) {
+	if n != int64(len(sources)) {
 		return nil, invalid("原稿清单不完整，已中止发布")
 	}
 	return sources, nil

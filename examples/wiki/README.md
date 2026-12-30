@@ -14,19 +14,62 @@
 
 `task dev` 为含文件解析的请求预留 90 秒。独立部署可设置 `KRATOS_HTTP_TIMEOUT` 和 `KRATOS_GRPC_TIMEOUT`，未配置时默认 5 秒。
 
-首次运行 `task dev` 时请使用空的数据目录。`sf dev` 默认通过[建库脚本](schema/sql/migrations/001_wiki.sql)创建 `data/wiki.db`。同一版本停服后再次运行 `task dev` 会复用原库，保留账号、空间、原件修订和审计记录。自定义数据库路径时，请将 `KRATOS_DATABASE_SOURCE` 设为生成目录之外的绝对路径。示例不支持旧版数据库升级。
+## 选择数据库
 
-注册后自动登录，并会得到可编辑的自然观察手册，包含天空、植物、鸟类、湿地和野外笔记五类共 15 篇文章。每篇配有本地插图、模拟观察表、引用和延伸阅读。点击引用中的「观察原稿」可打开文档库中的协同编辑文档。每个账号都有独立的副本。在「我的空间」创建空白空间或选择模板。进入空间后用左上角的空间菜单切换。业务数据保存在本地 SQLite 数据库中。
+每个 Wiki 服务只连接一个业务库。默认运行 `task dev` 使用 SQLite，首次启动请使用空的数据目录。`sf dev` 默认通过[迁移片段](schema/sql/migrations/001_wiki/)创建 `data/wiki.db`。同一版本停服后再次运行 `task dev` 会复用原库，保留账号、空间、原件修订和审计记录。自定义数据库路径时，请将 `KRATOS_DATABASE_SOURCE` 设为生成目录之外的绝对路径。示例不支持旧版数据库升级。
 
-业务协议在 [proto/api/](proto/api/)，[应用绑定](schema/bindings/app.yaml)声明入口、权限、查询、任务和实时通道。在 [src/internal/biz/](src/internal/biz/) 维护业务和单元测试，在 [src/integration/](src/integration/) 维护集成测试。
+使用 PostgreSQL 时，先准备一个空的开发库及有建表、建函数权限的账户，设置连接地址后启动。以下示例在本机运行，假设已通过 PostgreSQL 客户端配置提供凭据。
 
-[应用入口](src/cmd/server/main.go)在 `bootstrap.Run` 的应用工厂中取得 SQLite 写入进程锁后，再接入[业务](src/internal/biz/workspace.go)和[静态页面](src/web/assets.go)。[src/go.mod](src/go.mod) 通过 `replace example.com/wiki => ../out/wiki` 引用生成模块。禁止手改 `out/wiki/`。
+```sh
+export KRATOS_DATABASE_DRIVER=postgres
+export KRATOS_DATABASE_SOURCE='postgres://localhost:5432/wiki_dev?sslmode=disable'
+task dev
+```
+
+驱动也可写成 `pgx`。`sf dev` 使用上述 URL 应用对应的 Atlas 迁移。若迁移使用独立账号，可另设 `ATLAS_DATABASE_URL`，主机、端口、数据库和搜索路径必须一致。使用键值格式的 pgx DSN 时必须另设 Atlas URL。要回到默认 SQLite，请先停服并清除这三个变量。变更连接不会复制原库中的账号、内容或权限。
+
+[公共迁移片段](schema/sql/migrations/)和 [SQLite](schema/sql/sqlite/migrations/) 或 [PostgreSQL](schema/sql/postgres/migrations/) 的同版本片段按文件名排序后拼接。每种方言独立维护 `atlas.sum`。`task generate` 生成 `out/wiki/internal/data/sql/{sqlite,postgres}/migrations/` 下的完整脚本和校验和。审阅新版本后分别运行 `sf migrate hash --db sqlite` 与 `sf migrate hash --db postgres`。请勿改写已经应用的历史。
+
+运行集成测试前先执行 `task generate`。默认使用临时 SQLite 数据库。要用 PostgreSQL 验证相同的业务用例，请提供独立测试库，账号需有创建 schema 的权限。各用例在独立 schema 中加载完整迁移，结束后清理。
+
+```sh
+WIKI_TEST_DATABASE_URL='postgres://localhost:5432/wiki_test?sslmode=disable' \
+  go -C src test -count=1 -p 1 ./integration ./cmd/server
+```
+
+## 业务与代码
+
+注册后自动登录，并会得到可编辑的自然观察手册，包含天空、植物、鸟类、湿地和野外笔记五类共 15 篇文章。每篇配有本地插图、模拟观察表、引用和延伸阅读。点击引用中的「观察原稿」可打开文档库中的协同编辑文档。每个账号都有独立的副本。在「我的空间」创建空白空间或选择模板。进入空间后用左上角的空间菜单切换。
+
+业务协议在 [proto/api/](proto/api/)，[应用绑定](schema/bindings/app.yaml)声明入口、权限、查询作用域、任务和实时通道。在 [src/internal/biz/](src/internal/biz/) 维护业务和单元测试，在 [src/integration/](src/integration/) 维护集成测试。
+
+[共享查询](schema/sql/queries/)按领域保存。全文检索等差异语句分别放在 [SQLite](schema/sql/sqlite/queries/) 和 [PostgreSQL](schema/sql/postgres/queries/) 目录。sqlc 生成的 Go 方法在同一事务内访问业务数据、全文索引和图文向量。按[检索说明](docs/retrieval.md)接入中文图文编码器后可进行跨模态检索。
+
+[应用入口](src/cmd/server/main.go)在 `bootstrap.Run` 的应用工厂中取得数据库写入进程锁后，再接入[业务](src/internal/biz/workspace.go)和[静态页面](src/web/assets.go)。[src/go.mod](src/go.mod) 通过 `replace example.com/wiki => ../out/wiki` 引用生成模块。禁止手改 `out/wiki/`。
 
 [页面入口](src/web/src/main.tsx)从 `@gen/pages/App` 启动应用。[工作区](src/web/src/app/KnowledgeBase.tsx)注入当前用户、空间和业务视图。插件生成 `@gen/pages/Space`、`Source` 和 `WikiPage`。[新建空间](src/web/src/features/NewSpace.tsx)和[空间设置](src/web/src/features/Manage.tsx)复用空间表单，应用负责模板初始化、上传和原稿版本选择。[阅读与搜索](src/web/src/features/Reader.tsx)组合生成的列表和专用查询。
 
 [空间契约](proto/api/space/v1/space.proto)在 `file_arch.roles` 中定义账号角色、空间角色及继承。各 RPC 只声明所需权限和额外角色限制。插件从同一份模型生成 Go 的 Casbin 策略和浏览器的 CASL 规则。登录响应返回账号角色，成员列表返回当前空间的角色。切换空间时重新读取成员关系。[路由测试](src/web/test/routes.test.ts)覆盖直达编辑页、跨空间访问和业务扩展。
 
-`src/web/src/` 下的 `app/` 维护工作区状态与外壳，`features/` 维护各业务界面，`components/` 放共享组件，`styles/` 放主题与布局。`data/` 负责[跨服务操作](src/web/src/data/api.ts)与[协作编辑](src/web/src/data/collaboration.ts)。
+`src/web/src/` 下的 `app/` 维护工作区状态与外壳，`features/` 维护各业务界面，`styles/` 放主题与布局。`data/` 负责[跨服务操作](src/web/src/data/api.ts)与[协作编辑](src/web/src/data/collaboration.ts)。
+
+### 修改 Wiki 的生成规则
+
+[sf.yaml](sf.yaml) 在 `codegen.custom` 中逐项指定[应用模板](schema/custom_templates/)、输入、JSON Schema 和输出目录。修改后在本目录运行 `task generate`，再运行 `task verify`。模板在构建时读取契约，部署后的程序直接使用生成的 Go 和 TypeScript 模块。工具适配器使用 `mcp` 预设，`skill` 模板生成到 `out/wiki/gen/agent/`。
+
+| 维护入口 | 模板与输出 | 何时修改 |
+| --- | --- | --- |
+| [rules.yaml](schema/wiki/rules.yaml) 和 [约束](schema/wiki/rules.schema.json) | [rules_go](schema/custom_templates/rules_go/) → `gen/wikirules`， [rules_web](schema/custom_templates/rules_web/) → `web/wiki` | 属性类型、角色文案、凭证范围、来源分类和目录版本字段。RPC 权限和错误键从 Protobuf 读取。 |
+| [views.yaml](schema/wiki/views.yaml) 和 [约束](schema/wiki/views.schema.json) | [views](schema/custom_templates/views/) → `web/pages/views` | 账号表单、扩展页入口、工作区依赖的视图与输入初值、来源和蓝图的更新掩码字段。RPC 声明投影和写后失效关系，前端按当前页面选择读取范围。 |
+| [SQL 查询](schema/sql/queries/) 与 sqlc 生成的参数和结果类型 | [operations](schema/custom_templates/operations/) → `gen/operations` | 查询参数变化时核对作用域字段和模板中的选键优先级。 |
+
+**扩展属性类型。** 在 `rules.yaml` 的 `property_types` 中增加一项，例如 `{ id: service_window, label: 服务窗口, control: range }`，即可让新标识复用区间编辑和校验。保留已发布标识的解释，避免重新定义旧范围。Go 和浏览器按控件选择行为，版本比较仍使用原始类型标识。新增控件本身需要补齐两端实现及测试。空间成员通过蓝图编辑器创建属性或调整清单属于运行期操作，无需重新生成应用。
+
+**绑定查询作用域。** `sqlc: true` 让[模板](schema/custom_templates/operations/scopes_gen.go.tmpl)读取 sqlc 生成的签名。对包含两个字段的参数结构，`ScopedQueries` 按主键列表的顺序选取第一个类型为 `string` 的字段。对三个字段的参数结构，再从次键列表中选取另一个字符串字段。剩余字段保留原类型，由调用方传入。缺少匹配键时可直接使用 sqlc 方法。例如 [GetMemberRole](schema/sql/queries/shared_membership.sql) 的参数是 `ID` 和 `Email`，[账号存储](src/internal/biz/state_accounts.go) 通过 `ops.Email(email).GetMemberRole(ctx, data.Q(ctx), space)` 查询成员角色。
+
+多步写入的顺序、事务边界和错误处理由 [Go 业务代码](src/internal/biz/) 维护。例如[发布流程](src/internal/biz/publication.go)使用同一事务的查询句柄，依次清除页面的证据、链接和检索记录，任一步失败立即返回错误。
+
+**接入页面。** [账号页面](src/web/src/features/Accounts.tsx)将生成的表单连接到 Connect-Query，负责登录、注册、密码重置和会话切换。[工作区读取](src/web/src/data/api.ts)先确认成员关系，再把当前空间的主体交给生成的查询函数。扩展页和查询调用复用生成的 RPC 权限判断，服务端仍独立鉴权。[蓝图编辑器](src/web/src/features/BlueprintFields.tsx)用同一个 React 列表组件处理属性与板块的增删、排序和焦点，分别设置默认值和类型切换规则。[事实表单](src/web/src/features/FactForm.tsx)继续核对完整区间和每段证据的原文。
 
 单独调试时用 `npm run check` 检查所有 TSX、数据访问和[类型反例](src/web/test/api.contract.ts)，用 `npm test` 执行前端测试。`npm run build` 检查类型并将页面构建到 `src/web/dist/`。
 
@@ -113,7 +156,7 @@ Wire 注入应用实例，生成模块调用应用的 [RegisterArchitecture](src
 
 [能力对照](docs/capabilities.md)说明生成边界与部署条件。[应用接线](src/internal/biz/architecture.go)把多路来源交给编译器，并确保审计沿用发布事务。
 
-[Protobuf](proto/api/) 声明服务、角色、业务行为和六个只读工具。模板生成的 Go 和 TypeScript 端共享权限及类型。[应用绑定](schema/bindings/app.yaml) 声明 SQL、任务、媒体鉴权及标准 HTTP 处理器挂载点。框架只提供通用扩展接口。[Wiki 业务](src/internal/biz/)管理蓝图、证据与发布，文档协作由标准库和 Yjs 生态组件承载。
+[Protobuf](proto/api/) 声明服务、角色、业务行为和六个只读工具。模板生成的 Go 和 TypeScript 端共享权限及类型。[应用绑定](schema/bindings/app.yaml) 声明 sqlc 数据源、任务、媒体鉴权及标准 HTTP 处理器挂载点。框架只提供通用扩展接口。[Wiki 业务](src/internal/biz/)管理蓝图、证据与发布，文档协作由标准库和 Yjs 生态组件承载。
 
 [Agent 接入](src/cmd/mcp/main.go)使用官方 Go MCP SDK，根据同一接口目录经 Connect 访问已授权空间。见[部署和验证说明](docs/implementation.md)。
 

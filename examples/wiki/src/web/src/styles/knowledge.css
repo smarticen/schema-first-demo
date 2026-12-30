@@ -1,15 +1,13 @@
 /* Directory, page and evidence */
 .title-mark {
-  display: flex;
-  color: var(--fg-secondary);
+  @apply flex text-subtitle;
   margin-bottom: 16px;
 }
 .workspace-title {
   margin-bottom: 29px;
 }
 .workspace-title p {
-  font-size: 15px;
-  color: var(--fg-muted);
+  @apply text-section text-quiet;
   margin-top: 12px;
   line-height: 1.7;
 }
@@ -21,9 +19,8 @@
 .view-tabs .plain-action {
   padding: 9px 1px;
   border-radius: 0;
-  color: var(--fg-muted);
+  @apply text-quiet text-control;
   gap: 7px;
-  font-size: 14px;
   border-bottom: 2px solid transparent;
 }
 .view-tabs .plain-action:hover {
@@ -37,8 +34,7 @@
 }
 .intro {
   padding: 38px 0;
-  display: flex;
-  flex-direction: column;
+  @apply control-stack;
   gap: 14px;
 }
 .intro p {
@@ -50,16 +46,16 @@
   grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr));
   margin: 16px -6px 42px;
 }
+.category,
+.page-row {
+  @apply control-row min-w-zero;
+}
 .category {
-  display: flex;
-  min-width: 0;
-  align-items: center;
   gap: 9px;
-  color: var(--fg);
+  @apply text-ink text-section;
   height: 44px;
   padding: 8px 10px;
   border-radius: 6px;
-  font-size: 15px;
   font-weight: 500;
 }
 .category svg,
@@ -68,7 +64,7 @@
 }
 .category > span:nth-last-child(2) {
   margin-left: auto;
-  font-size: 13px;
+  @apply text-detail;
   font-weight: 400;
 }
 .category svg:last-child {
@@ -87,11 +83,8 @@
   font-weight: 600;
 }
 .page-row {
-  display: flex;
-  align-items: center;
   gap: 11px;
   padding: 13px 6px;
-  min-width: 0;
   min-height: 45px;
   border-bottom: 1px solid var(--border);
   color: var(--fg);
@@ -109,9 +102,7 @@
   font-weight: 500;
 }
 .page-row small {
-  color: var(--fg-muted);
-  flex: 1;
-  font-size: 13px;
+  @apply text-quiet flex-1 text-detail;
 }
 .page-row time {
   margin-left: auto;
@@ -120,11 +111,7 @@
 }
 .status-label,
 .scopes span {
-  font-size: 12px;
-  color: var(--fg-secondary);
-  display: inline-flex;
-  gap: 4px;
-  align-items: center;
+  @apply text-caption text-subtitle inline-flex gap-tight items-center;
   background: var(--bg-subtle);
   border-radius: 4px;
   padding: 2px 7px;
@@ -147,9 +134,7 @@
   color: var(--warn);
 }
 .facets {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
+  @apply flex gap-group flex-wrap;
   align-items: end;
   margin: 24px 0;
 }
@@ -161,33 +146,24 @@
   max-width: 360px;
 }
 .facets .input {
-  max-width: 100%;
-  font-size: 13px;
+  @apply max-w-full text-detail;
 }
 .relation-filter {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
+  @apply control-row gap-compact min-w-zero;
 }
 .relation-filter .owner-picker {
-  min-width: 0;
-  flex: 1;
+  @apply min-w-zero flex-1;
 }
 .relation-filter .plain-action {
   flex: none;
 }
 .facets .chips button {
-  max-width: 100%;
+  @apply max-w-full wrap-anywhere;
   white-space: normal;
-  overflow-wrap: anywhere;
 }
 .chips {
-  display: flex;
-  flex-wrap: wrap;
+  @apply control-row flex-wrap text-detail;
   gap: 5px;
-  align-items: center;
-  font-size: 13px;
   margin-bottom: 3px;
 }
 .chips span {
@@ -204,8 +180,7 @@
   background: var(--accent-soft);
 }
 .list-header {
-  font-size: 12px;
-  color: var(--fg-muted);
+  @apply text-caption text-quiet;
   border-bottom: 1px solid var(--border);
   padding: 8px 6px;
 }
@@ -221,16 +196,11 @@
   line-height: var(--body-line);
 }
 .page-metadata {
-  display: flex;
+  @apply control-row max-w-full whitespace-nowrap text-detail text-quiet;
   gap: 16px;
-  max-width: 100%;
-  white-space: nowrap;
   overflow-x: auto;
   scrollbar-width: thin;
   padding-block: 3px 5px;
-  align-items: center;
-  font-size: 13px;
-  color: var(--fg-muted);
   margin: 12px 0 20px;
 }
 .page-metadata > * {
@@ -259,11 +229,9 @@
 }
 .reader-body h2,
 .prose h1 {
-  font-size: var(--heading-2);
+  @apply section-heading;
   margin: 1.1em 0 1px;
   padding: 3px 2px;
-  line-height: var(--heading-line);
-  font-weight: var(--heading-weight);
 }
 .prose h3,
 .prose h4 {
@@ -302,20 +270,16 @@
   text-align: center;
 }
 .prose .illustration-label {
-  color: var(--fg-muted);
-  font-size: 13px;
+  @apply text-quiet text-detail;
 }
 .prose {
-  overflow-wrap: anywhere;
-  min-width: 0;
+  @apply wrap-anywhere min-w-zero;
   line-height: var(--body-line);
 }
 .prose pre {
-  white-space: pre-wrap;
+  @apply inset-panel whitespace-pre-wrap;
   overflow: auto;
-  background: var(--bg-subtle);
   padding: 15px 18px;
-  border-radius: 6px;
   margin: 14px 0;
 }
 .prose pre code {
@@ -342,8 +306,7 @@
   scroll-margin-top: 68px;
 }
 .statement-content {
-  flex: 1;
-  min-width: 0;
+  @apply flex-1 min-w-zero;
 }
 .statement .step {
   padding-top: 2px;
@@ -352,33 +315,27 @@
 }
 .statement-note {
   justify-content: flex-start;
-  font-size: 13px;
-  color: var(--fg-muted);
+  @apply text-detail text-quiet;
   margin-top: 5px;
 }
 .edit-original,
 .prose .edit-original {
-  display: inline-flex;
-  align-items: center;
+  @apply inline-flex items-center text-detail text-quiet whitespace-nowrap;
   vertical-align: middle;
   gap: 5px;
   padding: 3px 6px;
   min-height: 26px;
-  font-size: 13px;
   line-height: 1.4;
   font-weight: 400;
-  color: var(--fg-muted);
   border: none;
   border-radius: 5px;
-  white-space: nowrap;
 }
 .refs + .edit-original {
   margin-left: 6px;
 }
 .edit-original:is(:hover, :focus-visible),
 .prose .edit-original:is(:hover, :focus-visible) {
-  background: var(--bg-hover);
-  color: var(--fg);
+  @apply item-hover;
 }
 @media (pointer: coarse) {
   .edit-original,
@@ -418,10 +375,7 @@
 .scopes,
 .result-status,
 .result-citations {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
+  @apply control-row flex-wrap gap-compact;
   margin-bottom: 5px;
 }
 .scopes:empty,
@@ -429,7 +383,7 @@
   display: none;
 }
 .proofs {
-  font-size: 13px;
+  @apply text-detail;
   margin-top: 8px;
 }
 .backlinks {
@@ -447,7 +401,7 @@
   margin-top: 20px;
 }
 .incoming h3 {
-  font-size: 14px;
+  @apply text-control;
   margin-bottom: 6px;
 }
 .incoming h3 small {
@@ -461,12 +415,10 @@
   flex: 1;
 }
 .file-preview .row.secondary {
-  font-size: 13px;
+  @apply text-detail;
 }
 .verbatim {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: 15px;
+  @apply whitespace-pre-wrap wrap-anywhere text-section;
   line-height: 1.8;
   margin-top: 8px;
 }
@@ -485,7 +437,7 @@
 .sheet table {
   background: var(--bg);
   border-collapse: collapse;
-  font-size: 14px;
+  @apply text-control;
 }
 .sheet :is(th, td) {
   border: 1px solid var(--border-strong);
@@ -493,12 +445,10 @@
   padding: 7px 11px;
   min-width: 92px;
   max-width: 390px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  @apply whitespace-pre-wrap wrap-anywhere;
 }
 .sheet small {
-  display: block;
-  color: var(--fg-muted);
+  @apply block text-quiet;
   font-size: 11px;
 }
 .sheet tr:has(td):hover {
@@ -539,14 +489,12 @@
   max-height: 245px;
 }
 .asset figcaption {
-  flex-wrap: wrap;
+  @apply flex-wrap gap-compact;
   margin-top: 3px;
-  gap: 6px;
   align-items: start;
 }
 .asset figcaption :is(button, a, summary) {
-  font-size: 12px;
-  color: var(--fg-muted);
+  @apply text-caption text-quiet;
 }
 .asset details .stack {
   padding: 8px 0;
@@ -555,9 +503,7 @@
   max-width: 1060px;
 }
 .search-field {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+  @apply control-row gap-field;
   border: 1px solid var(--border-strong);
   border-radius: 9px;
   box-shadow: 0 2px 6px #0f0f0f06;
@@ -587,17 +533,14 @@
   margin: 18px 0 32px;
 }
 .clear-search-filters {
-  font-size: 13px;
-  color: var(--fg-muted);
-  white-space: nowrap;
+  @apply text-detail text-quiet whitespace-nowrap;
 }
 .search-facets > svg {
   color: var(--fg-muted);
   margin-bottom: 10px;
 }
 .search-instructions {
-  font-size: 14px;
-  color: var(--fg-muted);
+  @apply text-control text-quiet;
   line-height: 1.8;
 }
 .search-page .notice {
@@ -609,8 +552,7 @@
 }
 .hit-group > details {
   padding-top: 12px;
-  color: var(--fg-muted);
-  font-size: 14px;
+  @apply text-quiet text-control;
 }
 .hit-group > details .result-item {
   border-left: 2px solid var(--border);
@@ -619,9 +561,7 @@
   color: var(--fg);
 }
 .result-status {
-  font-size: 12px;
-  color: var(--fg-muted);
-  gap: 8px;
+  @apply text-caption text-quiet gap-control;
 }
 .result-item h3 {
   font-size: 19px;
@@ -638,24 +578,16 @@
   margin-left: 4px;
 }
 .snippet {
-  overflow-wrap: anywhere;
-  font-size: 15px;
+  @apply wrap-anywhere text-section whitespace-pre-wrap text-subtitle;
   line-height: 1.8;
-  white-space: pre-wrap;
-  color: var(--fg-secondary);
 }
 .snippet :is(p, pre, blockquote) {
   margin-block: 0;
   white-space: pre-wrap;
 }
 .snippet-photo {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+  @apply control-row gap-group text-subtitle text-control wrap-anywhere;
   margin: 10px 0;
-  color: var(--fg-secondary);
-  font-size: 14px;
-  overflow-wrap: anywhere;
 }
 .snippet-photo img {
   flex-shrink: 0;
@@ -675,14 +607,12 @@
 }
 .result-citations {
   margin-top: 9px;
-  gap: 12px;
+  @apply gap-group;
 }
 .result-citations button {
-  max-width: 100%;
+  @apply max-w-full wrap-anywhere text-detail;
   text-align: left;
-  overflow-wrap: anywhere;
   color: var(--accent);
-  font-size: 13px;
 }
 @media (hover: none) {
   .review {
@@ -709,10 +639,10 @@
     margin-top: 10px;
   }
   .view-tabs {
-    gap: 10px;
+    @apply gap-field;
   }
   .view-tabs .plain-action {
-    font-size: 13px;
+    @apply text-detail;
   }
   .view-tabs > .push.muted {
     flex-basis: 100%;
@@ -727,7 +657,7 @@
   }
   .search-field {
     padding: 7px;
-    gap: 4px;
+    @apply gap-tight;
   }
   .search-field > svg {
     display: none;
@@ -770,7 +700,7 @@
 }
 .fact-compose p,
 .fact-compose .check {
-  font-size: 13px;
+  @apply text-detail;
   line-height: 1.65;
   margin-top: 6px;
 }
@@ -778,25 +708,18 @@
   grid-template-columns: minmax(0, 1fr);
 }
 .fact-response {
-  background: var(--bg-hover);
-  color: var(--fg);
+  @apply item-hover text-control wrap-anywhere;
   margin: 10px 0 14px;
   padding: 14px 17px;
   border-radius: 6px;
-  font-size: 14px;
   line-height: 1.5;
-  overflow-wrap: anywhere;
 }
 .fact-heading,
 .fact-value {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  @apply control-row gap-control flex-wrap;
 }
 .fact-heading > svg {
-  flex: none;
-  color: var(--fg-secondary);
+  @apply flex-none text-subtitle;
 }
 .fact-certain {
   background: color-mix(in srgb, #278355 8%, var(--bg));
@@ -811,7 +734,7 @@
   color: #be7717;
 }
 .fact-heading .muted {
-  font-size: 12px;
+  @apply text-caption;
 }
 .fact-value {
   justify-content: space-between;
@@ -833,63 +756,52 @@
   margin: 8px 0 0;
 }
 .fact-response small {
-  display: block;
-  color: var(--fg-secondary);
+  @apply block text-subtitle;
   margin-top: 8px;
 }
 .fact-response button {
-  font-size: 13px;
+  @apply text-detail;
 }
 
 .popular-links {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
+  @apply control-row flex-wrap gap-tight;
   padding: 8px 0;
 }
 .popular-links h2 {
-  font-size: 13px;
+  @apply text-detail text-quiet;
   font-weight: 500;
-  color: var(--fg-muted);
   margin-right: 6px;
 }
 .popular-links a {
-  font-size: 13px;
+  @apply text-detail;
   max-width: min(240px, 100%);
 }
 .popular-links small {
-  color: var(--fg-muted);
-  font-size: 12px;
+  @apply text-quiet text-caption;
 }
 
 .search-guidance {
-  color: var(--fg-muted);
+  @apply text-quiet text-detail;
   margin: 18px 0 8px;
-  font-size: 13px;
   line-height: 1.65;
 }
 .search-page .references-title {
-  color: var(--fg-secondary);
-  font-size: 14px;
+  @apply text-subtitle text-control;
   font-weight: 600;
   margin: 22px 0 10px;
 }
 .reference-cards {
-  display: grid;
+  @apply grid gap-control;
   grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr));
-  gap: 8px;
 }
 .reference-cards button {
-  display: grid;
+  @apply grid items-center text-control;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
   gap: 9px;
   text-align: left;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  font-size: 14px;
 }
 .reference-cards button:hover,
 .reference-cards button:focus-visible {
@@ -899,15 +811,12 @@
   color: var(--fg-muted);
 }
 .reference-cards :is(strong, small) {
-  display: block;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  white-space: nowrap;
+  @apply truncate block;
 }
 .reference-cards strong {
   font-weight: 550;
 }
 .reference-cards small {
   margin-top: 3px;
-  font-size: 12px;
+  @apply text-caption;
 }

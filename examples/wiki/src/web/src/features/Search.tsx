@@ -2,11 +2,12 @@ import { FactForm } from "./FactForm";
 import { Decision } from "./FactDecision";
 import { SearchSnippet } from "./SearchSnippet";
 import { useState, useRef, useEffect, useEffectEvent } from "react";
-import { OriginalLink, editableOriginals, originalFor } from "./OriginalLink";
+import { OriginalLink, originalPicker } from "./OriginalLink";
 import type { LibraryItem } from "@gen/wiki/v1/wiki_pb";
 import { ReferenceCards } from "./ReferenceCards";
 import { callUnaryMethod, useTransport } from "@connectrpc/connect-query";
 import { skipToken, useQuery } from "@tanstack/react-query";
+import { activeReadOptions } from "@gen/sdk";
 import { visibleData } from "../data/queryAccess";
 import {
   ImagePlus,
@@ -24,7 +25,8 @@ import type {
   SearchKnowledgeRequest,
 } from "@gen/retrieval/v1/retrieval_pb";
 import type { MetaSchema } from "@gen/metaschema/v1/metaschema_pb";
-import { message, type WorkspaceProps } from "../app/workspace";
+import { SelectField } from "../components/controls";
+import { groupByKey, message, type WorkspaceProps } from "../app/workspace";
 import { Asset, locate, splitRef } from "./Raw";
 import { Quality, Facets } from "./Directory";
 import { image } from "../data/api";
@@ -149,29 +151,11 @@ function Results({
     知识页: wiki.length,
     原始资料: raw.length,
   };
-  const groups = new Map<string, SearchHit[]>();
-  for (const hit of rows) {
-    const key = hit.pageId || hit.sourceId + "@" + hit.version;
-    const current = groups.get(key);
-    if (current) current.push(hit);
-    else groups.set(key, [hit]);
-  }
-  // Place a single shortcut next to the visible hit for this exact
-  // revision. Expanding other hits must not duplicate the same action.
-  const originals = editableOriginals(props.info);
-  const links = new Map<SearchHit, LibraryItem>();
-  for (const hits of groups.values()) {
-    const primary = hits[0]!;
-    const doc = originalFor(
-      originals,
-      primary.citationIds,
-      data.resolvedSources,
-    );
-    if (doc) {
-      links.set(primary, doc);
-      originals.delete(doc.id + "@" + doc.version);
-    }
-  }
+  const groups = groupByKey(
+    rows,
+    (hit) => hit.pageId || hit.sourceId + "@" + hit.version,
+  );
+  const original = originalPicker(props.info, data.resolvedSources);
   const index = mode.includes("multimodal-rrf")
     ? "图文向量融合"
     : mode.includes("image-similarity")
@@ -240,7 +224,7 @@ function Results({
           {Array.from(groups, ([key, hits]) => (
             <section key={key} className="hit-group">
               <Details
-                original={links.get(hits[0]!)}
+                original={original(hits[0]!.citationIds)}
                 {...{ hit: hits[0]!, data, props, schema }}
               />
               {hits.length > 1 && (
@@ -301,10 +285,7 @@ export function Ask(props: WorkspaceProps) {
             signal,
           })
       : skipToken,
-    gcTime: 0,
-    retry: false,
-    refetchOnWindowFocus: "always",
-    refetchOnReconnect: "always",
+    ...activeReadOptions,
   });
   const { isFetching, error } = result;
   const data = visibleData(
@@ -357,6 +338,35 @@ export function Ask(props: WorkspaceProps) {
     const timer = setTimeout(update, delay);
     return () => clearTimeout(timer);
   }, [updating, delay, text, type, sourceId, fields, photo]);
+  function filter(
+    label: string,
+    all: string,
+    options: { id: string; name: string }[],
+    value: string,
+    apply: (id: string) => void,
+  ) {
+    return (
+      <SelectField
+        label={label}
+        value={value}
+        onChange={(e) => {
+          apply(e.target.value);
+          invalidate();
+        }}
+      >
+        <option value="">{all}</option>
+        {options.map(({ id, name }) => (
+          <option key={id} value={id}>
+            {name}
+          </option>
+        ))}
+      </SelectField>
+    );
+  }
+  function chooseType(id: string) {
+    choose(id);
+    set({});
+  }
   async function attach(file?: File) {
     if (!file) return;
     if (
@@ -483,45 +493,9 @@ export function Ask(props: WorkspaceProps) {
       </form>
       <div className="facets search-facets">
         <SlidersHorizontal size={16} />
-        <label className="control">
-          页面类型
-          <select
-            className="input"
-            value={type}
-            onChange={(e) => {
-              choose(e.target.value);
-              set({});
-              invalidate();
-            }}
-          >
-            <option value="">所有类型</option>
-            {groups.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {info.sources.length > 0 && (
-          <label className="control">
-            来源
-            <select
-              className="input"
-              value={sourceId}
-              onChange={(e) => {
-                source(e.target.value);
-                invalidate();
-              }}
-            >
-              <option value="">所有来源</option>
-              {info.sources.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+        {filter("页面类型", "所有类型", groups, type, chooseType)}
+        {info.sources.length > 0 &&
+          filter("来源", "所有来源", info.sources, sourceId, source)}
         {schema && (
           <Facets
             key={type}
@@ -538,9 +512,8 @@ export function Ask(props: WorkspaceProps) {
             type="button"
             className="plain-action clear-search-filters"
             onClick={() => {
-              choose("");
+              chooseType("");
               source("");
-              set({});
               invalidate();
             }}
           >
@@ -557,8 +530,7 @@ export function Ask(props: WorkspaceProps) {
               type="button"
               className="plain-action"
               onClick={() => {
-                choose("");
-                set({});
+                chooseType("");
                 submit(undefined);
               }}
             >

@@ -196,3 +196,23 @@ func TestInventoryCheckpointPrecedesDownload(t *testing.T) {
 		})
 	}
 }
+
+func TestSuspensionPreservesEarlierErrorAndOnlyMarksParentOnce(t *testing.T) {
+	var suspended []string
+	walk := (&client{}).traversal(nil, Sink{Suspend: func(id string) error {
+		suspended = append(suspended, id)
+		return nil
+	}})
+	for range 2 {
+		if err := walk.collectionResult("parent", fmt.Errorf("collection: %w", ErrLost)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(suspended) != 1 || suspended[0] != "parent" || walk.complete(nil) != ErrIncomplete {
+		t.Fatalf("unexpected suspension %v", suspended)
+	}
+	failure := errors.New("inventory interrupted")
+	if err := walk.complete(walk.collectionResult("sibling", failure)); err != failure || len(suspended) != 1 {
+		t.Fatalf("unexpected inventory result %v, %v", err, suspended)
+	}
+}

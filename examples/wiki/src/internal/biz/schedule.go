@@ -2,16 +2,14 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"log/slog"
 	"os"
 	"strings"
 	"time"
 
+	queries "example.com/wiki/internal/queries"
 	"github.com/robfig/cron/v3"
 	"golang.org/x/sync/errgroup"
-
-	gen "example.com/wiki/internal/biz"
 )
 
 // The worker budget is independent of HTTP waiters and individual parser
@@ -30,14 +28,10 @@ func refreshBudget() time.Duration {
 func (work *Workspace) dueSpaces(ctx context.Context, now time.Time) ([]string, error) {
 	minute := now.Truncate(time.Minute)
 	var due []string
-	err := each(ctx, work.store, gen.QueryScheduledSpaces, func(rows *sql.Rows) error {
-		var id, schedule string
-		if err := rows.Scan(&id, &schedule); err != nil {
-			return err
-		}
-		rule, err := cron.ParseStandard(schedule)
+	err := readRows(work.store.Q(ctx).ScheduledSpaces(ctx)).each(func(record queries.ScheduledSpacesRow) error {
+		rule, err := cron.ParseStandard(record.RefreshSchedule)
 		if err == nil && rule.Next(minute.Add(-time.Minute)).Equal(minute) {
-			due = append(due, id)
+			due = append(due, record.ID)
 		}
 		return nil
 	})

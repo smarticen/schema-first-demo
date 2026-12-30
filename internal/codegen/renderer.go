@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"go/format"
 	"io/fs"
@@ -26,6 +27,8 @@ func TemplateFuncMap() template.FuncMap {
 		"join":             strings.Join,
 		"quote":            func(s string) string { return fmt.Sprintf("%q", s) },
 		"quoteAll":         quoteAll,
+		"toJSON":           toJSONValue,
+		"fail":             func(msg string) (string, error) { return "", fmt.Errorf("%s", msg) },
 		"sqlIDType":        sqlIDType,
 		"sqlTimestampType": sqlTimestampType,
 		"sqlIntType":       sqlIntType,
@@ -40,6 +43,14 @@ func TemplateFuncMap() template.FuncMap {
 		"add":              func(a, b int) int { return a + b },
 		"hasPolicyAny":     hasPolicyAny,
 	}
+}
+
+func toJSONValue(v any) (string, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
 }
 
 func quoteAll(items []string) []string {
@@ -133,6 +144,10 @@ func RenderPreset(preset string, model *ProjectModel) (outName string, body []by
 // RenderCustomDir writes the same files that the standalone template plugin
 // emits, rooted at outDir. A template cannot escape through a nested symlink.
 func RenderCustomDir(templateDir, outDir string, model *ProjectModel) error {
+	return renderCustomDir(templateDir, outDir, model, CustomTemplate{})
+}
+
+func renderCustomDir(templateDir, outDir string, model *ProjectModel, ct CustomTemplate) error {
 	if err := os.MkdirAll(outDir, 0755); err != nil {
 		return err
 	}
@@ -142,6 +157,13 @@ func RenderCustomDir(templateDir, outDir string, model *ProjectModel) error {
 	}
 	defer func() { _ = root.Close() }()
 	return RenderTemplates(templateDir, model, func(name string, body []byte) error {
+		// Only now have both the template path and service placeholders been resolved.
+		if ct.SQLC {
+			dest := filepath.Join(ct.Out, name)
+			if sqlcOwnsOutput(dest) {
+				return fmt.Errorf("output %q is reserved for sqlc", filepath.ToSlash(dest))
+			}
+		}
 		path := filepath.FromSlash(name)
 		if err := root.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			return err
@@ -150,14 +172,39 @@ func RenderCustomDir(templateDir, outDir string, model *ProjectModel) error {
 	})
 }
 
-// RenderTemplates expands __service__ once per service. All other files
-// receive the project model. Both CLI and protoc use this implementation.
+// RenderTemplates renders all *.tmpl files under dir, expanding __service__
+// once per service and passing the project model to all other templates.
+// Files ending in .partial are loaded into the shared template set before
+// rendering and are not emitted. Both CLI and protoc use this implementation.
 func RenderTemplates(dir string, model *ProjectModel, emit func(string, []byte) error) error {
-	seen := map[string]string{}
-	return filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || !strings.HasSuffix(entry.Name(), ".tmpl") {
+	base := template.New("__base__").Funcs(TemplateFuncMap())
+	var files []string
+	if err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
 			return err
 		}
+		switch {
+		case strings.HasSuffix(entry.Name(), ".partial"):
+			rel, err := filepath.Rel(dir, path)
+			if err != nil {
+				return err
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if _, err := base.New(filepath.ToSlash(rel)).Parse(string(raw)); err != nil {
+				return fmt.Errorf("parse partial template %s: %w", rel, err)
+			}
+		case strings.HasSuffix(entry.Name(), ".tmpl"):
+			files = append(files, path)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	seen := map[string]string{}
+	for _, path := range files {
 		rel, err := filepath.Rel(dir, path)
 		if err != nil {
 			return err
@@ -166,7 +213,11 @@ func RenderTemplates(dir string, model *ProjectModel, emit func(string, []byte) 
 		if err != nil {
 			return err
 		}
-		t, err := template.New(rel).Funcs(TemplateFuncMap()).Parse(string(raw))
+		t, err := base.Clone()
+		if err != nil {
+			return err
+		}
+		t, err = t.New(filepath.ToSlash(rel)).Parse(string(raw))
 		if err != nil {
 			return fmt.Errorf("parse custom template %s: %w", rel, err)
 		}
@@ -194,7 +245,10 @@ func RenderTemplates(dir string, model *ProjectModel, emit func(string, []byte) 
 			return emit(name, body)
 		}
 		if !strings.Contains(out, "__service__") {
-			return render(out, model)
+			if err := render(out, model); err != nil {
+				return err
+			}
+			continue
 		}
 		for _, svc := range model.Services {
 			context := serviceRenderCtx{Project: model, Service: svc, Dialect: model.DB}
@@ -202,6 +256,6 @@ func RenderTemplates(dir string, model *ProjectModel, emit func(string, []byte) 
 				return err
 			}
 		}
-		return nil
-	})
+	}
+	return nil
 }

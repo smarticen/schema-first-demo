@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"example.com/wiki/gen/wikirules"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 )
 
@@ -146,7 +147,7 @@ func (c *Catalog) addType(t *meta.MetaSchema) error {
 }
 
 func (c *Catalog) validateField(f *meta.PropertyDef, fields map[string]*meta.PropertyDef) error {
-	if f.ValueType != "ordered_set" && f.ValueType != "range" {
+	if !wikirules.OrderedProperty(f.ValueType) {
 		if f.OrderedSetId != "" || len(f.Ranges) != 0 || f.OwnerRelation != "" {
 			return fmt.Errorf("普通属性不能同时承担有序成员含义 %s", f.Label)
 		}
@@ -155,7 +156,7 @@ func (c *Catalog) validateField(f *meta.PropertyDef, fields map[string]*meta.Pro
 	if !c.hasSet(f.OrderedSetId) || !validOwner(f.OwnerRelation, fields) {
 		return fmt.Errorf("请检查「%s」的所属对象和有序清单", f.Label)
 	}
-	if f.ValueType == "ordered_set" {
+	if wikirules.PropertyControl(f.ValueType) == "ordered_set" {
 		if len(f.Ranges) != 0 {
 			return fmt.Errorf("成员属性不能同时指定区间 %s", f.Label)
 		}

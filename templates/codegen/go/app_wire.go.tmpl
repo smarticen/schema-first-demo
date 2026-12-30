@@ -23,5 +23,5 @@ import (
 
 // Group the layers so worker-only applications can leave the public service set empty.
 func wireApp(*conf.Server, {{if ne .DB "none"}}*conf.Data, {{end}}*slog.Logger, biz.Factory, fs.FS) (*kratos.App, func(), error) {
-	panic(wire.Build(biz.ProvideApplication,wire.Struct(new(biz.Dependencies), "*"),{{if .Bindings.Queries}}wire.Bind(new(biz.Statements),new(*data.Data)),{{end}} wire.NewSet(server.NewWebOptions, server.NewRegistrar, server.NewProtoValidator, server.NewGRPCServer, server.NewHTTPServer, {{if ne .DB "none"}}data.ProviderSet, {{end}}biz.ProviderSet, service.ProviderSet), newApp))
+	panic(wire.Build(biz.ProvideApplication,wire.Struct(new(biz.Dependencies), "*"),{{if or .Bindings.SQLC .Bindings.Queries}}wire.Bind(new(biz.Statements),new(*data.Data)),{{end}} wire.NewSet(server.NewWebOptions, server.NewRegistrar, server.NewProtoValidator, server.NewGRPCServer, server.NewHTTPServer, {{if ne .DB "none"}}data.ProviderSet, {{end}}biz.ProviderSet, service.ProviderSet), newApp))
 }

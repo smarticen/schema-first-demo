@@ -48,7 +48,7 @@ func addResource(projectDir, rawName, fieldsCSV string, softDelete, withMigratio
 		if !softDelete {
 			return fmt.Errorf("managed CRUD requires soft delete")
 		}
-		if dirExists(migrationDir(absDir)) && !fileExists(filepath.Join(filepath.Dir(migrationDir(absDir)), "crud-model.json")) {
+		if dirExists(cfg.migrationDir(absDir)) && !fileExists(filepath.Join(filepath.Dir(cfg.migrationDir(absDir)), "crud-model.json")) {
 			return fmt.Errorf("existing application-owned SQL requires a manual migration")
 		}
 	} else if withMigration && (cfg.plan().NodeServer() || cfg.DB != "sqlite") {

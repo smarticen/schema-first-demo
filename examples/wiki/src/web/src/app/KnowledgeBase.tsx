@@ -1,26 +1,15 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Dialog } from "radix-ui";
-import { X } from "lucide-react";
+import { PaperDialog } from "../components/controls";
 import type { Account } from "@gen/space/v1/space_pb";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { Application, useAppRoute, pageLink } from "@gen/pages/App";
 import Home from "../features/Home";
 import type { PageRoute } from "@gen/pages/controls";
 import { can } from "@gen/sdk";
-import {
-  createSpace,
-  issueAgentToken,
-  listMembers,
-} from "@gen/space/v1/space-SpaceService_connectquery";
-import {
-  listLibrary,
-  listWikiPages,
-  spaceGraph,
-} from "@gen/wiki/v1/wiki-WikiService_connectquery";
-import { searchKnowledge } from "@gen/retrieval/v1/retrieval-RetrievalService_connectquery";
-import { triggerRefresh } from "@gen/refresh/v1/refresh-RefreshService_connectquery";
-import { createMetaSchema } from "@gen/metaschema/v1/metaschema-MetaSchemaService_connectquery";
+import { createSpace } from "@gen/space/v1/space-SpaceService_connectquery";
+import { listLibrary } from "@gen/wiki/v1/wiki-WikiService_connectquery";
+import { extensions } from "@gen/pages/views/workspace";
 import { accountAccess, directoryPage, readPage } from "../data/api";
 import { activeRead, visibleData } from "../data/queryAccess";
 import { useWorkspaceAccess } from "./useWorkspaceAccess";
@@ -273,42 +262,28 @@ function OpenSpace({
       );
     }
     return (
-      <Dialog.Root
+      <PaperDialog
         open
-        onOpenChange={(next) => {
-          if (!next) open(null);
-        }}
+        onClose={() => open(null)}
+        title={dialog.kind === "新建空间" ? "新建知识空间" : dialog.kind}
+        contentClassName={
+          "paper-dialog flush " + (dialog.kind === "来源" ? "drawer" : "")
+        }
+        headerClassName="flex items-center justify-between gap-3 border-b border-solid border-(--border) px-5 py-4"
+        titleClassName="text-lg font-semibold"
       >
-        <Dialog.Portal>
-          <Dialog.Overlay className="scrim" />
-          <Dialog.Content
-            aria-describedby={undefined}
-            className={
-              "paper-dialog flush " + (dialog.kind === "来源" ? "drawer" : "")
-            }
-          >
-            <div className="flex items-center justify-between gap-3 border-b border-solid border-(--border) px-5 py-4">
-              <Dialog.Title className="text-lg font-semibold">
-                {dialog.kind === "新建空间" ? "新建知识空间" : dialog.kind}
-              </Dialog.Title>
-              <Dialog.Close aria-label="关闭" className="icon-btn">
-                <X size={16} />
-              </Dialog.Close>
-            </div>
-            <div className="dialog-inner">
-              {dialog.kind === "新建空间" ? (
-                <NewSpace {...props} />
-              ) : dialog.kind === "修改密码" ? (
-                <ChangeSecret />
-              ) : (
-                <Suspense fallback={<p role="status">加载中…</p>}>
-                  <Editor {...props} dialog={dialog} />
-                </Suspense>
-              )}
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+        <div className="dialog-inner">
+          {dialog.kind === "新建空间" ? (
+            <NewSpace {...props} />
+          ) : dialog.kind === "修改密码" ? (
+            <ChangeSecret />
+          ) : (
+            <Suspense fallback={<p role="status">加载中…</p>}>
+              <Editor {...props} dialog={dialog} />
+            </Suspense>
+          )}
+        </div>
+      </PaperDialog>
     );
   }
   const settings = <Preferences {...props} />;
@@ -362,64 +337,15 @@ function OpenSpace({
           source && { kind: "编辑来源", item: source },
         ),
       }}
-      extensions={[
-        {
-          name: "overview",
-          title: "Wiki 总览",
-          method: listWikiPages,
-          element: overview,
-        },
-        {
-          name: "library",
-          title: "文档库",
-          method: listLibrary,
-          element: (
-            <Library key={selected} {...props} fetching={fetchingLibrary} />
-          ),
-        },
-        {
-          name: "graph",
-          title: "关系图",
-          method: spaceGraph,
-          element: <Graph key={selected} {...props} />,
-        },
-        {
-          name: "ask",
-          title: "搜索",
-          method: searchKnowledge,
-          element: <Ask key={id + "/" + selected} {...props} />,
-        },
-        {
-          name: "blueprints",
-          title: "页面蓝图",
-          method: createMetaSchema,
-          element: settings,
-        },
-        {
-          name: "governance",
-          title: "知识治理",
-          method: createMetaSchema,
-          element: settings,
-        },
-        {
-          name: "refresh",
-          title: "自动更新",
-          method: triggerRefresh,
-          element: settings,
-        },
-        {
-          name: "tokens",
-          title: "Agent 接入",
-          method: issueAgentToken,
-          element: settings,
-        },
-        {
-          name: "members",
-          title: "空间成员",
-          method: listMembers,
-          element: settings,
-        },
-      ]}
+      extensions={extensions({
+        overview,
+        settings,
+        library: (
+          <Library key={selected} {...props} fetching={fetchingLibrary} />
+        ),
+        graph: <Graph key={selected} {...props} />,
+        ask: <Ask key={id + "/" + selected} {...props} />,
+      })}
       layout={({ navigation, content }) => (
         <Shell key={id} {...props} navigation={navigation}>
           {content}

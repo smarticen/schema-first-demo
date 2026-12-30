@@ -1,27 +1,17 @@
 // Only a fresh local database. Never run registration, removal and test
 // uploads against a developer's live workspace.
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
+import { migrate, server } from "./server.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "wiki-e2e-"));
 try {
   const db = join(dir, "test.db");
-  execFileSync(
-    "atlas",
-    [
-      "migrate",
-      "apply",
-      "--dir",
-      "file://schema/sql/migrations",
-      "--url",
-      "sqlite://file:" + db + "?_fk=1",
-    ],
-    { stdio: "inherit" },
-  );
-  const child = spawn(resolve("bin/server"), ["-conf", resolve("out/wiki/configs")], {
+  migrate(dir);
+  const child = spawn(server, ["-conf", resolve("out/wiki/configs")], {
     cwd: dir,
     env: {
       KRATOS_HTTP_ADDR: process.env.HTTP_ADDR,

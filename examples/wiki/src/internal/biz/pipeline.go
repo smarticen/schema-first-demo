@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	ops "example.com/wiki/gen/operations"
 	"github.com/google/uuid"
 
 	gen "example.com/wiki/internal/biz"
@@ -37,7 +38,7 @@ func (work *Workspace) Sync(ctx context.Context, id string, full bool) (Snapshot
 		snap, count, err = work.syncSource(ctx, source, full)
 		if failure, ok := err.(rejectedInput); ok {
 			rejected = failure.error
-			return work.store.Write(ctx, gen.QueryParentIssue, source.ID.String(), "", encodeProblem(rejected))
+			return ops.ParentID(source.ID.String()).ExternalID("").ParentIssue(ctx, work.store.Q(ctx), encodeProblem(rejected))
 		}
 		return err
 	})
@@ -65,7 +66,7 @@ func (work *Workspace) syncSource(ctx context.Context, source *gen.Source, full 
 		return snap, 0, err
 	}
 	// Recording and clearing failures share the same transaction as the observation.
-	if err = work.store.Write(ctx, gen.QueryResolveParentIssue, source.ID.String(), ""); err != nil {
+	if err = ops.ParentID(source.ID.String()).ResolveParentIssue(ctx, work.store.Q(ctx), ""); err != nil {
 		return snap, 0, err
 	}
 	if skipSync(full, source.SyncCursor, snap.Cursor) {

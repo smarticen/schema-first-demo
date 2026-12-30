@@ -2,10 +2,10 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 
 	gen "example.com/wiki/internal/biz"
 	space "example.com/wiki/internal/biz/contracts/space"
+	queries "example.com/wiki/internal/queries"
 	"github.com/google/uuid"
 )
 
@@ -16,25 +16,26 @@ func (work *Workspace) MySpaces(ctx context.Context, _ *space.MySpacesRequest) (
 		return nil, LoginRequired()
 	}
 	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		err := each(ctx, work.store, gen.QuerySpaceSummaries, func(row *sql.Rows) error {
+		var err error
+		result.Spaces, err = collect(readRows(work.store.Q(ctx).SpaceSummaries(ctx, email)), func(record queries.SpaceSummariesRow) (*space.SpaceSummary, error) {
 			item := &space.SpaceSummary{}
-			if err := row.Scan(&item.Id, &item.Name, &item.Role, &item.Members, &item.Updated, &item.Personal, &item.Description); err != nil {
-				return err
-			}
-			result.Spaces = append(result.Spaces, item)
-			return nil
-		}, email)
+			item.Id = record.ID
+			item.Name = record.Name
+			item.Role = record.Role
+			item.Members = int32(record.Count)
+			item.Updated = record.Latest
+			item.Personal = record.Personal
+			item.Description = record.Description
+			return item, nil
+		})
 		if err != nil {
 			return err
 		}
-		err = each(ctx, work.store, gen.QueryInvitationsFor, func(row *sql.Rows) error {
+		result.Invitations, err = collect(readRows(work.store.Q(ctx).InvitationsFor(ctx, email)), func(record queries.InvitationsForRow) (*space.SpaceInvitation, error) {
 			item := &space.SpaceInvitation{}
-			if err := scanInvitation(row, item); err != nil {
-				return err
-			}
-			result.Invitations = append(result.Invitations, item)
-			return nil
-		}, email)
+			fillInvitation(record, item)
+			return item, nil
+		})
 		if err != nil {
 			return err
 		}
@@ -50,8 +51,8 @@ func (work *Workspace) MySpaces(ctx context.Context, _ *space.MySpacesRequest) (
 	return result, nil
 }
 func teamSpace(ctx context.Context, db gen.Statements, id string) error {
-	var personal bool
-	if err := db.One(ctx, gen.QueryIsPersonal, id).Scan(&personal); err != nil {
+	personal, err := db.Q(ctx).IsPersonal(ctx, id)
+	if err != nil {
 		return err
 	}
 	if personal {

@@ -36,6 +36,18 @@ func TestFactDecisionMatrix(t *testing.T) {
 		{Key: k, Occurrence: "2", Value: "on", Joint: []string{"b"}},
 		{Key: k, Occurrence: "3", Value: "off", Joint: []string{"c"}},
 	}
+	// Only b is visible. The reader can see the entire on witness but
+	// cannot see c, the sole counterexample. A hidden rival still counts.
+	world := &factWorld{catalog: catalog, inv: &inventory{prior: vectorSnapshot(k, records, 2, false)}, now: vectorSnapshot(k, records, 6, false)}
+	view := factView{budget: 2, visible: func(group []string) bool { return slices.Equal(group, []string{"b"}) }}
+	d := world.decide(k, view)
+	if d.Status != "conflict" || d.Value != "" || len(d.Evidence) != 0 || len(d.Alternatives) != 1 || d.Alternatives[0].Value != "on" || !slices.Equal(d.Alternatives[0].Evidence, []string{"b"}) {
+		t.Fatalf("hidden counterexample lost or exposed: %+v", d)
+	}
+	world.inv.prior.Pending[k.Owner] = "on hold"
+	if d := world.decide(k, view); d.Status != "pending" || len(d.Alternatives) != 0 {
+		t.Fatalf("pending evidence must take precedence over conflict: %+v", d)
+	}
 	for i, row := range rows {
 		testVectorRow(t, catalog, k, records, i, row)
 	}

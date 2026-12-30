@@ -217,14 +217,33 @@ func access(app biz.{{.Bindings.Application}}) middleware.Middleware {
 			if err != nil {
 				return nil, err
 			}
-{{- if .Bindings.ResponseGuard}}
+{{- if .HasDeliveryGuards}}
+			operation := info.Operation()
+			if operation == "" {
+				return nil, errors.Forbidden("ACCESS_DENIED", "missing RPC operation")
+			}
+{{- end}}
+{{- if or .Bindings.ResponseGuard .HasDeliveryGuards}}
 			reply, err := next(ctx, input)
 			if err != nil {
 				return nil, err
 			}
+{{- if .Bindings.ResponseGuard}}
 			if err = app.{{.Bindings.ResponseGuard}}(ctx, msg.ProtoReflect()); err != nil {
 				return nil, err
 			}
+{{- end}}
+{{- if .HasDeliveryGuards}}
+			if guard := biz.OperationDeliveryGuard(app, operation); guard != nil {
+				response, ok := reply.(proto.Message)
+				if !ok || !response.ProtoReflect().IsValid() {
+					return nil, errors.InternalServer("MISSING_RESPONSE", "missing response message")
+				}
+				if err := guard(ctx, msg.ProtoReflect(), response.ProtoReflect()); err != nil {
+					return nil, err
+				}
+			}
+{{- end}}
 			return reply, nil
 {{- else}}
 			return next(ctx, input)

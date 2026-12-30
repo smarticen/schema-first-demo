@@ -87,6 +87,9 @@ func BuildFromFilesForInputs(files []protoreflect.FileDescriptor, fallback sfarc
 
 	sort.Slice(arch.Cells, func(i, j int) bool { return arch.Cells[i].FullName < arch.Cells[j].FullName })
 	assignCellIDs(arch.Cells)
+	if err := arch.resolveOperations(); err != nil {
+		return nil, err
+	}
 	for _, c := range arch.Cells {
 		if err := checkPartition(c, messages); err != nil {
 			return nil, err

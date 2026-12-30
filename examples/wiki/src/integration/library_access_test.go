@@ -37,7 +37,7 @@ func TestLiveSuspendedBranchHidesLibraryCopies(t *testing.T) {
 	checkCall(t, err)
 	written, err := s.work.WriteCase(agent, payload)
 	checkCall(t, err)
-	checkCall(t, s.work.CheckDelivery(agent, req.ProtoReflect()))
+	checkCall(t, checkDelivery(s.work, agent, req.ProtoReflect()))
 	first, err := s.work.Read(ctx, s.space, written.Id, "")
 	checkCall(t, err)
 	relay := fixtureCopy(s, first, "RELAY_607")
@@ -56,7 +56,7 @@ func TestLiveSuspendedBranchHidesLibraryCopies(t *testing.T) {
 		current := s.accountRequest(token, page)
 		list, err := s.work.ListLibrary(current, &wiki.ListLibraryRequest{SpaceId: s.space})
 		checkCall(t, err)
-		checkCall(t, s.work.CheckDelivery(current, page.ProtoReflect()))
+		checkCall(t, checkDelivery(s.work, current, page.ProtoReflect()))
 		found := map[string]bool{}
 		for _, item := range list.Items {
 			found[item.Id] = true
@@ -68,14 +68,14 @@ func TestLiveSuspendedBranchHidesLibraryCopies(t *testing.T) {
 	visible(true)
 	_, err = s.work.ListLibrary(reading, &wiki.ListLibraryRequest{SpaceId: s.space})
 	checkCall(t, err)
-	checkCall(t, s.work.CheckDelivery(reading, page.ProtoReflect()))
+	checkCall(t, checkDelivery(s.work, reading, page.ProtoReflect()))
 
 	tree.denyAt.Store(1)
 	if _, _, err = s.work.Sync(s.Context(), root.ID.String(), false); err == nil {
 		t.Fatal("provider did not reject the branch")
 	}
 	visible(false)
-	if s.work.CheckDelivery(reading, page.ProtoReflect()) == nil || s.work.CheckDelivery(peer, status.ProtoReflect()) == nil || s.work.CheckDelivery(agent, req.ProtoReflect()) == nil {
+	if checkDelivery(s.work, reading, page.ProtoReflect()) == nil || checkDelivery(s.work, peer, status.ProtoReflect()) == nil || checkDelivery(s.work, agent, req.ProtoReflect()) == nil {
 		t.Fatal("a pending title, draft or event receipt escaped a permission hold")
 	}
 	if _, err = s.work.WriteCase(agent, payload); err == nil {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@connectrpc/connect-query";
-import { Dialog, DropdownMenu } from "radix-ui";
+import { DropdownMenu } from "radix-ui";
+import { PaperDialog } from "../components/controls";
 import {
   ArrowRight,
   BookOpenText,
@@ -14,7 +15,6 @@ import {
   Star,
   Sun,
   Users,
-  X,
 } from "lucide-react";
 import { useNavigate } from "react-router";
 import { pageLink } from "@gen/pages/App";
@@ -24,17 +24,12 @@ import {
   acceptInvitation,
   logoutAccount,
 } from "@gen/space/v1/space-SpaceService_connectquery";
+import { roleLabels as roles } from "@gen/wiki/rules";
 import { useQueryClient } from "@tanstack/react-query";
 import { message } from "../app/workspace";
+import { pollingRead, visibleData } from "../data/queryAccess";
 import { clearDrafts } from "../data/drafts";
 import NewSpace from "./NewSpace";
-
-const roles: Record<string, string> = {
-  owner: "所有者",
-  admin: "管理员",
-  editor: "编辑者",
-  viewer: "读者",
-};
 
 export function ThemeButton() {
   const [dark, set] = useState(localStorage.wikiTheme === "dark");
@@ -129,17 +124,9 @@ function SpaceRow({
 export default function Home({ user }: { user: Account }) {
   const navigate = useNavigate(),
     cache = useQueryClient();
-  const {
-    data: snapshot,
-    error,
-    refetch,
-  } = useQuery(
-    mySpaces,
-    {},
-    { gcTime: 0, retry: false, refetchInterval: 30_000 },
-  );
-  // A failed permission refresh must hide the previous authorized result.
-  const data = error ? undefined : snapshot;
+  const result = useQuery(mySpaces, {}, pollingRead);
+  const { error, refetch } = result;
+  const data = visibleData(result);
   const [adding, create] = useState(false),
     [query, search] = useState(""),
     [note, notify] = useState("");
@@ -260,25 +247,14 @@ export default function Home({ user }: { user: Account }) {
           </p>
         )}
       </main>
-      <Dialog.Root open={adding} onOpenChange={create}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="scrim" />
-          <Dialog.Content aria-describedby={undefined} className="paper-dialog">
-            <div className="bar">
-              <Dialog.Title>新建空间</Dialog.Title>
-              <Dialog.Close aria-label="关闭" className="icon-btn">
-                <X size={16} />
-              </Dialog.Close>
-            </div>
-            <NewSpace
-              open={() => create(false)}
-              refresh={() => void refetch()}
-              switchSpace={open}
-              notify={notify}
-            />
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+      <PaperDialog open={adding} onClose={() => create(false)} title="新建空间">
+        <NewSpace
+          open={() => create(false)}
+          refresh={() => void refetch()}
+          switchSpace={open}
+          notify={notify}
+        />
+      </PaperDialog>
     </div>
   );
 }

@@ -2,7 +2,7 @@ package integration
 
 import (
 	"context"
-	"database/sql"
+
 	"encoding/json"
 	"strings"
 	"sync"
@@ -13,6 +13,7 @@ import (
 	"example.com/wiki/app/internal/biz"
 	gen "example.com/wiki/internal/biz"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	queries "example.com/wiki/internal/queries"
 )
 
 // Stop just AFTER release of the input transaction. Tests can run a second
@@ -25,13 +26,17 @@ type freezeBarrier struct {
 	resume   chan struct{}
 }
 
-func (g *freezeBarrier) Many(ctx context.Context, q gen.Statement, args ...any) (*sql.Rows, error) {
-	if q == gen.QueryPageReviews {
-		if mark, ok := ctx.Value(freezeKey{}).(*bool); ok {
-			*mark = true
-		}
+type freezeQueries struct{ queries.Querier }
+
+func (g *freezeBarrier) Q(ctx context.Context) queries.Querier {
+	return freezeQueries{g.Statements.Q(ctx)}
+}
+
+func (q freezeQueries) PageReviews(ctx context.Context, spaceID string) ([]queries.PageReviewsRow, error) {
+	if mark, ok := ctx.Value(freezeKey{}).(*bool); ok {
+		*mark = true
 	}
-	return g.Statements.Many(ctx, q, args...)
+	return q.Querier.PageReviews(ctx, spaceID)
 }
 
 func (g *freezeBarrier) InTx(ctx context.Context, fn func(context.Context) error) error {

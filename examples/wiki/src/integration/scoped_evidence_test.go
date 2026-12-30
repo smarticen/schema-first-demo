@@ -34,7 +34,6 @@ func scopedMedia(s scenario, media string) *gen.Source {
 }
 
 func TestScopedEvidenceAllStillRequiresRegisteredValuesAndMedia(t *testing.T) {
-	t.Setenv("WIKI_PG_DSN", "")
 	t.Setenv("WIKI_EMBED_URL", "")
 	s := example(t)
 	media, _ := testAnimation(t)

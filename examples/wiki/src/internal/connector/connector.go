@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"example.com/wiki/app/internal/ingest"
+	"example.com/wiki/gen/wikirules"
 )
 
 var ErrLost = errors.New("来源明确失权或已移除")
@@ -101,7 +102,7 @@ type client struct {
 
 var objectKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,180}$`)
 
-func Known(kind string) bool { return slices.Contains([]string{"help", "confluence", "feishu"}, kind) }
+func Known(kind string) bool { return wikirules.IsExternalSource(kind) }
 
 func Open(space, kind string, config map[string]string) (Connector, error) {
 	var registry map[string]Provider

@@ -24,7 +24,7 @@ func TestGovernanceConnectorClearAndRecovery(t *testing.T) {
 	_, err = s.db.ExecContext(ctx, `WITH RECURSIVE seq(n) AS
 	 (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<101)
 	 INSERT INTO connector_issues(parent_id,external_id,detail)
-	 SELECT ?,printf('removed-%03d',n),'旧文档故障' FROM seq`, root.ID.String())
+	 SELECT ?,'removed-'||substr('000'||n,length('000'||n)-2),'旧文档故障' FROM seq`, root.ID.String())
 	checkCall(t, err)
 	state, err := s.work.DescribeConnector(ctx, &source.DescribeConnectorRequest{SpaceId: s.space, SourceId: root.ID.String()})
 	checkCall(t, err)

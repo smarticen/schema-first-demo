@@ -110,6 +110,9 @@ test("整页蓝图跟随本地修改，点击预览可返回对应控件，预�
   await button("添加属性").click();
   const property = page.getByLabel("属性名称", { exact: true });
   await expect(property).toBeFocused();
+  await expect(preview.getByLabel("属性形式", { exact: true })).toHaveValue(
+    "text",
+  );
   const longName = "设备完成首次安全检查并通过第三方认证的日期";
   await property.fill(longName);
   await property.press("Enter");
@@ -142,6 +145,9 @@ test("整页蓝图跟随本地修改，点击预览可返回对应控件，预�
   await button("添加板块").click();
   const sections = page.getByLabel("板块名称", { exact: true });
   await expect(sections.last()).toBeFocused();
+  await expect(
+    preview.getByLabel("板块形式", { exact: true }).last(),
+  ).toHaveValue("summary");
   await sections.last().fill("开始操作");
   await page
     .getByLabel("板块形式", { exact: true })
@@ -186,6 +192,7 @@ test("整页蓝图跟随本地修改，点击预览可返回对应控件，预�
     .getByRole("button", { name: "移除" })
     .click();
   await expect(sections).toHaveCount(2);
+  await expect(sections.last()).toBeFocused();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth - innerWidth,
@@ -219,6 +226,7 @@ test("整页蓝图跟随本地修改，点击预览可返回对应控件，预�
   await expect(identifier).toBeVisible();
   const stable = await identifier.innerText();
   await property.last().press("Control+Shift+ArrowUp");
+  await expect(property.first()).toBeFocused();
   await expect(hints.first().locator("code")).toHaveText(stable);
   await button("整页预览").click();
   await expect(hints.locator("summary")).toHaveText(order);

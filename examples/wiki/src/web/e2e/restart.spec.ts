@@ -1,10 +1,5 @@
 import { expect, test, type BrowserContext } from "@playwright/test";
-import {
-  execFileSync,
-  spawn,
-  spawnSync,
-  type ChildProcess,
-} from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -12,6 +7,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as Y from "yjs";
+import { migrate, server } from "./server.mjs";
 
 // Use a private process and database. Restarting the shared Playwright server
 // could interfere with other scenarios, and a page reload keeps rooms alive.
@@ -24,7 +20,7 @@ async function isolatedServer() {
   const endpoint = "127.0.0.1:" + address.port;
   await new Promise<void>((resolve) => probe.close(() => resolve()));
   const dir = mkdtempSync(join(tmpdir(), "wiki-restart-"));
-  const db = join(dir, "wiki.db");
+  const db = join(dir, "test.db");
   const baseURL = "http://" + endpoint;
   const serverEnv = {
     KRATOS_HTTP_ADDR: endpoint,
@@ -51,25 +47,13 @@ async function isolatedServer() {
   return {
     baseURL,
     async start() {
-      if (!child)
-        execFileSync("atlas", [
-          "migrate",
-          "apply",
-          "--dir",
-          "file://schema/sql/migrations",
-          "--url",
-          "sqlite://file:" + db + "?_fk=1",
-        ]);
+      if (!child) migrate(dir);
       await stop();
-      child = spawn(
-        resolve("bin/server"),
-        ["-conf", resolve("out/wiki/configs")],
-        {
-          cwd: dir,
-          env: serverEnv,
-          stdio: ["ignore", "ignore", "inherit"],
-        },
-      );
+      child = spawn(server, ["-conf", resolve("out/wiki/configs")], {
+        cwd: dir,
+        env: serverEnv,
+        stdio: ["ignore", "ignore", "inherit"],
+      });
       await expect
         .poll(async () => {
           const response = await fetch(baseURL).catch(() => undefined);
@@ -82,7 +66,7 @@ async function isolatedServer() {
       // Use a different port so only writer admission can account for a
       // refusal. A competing startup must never enter recovery.
       const result = spawnSync(
-        resolve("bin/server"),
+        server,
         ["-conf", resolve("out/wiki/configs")],
         {
           cwd: dir,
@@ -94,7 +78,7 @@ async function isolatedServer() {
       expect(result.error).toBeUndefined();
       expect(result.status).toBe(1);
       expect(result.stderr + result.stdout).toContain(
-        "another Wiki server already owns this SQLite database",
+        "another Wiki server already owns this database",
       );
     },
     async dispose() {

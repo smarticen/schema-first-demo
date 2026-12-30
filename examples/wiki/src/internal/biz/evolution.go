@@ -139,7 +139,7 @@ func diffProperties(change *meta.SchemaChange, old, next *blueprint) {
 	}
 }
 func constrainedField(p *property) bool {
-	return p.Applicability || p.Required || p.ValueType == "relation" || p.RefRelationProp != "" || p.ValueType == "ordered_set" || p.ValueType == "range"
+	return p.Applicability || p.Required || propertyControl(p) == "relation" || p.RefRelationProp != "" || orderedProperty(p)
 }
 func tighter(before, after *property) bool {
 	if before.Applicability != after.Applicability || before.Comparison != after.Comparison || before.ValueType != after.ValueType || before.TargetType != after.TargetType || before.RefRelationProp != after.RefRelationProp {

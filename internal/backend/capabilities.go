@@ -2,6 +2,7 @@ package backend
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -31,7 +32,7 @@ type Capability struct {
 // foreign service is not a local handler. An explicitly declared language
 // without a bundled backend remains valid architecture metadata.
 func (p Plan) Capabilities(arch *archir.Architecture) []Capability {
-	var out []Capability
+	out := p.operationCapabilities(arch)
 	local := func(c *archir.Cell) bool {
 		return c != nil && c.IsInput() && c.Deployment.Language == p.Language
 	}
@@ -84,6 +85,53 @@ func (p Plan) Capabilities(arch *archir.Architecture) []Capability {
 	slices.SortFunc(out, func(a, b Capability) int {
 		return cmp.Or(strings.Compare(a.Subject, b.Subject), strings.Compare(a.Feature, b.Feature))
 	})
+	return out
+}
+
+// ValidateOperations shares the provider selection used by lint. A declared
+// guard or view is an execution obligation, even for a foreign deployment.
+func (p Plan) ValidateOperations(arch *archir.Architecture) error {
+	for _, c := range p.operationCapabilities(arch) {
+		if c.Support == Unsupported {
+			return fmt.Errorf("%s: %s unsupported: %s", c.Subject, c.Feature, c.Detail)
+		}
+	}
+	return nil
+}
+
+func (p Plan) operationCapabilities(arch *archir.Architecture) []Capability {
+	var out []Capability
+	for _, op := range arch.InputOperations() {
+		rpc := "/" + op.Service + "/" + op.Method
+		cell := arch.CellByFullName[op.Service]
+		if cell.Internal || cell.Deployment.Language != p.Language {
+			out = append(out, Capability{rpc, "operation", Unsupported, "requires a public RPC on the selected server"})
+			continue
+		}
+		out = append(out, Capability{rpc, op.Kind, ModelOnly, "application owns business semantics"})
+		if op.DeliveryGuard != "" {
+			if p.GoModule() {
+				out = append(out,
+					Capability{rpc, "delivery_guard", Generated, "Kratos access middleware after successful unary handler, before delivery"},
+					Capability{rpc, "delivery_predicate", ApplicationRequired, "bind middleware and implement " + op.DeliveryGuard})
+			} else {
+				out = append(out, Capability{rpc, "delivery_guard", Unsupported, "requires a Go server with application middleware"})
+			}
+		}
+		view := func(feature, detail string) {
+			if !p.ConnectGo() {
+				out = append(out, Capability{rpc, feature, Unsupported, "requires the fullstack Connect-Query provider"})
+				return
+			}
+			out = append(out, Capability{rpc, feature, Generated, detail})
+		}
+		if op.View != "" {
+			view("view", op.View)
+		}
+		if len(op.Invalidates) > 0 {
+			view("invalidates", strings.Join(op.Invalidates, ", "))
+		}
+	}
 	return out
 }
 

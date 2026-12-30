@@ -73,3 +73,42 @@ func TestCapabilitiesFollowTheLocalProjection(t *testing.T) {
 		})
 	}
 }
+
+func TestOperationProviders(t *testing.T) {
+	cell := &archir.Cell{FullName: "fleet.Sensor", Deployment: archir.DeploymentSpec{Language: Lookup(Go).Language}}
+	arch := &archir.Architecture{Cells: []*archir.Cell{cell}, CellByFullName: map[string]*archir.Cell{cell.FullName: cell}, Operations: []archir.Operation{
+		{Service: cell.FullName, Method: "Get", Kind: "query", DeliveryGuard: "CheckReading"},
+	}}
+	check := func(target string, supported bool) {
+		t.Helper()
+		if err := Lookup(target).ValidateOperations(arch); (err == nil) != supported {
+			t.Fatalf("%s supported=%t, got %v", target, supported, err)
+		}
+	}
+	check(Go, true)
+	check(FullStack, true)
+	check(TypeScript, false)
+	features := map[string]Support{}
+	for _, cap := range Lookup(Go).Capabilities(arch) {
+		if cap.Subject == "/fleet.Sensor/Get" {
+			features[cap.Feature] = cap.Support
+		}
+	}
+	if !maps.Equal(features, map[string]Support{"query": ModelOnly, "delivery_guard": Generated, "delivery_predicate": ApplicationRequired}) {
+		t.Fatalf("features: %v", features)
+	}
+	cell.Deployment.Language = Lookup(TypeScript).Language
+	check(TypeScript, false)
+	check(FullStack, false)
+	arch.Operations[0].DeliveryGuard = ""
+	check(TypeScript, true)
+	arch.Operations[0].View = "readings"
+	check(TypeScript, false)
+	cell.Deployment.Language = Lookup(Go).Language
+	check(Go, false)
+	check(FullStack, true)
+	arch.Operations = append(arch.Operations, archir.Operation{Service: cell.FullName, Method: "Reset", Kind: "command", Invalidates: []string{"readings"}})
+	check(FullStack, true)
+	arch.Operations = arch.Operations[1:]
+	check(Go, false)
+}

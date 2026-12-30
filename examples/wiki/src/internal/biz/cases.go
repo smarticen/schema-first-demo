@@ -9,8 +9,10 @@ import (
 
 	"example.com/wiki/app/internal/document"
 	"example.com/wiki/app/internal/realtime"
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	queries "example.com/wiki/internal/queries"
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 )
 
@@ -93,7 +95,15 @@ func (work *Workspace) commitCase(ctx context.Context, req *wiki.WriteCaseReques
 		return err
 	}
 	out.Version = snap.Cursor
-	err = work.store.Write(ctx, gen.QueryAddCaseEvent, req.SpaceId, req.System, req.CaseId, req.EventId, sum, out.Version, access.id)
+	err = work.store.Q(ctx).AddCaseEvent(ctx, queries.AddCaseEventParams{
+		SpaceID:       req.SpaceId,
+		Origin:        req.System,
+		CaseID:        req.CaseId,
+		EventID:       req.EventId,
+		PayloadDigest: sum,
+		Cursor:        out.Version,
+		TokenID:       access.id,
+	})
 	if err != nil {
 		return err
 	}
@@ -115,9 +125,8 @@ func (work *Workspace) completeCaseRequest(ctx context.Context, req *wiki.WriteC
 
 // Check the current folder and source before looking up any earlier event.
 // A new create has no document yet. A deleted document may have a receipt.
-func (work *Workspace) caseTarget(ctx context.Context, space, origin, key, folder, action string) (id, version string, err error) {
-	var parent string
-	err = work.store.One(ctx, gen.QueryCaseDocument, space, origin, key).Scan(&id, &parent, &version)
+func (work *Workspace) caseTarget(ctx context.Context, space, origin, key, folder, action string) (string, string, error) {
+	row, err := ops.SpaceID(space).Origin(origin).CaseDocument(ctx, work.store.Q(ctx), key)
 	if errors.Is(err, sql.ErrNoRows) {
 		if action == "create" {
 			return "", "", nil
@@ -127,10 +136,10 @@ func (work *Workspace) caseTarget(ctx context.Context, space, origin, key, folde
 	if err != nil {
 		return "", "", err
 	}
-	if parent != folder {
+	if row.Parent != folder {
 		return "", "", Denied()
 	}
-	return id, version, work.checkSourceAccess(ctx, space, id)
+	return row.ItemID, row.SyncCursor, work.checkSourceAccess(ctx, space, row.ItemID)
 }
 
 // Subsequent human edits only affect the baseline for a new mutation.
@@ -144,15 +153,20 @@ func (work *Workspace) checkCase(ctx context.Context, req *wiki.WriteCaseRequest
 	if id == "" {
 		return nil
 	}
-	var prior string
-	err = work.store.One(ctx, gen.QueryCaseEvent, req.SpaceId, req.System, req.CaseId, req.EventId).Scan(&prior, &out.Version)
+	event, err := work.store.Q(ctx).CaseEvent(ctx, queries.CaseEventParams{
+		SpaceID: req.SpaceId,
+		Origin:  req.System,
+		CaseID:  req.CaseId,
+		EventID: req.EventId,
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if prior != sum {
+	out.Version = event.Cursor
+	if event.PayloadDigest != sum {
 		return kerrors.Conflict("CASE_EVENT", "事件标识已用于另一份提交")
 	}
 	out.Replayed = true
@@ -195,5 +209,10 @@ func (work *Workspace) applyCase(ctx context.Context, req *wiki.WriteCaseRequest
 		return err
 	}
 	out.Id = id
-	return work.store.Write(ctx, gen.QueryNewCase, req.SpaceId, req.System, req.CaseId, id)
+	return work.store.Q(ctx).NewCase(ctx, queries.NewCaseParams{
+		SpaceID: req.SpaceId,
+		Origin:  req.System,
+		CaseID:  req.CaseId,
+		ItemID:  id,
+	})
 }

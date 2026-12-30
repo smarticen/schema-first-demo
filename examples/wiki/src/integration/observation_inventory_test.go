@@ -33,9 +33,7 @@ func TestIncompleteObservationCannotResolveConflict(t *testing.T) {
 
 	// Even syntactically valid copy metadata cannot turn an ordinary
 	// declaration into a retelling, hiding its opposition to the answer.
-	_, err = s.db.ExecContext(ctx, `UPDATE source_metadata SET attributes=
-		json_set(attributes,'$."@case"','true','$."@upstream"','[]')
-		WHERE source_id=? AND cursor=?`, id, cursor)
+	err = s.writeCaseRefs(ctx, "[]", id, cursor)
 	checkCall(t, err)
 	s.decision(query, "pending", "")
 	_, err = s.db.ExecContext(ctx, "UPDATE source_metadata SET attributes=? WHERE source_id=? AND cursor=?", attrs, id, cursor)

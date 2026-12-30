@@ -102,7 +102,6 @@ func TestSectionPlacementNativeCLIP(t *testing.T) {
 	if model == "" {
 		model = "cn-clip-b16-v1-1e714f39979de72da95299fb"
 	}
-	t.Setenv("WIKI_PG_DSN", "")
 	t.Setenv("WIKI_EMBED_URL", endpoint)
 	t.Setenv("WIKI_EMBED_MODEL", model)
 	t.Setenv("WIKI_EMBED_BATCH_TIMEOUT", "4m")

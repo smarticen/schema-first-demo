@@ -119,6 +119,7 @@ service RefreshService {
       get: "/v1/spaces/{space_id}/refresh-runs"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" view: "history" projection: ["runs"] }
       policy: {
         auth: { permissions: ["refresh:read"], scope_field: "space_id" }
       }

@@ -1,6 +1,8 @@
 package sfapp
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -9,6 +11,8 @@ import (
 	"strings"
 
 	"schema-first-demo/internal/backend"
+	"schema-first-demo/internal/codegen"
+	"schema-first-demo/internal/migration"
 	"schema-first-demo/internal/plugin/sfgo"
 
 	"go.yaml.in/yaml/v3"
@@ -61,25 +65,16 @@ func (cfg *Config) loadSource() error {
 		cfg.TemplateDir = filepath.Join(cfg.Source, dir)
 	}
 	for _, ct := range cfg.codegen.Custom {
-		if !validName(ct.Out) {
-			return fmt.Errorf("invalid custom template path for %q", ct.Name)
-		}
-		if (ct.TemplateDir == "") == (ct.Preset == "") {
-			return fmt.Errorf("custom template %q requires exactly one of template_dir or preset", ct.Name)
-		}
-		if ct.TemplateDir != "" && !validName(ct.TemplateDir) {
-			return fmt.Errorf("invalid custom template path for %q", ct.Name)
+		if err := codegen.ValidateCustomTemplate(ct); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// Only the application owns its versioned SQLite migrations.
-func (cfg Config) sourceSQL() bool { return cfg.Source != "" && cfg.DB == "sqlite" }
-
 // Copy only declared inputs to private staging. Neither web/dist nor node_modules
 // from the checkout participates in the build.
-func (cfg Config) stageSource(root string) error {
+func (cfg *Config) stageSource(root string) error {
 	src, err := os.OpenRoot(cfg.Source)
 	if err != nil {
 		return err
@@ -98,21 +93,66 @@ func (cfg Config) stageSource(root string) error {
 			return err
 		}
 	}
-	if cfg.sourceSQL() {
-		if err := copySourceTree(tree, "schema/sql/migrations", root, sqlRoot+"/migrations"); err != nil {
+	cfg.sourceHistory = false
+	if cfg.DB == "sqlite" || cfg.DB == "postgres" || cfg.DB == "mysql" {
+		base, err := migration.SourceSQLDir(tree, cfg.DB)
+		if err != nil {
 			return err
 		}
-		if err := copySourceTree(tree, "schema/sql/queries", root, sqlRoot+"/queries"); err != nil && !os.IsNotExist(err) {
+		// Server CRUD models without a source history still use generated DDL.
+		if _, err := fs.Stat(tree, base+"/migrations"); err == nil {
+			cfg.sourceHistory = true
+			if err := migration.AssembleHistory(tree, base+"/migrations", filepath.Join(root, sqlRoot, "migrations")); err != nil {
+				return err
+			}
+		} else if cfg.DB == "sqlite" || !os.IsNotExist(err) {
+			return err
+		}
+		if err := copySourceTree(tree, base+"/queries", root, sqlRoot+"/queries"); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 	}
 	for _, ct := range cfg.codegen.Custom {
-		if ct.TemplateDir == "" {
-			continue
+		if ct.TemplateDir != "" {
+			if err := copySourceTree(tree, ct.TemplateDir, root, ct.TemplateDir); err != nil {
+				return err
+			}
 		}
-		if err := copySourceTree(tree, ct.TemplateDir, root, ct.TemplateDir); err != nil {
-			return err
+		for _, dataFile := range []string{ct.Data, ct.DataSchema} {
+			if dataFile == "" {
+				continue
+			}
+			if err := copySourceFile(tree, dataFile, root, dataFile); err != nil {
+				return err
+			}
 		}
+	}
+	return nil
+}
+
+func copySourceFile(src fs.FS, from, root, to string) error {
+	info, err := fs.Stat(src, from)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("unexpected application input %s", from)
+	}
+	raw, err := fs.ReadFile(src, from)
+	if err != nil {
+		return err
+	}
+	// Templates may share the same declared data or overlap a staged tree.
+	err = writeFile(root, to, raw)
+	if !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	existing, readErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(to)))
+	if readErr != nil {
+		return readErr
+	}
+	if !bytes.Equal(existing, raw) {
+		return fmt.Errorf("conflicting application input %s at %s", from, to)
 	}
 	return nil
 }
@@ -125,10 +165,6 @@ func copySourceTree(src fs.FS, from, root, to string) error {
 		if !d.Type().IsRegular() {
 			return fmt.Errorf("unexpected application input %s", name)
 		}
-		raw, err := fs.ReadFile(src, name)
-		if err != nil {
-			return err
-		}
-		return writeFile(root, path.Join(to, strings.TrimPrefix(name, from)), raw)
+		return copySourceFile(src, name, root, path.Join(to, strings.TrimPrefix(name, from)))
 	})
 }

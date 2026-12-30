@@ -2,32 +2,10 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 
-	gen "example.com/wiki/internal/biz"
+	ops "example.com/wiki/gen/operations"
+	queries "example.com/wiki/internal/queries"
 )
-
-// A changed page cannot use its old title or combined embedding in PG.
-// A surviving independently supported paragraph may still be the only
-// lexical match. Offer its local body to the usual eligibility checks.
-func (q *searchSet) mixedTerms(ctx context.Context, match string) error {
-	if len(q.unavailable) == 0 {
-		return nil
-	}
-	words := rankTerms(q.req.Query)
-	if code := identifierTerms(q.req.Query); code != "" {
-		match = identifierMatch(code)
-	}
-	return each(ctx, q.db, gen.QueryMatchMixedTerms, func(rows *sql.Rows) error {
-		var id int64
-		var body string
-		if err := rows.Scan(&id, &body); err != nil {
-			return err
-		}
-		q.get(id).text = words.rank("", body)
-		return nil
-	}, match, q.req.SpaceId)
-}
 
 // Multi-attachment vectors share the encoder and threshold of each
 // entry. A candidate can only be promoted by its own retained mounts.
@@ -36,13 +14,11 @@ func (q *searchSet) mediaVectors(ctx context.Context) error {
 		return nil
 	}
 	q.mountScores = map[int64]map[string]float64{}
-	return each(ctx, q.db, gen.QueryMatchMediaEmbeddings, func(rows *sql.Rows) error {
+	return readRows(ops.SpaceID(q.req.SpaceId).MatchMediaEmbeddings(ctx, q.db.Q(ctx), q.model)).each(func(record queries.MatchMediaEmbeddingsRow) error {
 		var id int64
 		var ref string
 		var blob []byte
-		if err := rows.Scan(&id, &ref, &blob); err != nil {
-			return err
-		}
+		id, ref, blob = record.ChunkID, record.AssetRef, record.Embedding
 		score := cosine(q.semantic, decodeVector(blob))
 		if score >= q.threshold {
 			q.get(id)
@@ -52,7 +28,7 @@ func (q *searchSet) mediaVectors(ctx context.Context) error {
 			q.mountScores[id][ref] = score
 		}
 		return nil
-	}, q.req.SpaceId, q.model)
+	})
 }
 
 func (q *searchSet) rankMedia(row *scored) {

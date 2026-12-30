@@ -42,7 +42,7 @@ func TestGoLayoutFollowsStoragePlan(t *testing.T) {
 			if db == "sqlite" {
 				resources = []*codegen.ResourceSpec{{Name: "note"}}
 			}
-			if err := renderGoLayout(root, cfg, resources); err != nil {
+			if err := renderGoLayout(root, cfg, resources, SQLCLayout{}); err != nil {
 				t.Fatal(err)
 			}
 			read := func(name string) []byte {

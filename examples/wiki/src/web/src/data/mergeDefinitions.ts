@@ -1,3 +1,4 @@
+import { orderedProperty } from "@gen/wiki/rules";
 import type {
   MetaSchema,
   PropertyDef,
@@ -22,8 +23,7 @@ function dependencies(source: MetaSchema) {
   }
   const byKey = new Map(source.properties.map((f) => [f.key, f]));
   for (const f of source.properties)
-    if (f.valueType === "ordered_set" || f.valueType === "range")
-      keys.add(f.key);
+    if (orderedProperty(f.valueType)) keys.add(f.key);
   for (const key of keys) {
     const f = byKey.get(key);
     const owner = f?.ownerRelation || f?.refRelationProp.split(".")[0];

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	ops "example.com/wiki/gen/operations"
 	"github.com/google/uuid"
 
 	gen "example.com/wiki/internal/biz"
@@ -49,8 +50,8 @@ func (data *State) checkCaseRegistry(ctx context.Context, s Snapshot) error {
 	if !marked && s.SourceType != "library" && s.SourceType != "reference" {
 		return nil
 	}
-	var registered bool
-	if err := data.One(ctx, gen.QueryRegisteredCase, s.Space, s.ID).Scan(&registered); err != nil {
+	registered, err := ops.SpaceID(s.Space).RegisteredCase(ctx, data.Q(ctx), s.ID)
+	if err != nil {
 		return err
 	}
 	if registered != marked {

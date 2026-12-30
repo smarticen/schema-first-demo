@@ -140,20 +140,20 @@ func (p *publicationPlan) validateValues(c *candidate, f *property, raw string) 
 			return err
 		}
 	}
-	if f.ValueType == "ordered_set" || f.ValueType == "range" {
+	if orderedProperty(f) {
 		c.page.Attributes[f.Key] = packRows(values)
 	}
 	return nil
 }
 
 func (p *publicationPlan) checkValue(c *candidate, f *property, row *attributeChoice) error {
-	if f.ValueType == "ordered_set" || f.ValueType == "range" {
+	if orderedProperty(f) {
 		return p.checkOrdered(c, f, row)
 	}
 	if row.Point != nil || row.Owner != "" && f.RefRelationProp == "" {
 		return invalid("属性类型不符 " + f.Label)
 	}
-	switch f.ValueType {
+	switch propertyControl(f) {
 	case "date":
 		if !criteria.ValidDate(row.Value) {
 			return invalid("日期无效 " + f.Label)
@@ -260,7 +260,7 @@ func (c *candidate) setComparisons(s Snapshot, fields map[string]string) error {
 }
 
 func validOverride(f *property, mode, value string) bool {
-	return f != nil && f.ValueType == "text" && f.RefRelationProp == "" && !f.Applicability && strings.TrimSpace(value) != "" && mode != "" && vocabulary.Valid(mode)
+	return f != nil && propertyControl(f) == "text" && f.RefRelationProp == "" && !f.Applicability && strings.TrimSpace(value) != "" && mode != "" && vocabulary.Valid(mode)
 }
 func (p *publicationPlan) extract(c *candidate, snap Snapshot, origins map[string]string) (map[string]string, error) {
 	attrs := map[string]string{}
@@ -290,7 +290,7 @@ func (p *publicationPlan) fieldValue(c *candidate, snap Snapshot, f *property, v
 	if len(rows) == 0 || !f.Multiple && len(rows) != 1 {
 		return "", invalid("属性取值数量无效 " + f.Label)
 	}
-	if f.ValueType == "relation" {
+	if propertyControl(f) == "relation" {
 		for _, row := range rows {
 			if row.Owner != "" || row.Point != nil {
 				return "", invalid("关联属性只能引用实体 " + f.Label)
@@ -298,7 +298,7 @@ func (p *publicationPlan) fieldValue(c *candidate, snap Snapshot, f *property, v
 		}
 		return p.resolveRelation(snap, f, value)
 	}
-	if f.ValueType == "text" && f.ValuePolicy == "suggested" {
+	if propertyControl(f) == "text" && f.ValuePolicy == "suggested" {
 		p.suggest(c, snap, f, rows)
 	}
 	if f.Multiple && len(rows) > 1 {

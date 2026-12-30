@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	retrieval "example.com/wiki/internal/biz/contracts/retrieval"
 )
@@ -94,8 +95,8 @@ func dataURL(mime string, b []byte) string {
 }
 
 func readObject(ctx context.Context, db gen.Statements, space, key string) ([]byte, error) {
-	var raw []byte
-	if err := db.One(ctx, gen.QueryObjectBytes, space, key).Scan(&raw); err != nil {
+	raw, err := ops.SpaceID(space).ObjectBytes(ctx, db.Q(ctx), key)
+	if err != nil {
 		return nil, err
 	}
 	if digest(string(raw)) != key {
@@ -106,7 +107,10 @@ func readObject(ctx context.Context, db gen.Statements, space, key string) ([]by
 
 func (work *Workspace) file(ctx context.Context, s Snapshot) (fileMetadata, error) {
 	var f fileMetadata
-	err := work.store.One(ctx, gen.QueryFileDetails, s.Space, s.ID, s.Cursor).Scan(&f.name, &f.mime, &f.digest, &f.size)
+	fileDetailsRow, err := ops.SpaceID(s.Space).SourceID(s.ID).FileDetails(ctx, work.store.Q(ctx), s.Cursor)
+	if err == nil {
+		f.name, f.mime, f.digest, f.size = fileDetailsRow.Filename, fileDetailsRow.MimeType, fileDetailsRow.Digest, fileDetailsRow.Length.Int64
+	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return f, err
 	}

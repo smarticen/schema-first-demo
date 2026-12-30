@@ -21,7 +21,7 @@ func resourceMigration(project string, cfg *ProjectConfig, table string, fields 
 	if strings.HasPrefix(table, "sqlite_") {
 		return resourceFile{}, fmt.Errorf("SQLite reserves table names beginning with sqlite_")
 	}
-	dir := migrationDir(project)
+	dir := cfg.migrationDir(project)
 	latest, err := checkedResourceHistory(project, dir, table)
 	if err != nil {
 		return resourceFile{}, err

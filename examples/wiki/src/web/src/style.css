@@ -1,5 +1,6 @@
 @layer theme,base,components,utilities;
 @import "tailwindcss/theme.css" layer(theme);
+@import "./styles/theme.css";
 @import "./styles/components.css" layer(components);
 @import "./styles/workspace.css" layer(components);
 @import "./styles/knowledge.css" layer(components);

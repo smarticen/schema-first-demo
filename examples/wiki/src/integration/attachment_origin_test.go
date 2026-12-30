@@ -55,7 +55,7 @@ func TestMissingAttachmentCannotBecomeTextExport(t *testing.T) {
 		t.Fatal("substituted a parsed excerpt", string(b))
 	}
 	// Legacy mirrors can lack the parser's file signature.
-	_, err = s.db.ExecContext(ctx, `UPDATE source_metadata SET attributes=json_remove(attributes,'$."@file_hash"') WHERE source_id=? AND cursor=?`, req.FileId, file.Version)
+	_, err = s.db.ExecContext(ctx, s.statement(`UPDATE source_metadata SET attributes=json_remove(attributes,'$."@file_hash"') WHERE source_id=? AND cursor=?`, `UPDATE source_metadata SET attributes=(attributes::jsonb - '@file_hash')::text WHERE source_id=? AND cursor=?`), req.FileId, file.Version)
 	checkCall(t, err)
 	if _, err = s.work.GetRawFile(ctx, req); err == nil {
 		t.Fatal("legacy mirror lost its original binding")

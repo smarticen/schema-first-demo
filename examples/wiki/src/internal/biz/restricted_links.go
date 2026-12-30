@@ -2,12 +2,12 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"strings"
 
 	gen "example.com/wiki/internal/biz"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	queries "example.com/wiki/internal/queries"
 )
 
 // Only sources of incoming links to an unavailable target need changes.
@@ -24,11 +24,15 @@ func loadRestrictedLinks(ctx context.Context, db gen.Statements, space string, s
 		return nil, nil
 	}
 	links := restrictedLinks{}
-	err := each(ctx, db, gen.QueryRestrictedLinks, func(row *sql.Rows) error {
+	err := readRows(db.Q(ctx).RestrictedLinks(ctx, queries.RestrictedLinksParams{
+		SpaceID:          space,
+		AllPages:         keys == nil,
+		PageKeys:         string(definitionJSON(keys)),
+		IncludeSummaries: summaries,
+		StatementFence:   statementFence,
+	})).each(func(record queries.RestrictedLinksRow) error {
 		var key, raw, body string
-		if err := row.Scan(&key, &raw, &body); err != nil {
-			return err
-		}
+		key, raw, body = record.FromKey, record.Targets, record.Excerpt
 		var keys []string
 		if err := json.Unmarshal([]byte(raw), &keys); err != nil {
 			return err
@@ -42,7 +46,7 @@ func loadRestrictedLinks(ctx context.Context, db gen.Statements, space string, s
 		}
 		links[key] = page
 		return nil
-	}, space, keys == nil, string(definitionJSON(keys)), summaries, statementFence)
+	})
 	return links, err
 }
 

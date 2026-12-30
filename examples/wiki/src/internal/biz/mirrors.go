@@ -5,6 +5,8 @@ import (
 	"errors"
 	"maps"
 
+	ops "example.com/wiki/gen/operations"
+	queries "example.com/wiki/internal/queries"
 	"github.com/google/uuid"
 
 	"example.com/wiki/app/internal/connector"
@@ -109,7 +111,7 @@ func (r *importRun) recordProblem(ctx context.Context, item connector.Item) erro
 		return err
 	}
 	r.problems[item.Key] = true
-	return r.work.store.Write(ctx, gen.QueryParentIssue, r.id, item.Key, encodeProblem(item.Issue))
+	return ops.ParentID(r.id).ExternalID(item.Key).ParentIssue(ctx, r.work.store.Q(ctx), encodeProblem(item.Issue))
 }
 
 func (r *importRun) save(ctx context.Context, item connector.Item, f original) error {
@@ -133,7 +135,14 @@ func (r *importRun) save(ctx context.Context, item connector.Item, f original) e
 	if err != nil {
 		return err
 	}
-	if err = r.work.store.Write(ctx, gen.QueryRegisterMirror, r.id, item.Key, f.ID, item.Revision, item.Container, item.Kind); err != nil {
+	if err = r.work.store.Q(ctx).RegisterMirror(ctx, queries.RegisterMirrorParams{
+		ParentID:     r.id,
+		ExternalID:   item.Key,
+		SourceID:     f.ID,
+		RemoteCursor: item.Revision,
+		Container:    item.Container,
+		Kind:         item.Kind,
+	}); err != nil {
 		return err
 	}
 	r.docs[item.Key] = &source.ConnectorItem{ExternalId: item.Key, SourceId: f.ID, Version: item.Revision, Container: item.Container, Kind: item.Kind, State: "active"}

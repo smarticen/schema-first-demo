@@ -61,7 +61,7 @@ func assertReceipt(s scenario, root *gen.Source, key string, first []byte) {
         JOIN observed_heads h ON h.source_id=b.source_id AND h.external_id=b.external_id
             AND h.revision=b.revision AND h.original_digest=b.digest
         LEFT JOIN observed_parses p ON p.source_id=h.source_id AND p.external_id=h.external_id AND p.revision=h.revision
-        WHERE b.space_id=? AND b.source_id=? AND b.external_id=?`, s.space, root.ID.String(), key).
+        WHERE b.space_id=? AND b.source_id=? AND b.external_id=? GROUP BY h.ordinal,h.original_digest,o.content`, s.space, root.ID.String(), key).
 		Scan(&count, &ordinal, &digest, &stored, &parsed))
 	if count != 1 || ordinal != 9 || parsed != 0 || digest != fmt.Sprintf("%x", sha256.Sum256(first)) || !bytes.Equal(first, stored) {
 		s.Fatal("original changed or was promoted to a parsed document", count, ordinal, parsed, digest)

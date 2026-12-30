@@ -92,7 +92,7 @@ func TestAuditFailureRollsBackPublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = app.exec(ctx, "CREATE TRIGGER reject_publish BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT,'audit offline'); END"); err != nil {
+	if err = app.rejectWrite(ctx, "reject_publish", "INSERT", "audit_log", "TRUE", "audit offline"); err != nil {
 		t.Fatal(err)
 	}
 	run, err := app.work.Refresh(ctx, id, false, nil)
@@ -118,7 +118,7 @@ func TestAuditFailureRollsBackPublication(t *testing.T) {
 	if changes != 0 {
 		t.Fatal("partial Wiki transaction", changes)
 	}
-	if err = app.exec(ctx, "DROP TRIGGER reject_publish"); err != nil {
+	if err = app.dropTrigger(ctx, "reject_publish", "audit_log"); err != nil {
 		t.Fatal(err)
 	}
 	run, err = app.work.Refresh(ctx, id, false, nil)

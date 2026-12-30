@@ -77,12 +77,13 @@ Wiki 的[协作入口](../examples/wiki/src/internal/biz/stream.go)校验会话�
 | 需要修改 | 维护位置 | 检查重点 |
 | --- | --- | --- |
 | 协议、字段号、权限、并发约束 | `proto/model/` 或 `proto/api/` | Buf 兼容性、拓扑和生成后的实际策略 |
-| 数据结构 | `internal/data/sql/migrations/` 或 `schema/sql/migrations/` | 保留已执行历史。自动追加的版本已经计算校验和。手写 SQL 经审阅后用 `sf migrate hash` |
+| 数据结构 | `internal/data/sql/migrations/`、`schema/sql/migrations/` 或 `schema/sql/<方言>/migrations/` | 保留已执行历史。自动追加的版本已经计算校验和。手写 SQL 经审阅后用 `sf migrate hash` |
+| 业务查询 | 共享与所选方言各自的 `queries/` | 启用 `sqlc: true` 后，sqlc 生成 `internal/queries`，业务代码通过 `Statements.Q(ctx)` 在当前事务中执行查询。可用 `sqlc_alternative: postgres` 为同一接口绑定 PostgreSQL 语句 |
 | Go 业务 | `internal/biz/` 与应用绑定 | 初始 CRUD 层用 `.sf/crud-layers.json` 跟踪。保留独立扩展文件，手改与模型变更冲突时先合并 |
 | Node 业务 | `web/server/handlers/` 与 `web/server/cells/` | 首次生成后由应用维护。新增 RPC 需补充实现 |
 | 页面与组件 | `web/src/` | 避开 `src/gen/`。覆盖移动端、键盘操作、失败与重试 |
 | 领域插件 | 应用自己的 `proto/api/`、`tools/`、`buf.gen.custom.yaml` | 插件读取业务标注，测试生成结果和错误输入 |
-| 生成规则 | `.sf/templates/` 或 `schema/templates/`，自定义目录由 `codegen.custom` 指定 | 首次生成、二次生成及用户代码保留 |
+| 生成规则 | `.sf/templates/` 或 `schema/templates/`，自定义目录与可选声明数据由 `codegen.custom`（`template_dir`/`data`/`data_schema`）指定 | 首次生成、二次生成、数据 Schema 校验及用户代码保留 |
 
 Go 增量同步用 AST 和摘要识别已修改的方法。带 `DO NOT EDIT` 的文件由生成器维护。Node 删除契约后会清理对应的 SDK 和注册表引用，原处理器保留供迁移。复用 `--out` 时，`.sf/schema-inputs.json` 记录已复制的契约摘要，遇到本地编辑会提示合并。切换目标或数据库时使用新目录。
 

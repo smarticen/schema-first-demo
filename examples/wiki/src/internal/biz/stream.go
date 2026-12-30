@@ -9,8 +9,10 @@ import (
 	"example.com/wiki/api/space/v1/rbac"
 	"example.com/wiki/app/internal/document"
 	"example.com/wiki/app/internal/realtime"
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 // Yjs clients use a standard room. This RPC discovers the path and proves
@@ -51,13 +53,11 @@ func (work *Workspace) Collaboration() http.Handler { return work.live }
 // Existing WebSockets and their companion RPCs follow the same grant.
 // A new member joining this space does not end an unrelated edit session.
 func roomRole(ctx context.Context, db gen.Statements, session, space, id string) (string, int64, error) {
-	var role string
-	var membership int64
-	err := db.One(ctx, gen.QueryLiveAccess, session, space, id).Scan(&role, &membership)
-	if err != nil || membership <= 0 || !rbac.HasPermission(role, "wiki:read") {
+	access, err := ops.ItemID(id).ID(space).LiveAccess(ctx, db.Q(ctx), session)
+	if err != nil || access.ID <= 0 || !rbac.HasPermission(access.Role, "wiki:read") {
 		return "", 0, Denied()
 	}
-	return role, membership, nil
+	return access.Role, access.ID, nil
 }
 
 func (data *State) Access(ctx context.Context, key realtime.Key, session string) (realtime.Grant, error) {
@@ -79,8 +79,7 @@ func (work *Workspace) authorizeRoom(ctx context.Context, session, space, id, me
 			permission = "wiki:read"
 		}
 		if local, accessErr := work.Role(ctx, space); accessErr == nil && rbac.HasPermission(local, permission) {
-			var found bool
-			if queryErr := work.store.One(ctx, gen.QueryStmtSync, id, space).Scan(&found); queryErr == nil && !found {
+			if found, queryErr := ops.SpaceID(space).CanEditDocument(ctx, work.store.Q(ctx), id); queryErr == nil && !found {
 				return nil, gen.ErrSourceNotFound
 			}
 		}
@@ -139,8 +138,7 @@ func (data *State) Commit(ctx context.Context, key realtime.Key, session string,
 func (data *State) Load(ctx context.Context, key realtime.Key) ([]byte, error) {
 	var raw []byte
 	err := data.InTx(ctx, func(ctx context.Context) error {
-		var exists bool
-		if err := data.One(ctx, gen.QueryStmtSync, key.ID, key.Space).Scan(&exists); err != nil || !exists {
+		if exists, err := ops.SpaceID(key.Space).CanEditDocument(ctx, data.Q(ctx), key.ID); err != nil || !exists {
 			return gen.ErrSourceNotFound
 		}
 		r, _, err := data.loadReplica(ctx, key.ID)
@@ -155,7 +153,12 @@ func (data *State) Load(ctx context.Context, key realtime.Key) ([]byte, error) {
 
 // A successful write does not authorize sending the Yjs checkpoint after
 // removal, upstream access suspension or logout.
-func (work *Workspace) checkRoomResult(ctx context.Context, space, id string) error {
+func (work *Workspace) CheckRoomDelivery(ctx context.Context, request, _ protoreflect.Message) error {
+	g, _ := ctx.Value(grantKey{}).(grant)
+	if g.space == "" {
+		return nil
+	}
+	space, id := field(request, "space_id"), field(request, "id")
 	if err := boundRoom(ctx, space, id); err != nil {
 		return err
 	}

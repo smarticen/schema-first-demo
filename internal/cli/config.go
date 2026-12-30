@@ -8,6 +8,8 @@ import (
 	sfarchv2 "schema-first-demo/gen/go/sf/arch/v2"
 	"schema-first-demo/internal/backend"
 	"schema-first-demo/internal/codegen"
+	"schema-first-demo/internal/migration"
+	"schema-first-demo/internal/plugin/sfapp"
 	"schema-first-demo/internal/plugin/sfgo"
 
 	"go.yaml.in/yaml/v3"
@@ -16,6 +18,8 @@ import (
 
 // ProjectConfig holds the minimal project configuration in sf.yaml.
 type ProjectConfig struct {
+	sourceSQL      string
+	sqlInputs      sfapp.SQLCLayout
 	protoOnly      bool // No sf.yaml or application workspace in the source.
 	targetOverride bool
 	dbOverride     bool
@@ -149,11 +153,11 @@ func loadBuildConfig(dir, target, db string) (*ProjectConfig, error) {
 	if !isSchemaOnlyDir(dir) {
 		return nil, fmt.Errorf("--db requires a schema-only directory, built applications use their own sf.yaml")
 	}
-	if dirExists(filepath.Dir(migrationDir(dir))) && db != cfg.DB {
+	if dirExists(filepath.Dir(cfg.migrationDir(dir))) && db != cfg.DB {
 		return nil, fmt.Errorf("--db %s conflicts with existing %s SQL history", db, cfg.DB)
 	}
 	cfg.DB, cfg.dbOverride = db, true
-	cfg.inferredNoDB = db == "sqlite" && cfg.plan().GoModule() && !dirExists(filepath.Dir(migrationDir(dir)))
+	cfg.inferredNoDB = db == "sqlite" && cfg.plan().GoModule() && !dirExists(filepath.Dir(cfg.migrationDir(dir)))
 	return cfg, nil
 }
 
@@ -177,7 +181,9 @@ func loadConfigForTarget(projectDir, target string) (*ProjectConfig, error) {
 			return nil, fmt.Errorf("read %s: %w", cfgPath, err)
 		}
 		if isProtoSource(projectDir) {
-			return protoSourceConfig(projectDir, target), nil
+			cfg := protoSourceConfig(projectDir, target)
+			cfg.sourceSQL, err = migration.SourceSQLDir(os.DirFS(projectDir), cfg.DB)
+			return cfg, err
 		}
 		return loadConfigFromGoMod(projectDir)
 	}
@@ -203,9 +209,18 @@ func loadConfigForTarget(projectDir, target string) (*ProjectConfig, error) {
 	if cfg.GoModule == "" && cfg.plan().GoModule() {
 		return nil, fmt.Errorf("%s: go_module is required", cfgPath)
 	}
+	if cfg.DB != "" && cfg.DB != dbNone && cfg.DB != "sqlite" && !serverDB(cfg.DB) {
+		return nil, fmt.Errorf("unsupported db %q", cfg.DB)
+	}
+	schemaOnly := isSchemaOnlyDir(projectDir)
+	if schemaOnly {
+		cfg.sourceSQL, err = migration.SourceSQLDir(os.DirFS(projectDir), cfg.DB)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if cfg.plan().GoModule() {
-		schemaOnly := isSchemaOnlyDir(projectDir)
-		sqlDir := filepath.Dir(migrationDir(projectDir))
+		sqlDir := filepath.Dir(cfg.migrationDir(projectDir))
 		if schemaOnly && !dirExists(sqlDir) && (cfg.DB == "" || cfg.DB == "sqlite") {
 			cfg.inferredNoDB = true
 			if cfg.DB == "" {
@@ -216,12 +231,15 @@ func loadConfigForTarget(projectDir, target string) (*ProjectConfig, error) {
 			return nil, fmt.Errorf("%s: db: none conflicts with SQL directory %s", cfgPath, sqlDir)
 		}
 	}
-	if cfg.DB != "" && cfg.DB != dbNone && cfg.DB != "sqlite" && !serverDB(cfg.DB) {
-		return nil, fmt.Errorf("unsupported db %q", cfg.DB)
-	}
+
 	applyConfigDefaults(&cfg)
 	if dir := cfg.Codegen.BusinessDir; dir != "" {
 		if err := sfgo.ValidateBusinessDir(dir); err != nil {
+			return nil, fmt.Errorf("%s: %w", cfgPath, err)
+		}
+	}
+	for _, ct := range cfg.Codegen.Custom {
+		if err := codegen.ValidateCustomTemplate(ct); err != nil {
 			return nil, fmt.Errorf("%s: %w", cfgPath, err)
 		}
 	}

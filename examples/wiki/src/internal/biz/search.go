@@ -2,7 +2,6 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -10,8 +9,10 @@ import (
 
 	"example.com/wiki/app/internal/criteria"
 	"example.com/wiki/app/internal/vocabulary"
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
+	queries "example.com/wiki/internal/queries"
 )
 
 type signals struct {
@@ -32,7 +33,6 @@ type searchSet struct {
 	referenceBudget int
 	filterCatalog   *criteria.Catalog
 	input           *assetInput
-	projected       *projectionResult
 	req             *retrieve.SearchKnowledgeRequest
 	db              gen.Statements
 	typed           definitions
@@ -59,6 +59,9 @@ type searchSet struct {
 func newSearch(db gen.Statements, req *retrieve.SearchKnowledgeRequest) (*searchSet, error) {
 	q := &searchSet{req: req, db: db, results: map[int64]*scored{}, signals: map[int64]*signals{},
 		aliases: map[string][]string{}, entities: map[string]*subjectValues{}, latest: map[string]string{}, sources: map[string]*retrieve.ResolvedSource{}, lifts: map[int64][]int64{}, mode: "fts5"}
+	if db != nil && db.Dialect() == "postgres" {
+		q.mode = "postgresql"
+	}
 	if len([]rune(req.Query)) > 512 || (req.ImageAssetId != "" && req.ImageData != "") {
 		return nil, gen.ErrWikiPageInvalidArgument
 	}
@@ -126,35 +129,39 @@ func (q *searchSet) text(ctx context.Context) error {
 	if match == "" && len(q.queryImage) == 0 && q.req.Fact == nil {
 		return gen.ErrWikiPageInvalidArgument
 	}
-	if ok, err := q.useProjection(ctx); err != nil || match == "" {
-		return err
-	} else if ok {
-		return q.mixedTerms(ctx, match)
+	if match == "" {
+		return nil
 	}
 	words := rankTerms(q.req.Query)
-	stmt, args := gen.QueryMatchTerms, []any{match, q.req.SpaceId}
+	db := q.db.Q(ctx)
 	if code := identifierTerms(q.req.Query); code != "" {
-		stmt, args = gen.QueryMatchIdentifier, []any{identifierMatch(code), q.req.SpaceId, code, code}
+		return readRows(db.MatchIdentifier(ctx, queries.MatchIdentifierParams{
+			SearchLex:    identifierMatch(code),
+			SpaceID:      q.req.SpaceId,
+			TitleCode:    code,
+			FragmentCode: code,
+		})).each(func(row queries.MatchIdentifierRow) error {
+			q.get(row.ID).text = words.rank(row.Title, row.Fragment)
+			return nil
+		})
 	}
-	return each(ctx, q.db, stmt, func(rows *sql.Rows) error {
-		var id int64
-		var title, fragment string
-		if err := rows.Scan(&id, &title, &fragment); err != nil {
-			return err
-		}
-		q.get(id).text = words.rank(title, fragment)
+	return readRows(ops.SpaceID(q.req.SpaceId).MatchTerms(ctx, db, match)).each(func(row queries.MatchTermsRow) error {
+		q.get(row.ID).text = words.rank(row.Title, row.Fragment)
 		return nil
-	}, args...)
+	})
 }
 
 func (q *searchSet) vectors(ctx context.Context) error {
 	if len(q.queryImage) > 0 {
 		q.mode += "+image-similarity"
-		err := q.scanVectors(ctx, gen.QueryMatchImages, func(id int64, v []float64) {
+		err := readRows(q.db.Q(ctx).MatchImages(ctx, q.req.SpaceId)).each(func(row queries.MatchImagesRow) error {
+			id, v := row.ID, decodeVector(row.Visual)
+
 			if score := Similarity(q.queryImage, v); score >= 0.82 {
 				q.get(id).visual = score
 			}
-		}, q.req.SpaceId)
+			return nil
+		})
 		if err != nil {
 			return err
 		}
@@ -164,52 +171,38 @@ func (q *searchSet) vectors(ctx context.Context) error {
 			return err
 		}
 	}
-	if q.projected != nil || len(q.semantic) == 0 {
+	if len(q.semantic) == 0 {
 		return nil
 	}
-	return q.scanVectors(ctx, gen.QueryMatchEmbeddings, func(id int64, v []float64) {
+	return readRows(ops.SpaceID(q.req.SpaceId).MatchEmbeddings(ctx, q.db.Q(ctx), q.model)).each(func(row queries.MatchEmbeddingsRow) error {
+		id, v := row.ID, decodeVector(row.Embedding)
+
 		if score := cosine(q.semantic, v); score >= q.threshold {
 			q.get(id).semantic = score
 		}
-	}, q.req.SpaceId, q.model)
+		return nil
+	})
 }
 func (q *searchSet) moreImages(ctx context.Context) error {
-	return each(ctx, q.db, gen.QueryMoreVisuals, func(rows *sql.Rows) error {
+	return readRows(q.db.Q(ctx).MoreVisuals(ctx, q.req.SpaceId)).each(func(record queries.MoreVisualsRow) error {
 		var id int64
 		var key string
 		var blob []byte
-		if err := rows.Scan(&id, &key, &blob); err != nil {
-			return err
-		}
+		id, key, blob = record.ID, record.AssetRef, record.Visual
 		if score := Similarity(q.queryImage, decodeVector(blob)); score >= 0.82 && score > q.get(id).visual {
 			q.get(id).visual = score
 			q.get(id).closest = key
 		}
 		return nil
-	}, q.req.SpaceId)
-}
-func (q *searchSet) scanVectors(ctx context.Context, stmt gen.Statement, match func(int64, []float64), args ...any) error {
-	return each(ctx, q.db, stmt, func(rows *sql.Rows) error {
-		var id int64
-		var blob []byte
-		if err := rows.Scan(&id, &blob); err != nil {
-			return err
-		}
-		match(id, decodeVector(blob))
-		return nil
-	}, args...)
+	})
 }
 
 func (q *searchSet) reverse(ctx context.Context) error {
-	return each(ctx, q.db, gen.QueryLiftWiki, func(rows *sql.Rows) error {
-		var raw, wiki int64
-		if err := rows.Scan(&raw, &wiki); err != nil {
-			return err
-		}
-		q.lifts[raw] = append(q.lifts[raw], wiki)
-		q.get(wiki)
+	return readRows(ops.SpaceID(q.req.SpaceId).LiftWiki(ctx, q.db.Q(ctx), string(definitionJSON(slices.Collect(maps.Keys(q.signals)))))).each(func(record queries.LiftWikiRow) error {
+		q.lifts[record.ID] = append(q.lifts[record.ID], record.ID_2)
+		q.get(record.ID_2)
 		return nil
-	}, q.req.SpaceId, string(definitionJSON(slices.Collect(maps.Keys(q.signals)))))
+	})
 }
 
 type indexRow struct {
@@ -221,13 +214,24 @@ type indexRow struct {
 
 func (q *searchSet) rows(ctx context.Context) error {
 	lookups := subjectLookups{types: q.subjectTypes(), owners: map[string]bool{}}
-	err := each(ctx, q.db, gen.QuerySearchRows, func(rows *sql.Rows) error {
+	err := readRows(ops.SpaceID(q.req.SpaceId).SearchRows(ctx, q.db.Q(ctx), string(definitionJSON(slices.Collect(maps.Keys(q.signals)))))).each(func(record queries.SearchRowsRow) error {
 		var r indexRow
-		if err := rows.Scan(&r.id, &r.channel, &r.subject, &r.item, &r.cursor, &r.payload, &r.pageID, &r.schema, &r.pageAttrs, &r.quality, &r.sourceType, &r.sourceAttrs, &r.pageTitle, &r.fresh); err != nil {
-			return err
-		}
+		r.id = record.ID
+		r.channel = record.Channel
+		r.subject = record.Subject
+		r.item = record.Item
+		r.cursor = record.Cursor
+		r.payload = record.Payload
+		r.pageID = record.ID_2
+		r.schema = record.SchemaID
+		r.pageAttrs = record.Attributes
+		r.quality = record.Quality
+		r.sourceType = record.SourceType
+		r.sourceAttrs = record.Attributes_2
+		r.pageTitle = record.Title
+		r.fresh = record.Unpublished
 		return q.evaluate(r, &lookups)
-	}, q.req.SpaceId, string(definitionJSON(slices.Collect(maps.Keys(q.signals)))))
+	})
 	if err != nil || len(lookups.pending) == 0 {
 		return err
 	}
@@ -391,16 +395,19 @@ func (q *searchSet) resolve(ctx context.Context) error {
 			}
 		}
 	}
-	return each(ctx, q.db, gen.QueryReadEvidence, func(rows *sql.Rows) error {
+	return readRows(ops.SpaceID(q.req.SpaceId).ReadEvidence(ctx, q.db.Q(ctx), string(definitionJSON(ids)))).each(func(record queries.ReadEvidenceRow) error {
 		s := &retrieve.ResolvedSource{}
 		var latest string
-		if err := rows.Scan(&s.SourceId, &s.Version, &s.Title, &s.SourceType, &s.OriginUrl, &latest); err != nil {
-			return err
-		}
+		s.SourceId = record.SourceID
+		s.Version = record.Cursor
+		s.Title = record.Name
+		s.SourceType = record.SourceType
+		s.OriginUrl = record.Origin
+		latest = record.SyncCursor
 		q.sources[s.SourceId+"@"+s.Version] = s
 		q.latest[s.SourceId] = latest
 		return nil
-	}, q.req.SpaceId, string(definitionJSON(ids)))
+	})
 }
 func uniqueAppend(input []string, value string) []string {
 	if slices.Contains(input, value) {

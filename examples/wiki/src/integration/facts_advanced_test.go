@@ -10,6 +10,7 @@ import (
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 	retrieval "example.com/wiki/internal/biz/contracts/retrieval"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	queries "example.com/wiki/internal/queries"
 )
 
 func (s scenario) textQuestion() (*gen.MetaSchema, *gen.Source, string) {
@@ -30,10 +31,18 @@ func TestPendingUnionSurvivesPublication(t *testing.T) {
 	type task struct{ src, doc, attempt string }
 	tasks := []task{{"feed", "a", "first"}, {"feed", "b", "first"}, {"site", "a", "second"}}
 	for _, task := range tasks {
-		checkCall(t, s.Write(t.Context(), gen.QueryOpenObligation, s.space, task.src, task.doc, "same stamp", task.attempt, id, "待解析"))
+		checkCall(t, s.Q(t.Context()).OpenObligation(t.Context(), queries.OpenObligationParams{
+			SpaceID: s.space, SourceID: task.src, DocumentID: task.doc,
+			Revision: "same stamp", Attempt: task.attempt,
+			TopicID: id, Detail: "待解析",
+		}))
 	}
 	closeOne := func(k task) {
-		checkCall(t, s.Write(t.Context(), gen.QueryCloseObligation, s.space, k.src, k.doc, "same stamp", k.attempt, id))
+		checkCall(t, s.Q(t.Context()).CloseObligation(t.Context(), queries.CloseObligationParams{
+			SpaceID: s.space, SourceID: k.src, DocumentID: k.doc,
+			Revision: "same stamp", Attempt: k.attempt,
+			TopicID: id,
+		}))
 	}
 	closeOne(task{"feed", "a", "older"})
 	closeOne(tasks[0])

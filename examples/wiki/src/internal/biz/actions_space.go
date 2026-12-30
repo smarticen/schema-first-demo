@@ -3,7 +3,7 @@ package biz
 import (
 	"context"
 
-	gen "example.com/wiki/internal/biz"
+	ops "example.com/wiki/gen/operations"
 	spacev1 "example.com/wiki/internal/biz/contracts/space"
 )
 
@@ -24,9 +24,11 @@ func (work *Workspace) AcceptInvitation(ctx context.Context, req *spacev1.Accept
 		if req.Token != "" {
 			return nil, invalid("请选择一种入邀方式")
 		}
-		if err := work.store.One(ctx, gen.QueryInvitationDigest, User(ctx).Email, req.InvitationId).Scan(&key); err != nil {
+		invitationDigestRow, err := ops.Email(User(ctx).Email).InvitationDigest(ctx, work.store.Q(ctx), req.InvitationId)
+		if err != nil {
 			return nil, invalid("邀请已使用或失效")
 		}
+		key = invitationDigestRow
 	}
 	space, role, err := work.acceptDigest(ctx, key)
 	return &spacev1.AcceptInvitationResponse{SpaceId: space, Role: role}, err

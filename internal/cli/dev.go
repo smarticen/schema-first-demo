@@ -79,8 +79,8 @@ func devTarget(projectDir, outDir, target, db string) error {
 	}
 	var cmd *exec.Cmd
 	if cfg.plan().NodeServer() {
-		if serverDB(cfg.DB) && dirExists(migrationDir(root)) {
-			if err := applyServerHistory(root, migrationDir(root), cfg.DB, os.Getenv("SF_DATABASE_URL"), true); err != nil {
+		if serverDB(cfg.DB) && dirExists(cfg.migrationDir(root)) {
+			if err := applyServerHistory(root, cfg.migrationDir(root), cfg.DB, os.Getenv("SF_DATABASE_URL"), true); err != nil {
 				return err
 			}
 		}
@@ -94,7 +94,7 @@ func devTarget(projectDir, outDir, target, db string) error {
 		if database != "" && cfg.DB == "sqlite" {
 			env = append(env, "KRATOS_DATABASE_SOURCE="+database)
 		}
-		if err := migrateDev(root, migrationDir(history), env...); err != nil {
+		if err := migrateDev(root, cfg.migrationDir(history), env...); err != nil {
 			return fmt.Errorf("development migration: %w", err)
 		}
 		buildDir, err := os.MkdirTemp("", "sf-dev-*")
@@ -134,6 +134,11 @@ func devTarget(projectDir, outDir, target, db string) error {
 func schemaDevSQLite(source, out string, cfg *ProjectConfig) (string, error) {
 	if cfg.plan().NodeServer() || cfg.DB != "sqlite" || cfg.Codegen.BusinessDir == "" {
 		return "", nil
+	}
+	if driver := os.Getenv("KRATOS_DATABASE_DRIVER"); driver == "postgres" || driver == "pgx" {
+		if strings.TrimSpace(os.Getenv("KRATOS_DATABASE_SOURCE")) == "" {
+			return "", fmt.Errorf("set KRATOS_DATABASE_SOURCE for PostgreSQL development")
+		}
 	}
 	if _, explicit := os.LookupEnv("KRATOS_DATABASE_SOURCE"); explicit {
 		return "", nil
@@ -201,6 +206,9 @@ func applyServerHistory(root, dir, driver, source string, node bool) error {
 		driver = "postgres"
 	}
 	target := os.Getenv("ATLAS_DATABASE_URL")
+	if !node && target == "" && driver == "postgres" && strings.HasPrefix(source, "postgres://") {
+		target = source
+	}
 	if node {
 		if target == "" {
 			target = source
@@ -216,6 +224,19 @@ func applyServerHistory(root, dir, driver, source string, node bool) error {
 		return fmt.Errorf("ATLAS_DATABASE_URL and the %s application connection must point to the same development database and schema", driver)
 	}
 	return applyHistory(root, dir, target, "")
+}
+
+func devSetting(value string, env []string) (string, bool) {
+	if !strings.HasPrefix(value, "${") || !strings.HasSuffix(value, "}") {
+		return value, true
+	}
+	key, fallback, _ := strings.Cut(value[2:len(value)-1], ":")
+	for i := len(env) - 1; i >= 0; i-- {
+		if v, ok := strings.CutPrefix(env[i], "KRATOS_"+key+"="); ok {
+			return v, true
+		}
+	}
+	return fallback, false
 }
 
 // Resolve placeholders against the server's environment, including any
@@ -237,21 +258,26 @@ func migrateDev(root, dir string, env ...string) error {
 		return err
 	}
 	db := cfg.Data.Database
-	source := db.Source
-	if strings.HasPrefix(source, "${") && strings.HasSuffix(source, "}") {
-		key, fallback, _ := strings.Cut(source[2:len(source)-1], ":")
-		source = fallback
-		if env == nil {
-			env = os.Environ()
-		}
-		for _, entry := range env {
-			if v, ok := strings.CutPrefix(entry, "KRATOS_"+key+"="); ok {
-				source = v
-			}
-		}
+	if env == nil {
+		env = os.Environ()
 	}
-	if db.Driver != "sqlite" {
-		return applyServerHistory(root, dir, db.Driver, source, false)
+	driver, _ := devSetting(db.Driver, env)
+	source, explicit := devSetting(db.Source, env)
+	if driver != "sqlite" {
+		if db.Driver == "${DATABASE_DRIVER:sqlite}" {
+			if driver != "postgres" && driver != "pgx" {
+				return fmt.Errorf("unsupported database driver %q", driver)
+			}
+			if !explicit || strings.TrimSpace(source) == "" {
+				return fmt.Errorf("set KRATOS_DATABASE_SOURCE for PostgreSQL development")
+			}
+			base := filepath.Dir(dir)
+			if filepath.Base(base) == "sqlite" {
+				base = filepath.Dir(base)
+			}
+			dir = filepath.Join(base, "postgres", "migrations")
+		}
+		return applyServerHistory(root, dir, driver, source, false)
 	}
 	path, params, _ := strings.Cut(source, "?")
 	if raw, uri := strings.CutPrefix(path, "file:"); uri {

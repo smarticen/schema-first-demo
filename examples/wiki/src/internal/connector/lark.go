@@ -92,7 +92,8 @@ func larkPages[T any](ctx context.Context, c *lark, uri string, limit int) ([]T,
 }
 
 func (c *lark) Walk(ctx context.Context, known map[string]string, emit Sink) error {
-	t := traversal{known: known, emit: emit, seen: map[string]bool{}, limit: c.limit, attachments: larkAttachments(known)}
+	t := c.traversal(known, emit)
+	t.attachments = larkAttachments(known)
 	if c.node != "" {
 		var root struct{ Node larkNode }
 		if err := c.data(ctx, "wiki/v2/spaces/get_node?token="+c.node, &root); err != nil {
@@ -105,11 +106,10 @@ func (c *lark) Walk(ctx context.Context, known map[string]string, emit Sink) err
 			return err
 		}
 	}
-	return c.descendants(ctx, t)
+	return t.complete(c.descendants(ctx, t))
 }
 func (c *lark) descendants(ctx context.Context, t traversal) error {
 	queue := []string{c.node}
-	blocked := false
 	for len(queue) > 0 {
 		parent := queue[0]
 		queue = queue[1:]
@@ -117,11 +117,8 @@ func (c *lark) descendants(ctx context.Context, t traversal) error {
 		if parent != "" && errors.Is(err, ErrLost) {
 			// A later page can fail after queueing a few children. Do
 			// not follow them through the now-unconfirmed branch.
-			blocked = true
-			if t.emit.Suspend != nil {
-				if err = t.emit.Suspend(parent); err != nil {
-					return err
-				}
+			if err = t.suspend(parent); err != nil {
+				return err
 			}
 			continue
 		}
@@ -133,9 +130,7 @@ func (c *lark) descendants(ctx context.Context, t traversal) error {
 		}
 		queue = append(queue, children...)
 	}
-	if blocked {
-		return ErrIncomplete
-	}
+
 	return nil
 }
 

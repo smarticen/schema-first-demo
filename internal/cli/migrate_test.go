@@ -88,3 +88,74 @@ func TestVersionedDataMigrations(t *testing.T) {
 		t.Fatal("invalid DML passed validation")
 	}
 }
+
+func TestDialectSourceMigrations(t *testing.T) {
+	for _, db := range []string{"sqlite", "postgres", "mysql"} {
+		t.Run(db, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "sf.yaml"), []byte("name: notes\ngo_module: example.org/notes\ndb: "+db+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			base := filepath.Join(root, "schema", "sql")
+			scoped := filepath.Join(base, db, "migrations")
+			if err := os.MkdirAll(scoped, 0755); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := LoadConfig(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.migrationDir(root); got != scoped {
+				t.Fatalf("selected %q, want %q", got, scoped)
+			}
+			if err := os.MkdirAll(filepath.Join(base, "migrations"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadConfig(root); err == nil || !strings.Contains(err.Error(), "conflicting SQL histories") {
+				t.Fatalf("conflicting histories: %v", err)
+			}
+		})
+	}
+}
+
+func TestSharedMigrationCommands(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		name := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("sf.yaml", "name: notes\ngo_module: example.org/notes\ndb: sqlite\n")
+	write("schema/sql/migrations/001_notes/010_table.sql", "CREATE TABLE notes (id integer PRIMARY KEY);\n")
+	run := func(op, db string) error {
+		cmd := newMigrateCmd()
+		cmd.SetArgs([]string{op, "--dir", root, "--db", db})
+		return cmd.Execute()
+	}
+	for _, db := range []string{"sqlite", "postgres"} {
+		dir := "schema/sql/" + db + "/migrations"
+		write(dir+"/001_notes/020_comment.sql", "-- "+db+"\n")
+		if err := run("hash", db); err != nil {
+			t.Fatal(err)
+		}
+		sum, err := os.ReadFile(filepath.Join(root, dir, "atlas.sum"))
+		if err != nil || !strings.Contains(string(sum), "001_notes.sql h1:") {
+			t.Fatalf("missing version checksum: %s %v", sum, err)
+		}
+		if fileExists(filepath.Join(root, dir, "001_notes.sql")) {
+			t.Fatal("source polluted by generated migration")
+		}
+	}
+	if err := run("validate", "sqlite"); err != nil {
+		t.Fatal(err)
+	}
+	write("schema/sql/migrations/001_notes/010_table.sql", "CREATE TABLE notes (changed integer PRIMARY KEY);\n")
+	if err := run("validate", "sqlite"); err == nil {
+		t.Fatal("accepted changed shared history")
+	}
+}

@@ -50,6 +50,7 @@ service SourceService {
       body: "source"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_COMMAND invalidates: "sources" }
       policy: {
         auth: { permissions: ["source:write"], scope_field: "source.space_id" }
         audit_log: true
@@ -63,6 +64,7 @@ service SourceService {
       get: "/v1/sources/{id}"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" }
       policy: {
         auth: { permissions: ["source:read"] }
       }
@@ -75,6 +77,7 @@ service SourceService {
       get: "/v1/sources"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" view: "sources" projection: ["sources"] }
       policy: {
         auth: { permissions: ["source:read"], scope_field: "space_id" }
       }
@@ -88,6 +91,7 @@ service SourceService {
       body: "source"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_COMMAND invalidates: "sources" }
       policy: {
         auth: { permissions: ["source:write"], scope_field: "source.space_id" }
         audit_log: true
@@ -129,11 +133,17 @@ service SourceService {
   }
   rpc DescribeConnector(DescribeConnectorRequest) returns (DescribeConnectorResponse) {
     option (google.api.http) = {get: "/v1/spaces/{space_id}/connectors/{source_id}"};
-    option (sf.arch.v2.port) = {policy: {auth: {permissions: ["source:read"] scope_field: "space_id"}}};
+    option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" }
+      policy: {auth: {permissions: ["source:read"] scope_field: "space_id"}}
+    };
   }
   rpc PreviewWithdrawal(PreviewWithdrawalRequest) returns (PreviewWithdrawalResponse) {
     option (google.api.http) = {get: "/v1/spaces/{space_id}/sources/{source_id}/withdrawal"};
-    option (sf.arch.v2.port) = {policy: {auth: {permissions: ["source:write"] scope_field: "space_id"}}};
+    option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" }
+      policy: {auth: {permissions: ["source:write"] scope_field: "space_id"}}
+    };
   }
 }
 message PreviewWithdrawalRequest { string space_id = 1; string source_id = 2; }

@@ -1,5 +1,17 @@
+import {
+  AddRow,
+  CheckField,
+  InputField,
+  RemoveRow,
+  SelectField,
+} from "../components/controls";
+import {
+  propertyControl,
+  orderedProperty,
+  literalProperty,
+} from "@gen/wiki/rules";
 import { create } from "@bufbuild/protobuf";
-import { CircleHelp, Plus, Trash2 } from "lucide-react";
+import { CircleHelp } from "lucide-react";
 import {
   QuestionDefSchema,
   type MetaSchema,
@@ -24,7 +36,7 @@ type QuestionProps = {
 function primary(field: PropertyDef | undefined): Partial<QuestionDef> {
   if (!field)
     return { primaryKind: "none", primaryField: "", orderedSetId: "" };
-  if (field.valueType === "text")
+  if (propertyControl(field.valueType) === "text")
     return {
       primaryKind: "text",
       primaryField: field.key,
@@ -44,15 +56,16 @@ function Question({ q, schema, live, change, remove, hint }: QuestionProps) {
   const meaning = live && (live.meaning || live.label);
   const titles = choiceTitles(schema.properties);
   const refs = schema.properties.filter(
-    (f) => f.valueType === "relation" && f.targetType,
+    (f) => propertyControl(f.valueType) === "relation" && f.targetType,
   );
-  const main = schema.properties.filter((f) =>
-    ["text", "ordered_set", "range"].includes(f.valueType),
+  const main = schema.properties.filter(
+    (f) =>
+      propertyControl(f.valueType) === "text" || orderedProperty(f.valueType),
   );
   const axes = schema.properties.filter(
     (f) =>
       f.key !== q.primaryField &&
-      ["text", "date"].includes(f.valueType) &&
+      literalProperty(f.valueType) &&
       (!f.refRelationProp ||
         f.refRelationProp.split(".")[0] === q.ownerRelation),
   );
@@ -75,14 +88,7 @@ function Question({ q, schema, live, change, remove, hint }: QuestionProps) {
           value={q.label}
           onChange={(e) => change({ label: e.target.value })}
         />
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="移除问题"
-          onClick={remove}
-        >
-          <Trash2 size={15} />
-        </button>
+        <RemoveRow size={15} label="移除问题" onClick={remove} />
       </div>
       {hint && (
         <small className="question-meaning">
@@ -104,85 +110,75 @@ function Question({ q, schema, live, change, remove, hint }: QuestionProps) {
           )}
         </div>
       ) : (
-        <label className="control">
-          完整问句
-          <input
-            aria-label="完整问句"
-            className="input"
-            value={q.meaning}
-            placeholder={q.label || "留空时使用问题名称"}
-            onChange={(e) => change({ meaning: e.target.value })}
-          />
+        <InputField
+          label="完整问句"
+          aria-label="完整问句"
+          value={q.meaning}
+          placeholder={q.label || "留空时使用问题名称"}
+          onChange={(e) => change({ meaning: e.target.value })}
+        >
           <small>
             留空时沿用首次发布时的问题名称。发布后问句固定，可以另取简称。
           </small>
-        </label>
+        </InputField>
       )}
       <div className="row">
-        <label className="control">
-          主条件
-          <select
-            className="input"
-            value={q.primaryField}
-            disabled={!!live}
-            onChange={(e) => setMain(e.target.value)}
-          >
-            <option value="">明确无主条件</option>
-            {main.map((f) => (
-              <option value={f.key} key={f.key}>
-                {titles.get(f.key)} ·{" "}
-                {f.valueType === "text" ? "精确文本" : "有序成员"}
-              </option>
-            ))}
-            {q.primaryField && !selected && (
-              <option value={q.primaryField}>原属性已移除</option>
-            )}
-          </select>
-        </label>
-        <label className="control">
-          问题所属对象
-          <select
-            className="input"
-            value={q.ownerRelation}
-            disabled={
-              !!live ||
-              q.primaryKind === "member" ||
-              !!selected?.refRelationProp
-            }
-            onChange={(e) => change({ ownerRelation: e.target.value })}
-          >
-            <option value="">主题自身</option>
-            {refs.map((r) => (
-              <option value={r.key} key={r.key}>
-                {titles.get(r.key)}
-              </option>
-            ))}
-            {q.ownerRelation &&
-              !refs.some((r) => r.key === q.ownerRelation) && (
-                <option value={q.ownerRelation}>原关联已移除</option>
-              )}
-          </select>
-        </label>
+        <SelectField
+          label="主条件"
+          value={q.primaryField}
+          disabled={!!live}
+          onChange={(e) => setMain(e.target.value)}
+        >
+          <option value="">明确无主条件</option>
+          {main.map((f) => (
+            <option value={f.key} key={f.key}>
+              {titles.get(f.key)} ·{" "}
+              {propertyControl(f.valueType) === "text"
+                ? "精确文本"
+                : "有序成员"}
+            </option>
+          ))}
+          {q.primaryField && !selected && (
+            <option value={q.primaryField}>原属性已移除</option>
+          )}
+        </SelectField>
+        <SelectField
+          label="问题所属对象"
+          value={q.ownerRelation}
+          disabled={
+            !!live || q.primaryKind === "member" || !!selected?.refRelationProp
+          }
+          onChange={(e) => change({ ownerRelation: e.target.value })}
+        >
+          <option value="">主题自身</option>
+          {refs.map((r) => (
+            <option value={r.key} key={r.key}>
+              {titles.get(r.key)}
+            </option>
+          ))}
+          {q.ownerRelation && !refs.some((r) => r.key === q.ownerRelation) && (
+            <option value={q.ownerRelation}>原关联已移除</option>
+          )}
+        </SelectField>
       </div>
       {!!axes.length && (
         <div className="question-axes" role="group" aria-label="附加条件">
           <span>同时满足</span>
           {axes.map((f) => (
-            <label className="check" key={f.key}>
-              <input
-                type="checkbox"
-                checked={q.axisIds.includes(f.key)}
-                disabled={!!live}
-                onChange={(e) =>
-                  change({
-                    axisIds: e.target.checked
-                      ? [...q.axisIds, f.key]
-                      : q.axisIds.filter((id) => id !== f.key),
-                  })
-                }
-              />
+            <CheckField
+              key={f.key}
+              checked={q.axisIds.includes(f.key)}
+              disabled={!!live}
+              onChange={(e) =>
+                change({
+                  axisIds: e.target.checked
+                    ? [...q.axisIds, f.key]
+                    : q.axisIds.filter((id) => id !== f.key),
+                })
+              }
+            >
               {titles.get(f.key)}
-            </label>
+            </CheckField>
           ))}
         </div>
       )}
@@ -293,9 +289,7 @@ export function QuestionFields({ item, published, types, patch }: EditorProps) {
           remove={() => patch({ questions: reorder(questions, i) })}
         />
       ))}
-      <button
-        type="button"
-        className="plain-action secondary"
+      <AddRow
         onClick={() =>
           patch({
             questions: [
@@ -308,9 +302,8 @@ export function QuestionFields({ item, published, types, patch }: EditorProps) {
           })
         }
       >
-        <Plus size={15} />
         新增问题
-      </button>
+      </AddRow>
     </>
   );
 }

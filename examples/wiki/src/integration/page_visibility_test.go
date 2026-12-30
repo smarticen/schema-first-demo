@@ -9,6 +9,7 @@ import (
 	gen "example.com/wiki/internal/biz"
 	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	queries "example.com/wiki/internal/queries"
 )
 
 func checkDirectoryVisibility(s scenario, key string, expected bool) {
@@ -79,13 +80,19 @@ func TestConnectorRootSearchAndDirectoryHold(t *testing.T) {
 
 func setVisibilityHold(s scenario, id string, active bool) {
 	s.Helper()
-	args := []any{s.space, id, id, "next", "input", ""}
-	q := gen.QueryCloseObligation
 	if active {
-		q = gen.QueryOpenObligation
-		args = append(args, "等待下一批原件")
+		checkCall(s.T, s.Q(s.Context()).OpenObligation(s.Context(), queries.OpenObligationParams{
+			SpaceID: s.space, SourceID: id, DocumentID: id,
+			Revision: "next", Attempt: "input",
+			TopicID: "", Detail: "等待下一批原件",
+		}))
+	} else {
+		checkCall(s.T, s.Q(s.Context()).CloseObligation(s.Context(), queries.CloseObligationParams{
+			SpaceID: s.space, SourceID: id, DocumentID: id,
+			Revision: "next", Attempt: "input",
+			TopicID: "",
+		}))
 	}
-	checkCall(s.T, s.Write(s.Context(), q, args...))
 }
 
 func TestDirectoryJointGroupAndAlternatives(t *testing.T) {

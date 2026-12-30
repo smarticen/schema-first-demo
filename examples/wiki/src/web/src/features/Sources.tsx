@@ -1,3 +1,10 @@
+import {
+  CheckField,
+  InputField,
+  NamedOptions,
+  Options,
+  SelectField,
+} from "../components/controls";
 import { SourcePaper } from "./SourcePaper";
 import { FactForm } from "./FactForm";
 import {
@@ -32,24 +39,16 @@ import { api, stamp } from "../data/api";
 import { connectorRows } from "../data/connectorRows";
 import type { WorkspaceProps } from "../app/workspace";
 import { historicalDetail, problemText } from "../data/problemText";
-import { Options } from "./BlueprintFields";
-const providers: Record<string, string> = {
-  help: "帮助文档",
-  feishu: "飞书知识库",
-  confluence: "KMS / Confluence",
-  markdown: "手动导入文本",
-};
-const channels: Record<string, string> = {
-  ...providers,
-  library: "在线文档",
-  file: "原始文件",
-  reference: "参考材料",
-};
+import {
+  channelLabels as channels,
+  isExternalSourceType,
+  isOriginalSourceType,
+  providerLabels as providers,
+} from "@gen/wiki/rules";
 const mirror = (item: Source) => !!item.config["@parent"];
 const external = (item: Source) =>
-  !mirror(item) && ["help", "feishu", "confluence"].includes(item.sourceType);
-const original = (item: Source) =>
-  ["library", "file", "reference"].includes(item.sourceType);
+  !mirror(item) && isExternalSourceType(item.sourceType);
+const original = (item: Source) => isOriginalSourceType(item.sourceType);
 type Props = WorkspaceProps & { item: Source };
 
 function Connector({ item, space, open, info }: Props) {
@@ -335,24 +334,24 @@ export function SourceEditor({
   const [checked, confirmEvidence] = useState(() => sourceEvidence(body));
   const evidence = sourceEvidence(body);
   const review = changedEvidence(evidence, checked);
-  const blocked =
-    !["help", "feishu", "confluence"].includes(kind) &&
-    (!body.trim() || review.length > 0);
+  const remote = isExternalSourceType(kind);
+  const blocked = !remote && (!body.trim() || review.length > 0);
   const [boundType, bind] = useState(config?.schema_id || "");
   const hasQuestions = info.governance.published.some(
     (t) => t.questions.length > 0,
   );
 
   const save = useAction({
-    mutationFn: (form: FormData) => api.editSource(space.id, form, item),
+    mutationFn: (form: FormData) =>
+      api.editSource(space.id, form, refresh, item),
     onSuccess() {
-      refresh();
       open(null);
       notify("已保存。可在来源菜单同步原件，或直接运行全局刷新。");
     },
   });
-  const choices =
-    kind in providers ? providers : { ...providers, [kind]: kind };
+  const choices = Object.hasOwn(providers, kind)
+    ? providers
+    : { ...providers, [kind]: kind };
   return (
     <form
       className="stack source-paper-form"
@@ -376,82 +375,60 @@ export function SourceEditor({
           required
         />
       </label>
-      <label className="control">
-        类型
-        <select
-          className="input"
-          name="type"
-          value={kind}
-          disabled={!!item}
-          onChange={(e) => select(e.target.value)}
-        >
-          <Options items={choices} />
-        </select>
-      </label>
-      {["help", "feishu", "confluence"].includes(kind) ? (
+      <SelectField
+        label="类型"
+        name="type"
+        value={kind}
+        disabled={!!item}
+        onChange={(e) => select(e.target.value)}
+      >
+        <Options items={choices} />
+      </SelectField>
+      {remote ? (
         <>
           <p className="muted">
             凭据由服务器保管。填写管理员分配给此空间的连接名与范围。
           </p>
-          <label className="control">
-            连接名
-            <input
-              className="input"
-              name="connection"
-              required
-              defaultValue={config?.connection}
-              readOnly={!!item}
-            />
-          </label>
-          <label className="control">
-            站点或空间标识
-            <input
-              className="input"
-              name="root"
-              defaultValue={config?.root}
-              required
-              readOnly={!!item}
-            />
-          </label>
-          <label className="control">
-            子目录范围
-            <input
-              className="input"
-              name="prefix"
-              defaultValue={config?.prefix}
-              readOnly={!!item}
-            />
-          </label>
+          <InputField
+            label="连接名"
+            name="connection"
+            required
+            defaultValue={config?.connection}
+            readOnly={!!item}
+          />
+          <InputField
+            label="站点或空间标识"
+            name="root"
+            defaultValue={config?.root}
+            required
+            readOnly={!!item}
+          />
+          <InputField
+            label="子目录范围"
+            name="prefix"
+            defaultValue={config?.prefix}
+            readOnly={!!item}
+          />
         </>
       ) : (
         <>
           {!item && !!info.governance.published.length && (
-            <label className="control">
-              归入页面类型
-              <select
-                className="input"
-                value={boundType}
-                name="boundType"
-                onChange={(e) => bind(e.target.value)}
-              >
-                <option value="">自动判断</option>
-                {info.governance.published.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.title}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <SelectField
+              label="归入页面类型"
+              value={boundType}
+              name="boundType"
+              onChange={(e) => bind(e.target.value)}
+            >
+              <option value="">自动判断</option>
+              <NamedOptions items={info.governance.published} />
+            </SelectField>
           )}
-          <label className="control">
-            原文地址（可选）
-            <input
-              type="url"
-              className="input"
-              name="url"
-              defaultValue={config?.url}
-            />
-          </label>
+          <InputField
+            label="原文地址（可选）"
+            type="url"
+            name="url"
+            defaultValue={config?.url}
+          />
           <SourcePaper {...{ info, body, write }} />
           {review.length > 0 && (
             <section className="check-evidence" aria-label="重新核对依据">
@@ -501,15 +478,12 @@ export function SourceEditor({
               />
             </details>
           )}
-          <label className="control">
-            配图或动图
-            <input
-              type="file"
-              name="asset"
-              className="input"
-              accept="image/png,image/jpeg,image/gif,image/webp"
-            />
-          </label>
+          <InputField
+            label="配图或动图"
+            type="file"
+            name="asset"
+            accept="image/png,image/jpeg,image/gif,image/webp"
+          />
           {config?.asset && (
             <label className="check">
               <input type="checkbox" name="removeAsset" />
@@ -519,14 +493,9 @@ export function SourceEditor({
         </>
       )}
       {!!item && (
-        <label className="check">
-          <input
-            type="checkbox"
-            name="paused"
-            defaultChecked={config?.paused === "true"}
-          />
+        <CheckField name="paused" defaultChecked={config?.paused === "true"}>
           暂停同步并保留已发布内容
-        </label>
+        </CheckField>
       )}
       {!item && (
         <p className="muted text-sm">

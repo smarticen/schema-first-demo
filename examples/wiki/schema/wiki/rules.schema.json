@@ -1,0 +1,90 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "directory_version",
+    "property_types",
+    "roles",
+    "agent_scopes",
+    "case_review_scope",
+    "case_actions",
+    "source_types",
+    "agent_read_methods",
+    "error_labels"
+  ],
+  "properties": {
+    "directory_version": {
+      "type": "array", "minItems": 4, "uniqueItems": true,
+      "items": { "enum": ["Id", "Kind", "Parent", "Title"] }
+    },
+    "property_types": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "label", "control"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "label": { "type": "string", "minLength": 1 },
+          "control": { "enum": ["text", "date", "relation", "ordered_set", "range"] }
+        }
+      }
+    },
+    "roles": { "$ref": "#/$defs/labeledList" },
+    "agent_scopes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "label", "kind"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "label": { "type": "string", "minLength": 1 },
+          "kind": { "type": "string", "enum": ["read", "case_verb"] }
+        }
+      }
+    },
+    "case_review_scope": { "type": "string", "minLength": 1 },
+    "case_actions": { "$ref": "#/$defs/labeledList" },
+    "source_types": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "label", "group", "external"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "label": { "type": "string", "minLength": 1 },
+          "group": { "type": "string", "enum": ["provider", "original"] },
+          "external": { "type": "boolean" }
+        }
+      }
+    },
+    "agent_read_methods": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "error_labels": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    }
+  },
+  "$defs": {
+    "labeledList": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "label"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "label": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

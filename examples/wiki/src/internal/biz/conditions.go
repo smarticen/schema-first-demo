@@ -35,7 +35,7 @@ func dimensions(t *blueprint) scopeShape {
 			if !f.Applicability {
 				continue
 			}
-			if f.ValueType == "relation" {
+			if propertyControl(f) == "relation" {
 				shape.owner = f
 			} else {
 				shape.axes[f.Key] = f
@@ -77,7 +77,7 @@ func (r scopeResolver) subject(owner *property, key string) *subjectValues {
 
 func (r scopeResolver) domain(f *property, subject string) (vocabulary.Domain, error) {
 	d := vocabulary.Domain{}
-	if f == nil || (f.ValueType != "text" && f.ValueType != "date") {
+	if f == nil || !literalProperty(f) {
 		return d, invalid("适用条件所在属性已删除或类型不符，请检查原稿")
 	}
 	if f.RefRelationProp == "" {
@@ -99,7 +99,7 @@ func (r scopeResolver) dynamicDomain(f *property, subject string) (vocabulary.Do
 		return d, invalid("缺少适用对象，无法检查 " + f.Label)
 	}
 	field := propertyByKey(target.schema, key)
-	if field == nil || field.ValueType != "text" || field.RefRelationProp != "" {
+	if field == nil || propertyControl(field) != "text" || field.RefRelationProp != "" {
 		return d, invalid("关联对象的候选清单已变更，请检查 " + f.Label)
 	}
 	d.Mode = rule(field, target.comparisons)

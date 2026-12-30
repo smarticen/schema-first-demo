@@ -65,6 +65,7 @@ service WikiService {
       get: "/v1/wiki-pages/{id}"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" }
       policy: {
         auth: { permissions: ["wiki:read"] }
       }
@@ -77,6 +78,7 @@ service WikiService {
       get: "/v1/wiki-pages"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" }
       policy: {
         auth: { permissions: ["wiki:read"], scope_field: "space_id" }
       }
@@ -114,6 +116,7 @@ service WikiService {
   rpc ReadPublishedPage (ReadPublishedPageRequest) returns (WikiPage) {
     option (google.api.http) = { get: "/v1/spaces/{space_id}/page" };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" }
       policy: { auth: { permissions: ["wiki:read"], scope_field: "space_id" } }
       meta: { key: "mcp_tool", value: "wiki_read_page" }
     };
@@ -122,6 +125,7 @@ service WikiService {
   rpc BrowseDirectory (BrowseDirectoryRequest) returns (BrowseDirectoryResponse) {
     option (google.api.http) = { get: "/v1/spaces/{space_id}/directory" };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" view: "directory" projection: ["groups", "total", "frequent_entities"] }
       policy: { auth: { permissions: ["wiki:read"], scope_field: "space_id" } }
       meta: { key: "mcp_tool", value: "wiki_list_pages" }
     };
@@ -129,6 +133,7 @@ service WikiService {
   rpc ListLibrary (ListLibraryRequest) returns (ListLibraryResponse) {
     option (google.api.http) = { get: "/v1/spaces/{space_id}/library" };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckLibraryDelivery" view: "library" projection: ["items"] }
       policy: { auth: { roles: ["viewer"], permissions: ["wiki:read"], scope_field: "space_id" } }
     };
   }
@@ -145,22 +150,32 @@ service WikiService {
   // A distinct machine grant. Each operation rechecks the folder and the verb.
   rpc WriteCase(WriteCaseRequest) returns (WriteCaseResponse) {
     option (google.api.http) = {post: "/v1/spaces/{space_id}/cases" body: "*"};
-    option (sf.arch.v2.port) = {policy: {auth: {permissions: ["case:write"] scope_field: "space_id"} audit_log: true}};
+    option (sf.arch.v2.port) = {
+      operation: { kind: KIND_COMMAND delivery_guard: "CheckCaseDelivery" }
+      policy: {auth: {permissions: ["case:write"] scope_field: "space_id"} audit_log: true}
+    };
   }
   // Only an active space administrator can inspect or sign off a proposal.
   rpc ListCaseReviews(ListCaseReviewsRequest) returns (ListCaseReviewsResponse) {
     option (google.api.http) = {get: "/v1/spaces/{space_id}/case-reviews"};
-    option (sf.arch.v2.port) = {policy: {auth: {permissions: ["space:token"] scope_field: "space_id"}}};
+    option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckInboxDelivery" }
+      policy: {auth: {permissions: ["space:token"] scope_field: "space_id"}}
+    };
   }
   rpc ReviewCase(ReviewCaseRequest) returns (ReviewCaseResponse) {
     option (google.api.http) = {post: "/v1/spaces/{space_id}/case-reviews/{id}" body: "*"};
-    option (sf.arch.v2.port) = {policy: {auth: {permissions: ["space:token"] scope_field: "space_id"} audit_log: true}};
+    option (sf.arch.v2.port) = {
+      operation: { kind: KIND_COMMAND delivery_guard: "CheckPermissionDelivery" }
+      policy: {auth: {permissions: ["space:token"] scope_field: "space_id"} audit_log: true}
+    };
   }
   // Discovery and durable Yjs snapshot, including the delete set.
   // The actual stream uses the standard y-websocket protocol at the returned URL.
   rpc DocumentStatus(DocumentStatusRequest) returns (DocumentStatusResponse) {
     option (google.api.http) = { get: "/v1/spaces/{space_id}/library/{id}/status" };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckRoomDelivery" }
       policy: { auth: { permissions: ["wiki:read"], scope_field: "space_id" } }
     };
   }
@@ -168,18 +183,23 @@ service WikiService {
   // Compare the revision and the exact collaborative state the editor saw.
   rpc SaveCompleteDocument(SaveCompleteDocumentRequest) returns (SaveCompleteDocumentResponse) {
     option (google.api.http) = {post: "/v1/spaces/{space_id}/library/{id}/complete" body: "*"};
-    option (sf.arch.v2.port) = {policy: {auth: {permissions: ["wiki:write"] scope_field: "space_id"} audit_log: true}};
+    option (sf.arch.v2.port) = {
+      operation: { kind: KIND_COMMAND delivery_guard: "CheckRoomDelivery" }
+      policy: {auth: {permissions: ["wiki:write"] scope_field: "space_id"} audit_log: true}
+    };
   }
   // Compatibility endpoint for draft deltas. No source revision is created.
   rpc SyncDocument (SyncDocumentRequest) returns (SyncDocumentResponse) {
     option (google.api.http) = { post: "/v1/spaces/{space_id}/library/{id}/sync" body: "*" };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_COMMAND delivery_guard: "CheckRoomDelivery" }
       policy: { auth: { permissions: ["wiki:write"], scope_field: "space_id" } }
     };
   }
   rpc SpaceGraph (SpaceGraphRequest) returns (SpaceGraphResponse) {
     option (google.api.http) = { get: "/v1/spaces/{space_id}/graph" };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" }
       policy: { auth: { roles: ["viewer"], permissions: ["wiki:read"], scope_field: "space_id" } }
     };
   }
@@ -189,6 +209,7 @@ service WikiService {
       get: "/v1/wiki-pages/{id}/graph"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" }
       policy: {
         auth: { permissions: ["wiki:read"] }
       }

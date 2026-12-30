@@ -1,9 +1,15 @@
+import { changedName } from "@gen/wiki/rules";
 import { useEffect, useMemo, useState } from "react";
-import { create } from "@bufbuild/protobuf";
-import { useMutation } from "@connectrpc/connect-query";
 import { saveLibraryItem } from "@gen/wiki/v1/wiki-WikiService_connectquery";
-import { LibraryItemSchema, type LibraryItem } from "@gen/wiki/v1/wiki_pb";
-import { Dialog, Tabs } from "radix-ui";
+import type { LibraryItem } from "@gen/wiki/v1/wiki_pb";
+import { Tabs } from "radix-ui";
+import {
+  NamedOptions,
+  ConfirmDelete,
+  PaperDialog,
+  InputField,
+  SelectField,
+} from "../components/controls";
 import {
   File,
   FileText,
@@ -13,22 +19,20 @@ import {
   Upload,
   Ellipsis,
   Search,
-  X,
 } from "lucide-react";
 import {
+  addLibraryEntry,
   libraryLabels,
   libraryPaths,
   message,
   type WorkspaceProps,
 } from "../app/workspace";
-import { ConfirmDelete } from "../components/ConfirmDelete";
 import { formats, useLibraryUpload } from "../data/useLibraryUpload";
 import { initial } from "../data/collaboration";
 import { DateLabel } from "./Home";
 import { FilePreview } from "./Raw";
 import Collaborative from "./Collaborative";
-import LibraryName, { changedName } from "./LibraryName";
-import { requireCurrentAccount } from "../data/api";
+import LibraryName, { useDirectoryMutation } from "./LibraryName";
 
 const all = "全部文档",
   mine = "我的文档";
@@ -70,36 +74,35 @@ export function EditItem({
   close,
 }: WorkspaceProps & { item: LibraryItem; close: () => void }) {
   const [draft, edit] = useState(item);
-  const mutation = useMutation(saveLibraryItem, {
-    networkMode: "always",
-    retry: false,
-    onMutate: () => requireCurrentAccount(info.principal.id),
-    onError: () => refresh(),
-  });
+  const mutation = useDirectoryMutation(info.principal.id, () => refresh());
   const isDoc = item.kind === "doc";
   const title = item.id ? "重命名或移动" : isDoc ? "新建文档" : "新建文件夹";
-  const ancestors = useMemo(
-    () => libraryPaths(info.libraryDocs),
-    [info.libraryDocs],
-  );
+  const { libraryDocs: items } = info;
+  const ancestors = useMemo(() => libraryPaths(items), [items]);
   const label = useMemo(
-    () => libraryLabels(info.libraryDocs),
-    [info.libraryDocs],
+    () => libraryLabels(items, ancestors),
+    [items, ancestors],
   );
-  const folders = info.libraryDocs.filter(
-    (f) =>
-      f.kind === "folder" &&
-      (!item.id || !ancestors(f.id).some((parent) => parent.id === item.id)),
-  );
+  const folders = items.flatMap((f) => {
+    if (f.kind !== "folder") return [];
+    const path = ancestors(f.id);
+    if (item.id && path.some((parent) => parent.id === item.id)) return [];
+    const name = label(f);
+    return [
+      {
+        id: f.id,
+        title: name === f.title ? path.map((p) => p.title).join(" / ") : name,
+      },
+    ];
+  });
   // This dialog can outlive a role change or a source access review.
   // Keep the typed title only while the original item remains visible.
-  const current = info.libraryDocs.find((entry) => entry.id === item.id);
+  const current = items.find((entry) => entry.id === item.id);
   const stale = !!current && changedName(item, current);
   const visible =
     info.can(saveLibraryItem) &&
     (!item.id || !!current) &&
-    (!item.parent ||
-      info.libraryDocs.some((entry) => entry.id === item.parent));
+    (!item.parent || items.some((entry) => entry.id === item.parent));
   useEffect(() => {
     if (!visible) close();
   }, [visible, close]);
@@ -124,95 +127,68 @@ export function EditItem({
     );
   }
   return (
-    <Dialog.Root
+    <PaperDialog
       open
-      onOpenChange={(v) => {
-        if (!v) close();
-      }}
+      onClose={close}
+      title={title}
+      contentClassName="paper-dialog stack"
+      closeSize={15}
     >
-      <Dialog.Portal>
-        <Dialog.Overlay className="scrim" />
-        <Dialog.Content
-          className="paper-dialog stack"
-          aria-describedby={undefined}
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <InputField
+          label="名称"
+          autoFocus
+          required
+          maxLength={160}
+          name="title"
+          placeholder={isDoc ? "文档标题" : "名称"}
+          value={draft.title}
+          onChange={(e) => edit({ ...draft, title: e.target.value })}
+        />
+        <SelectField
+          label="所在目录"
+          value={draft.parent}
+          onChange={(e) => edit({ ...draft, parent: e.target.value })}
         >
-          <div className="bar">
-            <Dialog.Title>{title}</Dialog.Title>
-            <Dialog.Close aria-label="关闭" className="icon-btn">
-              <X size={15} />
-            </Dialog.Close>
-          </div>
-          <form
-            className="stack"
-            onSubmit={(e) => {
-              e.preventDefault();
-              save();
-            }}
+          <option value="">文档库</option>
+          <NamedOptions items={folders} />
+        </SelectField>
+        {stale ? (
+          <p role="alert">目录中的名称或位置已变化，请关闭后重新编辑</p>
+        ) : (
+          mutation.error && <p role="alert">{message(mutation.error)}</p>
+        )}
+        <div className="row">
+          {item.id && (
+            <ConfirmDelete
+              className="btn btn-danger"
+              name={label(item)}
+              disabled={stale || mutation.isPending}
+              onDelete={() => save(true)}
+            />
+          )}
+          <button
+            type="button"
+            className="btn btn-outline push"
+            onClick={close}
           >
-            <label className="control">
-              名称
-              <input
-                className="input"
-                autoFocus
-                required
-                maxLength={160}
-                name="title"
-                placeholder={isDoc ? "文档标题" : "名称"}
-                value={draft.title}
-                onChange={(e) => edit({ ...draft, title: e.target.value })}
-              />
-            </label>
-            <label className="control">
-              所在目录
-              <select
-                className="input"
-                value={draft.parent}
-                onChange={(e) => edit({ ...draft, parent: e.target.value })}
-              >
-                <option value="">文档库</option>
-                {folders.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {label(f) === f.title
-                      ? ancestors(f.id)
-                          .map((p) => p.title)
-                          .join(" / ")
-                      : label(f)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {stale ? (
-              <p role="alert">目录中的名称或位置已变化，请关闭后重新编辑</p>
-            ) : (
-              mutation.error && <p role="alert">{message(mutation.error)}</p>
-            )}
-            <div className="row">
-              {item.id && (
-                <ConfirmDelete
-                  className="btn btn-danger"
-                  name={label(item)}
-                  disabled={stale || mutation.isPending}
-                  onDelete={() => save(true)}
-                />
-              )}
-              <button
-                type="button"
-                className="btn btn-outline push"
-                onClick={close}
-              >
-                取消
-              </button>
-              <button
-                className="btn btn-primary"
-                disabled={stale || mutation.isPending || !draft.title.trim()}
-              >
-                保存
-              </button>
-            </div>
-          </form>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+            取消
+          </button>
+          <button
+            className="btn btn-primary"
+            disabled={stale || mutation.isPending || !draft.title.trim()}
+          >
+            保存
+          </button>
+        </div>
+      </form>
+    </PaperDialog>
   );
 }
 export default function Library(props: WorkspaceProps & { fetching: boolean }) {
@@ -224,7 +200,6 @@ export default function Library(props: WorkspaceProps & { fetching: boolean }) {
   const current = items.find((i) => i.id === selected);
   const folder = current?.kind === "folder" ? selected : current?.parent || "";
   const [query, search] = useState("");
-  const [editing, edit] = useState<LibraryItem | null>(null);
   const [limit, setLimit] = useState(pageSize);
   const term = query.trim().toLowerCase();
   const tabs = selected ? [all] : [all, mine];
@@ -236,15 +211,13 @@ export default function Library(props: WorkspaceProps & { fetching: boolean }) {
     (i) => !term || i.title.toLowerCase().includes(term),
   );
   const docs = term ? matches : matches.filter((i) => i.parent === folder);
-  const add = (kind: string) =>
-    edit(create(LibraryItemSchema, { kind, author, parent: folder }));
   const tools = (item: LibraryItem) =>
     canEdit && (
       <button
         aria-label={"管理" + label(item)}
         title="重命名、移动或删除"
         className="icon-btn"
-        onClick={() => edit(item)}
+        onClick={() => props.open({ kind: "管理文档", item })}
       >
         <Ellipsis size={18} />
       </button>
@@ -269,9 +242,6 @@ export default function Library(props: WorkspaceProps & { fetching: boolean }) {
   );
   return (
     <>
-      {editing && (
-        <EditItem {...props} item={editing} close={() => edit(null)} />
-      )}
       <div
         className={
           "wide-container lib-home " +
@@ -319,14 +289,14 @@ export default function Library(props: WorkspaceProps & { fetching: boolean }) {
                   <FileUpload {...props} folder={folder} />
                   <button
                     className="btn btn-outline"
-                    onClick={() => add("folder")}
+                    onClick={() => addLibraryEntry(props, folder, "folder")}
                   >
                     <FolderPlus size={15} />
                     新建文件夹
                   </button>
                   <button
                     className="btn btn-primary"
-                    onClick={() => add("doc")}
+                    onClick={() => addLibraryEntry(props, folder, "doc")}
                   >
                     <Plus size={15} />
                     新建文档

@@ -117,6 +117,19 @@ func (model *ProjectModel) applicationPort(b *Bindings) ([]byte, error) {
 		}
 		g.P(append([]any{hook.name, "("}, hook.args...)...)
 	}
+	msg := protogen.GoImportPath("google.golang.org/protobuf/reflect/protoreflect").Ident("Message")
+	guards := map[string]bool{}
+	for _, op := range model.Operations {
+		name := op.DeliveryGuard
+		if name == "" || guards[name] {
+			continue
+		}
+		if err := declare(name); err != nil {
+			return nil, err
+		}
+		guards[name] = true
+		g.P(name, "(", ctx, ", ", msg, ", ", msg, ") error")
+	}
 	handlers := slices.Sorted(maps.Keys(b.HTTPHandlers))
 	for _, name := range handlers {
 		if err := declare(name); err != nil {
@@ -125,6 +138,18 @@ func (model *ProjectModel) applicationPort(b *Bindings) ([]byte, error) {
 		g.P(name, "() ", protogen.GoImportPath("net/http").Ident("Handler"))
 	}
 	g.P("}")
+	if len(guards) != 0 {
+		g.P("func OperationDeliveryGuard(app ", b.Application, ", operation string) func(", ctx, ", ", msg, ", ", msg, ") error {")
+		g.P("switch operation {")
+		for _, op := range model.Operations {
+			if op.DeliveryGuard != "" {
+				g.P("case ", strconv.Quote("/"+op.Service+"/"+op.Method), ": return app.", op.DeliveryGuard)
+			}
+		}
+		g.P("}; return nil }")
+		g.P("func CheckOperationDelivery(ctx ", ctx, ", app ", b.Application, ", operation string, request, reply ", msg, ") error {")
+		g.P("if guard := OperationDeliveryGuard(app, operation); guard != nil { return guard(ctx, request, reply) }; return nil }")
+	}
 	for _, name := range handlers {
 		g.P("const ", name, "Prefix = ", strconv.Quote(b.HTTPHandlers[name]))
 	}

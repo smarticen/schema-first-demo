@@ -7,6 +7,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"example.com/wiki/api/space/v1/rbac"
+	"example.com/wiki/gen/wikirules"
 )
 
 func field(message protoreflect.Message, name string) string {
@@ -23,7 +24,7 @@ func resolve(ctx context.Context, work *Workspace, method string, message protor
 	if id := field(message, "space_id"); id != "" {
 		return id, nil
 	}
-	for _, kind := range []string{"space", "wiki_page", "source", "meta_schema"} {
+	for _, kind := range wikirules.ResourceFields {
 		if descriptor := message.Descriptor().Fields().ByName(protoreflect.Name(kind)); descriptor != nil {
 			item := message.Get(descriptor).Message()
 			if strings.HasPrefix(method, "Create") {
@@ -37,18 +38,31 @@ func resolve(ctx context.Context, work *Workspace, method string, message protor
 	}
 	return resolveID(ctx, work, method, field(message, "id"))
 }
-func resolveID(ctx context.Context, work *Workspace, method, id string) (string, error) {
+
+// Only these operations accept an ID in place of an explicit space.
+func idScopeKind(method string) (string, bool) {
 	switch method {
 	case "DeleteSpace", "GetSpace":
-		return id, nil
+		return "space", true
 	case "DeleteSource", "GetSource", "SyncSource":
-		return work.Scope(ctx, "source", id)
+		return "source", true
 	case "DeleteMetaSchema", "GetMetaSchema", "ComputeSchemaDiff":
-		return work.Scope(ctx, "meta_schema", id)
+		return "meta_schema", true
 	case "GetPageGraph", "GetWikiPage", "DeleteWikiPage":
-		return work.Scope(ctx, "wiki_page", id)
+		return "wiki_page", true
 	}
-	return "", Denied()
+	return "", false
+}
+
+func resolveID(ctx context.Context, work *Workspace, method, id string) (string, error) {
+	kind, ok := idScopeKind(method)
+	if !ok {
+		return "", Denied()
+	}
+	if kind == "space" {
+		return id, nil
+	}
+	return work.Scope(ctx, kind, id)
 }
 
 // Check the original session and the current role inside the transaction
@@ -74,9 +88,11 @@ func (work *Workspace) checkRequestPermission(ctx context.Context, space, permis
 }
 
 func (work *Workspace) Authenticate(ctx context.Context, message protoreflect.Message, token, header string) (context.Context, error) {
-	method := strings.TrimSuffix(string(message.Descriptor().Name()), "Request")
-	switch method {
-	case "ListDevLetters", "RegisterAccount", "LoginAccount", "ForgotPassword", "ResetPassword":
+	method, public := wikirules.RequestMethod(string(message.Descriptor().FullName()))
+	if method == "" {
+		return nil, Denied()
+	}
+	if public {
 		if header != "" {
 			return nil, Denied()
 		}
@@ -142,7 +158,7 @@ func authorize(ctx context.Context, work *Workspace, method string, message prot
 	if err != nil {
 		return nil, err
 	}
-	if role != "owner" && !ValidRole(role) {
+	if !ValidRole(role) {
 		return nil, Denied()
 	}
 	if method == "InviteMember" && role != "owner" && field(message, "role") != "viewer" {
@@ -166,12 +182,8 @@ func agentRequest(ctx context.Context, work *Workspace, method, header string, r
 	if method == "WriteCase" {
 		return work.authorizeCase(ctx, header, request)
 	}
-	permission := "retrieval:read"
-	switch method {
-	case "GetWikiPage", "ListWikiPages", "ReadPublishedPage", "BrowseDirectory":
-		permission = "wiki:read"
-	case "ReadRawSource", "GetRawFile", "GetRawAsset", "SearchKnowledge":
-	default:
+	permission, ok := wikirules.AgentReadPermission(method)
+	if !ok {
 		return nil, Denied()
 	}
 	space, err := resolve(ctx, work, method, request)

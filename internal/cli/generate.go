@@ -267,6 +267,7 @@ func (app *applicationPlan) generateGo(absDir string, cfg *ProjectConfig, fds *d
 
 	// [3/6] Only migrations define the schema. Never repair checksums here.
 	sqlDir := filepath.Join(absDir, "internal", "data", "sql")
+	generatedSQLC := false
 	if cfg.DB != dbNone && dirExists(sqlDir) {
 		fmt.Printf("\n[%s] [3/6] Export schema from migration history...\n", cfg.Name)
 		if len(app.Storage) == 0 {
@@ -279,11 +280,23 @@ func (app *applicationPlan) generateGo(absDir string, cfg *ProjectConfig, fds *d
 			return err
 		}
 
+		if cfg.separateModule() {
+			if err := cfg.sqlInputs.CheckOutputs(absDir); err != nil {
+				return err
+			}
+		}
 		// [4/6] sqlc generate
 		fmt.Printf("\n[%s] [4/6] sqlc generate...\n", cfg.Name)
 		if err := runCmd(sqlDir, env, "sqlc", "generate"); err != nil {
 			return err
 		}
+		if err := cfg.sqlInputs.BindDialect(absDir); err != nil {
+			return err
+		}
+		generatedSQLC = cfg.sqlInputs.SQLC
+	}
+	if err := app.goApp.RenderSQLC(absDir, generatedSQLC); err != nil {
+		return err
 	}
 
 	fmt.Printf("\n[%s] [%d/%d] go mod tidy...\n", cfg.Name, steps-1, steps)

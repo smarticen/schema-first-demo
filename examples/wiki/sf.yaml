@@ -14,3 +14,22 @@ codegen:
     - name: agent-skill
       template_dir: schema/custom_templates/skill
       out: gen/agent
+    - name: wiki-rules-go
+      template_dir: schema/custom_templates/rules_go
+      data: schema/wiki/rules.yaml
+      data_schema: schema/wiki/rules.schema.json
+      out: gen/wikirules
+    - name: wiki-rules-web
+      template_dir: schema/custom_templates/rules_web
+      data: schema/wiki/rules.yaml
+      data_schema: schema/wiki/rules.schema.json
+      out: web/wiki
+    - name: wiki-views
+      template_dir: schema/custom_templates/views
+      data: schema/wiki/views.yaml
+      data_schema: schema/wiki/views.schema.json
+      out: web/pages/views
+    - name: wiki-operations
+      template_dir: schema/custom_templates/operations
+      sqlc: true
+      out: gen/operations

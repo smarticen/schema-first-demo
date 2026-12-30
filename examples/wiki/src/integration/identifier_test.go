@@ -1,26 +1,15 @@
 package integration
 
 import (
-	"strings"
 	"testing"
 
 	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
 )
 
 func TestIdentifierRecall(t *testing.T) {
-	t.Setenv("WIKI_PG_DSN", "")
 	t.Setenv("WIKI_EMBED_URL", "")
 	t.Setenv("WIKI_EMBED_MODEL", "")
-	checkIdentifierRecall(example(t), "fts5")
-}
-
-func TestPostgresIdentifierRecall(t *testing.T) {
-	s, _ := projectionFixture(t, "", "")
-	checkIdentifierRecall(s, "postgresql")
-}
-
-func checkIdentifierRecall(s scenario, mode string) {
-	s.Helper()
+	s := example(t)
 	var ids []string
 	for _, body := range []string{
 		"处理 αERR_DEMO_01β 故障", "处理 ERR_DEMO_010 故障",
@@ -50,8 +39,8 @@ func checkIdentifierRecall(s scenario, mode string) {
 		for _, h := range result.RawHits {
 			delete(missing, h.SourceId)
 		}
-		if len(missing) > 0 || len(result.RawHits) != len(probe.want) || !strings.Contains(result.RetrievalMode, mode) {
-			s.Fatalf("%s expected %v via %s, got %+v", probe.query, probe.want, mode, result)
+		if len(missing) > 0 || len(result.RawHits) != len(probe.want) || result.RetrievalMode != s.lexicalMode() {
+			s.Fatalf("%s expected %v via %s, got %+v", probe.query, probe.want, s.lexicalMode(), result)
 		}
 	}
 }

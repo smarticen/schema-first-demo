@@ -2,11 +2,12 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"maps"
 	"slices"
 
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
+	queries "example.com/wiki/internal/queries"
 )
 
 type schemaHistory struct {
@@ -22,28 +23,22 @@ func loadSchemaHistory(ctx context.Context, db gen.Statements, space string) (sc
 	if err := h.loadProperties(ctx, db, space); err != nil {
 		return h, err
 	}
-	err := each(ctx, db, gen.QuerySectionNames, func(rows *sql.Rows) error {
-		var id, label, key string
-		if err := rows.Scan(&id, &label, &key); err != nil {
-			return err
+	err := readRows(db.Q(ctx).SectionNames(ctx, space)).each(func(record queries.SectionNamesRow) error {
+		if h.labels[record.SchemaID] == nil {
+			h.labels[record.SchemaID] = map[string]string{}
 		}
-		if h.labels[id] == nil {
-			h.labels[id] = map[string]string{}
-		}
-		h.labels[id][label] = key
+		h.labels[record.SchemaID][record.Label] = record.BlockKey
 		return nil
-	}, space)
+	})
 	if err != nil {
 		return h, err
 	}
-	err = each(ctx, db, gen.QueryRetiredKeys, func(rows *sql.Rows) error {
+	err = readRows(db.Q(ctx).RetiredKeys(ctx, space)).each(func(record queries.RetiredKeysRow) error {
 		var key [3]string
-		if err := rows.Scan(&key[0], &key[1], &key[2]); err != nil {
-			return err
-		}
+		key[0], key[1], key[2] = record.SchemaID, record.Kind, record.ItemKey
 		h.retired[key] = true
 		return nil
-	}, space)
+	})
 	if err != nil {
 		return h, err
 	}
@@ -53,13 +48,9 @@ func loadSchemaHistory(ctx context.Context, db gen.Statements, space string) (sc
 }
 
 func (h schemaHistory) loadArchives(ctx context.Context, db gen.Statements, space string) error {
-	return each(ctx, db, gen.QueryArchivedDefinitions, func(rows *sql.Rows) error {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			return err
-		}
-		return h.readArchived(raw)
-	}, space)
+	return readRows(db.Q(ctx).ArchivedDefinitions(ctx, space)).each(func(record string) error {
+		return h.readArchived(record)
+	})
 }
 
 func (h schemaHistory) problems(next *blueprint) []string {
@@ -104,7 +95,7 @@ func (e *evolution) persist(ctx context.Context, db gen.Statements, space string
 	for _, id := range slices.Sorted(maps.Keys(e.published)) {
 		before, after := e.published[id], e.queued[id]
 		if after == nil {
-			if err := db.Write(ctx, gen.QueryArchiveDefinition, space, id, string(sealedJSON(before, e.retired[id]))); err != nil {
+			if err := ops.SpaceID(space).SchemaID(id).ArchiveDefinition(ctx, db.Q(ctx), string(sealedJSON(before, e.retired[id]))); err != nil {
 				return err
 			}
 			continue
@@ -123,12 +114,22 @@ func (e *evolution) persistNames(ctx context.Context, db gen.Statements, space s
 	for _, types := range []definitions{e.published, e.queued} {
 		for _, t := range types {
 			for _, f := range t.Properties {
-				if err := db.Write(ctx, gen.QueryNewPropertyName, space, t.Id, f.Label, f.Key); err != nil {
+				if err := db.Q(ctx).NewPropertyName(ctx, queries.NewPropertyNameParams{
+					SpaceID:     space,
+					SchemaID:    t.Id,
+					Label:       f.Label,
+					PropertyKey: f.Key,
+				}); err != nil {
 					return err
 				}
 			}
 			for _, b := range t.Blocks {
-				if err := db.Write(ctx, gen.QueryNewSectionName, space, t.Id, normalized(b.Title), b.Key); err != nil {
+				if err := db.Q(ctx).NewSectionName(ctx, queries.NewSectionNameParams{
+					SpaceID:  space,
+					SchemaID: t.Id,
+					Label:    normalized(b.Title),
+					BlockKey: b.Key,
+				}); err != nil {
 					return err
 				}
 			}
@@ -168,14 +169,24 @@ func (p *publicationPlan) archivedSchema(old *gen.WikiPage) *blueprint {
 func persistRetiredKeys(ctx context.Context, db gen.Statements, space, id string, before, after *blueprint) error {
 	for _, f := range before.Properties {
 		if propertyByKey(after, f.Key) == nil {
-			if err := db.Write(ctx, gen.QueryMarkRetiredKey, space, id, "property", f.Key); err != nil {
+			if err := db.Q(ctx).MarkRetiredKey(ctx, queries.MarkRetiredKeyParams{
+				SpaceID:  space,
+				SchemaID: id,
+				Kind:     "property",
+				ItemKey:  f.Key,
+			}); err != nil {
 				return err
 			}
 		}
 	}
 	for _, block := range before.Blocks {
 		if !slices.ContainsFunc(after.Blocks, func(b *section) bool { return b.Key == block.Key }) {
-			if err := db.Write(ctx, gen.QueryMarkRetiredKey, space, id, "section", block.Key); err != nil {
+			if err := db.Q(ctx).MarkRetiredKey(ctx, queries.MarkRetiredKeyParams{
+				SpaceID:  space,
+				SchemaID: id,
+				Kind:     "section",
+				ItemKey:  block.Key,
+			}); err != nil {
 				return err
 			}
 		}

@@ -2,7 +2,6 @@ package biz
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/go-kratos/kratos/v3/errors"
@@ -66,28 +65,10 @@ func (work *Workspace) confirmScopePage(ctx context.Context, p *publicationPlan,
 // Match the observations in published_page_references. The field or
 // context responsible for a hold may not occur in the page's own sources.
 func (c *candidate) scopeVersions() []string {
-	refs := slices.Clone(c.page.SourceRefs)
-	for _, e := range c.entries {
-		if e == nil {
-			continue
-		}
-		refs = append(refs, e.Evidence...)
-		for _, group := range e.Support {
-			if group != nil {
-				refs = append(refs, group.Required...)
-			}
-		}
-		for _, row := range e.Scopes {
-			if row != nil {
-				refs = append(refs, row.ContextEvidence...)
-			}
-		}
-	}
-	for _, field := range c.facts {
-		if field != nil {
-			refs = append(refs, field.Evidence...)
-		}
-	}
+	var refs []string
+	c.eachReference(func(group []string) {
+		refs = append(refs, group...)
+	})
 	return distinctVersions(refs)
 }
 

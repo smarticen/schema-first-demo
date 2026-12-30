@@ -61,6 +61,20 @@ export function originalFor(
   return doc;
 }
 
+// Create a fresh picker for each visible result list. A revision gets one
+// shortcut at the first unambiguous citation, in display order.
+export function originalPicker(
+  info: Parameters<typeof editableOriginals>[0],
+  resolved?: SearchKnowledgeResponse["resolvedSources"],
+) {
+  const remaining = editableOriginals(info);
+  return (refs: readonly string[]) => {
+    const doc = originalFor(remaining, refs, resolved);
+    if (doc) remaining.delete(doc.id + "@" + doc.version);
+    return doc;
+  };
+}
+
 export function OriginalLink({
   doc,
   spaceId,

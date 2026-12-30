@@ -88,7 +88,10 @@ service SpaceService {
   }
   rpc CurrentAccount (CurrentAccountRequest) returns (CurrentAccountResponse) {
     option (google.api.http) = { get: "/v1/auth/me" };
-    option (sf.arch.v2.port) = { policy: { auth: {} } };
+    option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckAccountDelivery" }
+      policy: { auth: {} }
+    };
   }
   rpc LogoutAccount (LogoutAccountRequest) returns (LogoutAccountResponse) {
     option (google.api.http) = { post: "/v1/auth/logout" body: "*" };
@@ -101,6 +104,7 @@ service SpaceService {
   rpc ListMembers (ListMembersRequest) returns (ListMembersResponse) {
     option (google.api.http) = { get: "/v1/spaces/{space_id}/members" };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckPermissionDelivery" }
       policy: { auth: { roles: ["viewer"], permissions: ["space:read"], scope_field: "space_id" } }
     };
   }
@@ -133,6 +137,7 @@ service SpaceService {
       get: "/v1/spaces/{id}"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckPermissionDelivery" }
       policy: {
         auth: { permissions: ["space:read"] }
       }
@@ -145,6 +150,7 @@ service SpaceService {
       get: "/v1/spaces"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckHomeDelivery" }
       policy: {
         auth: { permissions: ["space:read"] }
       }
@@ -199,6 +205,7 @@ service SpaceService {
       body: "*"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_COMMAND delivery_guard: "CheckHomeDelivery" }
       policy: {
         auth: { permissions: ["space:join"] }
       }
@@ -207,7 +214,10 @@ service SpaceService {
 
   rpc MySpaces(MySpacesRequest) returns (MySpacesResponse) {
     option (google.api.http) = {get: "/v1/me/spaces"};
-    option (sf.arch.v2.port) = {policy: {auth: {permissions: ["space:read"]}}};
+    option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckHomeDelivery" }
+      policy: {auth: {permissions: ["space:read"]}}
+    };
   }
 
   // Default read grants. Write grants require an explicit Library folder.
@@ -217,6 +227,7 @@ service SpaceService {
       body: "*"
     };
     option (sf.arch.v2.port) = {
+      operation: { kind: KIND_COMMAND delivery_guard: "CheckTokenDelivery" }
       policy: {
         auth: { permissions: ["space:token"], scope_field: "space_id" }
         audit_log: true
@@ -225,7 +236,10 @@ service SpaceService {
   }
   rpc ListAgentTokens(ListAgentTokensRequest) returns (ListAgentTokensResponse) {
     option (google.api.http) = {get: "/v1/spaces/{space_id}/agent-tokens"};
-    option (sf.arch.v2.port) = {policy: {auth: {permissions: ["space:token"] scope_field: "space_id"}}};
+    option (sf.arch.v2.port) = {
+      operation: { kind: KIND_QUERY delivery_guard: "CheckPermissionDelivery" }
+      policy: {auth: {permissions: ["space:token"] scope_field: "space_id"}}
+    };
   }
   rpc RevokeAgentToken(RevokeAgentTokenRequest) returns (RevokeAgentTokenResponse) {
     option (google.api.http) = {delete: "/v1/spaces/{space_id}/agent-tokens/{token_id}"};

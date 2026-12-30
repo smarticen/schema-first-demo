@@ -8,6 +8,8 @@ import {
 import { callUnaryMethod } from "@connectrpc/connect-query";
 import { create } from "@bufbuild/protobuf";
 import { listSources } from "@gen/source/v1/source-SourceService_connectquery";
+import { listMetaSchemas } from "@gen/metaschema/v1/metaschema-MetaSchemaService_connectquery";
+import { views } from "@gen/views";
 import { AccountSchema, SpaceSchema } from "@gen/space/v1/space_pb";
 import { WikiPageSchema } from "@gen/wiki/v1/wiki_pb";
 import { validate } from "@gen/pages/controls";
@@ -32,6 +34,7 @@ import {
   requireCurrentAccount,
 } from "../src/data/api";
 import { initial } from "../src/data/collaboration";
+import { createVisit } from "../src/app/useViewDelivery";
 
 // Exercise the real browser transport, generated service bindings and Connect codec.
 function serve(t: TestContext, handlers: Partial<ServiceHandlers>) {
@@ -120,12 +123,91 @@ test("generated update masks preserve cleared fields and full int64 versions", a
     updateWikiPage,
     updateWikiPageInput(page, patch),
   );
-  await api.saveBlueprint({
-    id: "b",
-    version,
-    properties: [{ key: "k", required: false }],
-    instanceList: "",
+  const invalidated: string[] = [];
+  await api.saveBlueprint(
+    {
+      id: "b",
+      version,
+      properties: [{ key: "k", required: false }],
+      instanceList: "",
+    },
+    (view) => invalidated.push(view),
+  );
+  assert.deepEqual(invalidated, ["schemas"]);
+});
+
+test("paged workspace views use the Connect methods and project only their collections", () => {
+  assert.equal(views.sources.method, listSources);
+  assert.equal(views.schemas.method, listMetaSchemas);
+  const page = create(listMetaSchemas.output, {
+    metaSchemas: [{ id: "type" }],
+    nextPageToken: "more",
   });
+  assert.deepEqual(views.schemas.select(page), {
+    metaSchemas: page.metaSchemas,
+  });
+  assert.equal(page.nextPageToken, "more");
+});
+
+test("workspace saves invalidate only committed views in the original visit", async (t) => {
+  const visit = createVisit();
+  const leave = visit.commit();
+  const refreshed: string[] = [];
+  const refresh = visit.present((view: string) => refreshed.push(view));
+  const form = new FormData();
+  form.set("name", "notes");
+  serve(t, {
+    "source.v1.SourceService": {
+      createSource({ source }) {
+        assert.equal(source?.spaceId, "a");
+        return { ...source, id: "notes" };
+      },
+      updateSource({ source, updateMask }) {
+        assert.ok(source);
+        assert.deepEqual(updateMask?.paths, ["name", "config"]);
+        if (source.name === "blocked")
+          throw new ConnectError("blocked", Code.PermissionDenied);
+        if (source.name === "renamed") leave();
+        return source;
+      },
+    },
+    "metaschema.v1.MetaSchemaService": {
+      createMetaSchema: () => ({ id: "type" }),
+    },
+  });
+  const item = await api.editSource("a", form, refresh);
+  await api.editSource("a", form, refresh, item);
+  await api.saveBlueprint({ spaceId: "a" }, refresh);
+  assert.deepEqual(refreshed, ["sources", "sources", "schemas"]);
+  form.set("name", "blocked");
+  await assert.rejects(api.editSource("a", form, refresh, item), /blocked/);
+  form.set("name", "renamed");
+  const updated = await api.editSource("a", form, refresh, item);
+  assert.equal(updated.name, "renamed");
+  assert.deepEqual(refreshed, ["sources", "sources", "schemas"]);
+});
+
+test("a refresh error cannot reject a committed blueprint save", async (t) => {
+  const report = t.mock.method(console, "error", () => {});
+  let writes = 0;
+  serve(t, {
+    "metaschema.v1.MetaSchemaService": {
+      createMetaSchema() {
+        writes++;
+        return { id: "saved" };
+      },
+    },
+  });
+  const failure = new Error("refresh failed");
+  const saved = await api.saveBlueprint({ spaceId: "a" }, () => {
+    throw failure;
+  });
+  assert.equal(saved.id, "saved");
+  assert.equal(writes, 1);
+  // Refresh failures are reported independently of the command result.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(report.mock.callCount(), 1);
+  assert.equal(report.mock.calls[0]?.arguments.at(-1), failure);
 });
 
 test("roles inherit grants without bypassing explicit RPC restrictions", () => {
@@ -426,4 +508,81 @@ test("opening a graph fetches a compact sidebar without crawling a 10,000 page d
   );
   assert.deepEqual(graph.libraryDocs, []);
   assert.deepEqual(graph.schemas, []);
+});
+
+test("workspace read plan skips graph inventory and follows only authorized pages", async (t) => {
+  const calls: string[] = [];
+  let role = "owner";
+  serve(t, {
+    "space.v1.SpaceService": {
+      listSpaces: () => ({ spaces: [{ id: "a" }] }),
+      listMembers: () => ({ role }),
+    },
+    "wiki.v1.WikiService": {
+      browseDirectory({ includeRecent }) {
+        assert.equal(includeRecent, true);
+        calls.push("directory");
+        return {};
+      },
+      listLibrary() {
+        calls.push("library");
+        return {};
+      },
+    },
+    "source.v1.SourceService": {
+      listSources({ spaceId, pageToken, pageSize }) {
+        assert.equal(spaceId, "a");
+        assert.equal(pageSize, 50);
+        calls.push("sources:" + pageToken);
+        return {
+          sources: [{ id: pageToken || "first" }],
+          nextPageToken: pageToken ? "" : "second",
+        };
+      },
+    },
+    "metaschema.v1.MetaSchemaService": {
+      listMetaSchemas() {
+        calls.push("schemas");
+        return {};
+      },
+      inspectGovernance() {
+        calls.push("governance");
+        return {};
+      },
+    },
+    "refresh.v1.RefreshService": {
+      listRefreshRuns() {
+        calls.push("history");
+        return {};
+      },
+    },
+  });
+  const account = create(AccountSchema, {
+    email: "e@example.test",
+    role: "account",
+  });
+  const read = (section: string) => load(account, "a", undefined, section);
+  const graph = await read("graph");
+  assert.deepEqual(calls.sort(), ["directory", "history"]);
+  assert.deepEqual(graph.schemas, []);
+  assert.deepEqual(graph.libraryDocs, []);
+  calls.length = 0;
+  const ask = await read("ask");
+  assert.deepEqual(
+    ask.sources?.map((s) => s.id),
+    ["first", "second"],
+  );
+  assert.deepEqual(calls.sort(), [
+    "directory",
+    "governance",
+    "history",
+    "library",
+    "schemas",
+    "sources:",
+    "sources:second",
+  ]);
+  calls.length = 0;
+  role = "viewer";
+  assert.deepEqual((await read("Source")).sources, []);
+  assert.ok(!calls.some((name) => name.startsWith("sources:")));
 });

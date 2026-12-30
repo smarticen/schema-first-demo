@@ -76,9 +76,7 @@ func TestBootstrapKeepsLastCommitOnLaterAuditFailure(t *testing.T) {
 		})
 		checkCall(t, err)
 	}
-	checkCall(t, s.exec(t.Context(), `CREATE TRIGGER reject_second BEFORE INSERT ON audit_log
-        WHEN NEW.action='publish' AND EXISTS(SELECT 1 FROM audit_log WHERE space_id=NEW.space_id AND action='publish')
-        BEGIN SELECT RAISE(ABORT,'second audit offline'); END`))
+	checkCall(t, s.rejectWrite(t.Context(), "reject_second", "INSERT", "audit_log", "NEW.action='publish' AND EXISTS(SELECT 1 FROM audit_log WHERE space_id=NEW.space_id AND action='publish')", "second audit offline"))
 	initial := s.generation()
 	run := s.refresh("partial")
 	if run.Publications != 1 || run.Changed != 128 || !strings.Contains(run.Reason, "second audit offline") || s.generation() != initial+1 || len(s.remainingRoutes()) != 4 {
@@ -94,7 +92,7 @@ func TestBootstrapKeepsLastCommitOnLaterAuditFailure(t *testing.T) {
 		t.Fatal("a failed route leaked into the checkpoint", count)
 	}
 	first := s.read("events/event-r000.md")
-	checkCall(t, s.exec(t.Context(), "DROP TRIGGER reject_second"))
+	checkCall(t, s.dropTrigger(t.Context(), "reject_second", "audit_log"))
 	// The saved manifest, not the previous worker, is sufficient for resumption.
 	next := s.refresh("succeeded")
 	if next.Changed != 4 || s.generation() != initial+2 || len(s.remainingRoutes()) != 0 || s.read(first.PageKey).Id != first.Id {

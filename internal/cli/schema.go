@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"schema-first-demo/internal/codegen"
+	"schema-first-demo/internal/migration"
+	"schema-first-demo/internal/plugin/sfapp"
 	"schema-first-demo/templates"
 
 	"go.yaml.in/yaml/v3"
@@ -61,9 +64,9 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 		return fmt.Errorf("create output directory %s: %w", outDir, err)
 	}
 
-	schemaSQL := filepath.Join(schemaDir, "schema", "sql")
+	schemaSQL := filepath.Dir(cfg.migrationDir(schemaDir))
 	if plan.GoModule() && cfg.DB != dbNone && !serverDB(cfg.DB) && !cfg.inferredNoDB && !dirExists(schemaSQL) {
-		return fmt.Errorf("db: %s requires migrations in %s, use db: none for services without SQL", cfg.DB, migrationDir(schemaDir))
+		return fmt.Errorf("db: %s requires migrations in %s, use db: none for services without SQL", cfg.DB, cfg.migrationDir(schemaDir))
 	}
 	if err := syncModelInputs(schemaDir, outDir); err != nil {
 		return fmt.Errorf("copy model inputs from %s: %w", schemaDir, err)
@@ -122,6 +125,14 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 
 		bindings := filepath.Join(schemaDir, "schema", "bindings")
 		if dirExists(bindings) {
+			binding, err := codegen.ReadBindings(schemaDir)
+			if err != nil {
+				return err
+			}
+			cfg.sqlInputs, err = sfapp.StageSQLC(schemaDir, cfg.DB, outDir, binding)
+			if err != nil {
+				return err
+			}
 			if err := copyDirRecursive(bindings, filepath.Join(outDir, "schema", "bindings")); err != nil {
 				return err
 			}
@@ -130,13 +141,28 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 	if plan.GoModule() && dirExists(schemaSQL) {
 		// Check the source before copying. An old output must not supply a
 		// missing checksum or hide a deleted migration.
-		if err := checkHistory(migrationDir(schemaDir)); err != nil {
+		// A query-only server source uses the CRUD model's initial migration.
+		original := cfg.migrationDir(schemaDir)
+		dir, cleanup, err := migration.MaterializedHistory(original)
+		if err != nil {
 			return err
+		}
+		defer cleanup()
+		if !serverDB(cfg.DB) || dirExists(dir) || !dirExists(filepath.Join(schemaSQL, "queries")) {
+			if err := checkHistory(dir); err != nil {
+				return err
+			}
 		}
 		if dirExists(filepath.Join(schemaSQL, "schema")) {
 			return fmt.Errorf("legacy schema/sql/schema detected: move DDL into versioned migrations before generating")
 		}
-		if err := copyDirRecursive(schemaSQL, filepath.Join(outDir, "internal", "data", "sql")); err != nil {
+		target := filepath.Join(outDir, "internal", "data", "sql")
+		if dir != original {
+			if err := copyDirRecursive(dir, filepath.Join(target, "migrations")); err != nil {
+				return err
+			}
+		}
+		if err := copyTreeExcept(schemaSQL, target, dir != original); err != nil {
 			return fmt.Errorf("copy schema/sql: %w", err)
 		}
 	}
@@ -148,14 +174,30 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 		}
 	}
 	for _, ct := range cfg.Codegen.Custom {
-		if ct.TemplateDir == "" {
-			continue
+		if ct.TemplateDir != "" {
+			srcCustom := filepath.Join(schemaDir, filepath.FromSlash(ct.TemplateDir))
+			dstCustom := filepath.Join(outDir, filepath.FromSlash(ct.TemplateDir))
+			if dirExists(srcCustom) && !dirExists(dstCustom) {
+				if err := copyDirRecursive(srcCustom, dstCustom); err != nil {
+					return fmt.Errorf("copy custom template %s: %w", ct.TemplateDir, err)
+				}
+			}
 		}
-		srcCustom := filepath.Join(schemaDir, filepath.FromSlash(ct.TemplateDir))
-		dstCustom := filepath.Join(outDir, filepath.FromSlash(ct.TemplateDir))
-		if dirExists(srcCustom) && !dirExists(dstCustom) {
-			if err := copyDirRecursive(srcCustom, dstCustom); err != nil {
-				return fmt.Errorf("copy custom template %s: %w", ct.TemplateDir, err)
+		for _, dataFile := range []string{ct.Data, ct.DataSchema} {
+			if dataFile == "" {
+				continue
+			}
+			srcFile := filepath.Join(schemaDir, filepath.FromSlash(dataFile))
+			dstFile := filepath.Join(outDir, filepath.FromSlash(dataFile))
+			raw, err := os.ReadFile(srcFile)
+			if err != nil {
+				return fmt.Errorf("copy custom template data %s: %w", dataFile, err)
+			}
+			if err := os.MkdirAll(filepath.Dir(dstFile), 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(dstFile, raw, 0o644); err != nil {
+				return fmt.Errorf("write custom template data %s: %w", dataFile, err)
 			}
 		}
 	}
@@ -227,7 +269,8 @@ func withProjectSetting(raw []byte, key, value string) ([]byte, error) {
 	return yaml.Marshal(&doc)
 }
 
-func copyDirRecursive(src, dst string) error {
+func copyDirRecursive(src, dst string) error { return copyTreeExcept(src, dst, false) }
+func copyTreeExcept(src, dst string, skipMigrations bool) error {
 	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -235,6 +278,9 @@ func copyDirRecursive(src, dst string) error {
 		rel, err := filepath.Rel(src, p)
 		if err != nil {
 			return err
+		}
+		if skipMigrations && rel == "migrations" {
+			return filepath.SkipDir
 		}
 		target := filepath.Join(dst, rel)
 		if d.IsDir() {

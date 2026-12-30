@@ -49,13 +49,13 @@ func renderGo(root string, cfg Config, api *descriptorpb.FileDescriptorSet, inpu
 		return err
 	}
 	cfg.DB = plan.Database()
-	history := cfg
 	if cfg.Source != "" {
 		if err := cfg.stageSource(root); err != nil {
 			return err
 		}
 	}
-	if cfg.DB != "none" && len(plan.Storage) == 0 && !cfg.sourceSQL() {
+	history := cfg
+	if cfg.DB != "none" && len(plan.Storage) == 0 && !cfg.sourceHistory {
 		if cfg.Project == "" {
 			return fmt.Errorf("db %s requires managed CRUD resources for a fresh application", cfg.DB)
 		}
@@ -67,7 +67,16 @@ func renderGo(root string, cfg Config, api *descriptorpb.FileDescriptorSet, inpu
 			return err
 		}
 	}
-	if err := renderGoLayout(root, cfg, plan.Resources); err != nil {
+	bindings, err := codegen.ReadBindings(root)
+	if err != nil {
+		return err
+	}
+
+	sqlInputs, err := StageSQLC(cfg.Source, cfg.DB, root, bindings)
+	if err != nil {
+		return err
+	}
+	if err := renderGoLayout(root, cfg, plan.Resources, sqlInputs); err != nil {
 		return err
 	}
 	if err := renderGoBindings(root, cfg.GoModule, api, inputs); err != nil {
@@ -88,10 +97,19 @@ func renderGo(root string, cfg Config, api *descriptorpb.FileDescriptorSet, inpu
 	if err := renderProjectMigrations(root, history, plan.Storage); err != nil {
 		return err
 	}
-	if len(plan.Storage) > 0 || cfg.sourceSQL() {
+	if len(plan.Storage) > 0 || cfg.sourceHistory {
+		if err := sqlInputs.CheckOutputs(root); err != nil {
+			return err
+		}
 		if err := runGoTool(filepath.Join(root, "internal/data/sql"), "sqlc", "generate"); err != nil {
 			return err
 		}
+		if err := sqlInputs.BindDialect(root); err != nil {
+			return err
+		}
+	}
+	if err := plan.RenderSQLC(root, sqlInputs.SQLC && (len(plan.Storage) > 0 || cfg.sourceHistory)); err != nil {
+		return err
 	}
 	pins, err := sfgo.RuntimeModuleArgs(root)
 	if err != nil {
@@ -110,14 +128,15 @@ func renderGo(root string, cfg Config, api *descriptorpb.FileDescriptorSet, inpu
 
 // Keep only build and runtime files. The project's Buf plan and authoring
 // inputs remain outside the disposable output.
-func renderGoLayout(root string, cfg Config, resources []*codegen.ResourceSpec) error {
+func renderGoLayout(root string, cfg Config, resources []*codegen.ResourceSpec, sqlInputs SQLCLayout) error {
 	_, err := os.Stat(filepath.Join(root, "schema/bindings/app.yaml"))
 	bound := err == nil
 	data := struct {
 		Config
+		SQLCLayout
 		Bound     bool
 		Resources []*codegen.ResourceSpec
-	}{cfg, bound, resources}
+	}{cfg, sqlInputs, bound, resources}
 	return templates.Walk("kratos-layout", func(rel string, raw []byte) error {
 		name := strings.TrimSuffix(rel, ".tmpl")
 		if cfg.Source != "" {

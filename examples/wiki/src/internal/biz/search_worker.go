@@ -2,27 +2,20 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	"log/slog"
-	"os"
-	"strings"
-	"sync"
 	"time"
 
+	queries "example.com/wiki/internal/queries"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 
-	"example.com/wiki/app/internal/pgindex"
 	gen "example.com/wiki/internal/biz"
 )
 
-// Both lanes are optional Kratos lifecycle workers. They read committed
-// epochs, including on restart. Failure of an external service never rolls
-// back a source revision and never blocks the other lane.
+// The optional encoder catches up from committed search epochs on startup
+// and retries failed batches without blocking a source revision.
 type indexWorker struct {
 	work    *Workspace
-	pg      *pgindex.Index
-	usePG   bool
 	encoder *encoder
 	done    chan struct{}
 	cancel  context.CancelFunc
@@ -30,28 +23,12 @@ type indexWorker struct {
 }
 
 func (work *Workspace) registerIndex(rt *gen.ArchRuntime) {
-	dsn := strings.TrimSpace(os.Getenv("WIKI_PG_DSN"))
 	provider := deploymentEncoder()
-	if dsn == "" && provider == nil {
+	if provider == nil {
 		return
 	}
-	w := &indexWorker{work: work, encoder: provider, usePG: dsn != "", done: make(chan struct{})}
-	if w.usePG {
-		var err error
-		w.pg, err = pgindex.Open(context.Background(), dsn)
-		if err != nil {
-			slog.Warn("PostgreSQL search configuration invalid, using local retrieval")
-		}
-	}
-	work.indexer = w
-	rt.Add(w)
-}
-
-func (w *indexWorker) model() string {
-	if w.encoder != nil {
-		return w.encoder.model
-	}
-	return ""
+	work.indexer = &indexWorker{work: work, encoder: provider, done: make(chan struct{})}
+	rt.Add(work.indexer)
 }
 
 func (w *indexWorker) Launch(parent context.Context) {
@@ -59,15 +36,7 @@ func (w *indexWorker) Launch(parent context.Context) {
 	w.cancel = cancel
 	go func() {
 		defer close(w.done)
-		var lanes sync.WaitGroup
-		if w.pg != nil {
-			defer w.pg.Close()
-			lanes.Go(func() { w.follow(ctx, "postgresql", w.mirror) })
-		}
-		if w.encoder != nil {
-			lanes.Go(func() { w.follow(ctx, "encoder", w.encode) })
-		}
-		lanes.Wait()
+		w.follow(ctx)
 	}()
 }
 
@@ -81,20 +50,18 @@ func (w *indexWorker) Shutdown(ctx context.Context) error {
 	}
 }
 
-type indexLane func(context.Context, pgindex.Cut) error
-
-func (w *indexWorker) follow(ctx context.Context, name string, lane indexLane) {
+func (w *indexWorker) follow(ctx context.Context) {
 	seen := map[string]string{}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	failed := false
 	for {
-		err := w.advance(ctx, seen, lane)
+		err := w.advance(ctx, seen)
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil && !failed {
-			slog.Warn("search projection delayed, retrying", "lane", name)
+			slog.Warn("embedding update delayed, retrying")
 		}
 		failed = err != nil
 		select {
@@ -105,20 +72,16 @@ func (w *indexWorker) follow(ctx context.Context, name string, lane indexLane) {
 	}
 }
 
-func (w *indexWorker) advance(ctx context.Context, seen map[string]string, lane indexLane) error {
-	var queue []pgindex.Cut
-	err := each(ctx, w.work.store, gen.QueryIndexSpaces, func(rows *sql.Rows) error {
-		cut := pgindex.Cut{Model: w.model()}
-		if err := rows.Scan(&cut.Space, &cut.Snapshot); err != nil {
-			return err
-		}
-		if seen[cut.Space] != cut.Snapshot {
-			queue = append(queue, cut)
-		}
-		return nil
-	})
+func (w *indexWorker) advance(ctx context.Context, seen map[string]string) error {
+	spaces, err := w.work.store.Q(ctx).IndexSpaces(ctx)
 	if err != nil {
 		return err
+	}
+	var queue []queries.SearchEpoch
+	for _, space := range spaces {
+		if seen[space.SpaceID] != space.Token {
+			queue = append(queue, space)
+		}
 	}
 	// One slow space must not stall the next space. Both the number of
 	// active encodes and database connections remain bounded.
@@ -130,7 +93,7 @@ func (w *indexWorker) advance(ctx context.Context, seen map[string]string, lane 
 			break
 		}
 		group.Go(func() error {
-			err := lane(ctx, cut)
+			err := w.encode(ctx, cut.SpaceID)
 			done[i] = err == nil
 			return err
 		})
@@ -138,22 +101,16 @@ func (w *indexWorker) advance(ctx context.Context, seen map[string]string, lane 
 	err = group.Wait()
 	for i, ok := range done {
 		if ok {
-			seen[queue[i].Space] = queue[i].Snapshot
+			seen[queue[i].SpaceID] = queue[i].Token
 		}
 	}
 	return err
 }
 
-func (w *indexWorker) mirror(ctx context.Context, cut pgindex.Cut) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	return w.pg.Sync(ctx, cut, projectionSource{w.work.store})
-}
-
-func (w *indexWorker) encode(ctx context.Context, cut pgindex.Cut) error {
+func (w *indexWorker) encode(ctx context.Context, space string) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*w.encoder.batchTimeout)
 	defer cancel()
-	_, err := w.work.populate(ctx, cut.Space, w.encoder, 0)
+	_, err := w.work.populate(ctx, space, w.encoder, 0)
 	return err
 }
 

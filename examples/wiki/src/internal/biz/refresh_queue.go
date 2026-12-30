@@ -5,7 +5,8 @@ import (
 	"log/slog"
 	"time"
 
-	gen "example.com/wiki/internal/biz"
+	ops "example.com/wiki/gen/operations"
+	queries "example.com/wiki/internal/queries"
 	"github.com/google/uuid"
 )
 
@@ -20,7 +21,7 @@ func (work *Workspace) acquire(space string) (*refreshLease, bool) {
 	return lease, true
 }
 
-// Never hold the global registry lock while waiting on SQLite or a worker.
+// Never hold the global registry lock while waiting on the database or a worker.
 // The per-space gate serializes only handoff and admission, not compilation.
 func (work *Workspace) queueRefresh(ctx context.Context, lease *refreshLease, space string, full bool, ids []string) (Run, bool, error) {
 	lease.gate.Lock()
@@ -55,7 +56,7 @@ func (work *Workspace) queueRefresh(ctx context.Context, lease *refreshLease, sp
 // Persist the receipt, never the issuer's credentials. After a process
 // restart the receipt becomes a retry under a new, current grant.
 func (work *Workspace) reserveFollowUp(ctx context.Context, run Run) error {
-	return work.withRunGrant(ctx, run.Space, func(ctx context.Context) error {
+	return work.withSpaceGrant(ctx, run.Space, func(ctx context.Context) error {
 		return work.store.Record(ctx, run, nil)
 	})
 }
@@ -75,16 +76,21 @@ func (work *Workspace) advance(space string, lease *refreshLease) *refreshReques
 }
 
 func (work *Workspace) abandonRun(run Run, reason string) {
-	ctx, cancel := context.WithTimeout(context.Background(), receiptTimeout)
-	defer cancel()
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.store.Write(ctx, gen.QueryRetryAbandonedRun, run.ID, run.Space); err != nil {
+	err := work.settleReceipt(context.Background(), func(ctx context.Context) error {
+		q := work.store.Q(ctx)
+		space := ops.SpaceID(run.Space)
+		if err := space.RetryAbandonedRun(ctx, q, run.ID); err != nil {
 			return err
 		}
-		if err := work.store.Write(ctx, gen.QueryEndPublication, run.Space, run.ID); err != nil {
+		if err := space.EndPublication(ctx, q, run.ID); err != nil {
 			return err
 		}
-		return work.store.Write(ctx, gen.QueryAbandonRun, time.Now().UTC().Format(runClock), reason, run.ID, run.Space)
+		return q.AbandonRun(ctx, queries.AbandonRunParams{
+			FinishedAt:   time.Now().UTC().Format(runClock),
+			ErrorSummary: reason,
+			ID:           run.ID,
+			SpaceID:      run.Space,
+		})
 	})
 	if err != nil {
 		slog.Error("refresh requires recovery", "space", run.Space, "run", run.ID, "err", err)

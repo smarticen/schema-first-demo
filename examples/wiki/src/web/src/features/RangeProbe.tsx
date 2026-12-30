@@ -1,3 +1,4 @@
+import { NamedOptions, SelectField } from "../components/controls";
 import { useState } from "react";
 import type {
   OrderedSet,
@@ -17,40 +18,26 @@ export function RangeProbe({ set, range }: Props) {
     <details className="range-probe">
       <summary>试选一个成员</summary>
       <div className="row">
-        <label className="control">
-          核对分支
-          <select
-            className="input"
-            value={path}
-            onChange={(e) => {
-              select(e.target.value);
-              choose("");
-            }}
-          >
-            <option value="">请选择分支</option>
-            {set.branches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="control">
-          核对成员
-          <select
-            className="input"
-            disabled={!branch}
-            value={member}
-            onChange={(e) => choose(e.target.value)}
-          >
-            <option value="">请选择成员</option>
-            {branch?.members.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SelectField
+          label="核对分支"
+          value={path}
+          onChange={(e) => {
+            select(e.target.value);
+            choose("");
+          }}
+        >
+          <option value="">请选择分支</option>
+          <NamedOptions items={set.branches} />
+        </SelectField>
+        <SelectField
+          label="核对成员"
+          disabled={!branch}
+          value={member}
+          onChange={(e) => choose(e.target.value)}
+        >
+          <option value="">请选择成员</option>
+          <NamedOptions items={branch?.members} />
+        </SelectField>
       </div>
       {member && (
         <p role="status">

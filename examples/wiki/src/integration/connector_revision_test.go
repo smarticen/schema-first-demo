@@ -11,6 +11,7 @@ import (
 	"example.com/wiki/app/internal/ingest"
 	gen "example.com/wiki/internal/biz"
 	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
+	queries "example.com/wiki/internal/queries"
 )
 
 // The transport is simulated; the connector, parser, original object store,
@@ -71,8 +72,8 @@ func checkReparse(t *testing.T, parser string) {
 	_, err = s.db.ExecContext(ctx, `UPDATE observed_parses SET parser=?,digest='old-projection'
 	WHERE source_id=? AND external_id=?`, parser, root.ID.String(), old.ExternalId)
 	checkCall(t, err)
-	_, err = s.db.ExecContext(ctx, `UPDATE source_metadata SET attributes=json_set(attributes,'$."@file_hash"','old-signature')
-	WHERE source_id=?`, old.SourceId)
+	_, err = s.db.ExecContext(ctx, s.statement(`UPDATE source_metadata SET attributes=json_set(attributes,'$."@file_hash"','old-signature')
+	WHERE source_id=?`, `UPDATE source_metadata SET attributes=jsonb_set(attributes::jsonb,'{@file_hash}','"old-signature"')::text WHERE source_id=?`), old.SourceId)
 	checkCall(t, err)
 	fixture.fileChanged.Store(true)
 	if _, _, err = s.work.Sync(ctx, root.ID.String(), false); err == nil {
@@ -108,10 +109,12 @@ func fixtureCopy(s scenario, source biz.Snapshot, title string) biz.Snapshot {
 	checkCall(s.T, err)
 	doc, err := s.work.Read(ctx, s.space, id, "")
 	checkCall(s.T, err)
-	checkCall(s.T, s.Write(ctx, gen.QueryNewCase, s.space, "legacy", id, id))
+	checkCall(s.T, s.Q(ctx).NewCase(ctx, queries.NewCaseParams{
+		SpaceID: s.space, Origin: "legacy",
+		CaseID: id, ItemID: id,
+	}))
 	refs := jsonString([]string{source.ID + "@" + source.Cursor + "#p1"})
-	_, err = s.db.ExecContext(ctx, `UPDATE source_metadata SET attributes=json_set(attributes,'$."@case"','true','$."@upstream"',?)
-	WHERE source_id=? AND cursor=?`, refs, id, doc.Cursor)
+	err = s.writeCaseRefs(ctx, refs, id, doc.Cursor)
 	checkCall(s.T, err)
 	return doc
 }
