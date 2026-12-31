@@ -1,0 +1,30 @@
+package {{.Name}}
+
+import "fmt"
+
+type State uint8
+
+const (
+	Queued State = iota
+	Running
+	Finished
+)
+
+type Event uint8
+
+const (
+	Start Event = iota
+	Complete
+)
+
+// Next makes the decision. The caller persists the new state on success.
+func Next(state State, event Event) (State, error) {
+	switch {
+	case state == Queued && event == Start:
+		return Running, nil
+	case state == Running && event == Complete:
+		return Finished, nil
+	default:
+		return state, fmt.Errorf("event %d is invalid in state %d", event, state)
+	}
+}

@@ -1,0 +1,5 @@
+# {{.Name}}
+
+{{if .Purpose}}{{.Purpose}}{{else}}按事件推进任务状态。{{end}}
+
+`transition` 返回下一状态。未声明的转换抛出 `ValueError`。加载、持久化及并发更新由应用管理。

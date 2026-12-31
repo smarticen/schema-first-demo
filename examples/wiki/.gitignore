@@ -2,7 +2,9 @@
 /bin/
 /data/
 /.task/
-/src/.sf/
-/src/web/dist/
-/node_modules/
+/apps/api/.task/
+/apps/api/cmd/server/dist/
+/apps/web/node_modules/
+/apps/web/out/
+
 /var/cache/fontconfig/

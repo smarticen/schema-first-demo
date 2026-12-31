@@ -1,0 +1,152 @@
+package biz
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/samber/lo"
+
+	"example.com/wiki/internal/domain"
+	meta "example.com/wiki/internal/domain/contracts/meta_schema"
+	queries "example.com/wiki/internal/queries"
+)
+
+// A descriptive label may be changed without changing the stable key.
+// Preserve all bindings; once ambiguous, the label can never auto-fill a
+// different field. Explicitly keyed input remains available.
+type labelKeys map[string]string
+
+func (names labelKeys) bind(label, key string) {
+	if old, found := names[label]; found && old != key {
+		names[label] = ""
+		return
+	}
+	names[label] = key
+}
+
+func (h *schemaHistory) loadProperties(ctx context.Context, db domain.Statements, space string) error {
+	h.properties = map[string]labelKeys{}
+	return readRows(db.Q(ctx).PropertyNames(ctx, space)).visit(func(record queries.PropertyNamesRow) {
+		if h.properties[record.SchemaID] == nil {
+			h.properties[record.SchemaID] = labelKeys{}
+		}
+		h.properties[record.SchemaID].bind(record.Label, record.PropertyKey)
+	})
+}
+
+func (e *evolution) propertyLabels(t *blueprint) labelKeys {
+	names := lo.Assign(e.ledger.properties[t.Id])
+	// Include the current definition when upgrading a pre-ledger database,
+	// and the proposed definition before its first successful publication.
+	for _, schema := range []*blueprint{e.published[t.Id], t} {
+		if schema == nil {
+			continue
+		}
+		for _, f := range schema.Properties {
+			names.bind(f.Label, f.Key)
+		}
+	}
+	return names
+}
+
+// A compact, literal metadata paragraph can supply descriptive properties
+// without an external classifier. Never infer relations, dynamic membership,
+// intervals, applicability, or a question dimension from ordinary prose.
+func literalField(t *blueprint, f *property) bool {
+	if f == nil || f.Applicability || f.RefRelationProp != "" || f.OwnerRelation != "" || f.OrderedSetId != "" || len(f.Ranges) > 0 {
+		return false
+	}
+	return literalProperty(f) && !slices.ContainsFunc(t.Questions, func(q *meta.QuestionDef) bool {
+		return q.PrimaryField == f.Key || slices.Contains(q.AxisIds, f.Key)
+	})
+}
+
+// Accept a standalone header, optionally preceded by the document title.
+// A sentence, code fence, heading or block quote is not a metadata block.
+func literalHeader(s Snapshot) (string, []headerLine) {
+	if s.Route != "" || s.Attributes["@targets"] != "" || s.Attributes["@values"] != "" {
+		return "", nil
+	}
+	parts := paragraphs(s.Content)
+	first := parts[0]
+	anchor := "p1"
+	if strings.HasPrefix(first, "# ") {
+		_, rest, _ := strings.Cut(first, "\n")
+		first = strings.TrimSpace(rest)
+		if first == "" && len(parts) > 1 {
+			first, anchor = parts[1], "p2"
+		}
+	}
+	if !s.selected(anchor) || isDeclaration(first) || !strings.ContainsAny(first, ":：") {
+		return "", nil
+	}
+	var rows []headerLine
+	for _, line := range strings.Split(first, "\n") {
+		row, ok := readHeaderLine(line)
+		if !ok {
+			return "", nil
+		}
+		rows = append(rows, row)
+	}
+	return anchor, rows
+}
+
+type headerLine struct{ label, value string }
+
+func readHeaderLine(line string) (headerLine, bool) {
+	i := strings.IndexAny(line, ":：")
+	if i < 1 || strings.IndexAny(line, "`~>#*|-\t ") == 0 {
+		return headerLine{}, false
+	}
+	_, width := utf8.DecodeRuneInString(line[i:])
+	return headerLine{strings.TrimSpace(line[:i]), strings.TrimSpace(line[i+width:])}, true
+}
+
+func headerValues(t *blueprint, names labelKeys, lines []headerLine, explicit map[string]string) (map[string][]string, error) {
+	values := map[string][]string{}
+	for _, line := range lines {
+		key := names[line.label]
+		if key == "" || lo.HasKey(explicit, key) {
+			continue
+		}
+		field := propertyByKey(t, key)
+		if !literalField(t, field) {
+			continue
+		}
+		value := line.value
+		if value == "" {
+			return nil, invalid("原稿中的属性缺少取值：" + field.Label)
+		}
+		values[key] = uniqueAppend(values[key], value)
+	}
+	return values, nil
+}
+
+func (p *publicationPlan) attributeInput(t *blueprint, s Snapshot, evidence map[string]string) (map[string]string, error) {
+	fields, err := inputFields(s)
+	if err != nil || t == nil || len(t.Properties) == 0 {
+		return fields, err
+	}
+	anchor, lines := literalHeader(s)
+	if len(lines) == 0 {
+		return fields, nil
+	}
+	values, err := headerValues(t, p.schema.propertyLabels(t), lines, fields)
+	if err != nil {
+		return nil, err
+	}
+	for key, list := range values {
+		fields[key] = packChoices(list)
+		if evidence != nil {
+			evidence[key] = s.ID + "@" + s.Cursor + "#" + anchor
+		}
+	}
+	return fields, nil
+}
+
+func fieldReference(s Snapshot, key string, fromHeader map[string]string) string {
+	return cmp.Or(fromHeader[key], s.ID+"@"+s.Cursor+"#"+s.fieldAnchor(key))
+}

@@ -1,0 +1,142 @@
+syntax = "proto3";
+
+package todo.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "example.com/todo/api/todo/v1;v1";
+
+// TodoService manages tasks and publishes creation events.
+service TodoService {
+  rpc CreateTodo(CreateTodoRequest) returns (Todo) {
+    option (google.api.http) = {
+      post: "/v1/todos/create"
+      body: "todo"
+    };
+  }
+
+  rpc ListTodos(ListTodosRequest) returns (TodoSet) {
+    option (google.api.http) = {get: "/v1/todos/list"};
+  }
+
+  rpc GetTodo(GetTodoRequest) returns (Todo) {
+    option (google.api.http) = {get: "/v1/todos/{id}"};
+  }
+
+  rpc UpdateTodo(UpdateTodoRequest) returns (Todo) {
+    option (google.api.http) = {
+      put: "/v1/todos/update"
+      body: "todo"
+    };
+  }
+
+  rpc DeleteTodo(DeleteTodoRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {delete: "/v1/todos/{id}"};
+  }
+}
+
+enum TodoStatus {
+  TODO_STATUS_UNSPECIFIED = 0;
+  TODO_STATUS_ACTIVE = 1;
+  TODO_STATUS_DELETED = 2;
+}
+
+message Todo {
+  option (google.api.resource) = {
+    type: "todo.example.com/Todo"
+    pattern: "{id}"
+    name_field: "id"
+  };
+  string id = 1 [
+    (google.api.field_behavior) = IDENTIFIER,
+    (buf.validate.field) = {
+      string: {uuid: true}
+      ignore: IGNORE_IF_ZERO_VALUE
+    }
+  ];
+  string title = 2 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field) = {
+      string: {max_len: 200}
+      ignore: IGNORE_IF_ZERO_VALUE
+    }
+  ];
+  string content = 3 [(buf.validate.field) = {
+    string: {max_len: 4000}
+    ignore: IGNORE_IF_ZERO_VALUE
+  }];
+  bool completed = 4;
+  google.protobuf.Timestamp created_at = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp updated_at = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  TodoStatus status = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+message TodoCreatedEvent {
+  string id = 1;
+  string title = 2;
+  google.protobuf.Timestamp created_at = 3;
+}
+
+message TodoSet {
+  repeated Todo todos = 1;
+  string next_page_token = 2;
+}
+
+message CreateTodoRequest {
+  Todo todo = 1 [(google.api.field_behavior) = REQUIRED];
+  option (buf.validate.message).cel = {
+    id: "todo.create.title"
+    message: "title must not be blank"
+    expression: "has(this.todo) && this.todo.title.trim().size() > 0"
+  };
+}
+
+message GetTodoRequest {
+  string id = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.uuid = true
+  ];
+}
+
+message ListTodosRequest {
+  int32 page_size = 1 [(buf.validate.field).int32 = {
+    gte: 0
+    lte: 100
+  }];
+  string page_token = 2;
+  string filter = 3;
+  string order_by = 4;
+}
+
+message UpdateTodoRequest {
+  Todo todo = 1 [(google.api.field_behavior) = REQUIRED];
+  google.protobuf.FieldMask update_mask = 2 [(google.api.field_behavior) = REQUIRED];
+  option (buf.validate.message).cel = {
+    id: "todo.update.identity"
+    message: "todo.id and at least one update_mask path are required"
+    expression: "has(this.todo) && this.todo.id != '' && this.update_mask.paths.size() > 0"
+  };
+  option (buf.validate.message).cel = {
+    id: "todo.update.mask"
+    message: "only title, content and completed can be updated"
+    expression: "this.update_mask.paths.all(p, p in ['title', 'content', 'completed'])"
+  };
+  option (buf.validate.message).cel = {
+    id: "todo.update.title"
+    message: "title must not be blank when updated"
+    expression: "!has(this.todo) || !('title' in this.update_mask.paths) || this.todo.title.trim().size() > 0"
+  };
+}
+
+message DeleteTodoRequest {
+  string id = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).string.uuid = true
+  ];
+}

@@ -1,0 +1,27 @@
+package {{.Name}}
+
+import (
+	"context"
+	"errors"
+	"strings"
+)
+
+// Lookup is the external operation supplied by the application.
+type Lookup func(context.Context, string) (string, error)
+
+func Label(ctx context.Context, key string, lookup Lookup) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if lookup == nil {
+		return "", errors.New("missing label lookup")
+	}
+	value, err := lookup(ctx, key)
+	if err != nil {
+		return "", err
+	}
+	if label := strings.TrimSpace(value); label != "" {
+		return label, nil
+	}
+	return key, nil
+}

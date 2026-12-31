@@ -1,0 +1,20 @@
+# {{.Name}}
+{{with .Purpose}}
+{{.}}
+{{end}}
+## 对外能力
+
+| 调用方 | 能力 | 契约或入口 |
+| --- | --- | --- |
+{{with .Data}}{{range index . "contracts"}}| {{.caller}} | {{.capability}} | [{{.source}}]({{.source}}) |
+{{end}}{{end}}
+## 依赖
+
+| 服务 | 调用目的 | 失败时的处理 |
+| --- | --- | --- |
+{{with .Data}}{{range index . "dependencies"}}| {{.name}} | {{.purpose}} | {{.failure}} |
+{{end}}{{end}}
+
+## 本地开发
+
+将 [handle](src/handler.ts) 接到项目的 Fetch 兼容运行时。`GET /healthz` 返回 204。运行 `tsc -p .` 检查类型。

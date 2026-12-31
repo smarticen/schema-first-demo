@@ -1,0 +1,18 @@
+# {{.Name}}
+
+| 目录 | 放什么 |
+| --- | --- |
+| [apps/](apps/) | 可独立运行的组件，包括网页、API、后台任务、模型推理服务和命令行应用 |
+| [packages/](packages/) | 可选的工作区包目录，例如 `packages/ui/` |
+| [libs/](libs/) | 项目共用的库、规则或数据文件 |
+| [contracts/](contracts/) | 跨组件接口与事件契约，按提供方或业务域组织 |
+| [deploy/](deploy/) | 多个组件的本地编排和部署配置 |
+| [tools/](tools/) | 跨组件使用的开发脚本和生成工具 |
+| [tests/](tests/) | 跨组件的集成与端到端测试 |
+| [templates/](templates/) | 本项目提取的组件和模块模板 |
+
+在 `apps/` 下按职责命名组件，例如 `apps/web/` 和 `apps/api/`。入口、依赖清单、私有模块、数据库迁移和单元测试跟随所属组件。组件 README 记录职责、公开入口和上下游依赖，链接到实际契约。
+
+用 `sf template list --kind app` 查看应用模板。用 `sf add app api apps/api --lang go` 添加 API，再用 `sf add module fsm apps/api/internal/state --lang go` 添加内部模块。项目自有的应用模板和模块模板分别放在 `templates/apps/` 和 `templates/modules/`。
+
+共享包的位置由项目的模块或工作区决定。两个服务可以直接引用同一份源码。按需保留 `packages/` 或 `libs/`，也可以使用项目现有的目录。

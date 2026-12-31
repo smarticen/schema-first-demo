@@ -1,0 +1,21 @@
+version: v2
+modules:
+  - path: contracts/api
+  - path: contracts/third_party
+  - path: apps/api/proto/conf
+deps:
+  - buf.build/bufbuild/protovalidate
+  - buf.build/googleapis/googleapis
+lint:
+  use: [STANDARD]
+  ignore: [apps/api/proto/conf]
+  # AIP methods return the resource itself. Kratos uses shared error names.
+  ignore_only:
+    ENUM_VALUE_PREFIX:
+      - contracts/api/todo/v1/error_reason.proto
+    PACKAGE_VERSION_SUFFIX:
+      - contracts/third_party/errors/errors.proto
+    RPC_REQUEST_RESPONSE_UNIQUE:
+      - contracts/api/todo/v1/todo.proto
+    RPC_RESPONSE_STANDARD_NAME:
+      - contracts/api/todo/v1/todo.proto

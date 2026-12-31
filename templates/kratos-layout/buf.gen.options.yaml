@@ -1,9 +1,0 @@
-version: v2
-inputs:
-  - directory: proto/third_party
-    paths:
-      - proto/third_party/sf/arch/v2/arch.proto
-plugins:
-  - local: protoc-gen-go
-    out: api
-    opt: paths=source_relative

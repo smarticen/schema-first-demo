@@ -1,14 +1,6 @@
 # 获取帮助
 
-先查看 [快速体验](README.md#快速体验)、[使用指南](docs/guide.md) 和对应的 [Todo](examples/todo/README.md) 或 [Wiki](examples/wiki/README.md) 文档。
-
-| 现象 | 先检查 |
-| --- | --- |
-| 找不到 `sf` | 在根目录运行 `task install`，确认 `go env GOBIN` 或默认的 GOPATH/bin 已加入 PATH |
-| 生成工具缺失 | 运行 `sf doctor` 和 `sf tools install`，已存在的工具需自行核对版本 |
-| macOS 构建提示缺少标准 C 头文件 | 检查 `xcode-select -p` 和 `xcrun --show-sdk-path`，确认本机开发工具与 SDK 可用 |
-| 8000 或 9000 端口被占用 | 先停止另一个正在运行的示例 |
-| 直接打开文档 HTML 没有样式 | 用示例里的文档服务预览，参阅[文档构建](docs/guide.md#可选的独立文档服务) |
-| Wiki 无法实时同步 | 确认已登录同一空间，代理允许 `/live/` 下标准 y-websocket 连接升级，透传 Host、Origin 和登录 Cookie，再检查成员角色和 DocumentStatus 响应 |
-
-仍无法解决时，请在 [Issues](https://github.com/smarticen/schema-first-demo/issues) 搜索相同症状，再提供最小复现、版本和脱敏日志。安全相关问题请参阅 [SECURITY.md](SECURITY.md)。
+- 找不到 `sf` 时，在仓库根目录运行 `go install ./cmd/sf`，确认 Go 的二进制目录在 PATH 中。
+- 模板未命中时，从项目根目录运行 `sf template list --kind app --lang <语言>` 或 `sf template list --kind module --lang <语言>`，按[模板格式](docs/development-workflow-plan.md)检查目录和名称。
+- 应用工具与启动方式见 [Todo](examples/todo/README.md) 和 [Wiki](examples/wiki/README.md)。两者默认使用同一组端口。
+- 反馈问题请提供提交号、工作目录、命令、最小输入和脱敏后的结果。敏感信息按[安全政策](SECURITY.md)处理。

@@ -1,0 +1,7 @@
+# {{.Name}}
+
+{{or .Purpose "同步授权范围内的原件。"}}
+
+- 在 `client.connector` 中接入 `&{{pascal .Name}}{client: c, root: root}`，沿用 `Open` 的空间、地址和凭证限制。
+- 在 Wiki 的来源规则里声明类型并运行 `task catalog`。
+- 实现 `Walk` 时先交付观测信息，再提交完整原件。只有完成全部授权范围的遍历才能返回成功。分页中断返回 `ErrIncomplete`，以免误撤回旧内容。

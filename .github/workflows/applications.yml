@@ -1,66 +1,46 @@
 name: Applications
-on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
-  pull_request:
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
-
 jobs:
   applications:
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [todo, wiki]
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: examples/${{ matrix.app }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: examples/${{ matrix.app }}/apps/api/go.mod
+          cache-dependency-path: examples/${{ matrix.app }}/apps/api/go.sum
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.15.0
-      - name: Install build tools
+          cache: npm
+          cache-dependency-path: examples/${{ matrix.app }}/apps/web/package-lock.json
+      - name: Install application tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y protobuf-compiler
           go install github.com/go-task/task/v3/cmd/task@v3.55.0
-          go install ./cmd/sf
-          sf tools install
-          sf doctor
-      - name: Install required quality tools
-        working-directory: ${{ runner.temp }}
+          go install github.com/bufbuild/buf/cmd/buf@v1.76.0
+          go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0
+          task tools
+      - run: task verify
+      - name: Check for uncommitted generated files
         run: |
-          curl -fsSLO https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-linux-amd64.tar.gz
-          curl -fsSLO https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
-          echo '9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758  golangci-lint-2.16.0-linux-amd64.tar.gz' | sha256sum -c
-          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks_8.30.1_linux_x64.tar.gz' | sha256sum -c
-          tar -xzf golangci-lint-2.16.0-linux-amd64.tar.gz -C "$(go env GOPATH)/bin" --strip-components=1 golangci-lint-2.16.0-linux-amd64/golangci-lint
-          tar -xzf gitleaks_8.30.1_linux_x64.tar.gz -C "$(go env GOPATH)/bin" gitleaks
-          go install golang.org/x/tools/cmd/deadcode@v0.54.0
-          npm install -g @ast-grep/cli@0.51.4 jscpd@5.5.0
-      - name: Generate, test and build Todo and Wiki
-        run: task verify:ci
-      - name: Check Wiki documentation and concurrent editing
-        if: github.event_name == 'workflow_dispatch'
-        working-directory: examples/wiki
+          git diff --exit-code HEAD -- .
+          test -z "$(git ls-files --others --exclude-standard -- .)"
+      - name: Exercise concurrent editing and browsers
+        if: matrix.app == 'wiki' && github.event_name == 'workflow_dispatch'
         run: |
-          task docs:check
-          go -C src test -race -timeout 30m ./integration -run TestLiveDocument
-      - name: Exercise Wiki in Chromium
-        if: github.event_name == 'workflow_dispatch'
-        working-directory: examples/wiki
-        run: |
-          # Reuse the verified generated modules, frontend and locked dependencies.
-          # sf verify removes the temporary binary, so only link the test server here.
-          go -C src build -o ../bin/server ./cmd/server
+          go -C apps/api test -race -timeout 30m ./tests/integration -run TestLiveDocument
+          curl -fsSL https://release.ariga.io/atlas/atlas-linux-amd64-v1.4.0 -o "$(go env GOPATH)/bin/atlas"
+          chmod +x "$(go env GOPATH)/bin/atlas"
+          cd apps/web
           npx --no-install playwright install --with-deps chromium
           npm run test:browser -- --workers=2 --fully-parallel
-      - name: Check tracked files
-        run: git diff --exit-code HEAD

@@ -1,0 +1,11 @@
+version: "2"
+sql:
+  - engine: sqlite
+    schema: schema/sql/migrations
+    queries: schema/sql/queries
+    gen:
+      go:
+        package: db
+        out: internal/data/db
+        emit_interface: true
+        emit_empty_slices: true

@@ -249,36 +249,36 @@
 
 | 需要检查的规则 | 程序检查 |
 | --- | --- |
-| 复核只能沿用原文明确支持的成员 | [成员与修订测试](../src/internal/criteria/laws_test.go)枚举端点和清单重排，再检查原文覆盖 |
-| 调整条件顺序不改变取值组合，同一条件重复出现要拒绝 | [问题校验](../src/internal/criteria/questions.go)先检查每一对键和值，再对完整条件排序 |
-| 合并时只更换清单的维护位置可自动承接，跨类型改绑区间必须复核 | [合并预检](../src/internal/biz/schema_merge_test.go)与[跨类型发布](../src/integration/blueprint_test.go)检查迁入路径、目标和原始覆盖 |
-| 同一主题的关联只能沿唯一的合并目标移动 | [关联迁移测试](../src/integration/inbound_merge_test.go)核对同名对象、原稿取值、两次迁移与撤销边界 |
-| 新保存的目标或撤销不能改写已发布的合并路径 | [冻结时撤销](../src/integration/published_routes_test.go)在冻结和成功提交之间撤销，随后修复过期目标并再次合并 |
-| 普通步骤和动图遵守同一对象的完整条件，即使原文明确不限也要校验取值 | [取值与组合](../src/internal/biz/scoped_evidence_test.go)、[原稿筛选](../src/internal/biz/search_raw_filters_test.go)、[额外属性依据](../src/internal/biz/schema_fact_filters_test.go)和[动图检索](../src/integration/scoped_evidence_test.go) |
-| 只有首次成功发布才固定问句，后来撤回或退役也保留 | [发布与撤回](../src/integration/blueprint_test.go)验证首次默认问句在后续归档和重试时仍生效 |
-| 改名保留已发布的问题含义 | [蓝图变更校验](../src/internal/biz/schema_transition.go)保留原问句，逐项核对所属关联、主条件和取值路径 |
+| 复核只能沿用原文明确支持的成员 | [成员与修订测试](../apps/api/internal/criteria/laws_test.go)枚举端点和清单重排，再检查原文覆盖 |
+| 调整条件顺序不改变取值组合，同一条件重复出现要拒绝 | [问题校验](../apps/api/internal/criteria/questions.go)先检查每一对键和值，再对完整条件排序 |
+| 合并时只更换清单的维护位置可自动承接，跨类型改绑区间必须复核 | [合并预检](../apps/api/internal/biz/schema_merge_test.go)与[跨类型发布](../apps/api/tests/integration/blueprint_test.go)检查迁入路径、目标和原始覆盖 |
+| 同一主题的关联只能沿唯一的合并目标移动 | [关联迁移测试](../apps/api/tests/integration/inbound_merge_test.go)核对同名对象、原稿取值、两次迁移与撤销边界 |
+| 新保存的目标或撤销不能改写已发布的合并路径 | [冻结时撤销](../apps/api/tests/integration/published_routes_test.go)在冻结和成功提交之间撤销，随后修复过期目标并再次合并 |
+| 普通步骤和动图遵守同一对象的完整条件，即使原文明确不限也要校验取值 | [取值与组合](../apps/api/internal/biz/scoped_evidence_test.go)、[原稿筛选](../apps/api/internal/biz/search_raw_filters_test.go)、[额外属性依据](../apps/api/internal/biz/schema_fact_filters_test.go)和[动图检索](../apps/api/tests/integration/scoped_evidence_test.go) |
+| 只有首次成功发布才固定问句，后来撤回或退役也保留 | [发布与撤回](../apps/api/tests/integration/blueprint_test.go)验证首次默认问句在后续归档和重试时仍生效 |
+| 改名保留已发布的问题含义 | [蓝图变更校验](../apps/api/internal/biz/schema_transition.go)保留原问句，逐项核对所属关联、主条件和取值路径 |
 
 应用依据明确的标识、已登记的顺序和原始证据判断适用范围。登记时仍需核对原文，确认称谓是否同义及材料是否准确。测试会检查保存、重新加载与发布后的结果。
 
-[蓝图集成测试](../src/integration/blueprint_test.go)用独立测试空间发布清单和问题，随后修改成员并发起刷新。没有确认范围时，线上继续保留旧顺序。复核后再次刷新，新顺序生效。测试还覆盖另一类型引用旧区间、问题改名、试图改写已发布问句、收紧枚举、问题退役后重复使用标识、按原文编号精确筛选、合并时的身份冲突、同名主题的保留，以及按原有证据恢复已复核的跨类型清单。
+[蓝图集成测试](../apps/api/tests/integration/blueprint_test.go)用独立测试空间发布清单和问题，随后修改成员并发起刷新。没有确认范围时，线上继续保留旧顺序。复核后再次刷新，新顺序生效。测试还覆盖另一类型引用旧区间、问题改名、试图改写已发布问句、收紧枚举、问题退役后重复使用标识、按原文编号精确筛选、合并时的身份冲突、同名主题的保留，以及按原有证据恢复已复核的跨类型清单。
 
-[治理集成测试](../src/integration/governance_health_test.go)检查新反证同步后、全局发布前的分歧，验证原件撤回和失败恢复后不再保留旧告警。陈旧页面用独立测试库的时间戳验证，同时排除已归档和不可见页面。[治理界面测试](../src/web/test/governance-health.test.ts)用 72 份模拟同名来源检查定位，并用 10001 个模拟节点验证冲突页高亮、邻居保留和孤岛识别。这些模拟检查不衡量联网加载时间。
+[治理集成测试](../apps/api/tests/integration/governance_health_test.go)检查新反证同步后、全局发布前的分歧，验证原件撤回和失败恢复后不再保留旧告警。陈旧页面用独立测试库的时间戳验证，同时排除已归档和不可见页面。[治理界面测试](../apps/web/test/governance-health.test.ts)用 72 份模拟同名来源检查定位，并用 10001 个模拟节点验证冲突页高亮、邻居保留和孤岛识别。这些模拟检查不衡量联网加载时间。
 
-[条件文字测试](../src/web/test/scope-text.test.ts)与[关联筛选测试](../src/web/test/condition-filters.test.ts)使用模拟页面和引用，核对失去依据时的展示、跨页同名选择、保留前导空格和清单内的逗号。
+[条件文字测试](../apps/web/test/scope-text.test.ts)与[关联筛选测试](../apps/web/test/condition-filters.test.ts)使用模拟页面和引用，核对失去依据时的展示、跨页同名选择、保留前导空格和清单内的逗号。
 
-[编辑器测试](../src/web/test/blueprint.test.ts)用模拟清单检查端点开闭、未声明边界、同名成员、跨对象切换、修订后的覆盖、原文区间整体合规、日期、选项原值和改名后显示的完整问句，以及合并时原有问题、清单和依赖的承接。测试使用稳定标识核对成员，显示名相同也不会把两个对象上的成员视为同一项。
+[编辑器测试](../apps/web/test/blueprint.test.ts)用模拟清单检查端点开闭、未声明边界、同名成员、跨对象切换、修订后的覆盖、原文区间整体合规、日期、选项原值和改名后显示的完整问句，以及合并时原有问题、清单和依赖的承接。测试使用稳定标识核对成员，显示名相同也不会把两个对象上的成员视为同一项。
 
 另一次 Chromium 组件检查使用 **61 个模拟关联对象**，其中最近目录只包含前 20 个。翻到第 41 个对象时，界面显示同名对象的独立编号，生成的声明也准确引用该对象。双产品演练使用模拟主题和真实声明表单，核对了第一份区间声明的主题、所属对象、问题、地区、分支、修订、开闭端点和第 1 段引用。这两项只验证界面和声明序列化，服务端发布与冲突由集成测试另行检查。
 
-[浏览器流程](../src/web/e2e/blueprint.spec.ts)从创建空间和上传原稿开始，经过归类、发布、添加清单和区间，检查移除再恢复问题、改名后保留已发布问句，最后检查「保存待复核」在重新打开后仍有效，再确认范围并发布。另一条流程把已发布类型合并到新类型，检查缺失内容会出现在对照中，再沿用原问题和清单、复核并发布。第三条流程检查有其他蓝图引用原类型时的逐项说明、确认前按钮状态，以及撤销合并后仍保留后续修改的属性名称。
+[浏览器流程](../apps/web/e2e/blueprint.spec.ts)从创建空间和上传原稿开始，经过归类、发布、添加清单和区间，检查移除再恢复问题、改名后保留已发布问句，最后检查「保存待复核」在重新打开后仍有效，再确认范围并发布。另一条流程把已发布类型合并到新类型，检查缺失内容会出现在对照中，再沿用原问题和清单、复核并发布。第三条流程检查有其他蓝图引用原类型时的逐项说明、确认前按钮状态，以及撤销合并后仍保留后续修改的属性名称。
 
 在构建好服务端和前端的示例目录里，可分别运行以下检查。
 
 ```sh
-go -C src test -p 1 ./integration -run '^TestBlueprint'
-go -C src test -p 1 ./internal/biz ./integration -run '^TestScopedEvidence'
-./node_modules/.bin/tsx --test src/web/test/blueprint.test.ts
-npm run test:browser -- src/web/e2e/blueprint.spec.ts
+go -C apps/api test -p 1 ./tests/integration -run '^TestBlueprint'
+go -C apps/api test -p 1 ./internal/biz ./tests/integration -run '^TestScopedEvidence'
+./apps/web/node_modules/.bin/tsx --test apps/web/test/blueprint.test.ts
+npm --prefix apps/web run test:browser -- e2e/blueprint.spec.ts
 ```
 
 ### 大目录界面检查

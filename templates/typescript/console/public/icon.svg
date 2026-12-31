@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
-  <title>接口工作台</title>
-  <rect width="48" height="48" rx="12" fill="#185849"/>
-  <path d="m16 15-8 9 8 9m16-18 8 9-8 9" stroke="#fffdf1" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="m21 35 6-22" stroke="#f8b262" stroke-width="3.5" stroke-linecap="round"/>
-</svg>

@@ -1,0 +1,5 @@
+schema/sql/migrations/* text eol=lf
+api/**/*.pb.go linguist-generated=true
+internal/conf/*.pb.go linguist-generated=true
+internal/bootstrap/wire_gen.go linguist-generated=true
+internal/data/db/*.go linguist-generated=true

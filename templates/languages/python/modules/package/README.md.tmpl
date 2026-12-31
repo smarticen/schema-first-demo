@@ -1,0 +1,5 @@
+# {{.Name}}
+{{with .Purpose}}
+{{.}}
+{{end}}
+在使用方的虚拟环境中安装此目录，通过 `import {{.Name}}` 访问[公开入口](src/{{.Name}}/__init__.py)。构建配置见 [pyproject.toml](pyproject.toml)。

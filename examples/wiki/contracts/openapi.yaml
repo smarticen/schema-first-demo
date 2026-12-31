@@ -1,0 +1,3474 @@
+# Generated with protoc-gen-openapi
+# https://github.com/google/gnostic/tree/master/cmd/protoc-gen-openapi
+
+openapi: 3.0.3
+info:
+    title: ""
+    version: 0.0.1
+paths:
+    /v1/auth/change:
+        post:
+            tags:
+                - SpaceService
+            operationId: SpaceService_ChangePassword
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/space.v1.ChangePasswordRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.ChangePasswordResponse'
+    /v1/auth/forgot:
+        post:
+            tags:
+                - SpaceService
+            operationId: SpaceService_ForgotPassword
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/space.v1.ForgotPasswordRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.ForgotPasswordResponse'
+    /v1/auth/login:
+        post:
+            tags:
+                - SpaceService
+            operationId: SpaceService_LoginAccount
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/space.v1.LoginAccountRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.LoginAccountResponse'
+    /v1/auth/logout:
+        post:
+            tags:
+                - SpaceService
+            operationId: SpaceService_LogoutAccount
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/space.v1.LogoutAccountRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.LogoutAccountResponse'
+    /v1/auth/me:
+        get:
+            tags:
+                - SpaceService
+            operationId: SpaceService_CurrentAccount
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.CurrentAccountResponse'
+    /v1/auth/register:
+        post:
+            tags:
+                - SpaceService
+            operationId: SpaceService_RegisterAccount
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/space.v1.RegisterAccountRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.RegisterAccountResponse'
+    /v1/auth/reset:
+        post:
+            tags:
+                - SpaceService
+            operationId: SpaceService_ResetPassword
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/space.v1.ResetPasswordRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.ResetPasswordResponse'
+    /v1/dev/mailbox:
+        get:
+            tags:
+                - SpaceService
+            description: Only available over loopback HTTP when the development inbox is enabled.
+            operationId: SpaceService_ListDevLetters
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.ListDevLettersResponse'
+    /v1/invitations/accept:
+        post:
+            tags:
+                - SpaceService
+            description: AcceptInvitation redeems a space invitation token.
+            operationId: SpaceService_AcceptInvitation
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/space.v1.AcceptInvitationRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.AcceptInvitationResponse'
+    /v1/me/spaces:
+        get:
+            tags:
+                - SpaceService
+            operationId: SpaceService_MySpaces
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.MySpacesResponse'
+    /v1/meta-schemas:
+        get:
+            tags:
+                - MetaSchemaService
+            description: ListMetaSchemas lists blueprints filtered by space_id.
+            operationId: MetaSchemaService_ListMetaSchemas
+            parameters:
+                - name: spaceId
+                  in: query
+                  schema:
+                    type: string
+                - name: pageSize
+                  in: query
+                  schema:
+                    type: integer
+                    format: int32
+                - name: pageToken
+                  in: query
+                  schema:
+                    type: string
+                - name: filter
+                  in: query
+                  schema:
+                    type: string
+                - name: orderBy
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/metaschema.v1.MetaSchemaSet'
+        post:
+            tags:
+                - MetaSchemaService
+            description: CreateMetaSchema creates a new blueprint type under a space.
+            operationId: MetaSchemaService_CreateMetaSchema
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/metaschema.v1.MetaSchema'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/metaschema.v1.MetaSchema'
+    /v1/meta-schemas/{id}:
+        get:
+            tags:
+                - MetaSchemaService
+            description: GetMetaSchema reads a single blueprint definition.
+            operationId: MetaSchemaService_GetMetaSchema
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/metaschema.v1.MetaSchema'
+        delete:
+            tags:
+                - MetaSchemaService
+            description: DeleteMetaSchema soft-deletes an unused blueprint definition.
+            operationId: MetaSchemaService_DeleteMetaSchema
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content: {}
+    /v1/meta-schemas/{id}/diff:
+        post:
+            tags:
+                - MetaSchemaService
+            description: ComputeSchemaDiff evaluates breaking changes before committing a blueprint update.
+            operationId: MetaSchemaService_ComputeSchemaDiff
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/metaschema.v1.ComputeSchemaDiffRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/metaschema.v1.ComputeSchemaDiffResponse'
+    /v1/meta-schemas/{meta_schema.id}:
+        put:
+            tags:
+                - MetaSchemaService
+            description: UpdateMetaSchema saves a new blueprint version with optimistic locking and emits SchemaSavedEvent.
+            operationId: MetaSchemaService_UpdateMetaSchema
+            parameters:
+                - name: meta_schema.id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: updateMask
+                  in: query
+                  schema:
+                    type: string
+                    format: field-mask
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/metaschema.v1.MetaSchema'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/metaschema.v1.MetaSchema'
+    /v1/refresh-runs/{runId}/retry:
+        post:
+            tags:
+                - RefreshService
+            description: RetryFailedItems retries failed compilation items from a previous run.
+            operationId: RefreshService_RetryFailedItems
+            parameters:
+                - name: runId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/refresh.v1.RetryFailedItemsRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/refresh.v1.RetryFailedItemsResponse'
+    /v1/retrieval/assets/{assetId}:
+        get:
+            tags:
+                - RetrievalService
+            description: GetRawAsset returns metadata and an access-controlled URL for images, GIFs, and other media assets.
+            operationId: RetrievalService_GetRawAsset
+            parameters:
+                - name: assetId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: spaceId
+                  in: query
+                  schema:
+                    type: string
+                - name: version
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/retrieval.v1.GetRawAssetResponse'
+    /v1/retrieval/assets/{assetId}/share:
+        post:
+            tags:
+                - RetrievalService
+            description: A grant identifies exactly one original image and its poster. No file access.
+            operationId: RetrievalService_ShareMedia
+            parameters:
+                - name: assetId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/retrieval.v1.ShareMediaRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/retrieval.v1.ShareMediaResponse'
+    /v1/retrieval/files/{fileId}:
+        get:
+            tags:
+                - RetrievalService
+            description: GetRawFile returns authorized file metadata and download URL for a specific source version.
+            operationId: RetrievalService_GetRawFile
+            parameters:
+                - name: fileId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: spaceId
+                  in: query
+                  schema:
+                    type: string
+                - name: version
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/retrieval.v1.GetRawFileResponse'
+    /v1/retrieval/search:
+        post:
+            tags:
+                - RetrievalService
+            description: SearchKnowledge combines full-text and multimodal search within explicitly declared applicability conditions.
+            operationId: RetrievalService_SearchKnowledge
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/retrieval.v1.SearchKnowledgeRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/retrieval.v1.SearchKnowledgeResponse'
+    /v1/retrieval/sources/{sourceId}:
+        get:
+            tags:
+                - RetrievalService
+            description: ReadRawSource fetches original source text or anchored snippets by version.
+            operationId: RetrievalService_ReadRawSource
+            parameters:
+                - name: sourceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: spaceId
+                  in: query
+                  schema:
+                    type: string
+                - name: version
+                  in: query
+                  schema:
+                    type: string
+                - name: anchor
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/retrieval.v1.ReadRawSourceResponse'
+    /v1/sources:
+        get:
+            tags:
+                - SourceService
+            description: ListSources lists connectors strictly filtered by space_id when provided.
+            operationId: SourceService_ListSources
+            parameters:
+                - name: spaceId
+                  in: query
+                  schema:
+                    type: string
+                - name: pageSize
+                  in: query
+                  schema:
+                    type: integer
+                    format: int32
+                - name: pageToken
+                  in: query
+                  schema:
+                    type: string
+                - name: filter
+                  in: query
+                  schema:
+                    type: string
+                - name: orderBy
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/source.v1.SourceSet'
+        post:
+            tags:
+                - SourceService
+            description: CreateSource registers a new connector scoped to a space.
+            operationId: SourceService_CreateSource
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/source.v1.Source'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/source.v1.Source'
+    /v1/sources/{id}:
+        get:
+            tags:
+                - SourceService
+            description: GetSource fetches a single source configuration.
+            operationId: SourceService_GetSource
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/source.v1.Source'
+        delete:
+            tags:
+                - SourceService
+            description: DeleteSource soft-deletes a source connector.
+            operationId: SourceService_DeleteSource
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content: {}
+    /v1/sources/{id}/sync:
+        post:
+            tags:
+                - SourceService
+            description: SyncSource pulls incremental changes for one source and emits SourceSyncedEvent.
+            operationId: SourceService_SyncSource
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/source.v1.SyncSourceRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/source.v1.SyncSourceResponse'
+    /v1/sources/{source.id}:
+        put:
+            tags:
+                - SourceService
+            description: UpdateSource updates connector metadata, tags, or config map.
+            operationId: SourceService_UpdateSource
+            parameters:
+                - name: source.id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: updateMask
+                  in: query
+                  schema:
+                    type: string
+                    format: field-mask
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/source.v1.Source'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/source.v1.Source'
+    /v1/spaces:
+        get:
+            tags:
+                - SpaceService
+            description: ListSpaces returns paginated spaces.
+            operationId: SpaceService_ListSpaces
+            parameters:
+                - name: pageSize
+                  in: query
+                  schema:
+                    type: integer
+                    format: int32
+                - name: pageToken
+                  in: query
+                  schema:
+                    type: string
+                - name: filter
+                  in: query
+                  schema:
+                    type: string
+                - name: orderBy
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.SpaceSet'
+        post:
+            tags:
+                - SpaceService
+            description: CreateSpace provisions a new isolated space inside a transaction and emits SpaceCreatedEvent.
+            operationId: SpaceService_CreateSpace
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/space.v1.Space'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.Space'
+    /v1/spaces/{id}:
+        get:
+            tags:
+                - SpaceService
+            description: GetSpace fetches a space by ID.
+            operationId: SpaceService_GetSpace
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.Space'
+        delete:
+            tags:
+                - SpaceService
+            description: DeleteSpace soft-deletes a space.
+            operationId: SpaceService_DeleteSpace
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content: {}
+    /v1/spaces/{space.id}:
+        put:
+            tags:
+                - SpaceService
+            description: UpdateSpace updates space metadata and schedule with optimistic locking on version.
+            operationId: SpaceService_UpdateSpace
+            parameters:
+                - name: space.id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: updateMask
+                  in: query
+                  schema:
+                    type: string
+                    format: field-mask
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/space.v1.Space'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.Space'
+    /v1/spaces/{spaceId}/agent-tokens:
+        get:
+            tags:
+                - SpaceService
+            operationId: SpaceService_ListAgentTokens
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.ListAgentTokensResponse'
+        post:
+            tags:
+                - SpaceService
+            description: Default read grants. Write grants require an explicit Library folder.
+            operationId: SpaceService_IssueAgentToken
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/space.v1.IssueAgentTokenRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.IssueAgentTokenResponse'
+    /v1/spaces/{spaceId}/agent-tokens/{tokenId}:
+        delete:
+            tags:
+                - SpaceService
+            operationId: SpaceService_RevokeAgentToken
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: tokenId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.RevokeAgentTokenResponse'
+    /v1/spaces/{spaceId}/case-reviews:
+        get:
+            tags:
+                - WikiService
+            description: Only an active space administrator can inspect or sign off a proposal.
+            operationId: WikiService_ListCaseReviews
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: afterId
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.ListCaseReviewsResponse'
+    /v1/spaces/{spaceId}/case-reviews/{id}:
+        post:
+            tags:
+                - WikiService
+            operationId: WikiService_ReviewCase
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/wiki.v1.ReviewCaseRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.ReviewCaseResponse'
+    /v1/spaces/{spaceId}/cases:
+        post:
+            tags:
+                - WikiService
+            description: A distinct machine grant. Each operation rechecks the folder and the verb.
+            operationId: WikiService_WriteCase
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/wiki.v1.WriteCaseRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.WriteCaseResponse'
+    /v1/spaces/{spaceId}/connectors/{sourceId}:
+        get:
+            tags:
+                - SourceService
+            operationId: SourceService_DescribeConnector
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: sourceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/source.v1.DescribeConnectorResponse'
+    /v1/spaces/{spaceId}/directory:
+        get:
+            tags:
+                - WikiService
+            description: Count types or browse a bounded page of titles and facets.
+            operationId: WikiService_BrowseDirectory
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: nodeType
+                  in: query
+                  schema:
+                    type: string
+                - name: cursor
+                  in: query
+                  schema:
+                    type: string
+                - name: limit
+                  in: query
+                  schema:
+                    type: integer
+                    format: int32
+                - name: query
+                  in: query
+                  schema:
+                    type: string
+                - name: linkedTo
+                  in: query
+                  schema:
+                    type: string
+                - name: archived
+                  in: query
+                  schema:
+                    type: boolean
+                - name: includeRecent
+                  in: query
+                  schema:
+                    type: boolean
+                - name: pageKeys
+                  in: query
+                  description: Exact current page keys. Exclusive of filters, paging and link modes.
+                  schema:
+                    type: array
+                    items:
+                        type: string
+                - name: linkedFrom
+                  in: query
+                  description: Outbound links. Mutually exclusive with linked_to.
+                  schema:
+                    type: string
+                - name: groupLinks
+                  in: query
+                  description: One visible endpoint, per-type counts and up to four pages per type.
+                  schema:
+                    type: boolean
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.BrowseDirectoryResponse'
+    /v1/spaces/{spaceId}/evolution/preview:
+        post:
+            tags:
+                - MetaSchemaService
+            description: Preview a complete proposal, including rewiring and retirement dependencies.
+            operationId: MetaSchemaService_PreviewEvolution
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/metaschema.v1.PreviewEvolutionRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/metaschema.v1.SchemaChange'
+    /v1/spaces/{spaceId}/evolution/retire:
+        post:
+            tags:
+                - MetaSchemaService
+            operationId: MetaSchemaService_RetireSchema
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/metaschema.v1.RetireSchemaRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/metaschema.v1.SchemaChange'
+    /v1/spaces/{spaceId}/governance:
+        get:
+            tags:
+                - MetaSchemaService
+            description: Published definitions and the net queued changes come from the same transaction.
+            operationId: MetaSchemaService_InspectGovernance
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/metaschema.v1.InspectGovernanceResponse'
+    /v1/spaces/{spaceId}/graph:
+        get:
+            tags:
+                - WikiService
+            operationId: WikiService_SpaceGraph
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: centerId
+                  in: query
+                  description: |-
+                    Omitting all window options preserves the original edge-list contract.
+                     A center is the immutable ID of a current page in this space.
+                  schema:
+                    type: string
+                - name: hops
+                  in: query
+                  schema:
+                    type: integer
+                    format: int32
+                - name: limit
+                  in: query
+                  schema:
+                    type: integer
+                    format: int32
+                - name: query
+                  in: query
+                  schema:
+                    type: string
+                - name: hiddenTypes
+                  in: query
+                  schema:
+                    type: array
+                    items:
+                        type: string
+                - name: highlight
+                  in: query
+                  description: Empty, "isolated" or "conflict". Connectivity precedes UI filtering.
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.SpaceGraphResponse'
+    /v1/spaces/{spaceId}/invitations:
+        post:
+            tags:
+                - SpaceService
+            description: InviteMember invites a collaborator into the space with a scoped role.
+            operationId: SpaceService_InviteMember
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/space.v1.InviteMemberRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.InviteMemberResponse'
+    /v1/spaces/{spaceId}/library:
+        get:
+            tags:
+                - WikiService
+            operationId: WikiService_ListLibrary
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.ListLibraryResponse'
+        post:
+            tags:
+                - WikiService
+            operationId: WikiService_SaveLibraryItem
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/wiki.v1.SaveLibraryItemRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.SaveLibraryItemResponse'
+    /v1/spaces/{spaceId}/library/upload:
+        post:
+            tags:
+                - WikiService
+            operationId: WikiService_UploadDocument
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/wiki.v1.UploadDocumentRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.UploadDocumentResponse'
+    /v1/spaces/{spaceId}/library/{id}/complete:
+        post:
+            tags:
+                - WikiService
+            description: Compare the revision and the exact collaborative state the editor saw.
+            operationId: WikiService_SaveCompleteDocument
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/wiki.v1.SaveCompleteDocumentRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.SaveCompleteDocumentResponse'
+    /v1/spaces/{spaceId}/library/{id}/status:
+        get:
+            tags:
+                - WikiService
+            description: |-
+                Discovery and durable Yjs snapshot, including the delete set.
+                 The actual stream uses the standard y-websocket protocol at the returned URL.
+            operationId: WikiService_DocumentStatus
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.DocumentStatusResponse'
+    /v1/spaces/{spaceId}/library/{id}/sync:
+        post:
+            tags:
+                - WikiService
+            description: Compatibility endpoint for draft deltas. No source revision is created.
+            operationId: WikiService_SyncDocument
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/wiki.v1.SyncDocumentRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.SyncDocumentResponse'
+    /v1/spaces/{spaceId}/members:
+        get:
+            tags:
+                - SpaceService
+            operationId: SpaceService_ListMembers
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.ListMembersResponse'
+        post:
+            tags:
+                - SpaceService
+            operationId: SpaceService_ManageMember
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/space.v1.ManageMemberRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/space.v1.ManageMemberResponse'
+    /v1/spaces/{spaceId}/page:
+        get:
+            tags:
+                - WikiService
+            description: Read a stable key, following validated in-space redirects.
+            operationId: WikiService_ReadPublishedPage
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: pageKey
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.WikiPage'
+    /v1/spaces/{spaceId}/refresh:
+        post:
+            tags:
+                - RefreshService
+            description: TriggerRefresh queues or merges a global unified refresh run for one space.
+            operationId: RefreshService_TriggerRefresh
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/refresh.v1.TriggerRefreshRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/refresh.v1.TriggerRefreshResponse'
+    /v1/spaces/{spaceId}/refresh-runs:
+        get:
+            tags:
+                - RefreshService
+            description: ListRefreshRuns returns refresh history for a space.
+            operationId: RefreshService_ListRefreshRuns
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: pageSize
+                  in: query
+                  schema:
+                    type: integer
+                    format: int32
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/refresh.v1.ListRefreshRunsResponse'
+    /v1/spaces/{spaceId}/reviews:
+        post:
+            tags:
+                - WikiService
+            description: Reviews certify a specific assertion, its scope and exact cited evidence.
+            operationId: WikiService_ReviewEntry
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/wiki.v1.ReviewEntryRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.ReviewEntryResponse'
+    /v1/spaces/{spaceId}/sources/{sourceId}/classification:
+        post:
+            tags:
+                - SourceService
+            description: Annotate a saved original without changing its body or copying its bytes.
+            operationId: SourceService_ClassifyDocument
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: sourceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/source.v1.ClassifyDocumentRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/source.v1.ClassifyDocumentResponse'
+    /v1/spaces/{spaceId}/sources/{sourceId}/withdrawal:
+        get:
+            tags:
+                - SourceService
+            operationId: SourceService_PreviewWithdrawal
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: sourceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/source.v1.PreviewWithdrawalResponse'
+    /v1/wiki-pages:
+        get:
+            tags:
+                - WikiService
+            description: ListWikiPages lists compiled wiki pages within a space.
+            operationId: WikiService_ListWikiPages
+            parameters:
+                - name: spaceId
+                  in: query
+                  schema:
+                    type: string
+                - name: pageSize
+                  in: query
+                  schema:
+                    type: integer
+                    format: int32
+                - name: pageToken
+                  in: query
+                  schema:
+                    type: string
+                - name: filter
+                  in: query
+                  schema:
+                    type: string
+                - name: orderBy
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.WikiPageSet'
+        post:
+            tags:
+                - WikiService
+            description: CreateWikiPage inserts a compiled wiki page snapshot inside a space.
+            operationId: WikiService_CreateWikiPage
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/wiki.v1.WikiPage'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.WikiPage'
+    /v1/wiki-pages/{id}:
+        get:
+            tags:
+                - WikiService
+            description: GetWikiPage reads a single compiled wiki page by ID.
+            operationId: WikiService_GetWikiPage
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.WikiPage'
+        delete:
+            tags:
+                - WikiService
+            description: DeleteWikiPage soft-deletes a compiled wiki page.
+            operationId: WikiService_DeleteWikiPage
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content: {}
+    /v1/wiki-pages/{id}/graph:
+        get:
+            tags:
+                - WikiService
+            description: GetPageGraph returns outbound and inbound citations for a compiled wiki page.
+            operationId: WikiService_GetPageGraph
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.GetPageGraphResponse'
+    /v1/wiki-pages/{wiki_page.id}:
+        put:
+            tags:
+                - WikiService
+            description: UpdateWikiPage atomically updates a compiled wiki page with optimistic locking.
+            operationId: WikiService_UpdateWikiPage
+            parameters:
+                - name: wiki_page.id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: updateMask
+                  in: query
+                  schema:
+                    type: string
+                    format: field-mask
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/wiki.v1.WikiPage'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.WikiPage'
+components:
+    schemas:
+        metaschema.v1.ComputeSchemaDiffRequest:
+            required:
+                - id
+            type: object
+            properties:
+                id:
+                    type: string
+                proposedProperties:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/metaschema.v1.PropertyDef'
+                proposedBlocks:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/metaschema.v1.ContentBlockDef'
+        metaschema.v1.ComputeSchemaDiffResponse:
+            type: object
+            properties:
+                breaking:
+                    type: boolean
+                impactedPageKeys:
+                    type: array
+                    items:
+                        type: string
+                warnings:
+                    type: array
+                    items:
+                        type: string
+        metaschema.v1.ContentBlockDef:
+            type: object
+            properties:
+                key:
+                    type: string
+                title:
+                    type: string
+                instructions:
+                    type: string
+                rule:
+                    type: string
+                required:
+                    type: boolean
+        metaschema.v1.Dimension:
+            type: object
+            properties:
+                id:
+                    type: string
+                value:
+                    type: string
+            description: Keep dimensions as pairs until duplicate IDs have been checked.
+        metaschema.v1.FactAlternative:
+            type: object
+            properties:
+                value:
+                    type: string
+                evidence:
+                    type: array
+                    items:
+                        type: string
+            description: A complete group of joint evidence, never a partial group.
+        metaschema.v1.FactDecision:
+            type: object
+            properties:
+                key:
+                    $ref: '#/components/schemas/metaschema.v1.FactSelector'
+                status:
+                    type: string
+                    description: |-
+                        certain requires joint evidence. conflict means the sources disagree. incomplete needs a complete selector.
+                         pending awaits review or publication. unknown has no matching claim. unavailable lacks a deliverable evidence set.
+                value:
+                    type: string
+                evidence:
+                    type: array
+                    items:
+                        type: string
+                alternatives:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/metaschema.v1.FactAlternative'
+                questionLabel:
+                    type: string
+                topicTitle:
+                    type: string
+                ownerTitle:
+                    type: string
+                reason:
+                    type: string
+                memberLabel:
+                    type: string
+                branchLabel:
+                    type: string
+                questionMeaning:
+                    type: string
+                    description: Immutable statement of the question. Labels are for navigation only.
+            description: Filled at delivery only. Only status "certain" carries a single answer.
+        metaschema.v1.FactSelector:
+            type: object
+            properties:
+                topicId:
+                    type: string
+                questionId:
+                    type: string
+                ownerId:
+                    type: string
+                primary:
+                    $ref: '#/components/schemas/metaschema.v1.Point'
+                axes:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/metaschema.v1.Dimension'
+            description: One complete question at one point. Keep the pairs until duplicate detection.
+        metaschema.v1.GovernanceIssue:
+            type: object
+            properties:
+                kind:
+                    type: string
+                pageKey:
+                    type: string
+                sourceId:
+                    type: string
+                detail:
+                    type: string
+                evidence:
+                    type: array
+                    items:
+                        type: string
+                schemaId:
+                    type: string
+        metaschema.v1.InspectGovernanceResponse:
+            type: object
+            properties:
+                published:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/metaschema.v1.MetaSchema'
+                pending:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/metaschema.v1.SchemaChange'
+                issues:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/metaschema.v1.GovernanceIssue'
+                recentChanges:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/metaschema.v1.PageChange'
+        metaschema.v1.MetaSchema:
+            type: object
+            properties:
+                id:
+                    type: string
+                spaceId:
+                    type: string
+                schemaKey:
+                    type: string
+                title:
+                    type: string
+                version:
+                    type: string
+                properties:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/metaschema.v1.PropertyDef'
+                blocks:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/metaschema.v1.ContentBlockDef'
+                status:
+                    type: integer
+                    format: enum
+                createdAt:
+                    type: string
+                    format: date-time
+                updatedAt:
+                    type: string
+                    format: date-time
+                kind:
+                    type: string
+                instancePolicy:
+                    type: string
+                instanceList:
+                    type: string
+                hint:
+                    type: string
+                backfill:
+                    type: boolean
+                questions:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/metaschema.v1.QuestionDef'
+                orderedSets:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/metaschema.v1.OrderedSet'
+                coverageReview:
+                    type: string
+                    description: Acknowledges the preview's old definition, proposed definition and source cut.
+        metaschema.v1.MetaSchemaSet:
+            type: object
+            properties:
+                metaSchemas:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/metaschema.v1.MetaSchema'
+                nextPageToken:
+                    type: string
+        metaschema.v1.OrderedBranch:
+            type: object
+            properties:
+                id:
+                    type: string
+                label:
+                    type: string
+                revision:
+                    type: integer
+                    format: int32
+                members:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/metaschema.v1.OrderedMember'
+        metaschema.v1.OrderedMember:
+            type: object
+            properties:
+                id:
+                    type: string
+                label:
+                    type: string
+        metaschema.v1.OrderedRange:
+            type: object
+            properties:
+                ownerId:
+                    type: string
+                setId:
+                    type: string
+                branchId:
+                    type: string
+                revision:
+                    type: integer
+                    format: int32
+                lower:
+                    $ref: '#/components/schemas/metaschema.v1.RangeBound'
+                upper:
+                    $ref: '#/components/schemas/metaschema.v1.RangeBound'
+        metaschema.v1.OrderedSet:
+            type: object
+            properties:
+                id:
+                    type: string
+                label:
+                    type: string
+                ownerId:
+                    type: string
+                branches:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/metaschema.v1.OrderedBranch'
+            description: The same set name on two owners may define completely different orders.
+        metaschema.v1.PageChange:
+            type: object
+            properties:
+                pageKey:
+                    type: string
+                entryId:
+                    type: string
+                operation:
+                    type: string
+                reason:
+                    type: string
+                runId:
+                    type: string
+        metaschema.v1.Point:
+            type: object
+            properties:
+                kind:
+                    type: string
+                text:
+                    type: string
+                setId:
+                    type: string
+                branchId:
+                    type: string
+                revision:
+                    type: integer
+                    format: int32
+                memberId:
+                    type: string
+            description: A missing primary point is different from an explicit "none".
+        metaschema.v1.PreviewEvolutionRequest:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                proposed:
+                    $ref: '#/components/schemas/metaschema.v1.MetaSchema'
+                retirement:
+                    type: string
+                targetId:
+                    type: string
+                samplePoint:
+                    $ref: '#/components/schemas/metaschema.v1.Point'
+                sampleDimensions:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/metaschema.v1.Dimension'
+                sampleQuestionId:
+                    type: string
+                sampleOwnerId:
+                    type: string
+        metaschema.v1.PropertyDef:
+            type: object
+            properties:
+                key:
+                    type: string
+                label:
+                    type: string
+                valueType:
+                    type: string
+                required:
+                    type: boolean
+                targetType:
+                    type: string
+                multiple:
+                    type: boolean
+                valuePolicy:
+                    type: string
+                options:
+                    type: string
+                refRelationProp:
+                    type: string
+                    description: A relation key and a property key on its target, e.g. product.supported_versions.
+                applicability:
+                    type: boolean
+                    description: One relation may identify the owner of other applicability fields.
+                comparison:
+                    type: string
+                    description: Kept for wire compatibility. Text always matches the exact source value.
+                orderedSetId:
+                    type: string
+                ranges:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/metaschema.v1.OrderedRange'
+                ownerRelation:
+                    type: string
+                    description: Empty means the page subject. Otherwise resolve an actual relation.
+        metaschema.v1.QuestionDef:
+            type: object
+            properties:
+                id:
+                    type: string
+                label:
+                    type: string
+                ownerRelation:
+                    type: string
+                primaryKind:
+                    type: string
+                primaryField:
+                    type: string
+                orderedSetId:
+                    type: string
+                axisIds:
+                    type: array
+                    items:
+                        type: string
+                meaning:
+                    type: string
+                    description: |-
+                        The canonical question, frozen at first publication. An empty value on
+                         legacy input inherits that question, or the first label for a new ID.
+            description: |-
+                Question ID is space-wide. A single definition can be used from other
+                 page types. The fields below refer to stable property keys on its subject.
+        metaschema.v1.RangeBound:
+            type: object
+            properties:
+                mode:
+                    type: string
+                memberId:
+                    type: string
+                ownerId:
+                    type: string
+                setId:
+                    type: string
+                branchId:
+                    type: string
+                revision:
+                    type: integer
+                    format: int32
+            description: |-
+                Bound identity is repeated intentionally. Stale selections from a
+                 different owner, branch or revision cannot bind to a homonymous member.
+        metaschema.v1.RetireSchemaRequest:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                id:
+                    type: string
+                version:
+                    type: string
+                strategy:
+                    type: string
+                targetId:
+                    type: string
+                mergeReview:
+                    type: string
+                    description: |-
+                        Echo the preview's coverage_token when an explicit merge rewrites
+                         incoming relations or transfers lists still used by other types.
+        metaschema.v1.SchemaChange:
+            type: object
+            properties:
+                schemaId:
+                    type: string
+                title:
+                    type: string
+                strategy:
+                    type: string
+                    description: |-
+                        add, lazy, migrate, rebuild, archive, merge, delete, unchanged, unresolved or obsolete.
+                         unresolved means a retirement decision is missing. obsolete removes a stale target without changing an earlier decision.
+                warnings:
+                    type: array
+                    items:
+                        type: string
+                blockedBy:
+                    type: array
+                    items:
+                        type: string
+                impactedPageKeys:
+                    type: array
+                    items:
+                        type: string
+                targetId:
+                    type: string
+                pageCount:
+                    type: integer
+                    format: int32
+                targetVersion:
+                    type: string
+                affectedTypes:
+                    type: array
+                    items:
+                        type: string
+                indirectPageCount:
+                    type: integer
+                    format: int32
+                coverageToken:
+                    type: string
+                reviewRequired:
+                    type: boolean
+                coveredPoints:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/metaschema.v1.Point'
+                reviewPageKeys:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Full groups on an explicit preview. Use the current address to locate
+                         an existing topic even when it will move to another type during a merge.
+                         impacted_page_keys remains a bounded direct sample for older clients.
+                exitingPageKeys:
+                    type: array
+                    items:
+                        type: string
+        refresh.v1.ListRefreshRunsResponse:
+            type: object
+            properties:
+                runs:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/refresh.v1.RefreshRun'
+        refresh.v1.RefreshRun:
+            type: object
+            properties:
+                id:
+                    type: string
+                spaceId:
+                    type: string
+                phase:
+                    type: string
+                state:
+                    type: string
+                changedCount:
+                    type: integer
+                    format: int32
+                failedCount:
+                    type: integer
+                    format: int32
+                errorSummary:
+                    type: string
+                startedAt:
+                    type: string
+                    format: date-time
+                finishedAt:
+                    type: string
+                    format: date-time
+                withdrawnCount:
+                    type: integer
+                    description: Changed pages include withdrawn pages.
+                    format: int32
+                publicationCount:
+                    type: integer
+                    format: int32
+                unchanged:
+                    type: boolean
+                sources:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/refresh.v1.SourceProgress'
+        refresh.v1.RetryFailedItemsRequest:
+            type: object
+            properties:
+                runId:
+                    type: string
+                background:
+                    type: boolean
+        refresh.v1.RetryFailedItemsResponse:
+            type: object
+            properties:
+                runId:
+                    type: string
+                queuedCount:
+                    type: integer
+                    format: int32
+        refresh.v1.SourceProgress:
+            type: object
+            properties:
+                sourceId:
+                    type: string
+                state:
+                    type: string
+        refresh.v1.TriggerRefreshRequest:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                fullRebuild:
+                    type: boolean
+                background:
+                    type: boolean
+                    description: Return once the durable header exists. Omit to wait for the result.
+        refresh.v1.TriggerRefreshResponse:
+            type: object
+            properties:
+                runId:
+                    type: string
+                state:
+                    type: string
+        retrieval.v1.FileLocation:
+            type: object
+            properties:
+                anchor:
+                    type: string
+                locator:
+                    type: string
+                preview:
+                    type: string
+                mediaIds:
+                    type: array
+                    items:
+                        type: string
+                previewUrl:
+                    type: string
+                    description: Authenticated read-only rendering of this page or slide in this revision.
+        retrieval.v1.GetRawAssetResponse:
+            type: object
+            properties:
+                assetId:
+                    type: string
+                mimeType:
+                    type: string
+                signedUrl:
+                    type: string
+                version:
+                    type: string
+                posterUrl:
+                    type: string
+                isAnimated:
+                    type: boolean
+                anchor:
+                    type: string
+                caption:
+                    type: string
+                    description: Text on this mount only. Public media URLs deliver image bytes alone.
+        retrieval.v1.GetRawFileResponse:
+            type: object
+            properties:
+                fileId:
+                    type: string
+                filename:
+                    type: string
+                mimeType:
+                    type: string
+                downloadUrl:
+                    type: string
+                originUrl:
+                    type: string
+                latestVersion:
+                    type: string
+                title:
+                    type: string
+                citedBy:
+                    type: array
+                    items:
+                        type: string
+                version:
+                    type: string
+                locations:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/retrieval.v1.FileLocation'
+                sha256:
+                    type: string
+                size:
+                    type: string
+        retrieval.v1.ReadRawSourceResponse:
+            type: object
+            properties:
+                sourceId:
+                    type: string
+                version:
+                    type: string
+                anchor:
+                    type: string
+                content:
+                    type: string
+                originUrl:
+                    type: string
+                latestVersion:
+                    type: string
+                title:
+                    type: string
+                citedBy:
+                    type: array
+                    items:
+                        type: string
+                locator:
+                    type: string
+                mediaIds:
+                    type: array
+                    items:
+                        type: string
+        retrieval.v1.ResolvedSource:
+            type: object
+            properties:
+                sourceId:
+                    type: string
+                version:
+                    type: string
+                title:
+                    type: string
+                originUrl:
+                    type: string
+                anchors:
+                    type: array
+                    items:
+                        type: string
+                sourceType:
+                    type: string
+        retrieval.v1.SearchEvidenceGroup:
+            type: object
+            properties:
+                required:
+                    type: array
+                    items:
+                        type: string
+        retrieval.v1.SearchHit:
+            type: object
+            properties:
+                pageKey:
+                    type: string
+                title:
+                    type: string
+                snippet:
+                    type: string
+                anchor:
+                    type: string
+                score:
+                    type: number
+                    format: double
+                sourceId:
+                    type: string
+                version:
+                    type: string
+                entryId:
+                    type: string
+                citationIds:
+                    type: array
+                    items:
+                        type: string
+                assetIds:
+                    type: array
+                    items:
+                        type: string
+                quality:
+                    type: string
+                fresh:
+                    type: boolean
+                pageId:
+                    type: string
+                linkedPages:
+                    type: array
+                    items:
+                        type: string
+                stepNo:
+                    type: integer
+                    format: int32
+                blockKey:
+                    type: string
+                subject:
+                    type: string
+                conditions:
+                    type: object
+                    additionalProperties:
+                        type: string
+                coverage:
+                    type: string
+                authoritative:
+                    type: boolean
+                support:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/retrieval.v1.SearchEvidenceGroup'
+                locator:
+                    type: string
+        retrieval.v1.SearchKnowledgeRequest:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                query:
+                    type: string
+                imageAssetId:
+                    type: string
+                topK:
+                    type: integer
+                    format: int32
+                imageData:
+                    type: string
+                nodeType:
+                    type: string
+                sourceType:
+                    type: string
+                sourceId:
+                    type: string
+                filters:
+                    type: object
+                    additionalProperties:
+                        type: string
+                subject:
+                    type: string
+                conditions:
+                    type: object
+                    additionalProperties:
+                        type: string
+                fact:
+                    $ref: '#/components/schemas/metaschema.v1.FactSelector'
+                evidenceBudget:
+                    type: integer
+                    description: Zero uses the service default. Counts anchors in a complete joint group.
+                    format: int32
+        retrieval.v1.SearchKnowledgeResponse:
+            type: object
+            properties:
+                hits:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/retrieval.v1.SearchHit'
+                    description: Kept for existing clients. The two budgets are reported independently below.
+                wikiHits:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/retrieval.v1.SearchHit'
+                rawHits:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/retrieval.v1.SearchHit'
+                resolvedSources:
+                    type: object
+                    additionalProperties:
+                        $ref: '#/components/schemas/retrieval.v1.ResolvedSource'
+                resolvedAssets:
+                    type: object
+                    additionalProperties:
+                        $ref: '#/components/schemas/retrieval.v1.GetRawAssetResponse'
+                retrievalMode:
+                    type: string
+                decision:
+                    $ref: '#/components/schemas/metaschema.v1.FactDecision'
+        retrieval.v1.ShareMediaRequest:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                assetId:
+                    type: string
+                version:
+                    type: string
+                enabled:
+                    type: boolean
+        retrieval.v1.ShareMediaResponse:
+            type: object
+            properties:
+                url:
+                    type: string
+        source.v1.Classification:
+            type: object
+            properties:
+                schemaId:
+                    type: string
+                topic:
+                    type: string
+                eventId:
+                    type: string
+                values:
+                    type: object
+                    additionalProperties:
+                        type: string
+                comparisons:
+                    type: object
+                    additionalProperties:
+                        type: string
+                conditions:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/source.v1.ContextRow'
+                anchors:
+                    type: array
+                    items:
+                        type: string
+                key:
+                    type: string
+                assertionKeys:
+                    type: object
+                    additionalProperties:
+                        type: string
+                    description: Optional shared predicate per paragraph, compared across this space.
+        source.v1.ClassifyDocumentRequest:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                sourceId:
+                    type: string
+                baseVersion:
+                    type: string
+                targets:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/source.v1.Classification'
+        source.v1.ClassifyDocumentResponse:
+            type: object
+            properties:
+                version:
+                    type: string
+        source.v1.ConnectorItem:
+            type: object
+            properties:
+                externalId:
+                    type: string
+                sourceId:
+                    type: string
+                version:
+                    type: string
+                container:
+                    type: string
+                kind:
+                    type: string
+                state:
+                    type: string
+        source.v1.ConnectorProblem:
+            type: object
+            properties:
+                externalId:
+                    type: string
+                reason:
+                    type: string
+                updated:
+                    type: string
+        source.v1.ContextRow:
+            type: object
+            properties:
+                anchor:
+                    type: string
+                subject:
+                    type: string
+                values:
+                    type: object
+                    additionalProperties:
+                        type: string
+                unrestricted:
+                    type: array
+                    items:
+                        type: string
+                unknown:
+                    type: array
+                    items:
+                        type: string
+        source.v1.DescribeConnectorResponse:
+            type: object
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/source.v1.ConnectorItem'
+                issues:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/source.v1.ConnectorProblem'
+        source.v1.PreviewWithdrawalResponse:
+            type: object
+            properties:
+                documents:
+                    type: integer
+                    format: int32
+                pages:
+                    type: integer
+                    format: int32
+                media:
+                    type: integer
+                    format: int32
+                entries:
+                    type: integer
+                    format: int32
+                affectedTitles:
+                    type: array
+                    items:
+                        type: string
+        source.v1.Source:
+            required:
+                - spaceId
+                - name
+            type: object
+            properties:
+                id:
+                    type: string
+                spaceId:
+                    type: string
+                name:
+                    type: string
+                sourceType:
+                    type: string
+                tags:
+                    type: array
+                    items:
+                        type: string
+                config:
+                    type: object
+                    additionalProperties:
+                        type: string
+                syncCursor:
+                    readOnly: true
+                    type: string
+                status:
+                    readOnly: true
+                    type: integer
+                    format: enum
+                createdAt:
+                    readOnly: true
+                    type: string
+                    format: date-time
+                updatedAt:
+                    readOnly: true
+                    type: string
+                    format: date-time
+        source.v1.SourceSet:
+            type: object
+            properties:
+                sources:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/source.v1.Source'
+                nextPageToken:
+                    type: string
+        source.v1.SyncSourceRequest:
+            required:
+                - id
+            type: object
+            properties:
+                id:
+                    type: string
+                fullSync:
+                    type: boolean
+        source.v1.SyncSourceResponse:
+            type: object
+            properties:
+                syncCursor:
+                    type: string
+                syncedCount:
+                    type: integer
+                    format: int32
+        space.v1.AcceptInvitationRequest:
+            type: object
+            properties:
+                token:
+                    type: string
+                invitationId:
+                    type: string
+        space.v1.AcceptInvitationResponse:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                role:
+                    type: string
+        space.v1.Account:
+            type: object
+            properties:
+                email:
+                    type: string
+                name:
+                    type: string
+                role:
+                    type: string
+                    description: The account role is independent of the selected space.
+        space.v1.AgentToken:
+            type: object
+            properties:
+                id:
+                    type: string
+                label:
+                    type: string
+                scopes:
+                    type: array
+                    items:
+                        type: string
+                expires:
+                    type: string
+                folderId:
+                    type: string
+        space.v1.ChangePasswordRequest:
+            type: object
+            properties:
+                passphrase:
+                    type: string
+                replacement:
+                    type: string
+        space.v1.ChangePasswordResponse:
+            type: object
+            properties: {}
+        space.v1.CurrentAccountResponse:
+            type: object
+            properties:
+                account:
+                    $ref: '#/components/schemas/space.v1.Account'
+        space.v1.DevLetter:
+            type: object
+            properties:
+                to:
+                    type: string
+                subject:
+                    type: string
+                link:
+                    type: string
+        space.v1.ForgotPasswordRequest:
+            type: object
+            properties:
+                email:
+                    type: string
+        space.v1.ForgotPasswordResponse:
+            type: object
+            properties: {}
+        space.v1.InviteMemberRequest:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                email:
+                    type: string
+                role:
+                    type: string
+        space.v1.InviteMemberResponse:
+            type: object
+            properties:
+                invitationId:
+                    type: string
+                token:
+                    type: string
+        space.v1.IssueAgentTokenRequest:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                label:
+                    type: string
+                scopes:
+                    type: array
+                    items:
+                        type: string
+                folderId:
+                    type: string
+        space.v1.IssueAgentTokenResponse:
+            type: object
+            properties:
+                tokenId:
+                    type: string
+                tokenPreview:
+                    type: string
+                token:
+                    type: string
+        space.v1.ListAgentTokensResponse:
+            type: object
+            properties:
+                tokens:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/space.v1.AgentToken'
+        space.v1.ListDevLettersResponse:
+            type: object
+            properties:
+                letters:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/space.v1.DevLetter'
+        space.v1.ListMembersResponse:
+            type: object
+            properties:
+                members:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/space.v1.Member'
+                role:
+                    type: string
+        space.v1.LoginAccountRequest:
+            type: object
+            properties:
+                email:
+                    type: string
+                passphrase:
+                    type: string
+        space.v1.LoginAccountResponse:
+            type: object
+            properties:
+                account:
+                    $ref: '#/components/schemas/space.v1.Account'
+        space.v1.LogoutAccountRequest:
+            type: object
+            properties: {}
+        space.v1.LogoutAccountResponse:
+            type: object
+            properties: {}
+        space.v1.ManageMemberRequest:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                email:
+                    type: string
+                role:
+                    type: string
+                action:
+                    type: string
+                invitationId:
+                    type: string
+        space.v1.ManageMemberResponse:
+            type: object
+            properties: {}
+        space.v1.Member:
+            type: object
+            properties:
+                email:
+                    type: string
+                name:
+                    type: string
+                role:
+                    type: string
+                invitationId:
+                    type: string
+        space.v1.MySpacesResponse:
+            type: object
+            properties:
+                spaces:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/space.v1.SpaceSummary'
+                invitations:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/space.v1.SpaceInvitation'
+        space.v1.RegisterAccountRequest:
+            type: object
+            properties:
+                email:
+                    type: string
+                name:
+                    type: string
+                passphrase:
+                    type: string
+            description: |-
+                Match the existing password verifier's UTF-8 byte bounds. Leave empty
+                 values to the existing account checks, including authentication on change.
+        space.v1.RegisterAccountResponse:
+            type: object
+            properties:
+                account:
+                    $ref: '#/components/schemas/space.v1.Account'
+        space.v1.ResetPasswordRequest:
+            type: object
+            properties:
+                token:
+                    type: string
+                replacement:
+                    type: string
+        space.v1.ResetPasswordResponse:
+            type: object
+            properties: {}
+        space.v1.RevokeAgentTokenResponse:
+            type: object
+            properties: {}
+        space.v1.Space:
+            required:
+                - slug
+                - name
+            type: object
+            properties:
+                id:
+                    type: string
+                slug:
+                    type: string
+                name:
+                    type: string
+                description:
+                    type: string
+                refreshSchedule:
+                    type: string
+                version:
+                    type: string
+                status:
+                    readOnly: true
+                    type: integer
+                    format: enum
+                createdAt:
+                    readOnly: true
+                    type: string
+                    format: date-time
+                updatedAt:
+                    readOnly: true
+                    type: string
+                    format: date-time
+        space.v1.SpaceInvitation:
+            type: object
+            properties:
+                id:
+                    type: string
+                name:
+                    type: string
+                invitedBy:
+                    type: string
+                role:
+                    type: string
+                expires:
+                    type: string
+        space.v1.SpaceSet:
+            type: object
+            properties:
+                spaces:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/space.v1.Space'
+                nextPageToken:
+                    type: string
+        space.v1.SpaceSummary:
+            type: object
+            properties:
+                id:
+                    type: string
+                name:
+                    type: string
+                role:
+                    type: string
+                members:
+                    type: integer
+                    format: int32
+                updated:
+                    type: string
+                personal:
+                    type: boolean
+                description:
+                    type: string
+        wiki.v1.Applicability:
+            type: object
+            properties:
+                subject:
+                    type: string
+                values:
+                    type: object
+                    additionalProperties:
+                        type: string
+                comparisons:
+                    type: object
+                    additionalProperties:
+                        type: string
+                catalogs:
+                    type: object
+                    additionalProperties:
+                        type: string
+                unrestricted:
+                    type: array
+                    items:
+                        type: string
+                unknown:
+                    type: array
+                    items:
+                        type: string
+                    description: An explicit unknown blocks default inheritance for that dimension.
+                contextEvidence:
+                    type: array
+                    items:
+                        type: string
+        wiki.v1.AttributeFact:
+            type: object
+            properties:
+                key:
+                    type: string
+                value:
+                    type: string
+                evidence:
+                    type: array
+                    items:
+                        type: string
+                comparison:
+                    type: string
+                    description: Per-observation vocabulary override, revoked together with its evidence.
+        wiki.v1.BrowseDirectoryResponse:
+            type: object
+            properties:
+                groups:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/wiki.v1.DirectoryGroup'
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/wiki.v1.PageListing'
+                nextCursor:
+                    type: string
+                total:
+                    type: integer
+                    format: int32
+                frequentEntities:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/wiki.v1.FrequentEntity'
+        wiki.v1.CaseReview:
+            type: object
+            properties:
+                id:
+                    type: string
+                tag:
+                    type: string
+                agent:
+                    type: string
+                folder:
+                    type: string
+                proposal:
+                    $ref: '#/components/schemas/wiki.v1.WriteCaseRequest'
+                stale:
+                    type: boolean
+                    description: A stale proposal can only be discarded. Its body must stay hidden.
+                submittedAt:
+                    type: string
+        wiki.v1.Collaborator:
+            type: object
+            properties:
+                client:
+                    type: string
+                author:
+                    type: string
+                focus:
+                    type: string
+        wiki.v1.DirectoryGroup:
+            type: object
+            properties:
+                schemaId:
+                    type: string
+                title:
+                    type: string
+                count:
+                    type: integer
+                    format: int32
+                recent:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/wiki.v1.PageListing'
+                schemaKey:
+                    type: string
+        wiki.v1.DocumentStatusResponse:
+            type: object
+            properties:
+                serverPath:
+                    type: string
+                room:
+                    type: string
+                role:
+                    type: string
+                persisted:
+                    type: string
+                    description: Y.encodeSnapshot format, no text or user data.
+                    format: bytes
+                sequence:
+                    type: string
+                version:
+                    type: string
+                    description: Empty until the first complete save. Comments have no effect on dirty.
+                dirty:
+                    type: boolean
+                title:
+                    type: string
+                supportsBlockOrder:
+                    type: boolean
+                    description: Allow ordering controls only when the server interprets the Yjs layout.
+                grantId:
+                    type: string
+                    description: |-
+                        Non-secret lifetime marker for this member in this space. Never a
+                         credential. Absence means a local draft requires explicit confirmation.
+        wiki.v1.EvidenceGroup:
+            type: object
+            properties:
+                required:
+                    type: array
+                    items:
+                        type: string
+                excerpt:
+                    type: string
+        wiki.v1.FrequentEntity:
+            type: object
+            properties:
+                topicId:
+                    type: string
+                title:
+                    type: string
+                referringPages:
+                    type: integer
+                    format: int32
+                pageKey:
+                    type: string
+            description: Distinct published pages which refer to this canonical entity.
+        wiki.v1.GetPageGraphResponse:
+            type: object
+            properties:
+                pageKey:
+                    type: string
+                edges:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/wiki.v1.PageEdge'
+        wiki.v1.GraphNode:
+            type: object
+            properties:
+                id:
+                    type: string
+                pageKey:
+                    type: string
+                schemaId:
+                    type: string
+                title:
+                    type: string
+                highlighted:
+                    type: boolean
+        wiki.v1.KnowledgeEntry:
+            type: object
+            properties:
+                id:
+                    type: string
+                blockKey:
+                    type: string
+                text:
+                    type: string
+                evidence:
+                    type: array
+                    items:
+                        type: string
+                mediaRefs:
+                    type: array
+                    items:
+                        type: string
+                scopes:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/wiki.v1.Applicability'
+                quality:
+                    type: string
+                rule:
+                    type: string
+                title:
+                    type: string
+                stepNo:
+                    type: integer
+                    format: int32
+                support:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/wiki.v1.EvidenceGroup'
+                sourceIdentity:
+                    type: string
+                sectionTitle:
+                    type: string
+                assertionKey:
+                    type: string
+                reviewNote:
+                    type: string
+                facts:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/metaschema.v1.FactDecision'
+                    description: Populated from the live fact resolver on a page read, never persisted.
+            description: A stable claim, step or item. Evidence IDs pin a revision and a concrete anchor.
+        wiki.v1.LibraryItem:
+            type: object
+            properties:
+                id:
+                    type: string
+                parent:
+                    type: string
+                title:
+                    type: string
+                kind:
+                    type: string
+                author:
+                    readOnly: true
+                    type: string
+                    description: Display label captured at creation. It carries no identity or access rights.
+                updated:
+                    type: string
+                version:
+                    type: string
+                mimeType:
+                    type: string
+                isMine:
+                    readOnly: true
+                    type: boolean
+                    description: True only for the authenticated account that created this item.
+                etag:
+                    type: string
+                    description: |-
+                        Opaque validator of directory identity, parent and title. Echo the
+                         listed value on rename, move and delete. Concurrent body edits do not
+                         invalidate it. Empty is accepted for existing clients.
+        wiki.v1.ListCaseReviewsResponse:
+            type: object
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/wiki.v1.CaseReview'
+                nextId:
+                    type: string
+        wiki.v1.ListLibraryResponse:
+            type: object
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/wiki.v1.LibraryItem'
+        wiki.v1.PageEdge:
+            type: object
+            properties:
+                fromPageKey:
+                    type: string
+                toPageKey:
+                    type: string
+                relation:
+                    type: string
+        wiki.v1.PageListing:
+            type: object
+            properties:
+                id:
+                    type: string
+                pageKey:
+                    type: string
+                title:
+                    type: string
+                schemaId:
+                    type: string
+                attributes:
+                    type: object
+                    additionalProperties:
+                        type: string
+                quality:
+                    type: string
+                updatedAt:
+                    type: string
+                    format: date-time
+                summary:
+                    type: string
+                archived:
+                    type: boolean
+                topicId:
+                    type: string
+        wiki.v1.ReviewCaseRequest:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                id:
+                    type: string
+                tag:
+                    type: string
+                approve:
+                    type: boolean
+        wiki.v1.ReviewCaseResponse:
+            type: object
+            properties: {}
+        wiki.v1.ReviewEntryRequest:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                pageKey:
+                    type: string
+                pageVersion:
+                    type: string
+                entryId:
+                    type: string
+                reason:
+                    type: string
+                decision:
+                    type: string
+        wiki.v1.ReviewEntryResponse:
+            type: object
+            properties:
+                quality:
+                    type: string
+        wiki.v1.SaveCompleteDocumentRequest:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                id:
+                    type: string
+                baseVersion:
+                    type: string
+                sequence:
+                    type: string
+                snapshot:
+                    type: string
+                    description: Y.encodeSnapshot(Y.snapshot(doc)) from the editor at click time.
+                    format: bytes
+                title:
+                    type: string
+                orderedIds:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Stable block IDs in the order actually rendered at click time. An old
+                         client omits this field and can confirm only physical array order.
+        wiki.v1.SaveCompleteDocumentResponse:
+            type: object
+            properties:
+                version:
+                    type: string
+        wiki.v1.SaveLibraryItemRequest:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                item:
+                    $ref: '#/components/schemas/wiki.v1.LibraryItem'
+                remove:
+                    type: boolean
+                initial:
+                    type: string
+                    format: bytes
+        wiki.v1.SaveLibraryItemResponse:
+            type: object
+            properties:
+                id:
+                    type: string
+        wiki.v1.SpaceGraphResponse:
+            type: object
+            properties:
+                edges:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/wiki.v1.PageEdge'
+                nodes:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/wiki.v1.GraphNode'
+                matching:
+                    type: integer
+                    format: int32
+                highlighted:
+                    type: integer
+                    format: int32
+        wiki.v1.SyncDocumentRequest:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                id:
+                    type: string
+                after:
+                    type: string
+                mutation:
+                    type: string
+                payload:
+                    type: string
+                    format: bytes
+                peer:
+                    $ref: '#/components/schemas/wiki.v1.Collaborator'
+        wiki.v1.SyncDocumentResponse:
+            type: object
+            properties:
+                cursor:
+                    type: string
+                updates:
+                    type: array
+                    items:
+                        type: string
+                        format: bytes
+                peers:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/wiki.v1.Collaborator'
+        wiki.v1.UploadDocumentRequest:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                parent:
+                    type: string
+                filename:
+                    type: string
+                content:
+                    type: string
+                    format: bytes
+                replaceId:
+                    type: string
+                baseVersion:
+                    type: string
+        wiki.v1.UploadDocumentResponse:
+            type: object
+            properties:
+                id:
+                    type: string
+                version:
+                    type: string
+                parts:
+                    type: integer
+                    format: int32
+        wiki.v1.WikiPage:
+            required:
+                - spaceId
+                - pageKey
+                - title
+                - markdownBody
+                - sourceRefs
+            type: object
+            properties:
+                id:
+                    type: string
+                spaceId:
+                    type: string
+                pageKey:
+                    type: string
+                title:
+                    type: string
+                summary:
+                    readOnly: true
+                    type: string
+                    description: The server derives the summary from the first line of the cited body.
+                markdownBody:
+                    type: string
+                version:
+                    type: string
+                sourceRefs:
+                    type: array
+                    items:
+                        type: string
+                    description: Each citation can pin a source revision and paragraph (id@version#pN).
+                status:
+                    readOnly: true
+                    type: integer
+                    format: enum
+                createdAt:
+                    readOnly: true
+                    type: string
+                    format: date-time
+                updatedAt:
+                    readOnly: true
+                    type: string
+                    format: date-time
+                schemaId:
+                    readOnly: true
+                    type: string
+                attributes:
+                    readOnly: true
+                    type: object
+                    additionalProperties:
+                        type: string
+                entries:
+                    readOnly: true
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/wiki.v1.KnowledgeEntry'
+                archived:
+                    readOnly: true
+                    type: boolean
+                identityKey:
+                    readOnly: true
+                    type: string
+                quality:
+                    readOnly: true
+                    type: string
+                comparisons:
+                    readOnly: true
+                    type: object
+                    additionalProperties:
+                        type: string
+                attributeFacts:
+                    readOnly: true
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/wiki.v1.AttributeFact'
+                topicId:
+                    readOnly: true
+                    type: string
+        wiki.v1.WikiPageSet:
+            type: object
+            properties:
+                wikiPages:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/wiki.v1.WikiPage'
+                nextPageToken:
+                    type: string
+        wiki.v1.WriteCaseRequest:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                folderId:
+                    type: string
+                system:
+                    type: string
+                caseId:
+                    type: string
+                eventId:
+                    type: string
+                action:
+                    type: string
+                baseVersion:
+                    type: string
+                title:
+                    type: string
+                context:
+                    type: string
+                solution:
+                    type: string
+                evidence:
+                    type: array
+                    items:
+                        type: string
+                confirmed:
+                    type: boolean
+                    description: |-
+                        Business systems attest after checking the original material. A proposal
+                         grant always needs independent approval, even if the client sets this bit.
+        wiki.v1.WriteCaseResponse:
+            type: object
+            properties:
+                id:
+                    type: string
+                version:
+                    type: string
+                replayed:
+                    type: boolean
+                conflict:
+                    type: boolean
+                reviewId:
+                    type: string
+                    description: Pending and declined responses have no new document ID or revision.
+                pending:
+                    type: boolean
+                declined:
+                    type: boolean
+tags:
+    - name: MetaSchemaService
+      description: MetaSchemaService manages typed document blueprints using nested JSON definitions and optimistic locking.
+    - name: RefreshService
+      description: RefreshService orchestrates per-space global unified refresh runs and failure retries.
+    - name: RetrievalService
+      description: RetrievalService provides dual-channel multimodal knowledge retrieval and raw source access.
+    - name: SourceService
+      description: SourceService manages external knowledge source connectors scoped to a space.
+    - name: SpaceService
+      description: |-
+        Account and space memberships are independent. Bind one space role per request.
+         SpaceService manages isolated knowledge spaces, refresh schedules, members, and agent tokens.
+    - name: WikiService
+      description: WikiService serves compiled, strongly typed wiki pages and page-reference graphs.

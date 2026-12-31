@@ -1,0 +1,19 @@
+package {{.Name}}
+
+import (
+	"context"
+	"database/sql"
+)
+
+// Within owns the transaction. Use tx for every database operation in work.
+func Within(ctx context.Context, db *sql.DB, work func(context.Context, *sql.Tx) error) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := work(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

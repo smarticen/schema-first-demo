@@ -1,0 +1,16 @@
+# {{.Name}}
+{{with .Purpose}}
+{{.}}
+{{end}}
+## 对外能力
+
+| 调用方 | 能力 | 契约或入口 |
+| --- | --- | --- |
+{{with .Data}}{{range index . "contracts"}}| {{.caller}} | {{.capability}} | [{{.source}}]({{.source}}) |
+{{end}}{{end}}
+## 依赖
+
+| 服务 | 调用目的 | 失败时的处理 |
+| --- | --- | --- |
+{{with .Data}}{{range index . "dependencies"}}| {{.name}} | {{.purpose}} | {{.failure}} |
+{{end}}{{end}}

@@ -2,5 +2,6 @@
 /bin/
 /data/
 /.task/
-/src/web/dist/
-/node_modules/
+/apps/api/cmd/server/dist/
+/apps/web/node_modules/
+/apps/web/out/

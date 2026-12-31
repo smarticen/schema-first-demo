@@ -1,0 +1,5 @@
+# {{.Name}}
+{{with .Purpose}}
+{{.}}
+{{end}}
+在项目的包管理器工作区中加入此目录，使用方声明对 `{{or (and .Data (index .Data "name")) .Name}}` 的依赖。[公开入口](src/index.ts)直接导出 TypeScript 源码，使用方的工具链需要支持编译该源码。

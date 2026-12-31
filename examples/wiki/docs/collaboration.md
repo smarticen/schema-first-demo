@@ -11,7 +11,7 @@
 |管理员与创建者|另可管理数据源、内容结构和 Agent 凭证|
 |Agent|普通凭证只读。单独签发的目录写入凭证只能调用获准的案例动作|
 
-[角色定义](../proto/api/space/v1/space.proto)按空间生效。进入文档时还要核对会话、空间、文档类型与可见性。链接、邀请、署名、在线头像和个人授权标记都不能代替登录。受邀者接受仍有效的邀请后才会获得成员权限。切换空间会卸载原文档，迟到的回复不能写入新空间。
+[角色定义](../contracts/api/space/v1/space.proto)按空间生效。进入文档时还要核对会话、空间、文档类型与可见性。链接、邀请、署名、在线头像和个人授权标记都不能代替登录。受邀者接受仍有效的邀请后才会获得成员权限。切换空间会卸载原文档，迟到的回复不能写入新空间。
 
 ## 两个浏览器验证
 
@@ -36,7 +36,7 @@
 
 选区工具栏中已生效的样式会高亮。可以在同一段文字上叠加加粗和斜体，分开撤销其中一种。跨格式边界复制所选文字时，剪贴板中的纯文本保留可见内容。链接内换行时，两段文字分别保留原来的目标地址。
 
-普通段落直接编辑，带格式的行由 [CodeMirror 和 Yjs 绑定](../src/web/src/features/LiveText.tsx)在原 `Y.Text` 上展示。行内格式按 [Markdown 语法节点](../src/web/src/data/inlineFormat.ts)定位。表格和图片也只提供同一份文字的编辑视图，界面没有需要另外发布的 HTML 副本。节点与位置均从当前房间解析，远端增量到达后按新位置显示。
+普通段落直接编辑，带格式的行由 [CodeMirror 和 Yjs 绑定](../apps/web/src/features/LiveText.tsx)在原 `Y.Text` 上展示。行内格式按 [Markdown 语法节点](../apps/web/src/data/inlineFormat.ts)定位。表格和图片也只提供同一份文字的编辑视图，界面没有需要另外发布的 HTML 副本。节点与位置均从当前房间解析，远端增量到达后按新位置显示。
 
 编辑器支持上述区块和行内格式。多行或无法解析的选区、转义含义不确定的表格、列数不齐或超过 20,000 个单元格时会保留原始文本。独立代码块里的语法符号按原文展示。外部富文本粘贴以纯文本进入，上传文件仍经原件与附件流程处理。
 
@@ -50,7 +50,7 @@
 
 **「表格操作」没有整表删除命令。** 删除整组行可能一并丢失他人尚未同步的输入。已有的跨段选区触及表格时会覆盖整张表，剪切、删除或替换前请核对高亮范围，并与合作者确认输入已同步。选区会检查行身份和范围，无法判断另一端还有哪些未送达的文字。
 
-[窄屏表格测试](../src/web/e2e/table.spec.ts)覆盖前后插入、自动聚焦、撤销和完整保存。[协作表格单元测试](../src/web/test/liveTable.test.ts)覆盖两端并发编辑、过期菜单、撤权和撤销。空间设置中的手写来源另见[原文与依据](interaction.md#原文与依据)。
+[窄屏表格测试](../apps/web/e2e/table.spec.ts)覆盖前后插入、自动聚焦、撤销和完整保存。[协作表格单元测试](../apps/web/test/liveTable.test.ts)覆盖两端并发编辑、过期菜单、撤权和撤销。空间设置中的手写来源另见[原文与依据](interaction.md#原文与依据)。
 
 ### 编辑与选段
 
@@ -86,16 +86,16 @@
 |未获确认的本地编辑|浏览器内存，IndexedDB 可用时按账号、空间和文档暂存|仅同一授权下自动合并。授权变更或无法确认时需要手动确认。退出登录或清理站点数据后可能丢失|
 |已持久化的正文区块和评论|SQLite 的 `library_updates` 与 `library_checkpoints`|同一空间内有阅读权限的成员可见。版本基准、检索、原稿下载和编译均不使用草稿|
 |在线状态、焦点与相对光标|Yjs Awareness|实时展示，断线后移除。显示名由客户端提供，不能用于鉴权或审计|
-|完整修订|[原稿库](../src/internal/biz/complete_document.go)|按文档与修订定位。保存事务同时登记原文、索引和来源变更，旧版只供授权追溯|
-|已发布页面|[发布投影](../src/internal/biz/publication.go)|刷新时切换。原稿先行变化时，[交付逻辑](../src/internal/biz/deliver_page.go)会屏蔽失效引用及其支持的内容|
+|完整修订|[原稿库](../apps/api/internal/biz/complete_document.go)|按文档与修订定位。保存事务同时登记原文、索引和来源变更，旧版只供授权追溯|
+|已发布页面|[发布投影](../apps/api/internal/biz/publication.go)|刷新时切换。原稿先行变化时，[交付逻辑](../apps/api/internal/biz/deliver_page.go)会屏蔽失效引用及其支持的内容|
 
 空白文档从无原稿开始。已保存的文档允许把正文清空后再完整保存。新建时明确导入的非空正文和已授权的案例提交会直接形成完整修订。修改标题或移动文档不会顺带提交协作者正在输入的正文。
 
 ## 标准 Yjs 接入
 
-[浏览器客户端](../src/web/src/data/collaboration.ts)直接使用 [y-websocket](https://github.com/yjs/y-websocket) 的 `WebsocketProvider`。[Go 适配层](../src/internal/realtime/handler.go)在 Wiki 服务内挂载 [ygo](https://github.com/reearth/ygo) 的 `provider/websocket`。客户端与服务端使用标准同步消息和 Awareness，无需另起 Node 协作进程。
+[浏览器客户端](../apps/web/src/data/collaboration.ts)直接使用 [y-websocket](https://github.com/yjs/y-websocket) 的 `WebsocketProvider`。[Go 适配层](../apps/api/internal/realtime/handler.go)在 Wiki 服务内挂载 [ygo](https://github.com/reearth/ygo) 的 `provider/websocket`。客户端与服务端使用标准同步消息和 Awareness，无需另起 Node 协作进程。
 
-同源前端先调用 [DocumentStatus](../proto/api/wiki/v1/wiki.proto)，读取 `serverPath` 和 `room`。在已登录页面中，下面的代码可建立标准连接。`state` 代表生成客户端返回的状态。
+同源前端先调用 [DocumentStatus](../contracts/api/wiki/v1/wiki.proto)，读取 `serverPath` 和 `room`。在已登录页面中，下面的代码可建立标准连接。`state` 代表生成客户端返回的状态。
 
 ```ts
 import * as Y from "yjs"
@@ -114,34 +114,34 @@ provider.connect()
 // 页面卸载时调用 provider.destroy() 和 doc.destroy()
 ```
 
-这个片段只展示当前账号的一次空副本握手。接入自己的前端时请复用[房间地址校验、重连与恢复流程](../src/web/src/data/collaboration.ts)，按[区块约束](../src/internal/document/document.go)读写，避免将旧页面的数据带入新会话。无需在 WebSocket 上增加 Protobuf 请求或自定义登录帧。
+这个片段只展示当前账号的一次空副本握手。接入自己的前端时请复用[房间地址校验、重连与恢复流程](../apps/web/src/data/collaboration.ts)，按[区块约束](../apps/api/internal/document/document.go)读写，避免将旧页面的数据带入新会话。无需在 WebSocket 上增加 Protobuf 请求或自定义登录帧。
 
 - 默认 WebSocket 地址为 `/live/{空间 UUID}.{文档 UUID}`，两个 UUID 均使用小写带连字符形式。房间名与标题无关，标题内的斜线、问号、井号或中文不参与 URL 拼接。代理需转发连接升级、Host、Origin 和 Cookie。服务端只接受一个有效会话 Cookie，拒绝混用 Authorization。标准客户端的查询参数不参与鉴权或指定房间。
 - 官方界面在连接、重连和完整保存前通过 `CurrentAccount` 核对登录账号。客户端 URL 不带账号和凭证。账号切换后，同一浏览器的其他标签页收到随机变更标记，退出旧工作区。官方界面通过 `disableBc: true` 关闭 Yjs 的跨标签页广播。同一账号可同时打开多个标签页编辑，每个标签页都通过服务端校验角色。
 - 当前 `y-websocket` 3.1 默认不自动重试 4403。官方界面会先隐藏旧正文，重新读取文档状态，复核登录账号后主动握手。若变更授权时在途的文档状态请求先收到 403，也会执行一次同样的复核。降权为读者后仍能接收草稿，权限丢失时停止交换。网络中断时界面暂停编辑并提示有无待同步修改。未获确认的删除会保留到服务端快照包含对应删除集。
 - `blocks` 是 `Y.Array`。每项为 `Y.Map`，含唯一字符串 `id`、`type` 和 `Y.Text` 类型的 `text`。支持段落、标题、列表、待办、提示、代码。待办的 `done` 为可选布尔值。`comments` 是另一个 `Y.Array`，每项包含字符串 `id`、`author`、`text` 和毫秒时间戳 `at`。选区批注还有可选的 `anchor` 对象，其中 `block` 为区块标识，`start` 和 `end` 分别是 Base64 编码的 `Y.encodeRelativePosition` 值。评论和显示名由协作者提交，不能证明来源身份。
-- [区块顺序](../src/web/src/data/blockOrder.ts)仍走标准 Yjs 消息。首次移动时，`order-v1` 数组登记稳定区块 ID 与前序位置，后续按操作追加。`moved-v1` 映射记录生效的移动，撤销不移除他人可能正在使用的定位信息。删除的区块仅保留排序位置，展示和原稿按存活 ID 过滤。未单独登记顺序的新段跟随其物理前一段，末尾追加落在文档末尾。每份协作文档最多 20,000 个可见区块、100,000 个排序事件、100,000 个已登记 ID，仍受 8 MiB 的 Yjs 检查点限制。
+- [区块顺序](../apps/web/src/data/blockOrder.ts)仍走标准 Yjs 消息。首次移动时，`order-v1` 数组登记稳定区块 ID 与前序位置，后续按操作追加。`moved-v1` 映射记录生效的移动，撤销不移除他人可能正在使用的定位信息。删除的区块仅保留排序位置，展示和原稿按存活 ID 过滤。未单独登记顺序的新段跟随其物理前一段，末尾追加落在文档末尾。每份协作文档最多 20,000 个可见区块、100,000 个排序事件、100,000 个已登记 ID，仍受 8 MiB 的 Yjs 检查点限制。
 - 服务端在加载房间前、WebSocket 升级前、写入事务、发送前和空闲期间检查权限。加载期间若权限变化，服务端拒绝升级，首个状态向量和在线信息也不会发出。通过校验的增量先持久化再向房间广播。`4403` 表示需要重新确认权限，`4409` 表示增量被拒绝。保留编辑权限时可先复制尚未同步的内容。
-- [成员授权记录](../schema/sql/migrations/001_wiki/)为每次加入或变更角色分配新编号。成员被移除后立即恢复原角色，旧连接仍会在下次发送、落库或空闲检查时关闭，后续访问须重新握手。[文档状态、草稿同步和完整保存](../src/internal/biz/stream.go)也绑定同一份个人授权以及请求指定的文档。其他成员加入或退出不会打断本人的协作或在途保存。Wiki、检索和下载仍各自核对整个空间的授权与证据状态。
-- [首页与空间列表](../src/internal/biz/home_delivery.go)在请求开始时记录本账号的有效成员授权，绑定实际读取的空间，在交付前核对授权编号及邀请。角色降级后又恢复，或成员退出后又加入，均不能恢复旧请求。其他成员的变更和普通文档编辑不会令首页失效。
-- [工作区](../src/web/src/app/useWorkspaceAccess.ts)在前台每 30 秒调用 `MySpaces`，只保留当前空间内本人的角色。文档库同时刷新 `ListLibrary` 目录。切回标签页或网络恢复时也会复核，无需反复下载整个成员列表和蓝图。目录请求短暂失败时保留编辑器和未同步的修改。确认失去空间访问权后，界面隐藏旧数据，直到重新取得有效的空间快照。旧请求即使在切回原空间后才成功，也不能覆盖新页面。
+- [成员授权记录](../apps/api/schema/sql/sqlite/migrations/001_wiki.sql)为每次加入或变更角色分配新编号。成员被移除后立即恢复原角色，旧连接仍会在下次发送、落库或空闲检查时关闭，后续访问须重新握手。[文档状态、草稿同步和完整保存](../apps/api/internal/biz/stream.go)也绑定同一份个人授权以及请求指定的文档。其他成员加入或退出不会打断本人的协作或在途保存。Wiki、检索和下载仍各自核对整个空间的授权与证据状态。
+- [首页与空间列表](../apps/api/internal/biz/home_delivery.go)在请求开始时记录本账号的有效成员授权，绑定实际读取的空间，在交付前核对授权编号及邀请。角色降级后又恢复，或成员退出后又加入，均不能恢复旧请求。其他成员的变更和普通文档编辑不会令首页失效。
+- [工作区](../apps/web/src/app/useWorkspaceAccess.ts)在前台每 30 秒调用 `MySpaces`，只保留当前空间内本人的角色。文档库同时刷新 `ListLibrary` 目录。切回标签页或网络恢复时也会复核，无需反复下载整个成员列表和蓝图。目录请求短暂失败时保留编辑器和未同步的修改。确认失去空间访问权后，界面隐藏旧数据，直到重新取得有效的空间快照。旧请求即使在切回原空间后才成功，也不能覆盖新页面。
 - `SyncDocument` 接口同样只写草稿。客户端序号落后时收到一个现行 Yjs 检查点和最新序号，仍可用 `Y.applyUpdate` 与离线编辑合并。检查点保留区块身份、相对位置和删除集，不逐条回传早期已删除的文字。服务端保留原始增量，用于内部恢复及幂等核验。
 - `WebsocketProvider` 的 `sync` 事件只说明同步握手完成。界面还比较服务器的 `persisted` 快照，确认本地新增和删除均已保留。
 
 ### 运行拓扑与服务重启
 
-[脚手架的挂载配置](../schema/bindings/app.yaml)把 `/live/` 交给 Wiki 内的协作服务。标准客户端运行在浏览器，Wiki 的 Go 进程在同一端口提供界面、RPC 和 WebSocket。使用 [Vite 热更新](../src/web/vite.config.ts)时，开发服务器将 `/rpc/` 和 `/live` 转发到该进程。在 HTTPS 环境中使用同源 `wss`。反向代理须允许长连接和 HTTP 升级，将常规请求和 WebSocket 都转给同一实例。
+[服务注册](../apps/api/internal/server/)把 `/live/` 交给 Wiki 内的协作服务。标准客户端运行在浏览器，Wiki 的 Go 进程在同一端口提供界面、RPC 和 WebSocket。使用 [Vite 热更新](../apps/web/vite.config.ts)时，开发服务器将 `/rpc/` 和 `/live` 转发到该进程。在 HTTPS 环境中使用同源 `wss`。反向代理须允许长连接和 HTTP 升级，将常规请求和 WebSocket 都转给同一实例。
 
-1. [ygo](../src/go.mod) 负责 Yjs V1 协议、房间、状态向量、Awareness 与发送队列。Wiki 在加载时读取[最近检查点和后续增量](../src/internal/biz/materialize.go)，重建房间。进程退出会清空在线状态和内存副本。
+1. [ygo](../apps/api/go.mod) 负责 Yjs V1 协议、房间、状态向量、Awareness 与发送队列。Wiki 在加载时读取[最近检查点和后续增量](../apps/api/internal/biz/materialize.go)，重建房间。进程退出会清空在线状态和内存副本。
 2. SQLite 示例使用单连接，事务串行写入。收到增量后在同一事务核对成员授权、操作去重、增量可合并性、区块与容量限制，写入日志并更新检查点。已覆盖的 WebSocket 增量不会再次推进序号。`SyncDocument` 在同一文档复用操作标识但改变载荷会报冲突。
-3. 提交后才将变化应用到在线房间。通过 [Agent 案例接口](../src/internal/biz/cases.go)或 `SyncDocument` 写入时，服务会通知活跃房间。房间副本应用失败时尝试关闭房间，由下次握手从持久层恢复。在事务提交后、浏览器收到确认前断线，客户端会用持久化快照判断是否还需重放。
+3. 提交后才将变化应用到在线房间。通过 [Agent 案例接口](../apps/api/internal/biz/cases.go)或 `SyncDocument` 写入时，服务会通知活跃房间。房间副本应用失败时尝试关闭房间，由下次握手从持久层恢复。在事务提交后、浏览器收到确认前断线，客户端会用持久化快照判断是否还需重放。
 4. 重启时保留[数据库](../README.md)以及应用使用的资产存储。先等服务恢复，再用原账号进入原空间。已确认草稿、评论、区块顺序和最近的完整修订分别恢复。客户端尚未送达的部分只在原设备、原浏览器配置中尝试恢复。停服备份要覆盖数据库和关联资产，单独复制浏览器缓存无法还原文档。
 
 当前仅支持一个持有房间和写入权的应用实例。仅让同一浏览器总是连回同一台服务器，无法让不同浏览器或案例写入在多个实例之间同步。横向扩展还需要跨实例传播已提交变更和撤权、协调房间恢复、验证数据库事务隔离，再进行并发与故障切换验收。
 
 ### 更换授权时怎样恢复本地修改
 
-`DocumentStatus.grant_id` 是当前账号在这个空间的个人授权标记。它不包含会话信息，不能用于登录或授予权限。浏览器以账号、空间和文档区分本地修改，记录产生修改时的标记。若有待同步修改，[客户端](../src/web/src/data/collaboration.ts)会用空的 Yjs 副本重新握手，核对登录账号、编辑权限和授权标记后才决定是否恢复。这样，标准同步协议的自动应答不会提前发送旧稿。
+`DocumentStatus.grant_id` 是当前账号在这个空间的个人授权标记。它不包含会话信息，不能用于登录或授予权限。浏览器以账号、空间和文档区分本地修改，记录产生修改时的标记。若有待同步修改，[客户端](../apps/web/src/data/collaboration.ts)会用空的 Yjs 副本重新握手，核对登录账号、编辑权限和授权标记后才决定是否恢复。这样，标准同步协议的自动应答不会提前发送旧稿。
 
 - 本人授权未变时自动重放尚未收到确认的修改，包含纯删除。其他成员加入、离开或变更权限不会打断恢复。
 - 编辑者降为只读时，仅展示服务器上的协作稿。重新获得编辑权限后，先选「查看合并预览」，看清本地修改和服务器正文的合并结果。选择「确认合并并同步」才会向协作者发送这些修改。仍须另行保存才能形成完整修订。
@@ -215,7 +215,7 @@ provider.connect()
 
 空间、业务系统和案例 ID 共同确定同一份文档，事件 ID 标识对它的一次操作。目录授权只覆盖选中的目录，移动到另一目录后原授权不能沿用。写入、事件摘要、完整修订和审计记录在同一事务内提交。若请求超时或未收到回执，先用原事件 ID 和相同请求重试。业务冲突后重新合并并提交时使用新的事件 ID。不能用同一已接受事件 ID 替换正文。两个不同事件以同一完整修订为基准并发写入时，先提交的一次推进修订，后提交的一次发生冲突，重复提交已接受事件仍仅返回原回执。
 
-[案例依据](../src/internal/biz/case_evidence.go)按 `来源 UUID@修订#锚点` 解析系统内引用，沿全部必需上游核对当前修订、空间、锚点和循环。外部说明可作参考。案例、后续人工修改及再次转述均不能产生独立事实。任一必要上游有未完成的变更时，转述链暂停当前交付，已获授权的历史修订仍可追溯。待办解除且上游修订未变时恢复。上游被替换或撤权后，相关副本及旧链接退出证据交付，作者仍可在文档库核对协作稿。独立新观察须另附原件。
+[案例依据](../apps/api/internal/biz/case_evidence.go)按 `来源 UUID@修订#锚点` 解析系统内引用，沿全部必需上游核对当前修订、空间、锚点和循环。外部说明可作参考。案例、后续人工修改及再次转述均不能产生独立事实。任一必要上游有未完成的变更时，转述链暂停当前交付，已获授权的历史修订仍可追溯。待办解除且上游修订未变时恢复。上游被替换或撤权后，相关副本及旧链接退出证据交付，作者仍可在文档库核对协作稿。独立新观察须另附原件。
 
 若上游目录明确拒绝访问，原件及逐层转述的访问会一并暂停。文档库隐藏相关标题，停止对应房间的消息交换并暂停发放相关案例的旧事件回执。目录内部仍保留这些文档，不能把包含隐藏文档的文件夹当作空目录删除。经上游完整复查恢复权限后，可再次访问原稿与未提交的草稿。
 
@@ -223,33 +223,33 @@ provider.connect()
 
 ## 自动验证与运行边界
 
-在 `examples/wiki` 完成变更后运行一次 `task verify`。涉及协作交互时，另运行 `task test:browser`。浏览器测试创建临时数据库并使用回环地址。首次使用可执行 `npx playwright install chromium`，或用 `WIKI_CHROMIUM=/usr/bin/chromium` 指定已安装的浏览器。
+在 `examples/wiki` 完成变更后运行一次 `task verify`。涉及协作交互时，另运行 `task test:browser`。浏览器测试创建临时数据库并使用回环地址。首次使用可执行 `(cd apps/web && npx playwright install chromium)`，或用 `WIKI_CHROMIUM=/usr/bin/chromium` 指定已安装的浏览器。
 
 排查个别协作问题时，可在应用构建后单独运行相关测试。
 
 ```sh
-go -C src test -p 2 -timeout 30m ./integration -run 'Test(Home|Live|LibraryCreator|ConcurrentBrowser|Draft|Complete|FolderBound|Case|CrossTopicEvidenceWithdrawal)'
-go -C src test -p 2 ./internal/realtime
-go -C src test -p 2 ./internal/biz -run TestLibraryParentChain
-npm run test:browser -- --grep '标准 WebSocket|窄屏|服务重启'
+go -C apps/api test -p 2 -timeout 30m ./tests/integration -run 'Test(Home|Live|LibraryCreator|ConcurrentBrowser|Draft|Complete|FolderBound|Case|CrossTopicEvidenceWithdrawal)'
+go -C apps/api test -p 2 ./internal/realtime
+go -C apps/api test -p 2 ./internal/biz -run TestLibraryParentChain
+npm --prefix apps/web run test:browser -- --grep '标准 WebSocket|窄屏|服务重启'
 ```
 
-[独立客户端](../src/integration/testdata/y-websocket.mjs)直接使用 npm 版标准提供者，检查新成员握手拿到删除集且收到的数据中没有已删除文字。[浏览器测试](../src/web/e2e/workspace.spec.ts)覆盖双用户合并、同账号多标签、断线重载、仅删除增量的恢复、批量粘贴与撤销、在途保存与删除竞争、选区批注、区块快捷键、拒收后恢复、降权、目录刷新断网、移除后重授同一角色时确认旧稿。[接口测试](../src/integration/complete_document_test.go)覆盖事务失败、版本冲突、转述链和幂等重试。[归属测试](../src/integration/library_creator_test.go)覆盖同名账号和伪造署名。[授权测试](../src/integration/live_grant_test.go)检查本人移除与恢复、其他成员加入、跨文档请求、凭证签发和案例回执的在途撤权。[目录测试](../src/internal/biz/state_library_test.go)覆盖目录成环及修复。[上游权限测试](../src/integration/library_access_test.go)覆盖权限暂挂期间的多层转述、在线文档、事件回执与权限恢复。[首页测试](../src/integration/home_delivery_test.go)覆盖成员恢复、邀请过期与取消、账号退出和过期回执。[顺序测试](../src/integration/block_order_test.go)核对完整保存时的区块顺序、撤销、已存历史修订以及检索跳转后的真实原文。
+[独立客户端](../apps/web/test/y-websocket.mjs)直接使用 npm 版标准提供者，检查新成员握手拿到删除集且收到的数据中没有已删除文字。[浏览器测试](../apps/web/e2e/workspace.spec.ts)覆盖双用户合并、同账号多标签、断线重载、仅删除增量的恢复、批量粘贴与撤销、在途保存与删除竞争、选区批注、区块快捷键、拒收后恢复、降权、目录刷新断网、移除后重授同一角色时确认旧稿。[接口测试](../apps/api/tests/integration/complete_document_test.go)覆盖事务失败、版本冲突、转述链和幂等重试。[归属测试](../apps/api/tests/integration/library_creator_test.go)覆盖同名账号和伪造署名。[授权测试](../apps/api/tests/integration/live_grant_test.go)检查本人移除与恢复、其他成员加入、跨文档请求、凭证签发和案例回执的在途撤权。[目录测试](../apps/api/internal/biz/state_library_test.go)覆盖目录成环及修复。[上游权限测试](../apps/api/tests/integration/library_access_test.go)覆盖权限暂挂期间的多层转述、在线文档、事件回执与权限恢复。[首页测试](../apps/api/tests/integration/home_delivery_test.go)覆盖成员恢复、邀请过期与取消、账号退出和过期回执。[顺序测试](../apps/api/tests/integration/block_order_test.go)核对完整保存时的区块顺序、撤销、已存历史修订以及检索跳转后的真实原文。
 
 ### 协作写入与恢复
 
 |场景|应用检查|
 |---|---|
-|完整保存|[保存事务](../src/internal/biz/complete_document.go)核对草稿序号、修订和用户所见内容。[案例测试](../src/integration/cases_test.go)检查 Agent 不会覆盖用户尚未完整保存的正文。|
-|区块排序|[服务端顺序](../src/internal/document/block_order.go)按唯一的区块标识排列正文，保留原有锚点和删除状态。[顺序测试](../src/integration/block_order_test.go)覆盖两个客户端持有相同快照却显示不同顺序的情况。|
-|本地恢复|[草稿恢复](../src/web/src/data/drafts.ts)在握手后核对账号、空间、文档、连接和编辑授权。授权发生变化时，需重新确认本次修改。|
+|完整保存|[保存事务](../apps/api/internal/biz/complete_document.go)核对草稿序号、修订和用户所见内容。[案例测试](../apps/api/tests/integration/cases_test.go)检查 Agent 不会覆盖用户尚未完整保存的正文。|
+|区块排序|[服务端顺序](../apps/api/internal/document/block_order.go)按唯一的区块标识排列正文，保留原有锚点和删除状态。[顺序测试](../apps/api/tests/integration/block_order_test.go)覆盖两个客户端持有相同快照却显示不同顺序的情况。|
+|本地恢复|[草稿恢复](../apps/web/src/data/drafts.ts)在握手后核对账号、空间、文档、连接和编辑授权。授权发生变化时，需重新确认本次修改。|
 
 每个独立副本应使用独立的 Yjs 客户端 ID。客户端需如实提交所见状态，持久层按事务写入并保证授权编号单调递增。服务端用状态向量和删除集核对并发修改，无法据此判断用户是否读过正文。
 
-[服务重启测试](../src/web/e2e/restart.spec.ts)在独立回环端口启动实际服务，连续重启两次。第一次仅带登录 Cookie 打开全新的浏览器环境，比较协作序号、快照、评论和原稿。第二次确认移除文档后，旧修订及房间均不可访问。[房间准入测试](../src/internal/realtime/handler_test.go)还会在读取检查点时模拟失权和加载失败。
+[服务重启测试](../apps/web/e2e/restart.spec.ts)在独立回环端口启动实际服务，连续重启两次。第一次仅带登录 Cookie 打开全新的浏览器环境，比较协作序号、快照、评论和原稿。第二次确认移除文档后，旧修订及房间均不可访问。[房间准入测试](../apps/api/internal/realtime/handler_test.go)还会在读取检查点时模拟失权和加载失败。
 
 ### 资源与交付边界
 
-[服务配置](../src/internal/realtime/handler.go)上限为每进程 1,024 个连接、256 个房间，每房间 64 个连接。房间空闲一分钟后可回收。同一成员打开两页会计为两人在线。每次增量和完整检查点各限 8 MiB，正文最多 20,000 个区块。以上是拒收上限，实际容量须结合文档大小、并发修改、检查点写入延迟和数据库增长进行压测。
+[服务配置](../apps/api/internal/realtime/handler.go)上限为每进程 1,024 个连接、256 个房间，每房间 64 个连接。房间空闲一分钟后可回收。同一成员打开两页会计为两人在线。每次增量和完整检查点各限 8 MiB，正文最多 20,000 个区块。以上是拒收上限，实际容量须结合文档大小、并发修改、检查点写入延迟和数据库增长进行压测。
 
 每次写入及发送前核验权限，空闲连接每三秒再复查一次。短时间内仍显示在线不代表可以继续收发。已经交付到浏览器、复制或导出的内容无法远程收回。当前未提供长期离线编辑、跨副本广播或历史增量压缩。

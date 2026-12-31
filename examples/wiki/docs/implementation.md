@@ -2,29 +2,28 @@
 
 [产品规格](product-spec.md)给出目标，[治理规则](meta-schema.md)说明知识的适用条件和发布边界，[验收对照](v3/product-audit.md)列出应用测试与外部实测的入口。本文记录运行方式。
 
-[代码生成率与架构边界复核](generation-study.md)列出各模块的生成候选、应用责任、统计方法与待验证的设计。
 
 ## 1　哪一份记录可以改变什么
 
 |问题|当前事实源|派生结果和检查位置|
 |---|---|---|
-|SQL 查询怎样生成|[共享业务查询](../schema/sql/queries/)与[方言目录](../schema/sql/)|sqlc 生成 `internal/queries`，业务和检索查询共享事务|
-|服务、权限、接口怎样生成|[服务契约](../proto/api/)及[绑定](../schema/bindings/app.yaml)|生成的 Go 服务、TS 类型、Connect 客户端、权限规则和工具目录。`out/wiki` 可删除重建|
-|哪些资料获得了授权|当前空间、成员、授权目录、来源实例、当前同步指针|[请求鉴权](../src/internal/biz/permissions.go)和[媒体请求](../src/internal/biz/resources.go)在访问时检查。撤回后不能持旧链接取证|
-|原文写了什么|按来源、原稿修订和位置标识的原始材料。文档库的可编辑原件只采用明确完整保存的修订|[不可变原稿](../src/internal/biz/state_workspace.go)与[编辑器投影](../src/internal/biz/materialize.go)。评论、在线状态和光标不进入正文|
-|下次应采用什么结构|管理员显式保存的完整目标和退役动作|[演进计划](../src/internal/biz/evolution.go)使用规范化后的生效态与保存态计算净差异。未提交表单只存在于打开它的浏览器|
-|线上页面应怎样理解|同一笔发布事务写入的结构、页面、条目、条件、证据与来源声明|[冻结、组装](../src/internal/biz/projection.go)和[提交](../src/internal/biz/publication.go)。索引、目录、引用图、摘要和工具响应由它派生|
-|能否给出确定答复|有效发布与当前来源共有的声明、当前全集的一致性、授权和完整依据|[单值判定规则](product-spec.md#57-结论范围与证据)与 [判定测试](../src/integration/facts_test.go)|
+|SQL 查询怎样生成|[共享业务查询](../apps/api/schema/sql/queries/)与[方言目录](../apps/api/schema/sql/)|sqlc 生成 `apps/api/internal/queries`，业务和检索查询共享事务|
+|服务入口与授权|[契约](../contracts/api/)、[服务注册](../apps/api/internal/server/)和[权限](../apps/api/internal/biz/permissions.go)|Buf 生成传输绑定，应用检查会话及资源范围|
+|哪些资料获得了授权|当前空间、成员、授权目录、来源实例、当前同步指针|[请求鉴权](../apps/api/internal/biz/permissions.go)和[媒体请求](../apps/api/internal/biz/resources.go)在访问时检查。撤回后不能持旧链接取证|
+|原文写了什么|按来源、原稿修订和位置标识的原始材料。文档库的可编辑原件只采用明确完整保存的修订|[不可变原稿](../apps/api/internal/biz/state_workspace.go)与[编辑器投影](../apps/api/internal/biz/materialize.go)。评论、在线状态和光标不进入正文|
+|下次应采用什么结构|管理员显式保存的完整目标和退役动作|[演进计划](../apps/api/internal/biz/evolution.go)使用规范化后的生效态与保存态计算净差异。未提交表单只存在于打开它的浏览器|
+|线上页面应怎样理解|同一笔发布事务写入的结构、页面、条目、条件、证据与来源声明|[冻结、组装](../apps/api/internal/biz/projection.go)和[提交](../apps/api/internal/biz/publication.go)。索引、目录、引用图、摘要和工具响应由它派生|
+|能否给出确定答复|有效发布与当前来源共有的声明、当前全集的一致性、授权和完整依据|[单值判定规则](product-spec.md#57-结论范围与证据)与 [判定测试](../apps/api/tests/integration/facts_test.go)|
 
-原稿可以相互矛盾。页面的 `quality=current` 表示当前投影可供阅读。只有[来源声明判定器](../src/internal/biz/resolve_facts.go)能返回确定值。检索命中、段落反馈和模型摘要只能提供参考。
+原稿可以相互矛盾。页面的 `quality=current` 表示当前投影可供阅读。只有[来源声明判定器](../apps/api/internal/biz/resolve_facts.go)能返回确定值。检索命中、段落反馈和模型摘要只能提供参考。
 
 ### 首次导入与重试
 
 同一份原稿可以投向多个主题。首次导入以原稿和投向一起记录未完成项，另存对应页面、类型与来源修订。某条关联暂时无法解析时，保留它和依赖它的页面，独立页面仍能发布。重试会重新核验来源和已发布主题。不能借重试丢弃原有页面。已有类型的结构迁移必须完整验证并原子切换。
 
-[准备阶段](../src/internal/biz/bootstrap.go)先装入空间内的候选集合，分窗口校验，每个窗口最多 128 页。[发布阶段](../src/internal/biz/import_batches.go)把相互依赖的页面放在同一批。若依赖组超过窗口，就等整组准备好再一起提交。每次提交前以全量原稿和这次将可见的全部页面重算主题和证据。如果缺少声明的对象或依据，就合并后续批次再验。每一批在同一事务内核验输入代次、提交增量、登记未完成项、推进发布号并写入审计。后续批次失败，已经提交的批次仍可读。窗口限制的是准备步长，内存仍随候选集合和证据总量增长。
+[准备阶段](../apps/api/internal/biz/bootstrap.go)先装入空间内的候选集合，分窗口校验，每个窗口最多 128 页。[发布阶段](../apps/api/internal/biz/import_batches.go)把相互依赖的页面放在同一批。若依赖组超过窗口，就等整组准备好再一起提交。每次提交前以全量原稿和这次将可见的全部页面重算主题和证据。如果缺少声明的对象或依据，就合并后续批次再验。每一批在同一事务内核验输入代次、提交增量、登记未完成项、推进发布号并写入审计。后续批次失败，已经提交的批次仍可读。窗口限制的是准备步长，内存仍随候选集合和证据总量增长。
 
-[自动内链](../src/internal/biz/mentions.go)只解析当前空间内唯一匹配的标题和别名，绕过代码、显式链接、转义文本和自引用。重名保留原字面文本。自动插入的跳转标记只用于阅读与导航。比对原件、复用编译结果和索引摘录时保留原文措辞。
+[自动内链](../apps/api/internal/biz/mentions.go)只解析当前空间内唯一匹配的标题和别名，绕过代码、显式链接、转义文本和自引用。重名保留原字面文本。自动插入的跳转标记只用于阅读与导航。比对原件、复用编译结果和索引摘录时保留原文措辞。
 
 ### 从原稿读取普通字段
 
@@ -39,11 +38,11 @@
 借用前请先登记。
 ```
 
-[字段解析](../src/internal/biz/property_names.go)要求已选中对应段落并且每行都有冒号。每行的值保留为一项，单值字段出现多个不同值时须修正原稿。每个值都能追溯到实际修订上的 `p1` 或 `p2`，移除一条记录时单独撤回。按字段 ID 填写的值优先。字段改名保留已生效的历史名称。不同字段曾用同一名称时，停止按该名称自动填值。原件分流、关系、动态清单、条件、适用范围和问题维度需显式指定，正文里提到的内容不会自动变成这些判断。
+[字段解析](../apps/api/internal/biz/property_names.go)要求已选中对应段落并且每行都有冒号。每行的值保留为一项，单值字段出现多个不同值时须修正原稿。每个值都能追溯到实际修订上的 `p1` 或 `p2`，移除一条记录时单独撤回。按字段 ID 填写的值优先。字段改名保留已生效的历史名称。不同字段曾用同一名称时，停止按该名称自动填值。原件分流、关系、动态清单、条件、适用范围和问题维度需显式指定，正文里提到的内容不会自动变成这些判断。
 
 ### 自动归类的边界
 
-先使用管理员指定的投向、已发布投向和唯一的名称、别名或字面提示。若有多个字面匹配，交给管理员选择。为新原件启用[语义归类](../src/internal/biz/semantic_routing.go)需要配置可信 `WIKI_EMBED_URL` 和 `WIKI_EMBED_MODEL`，并单独指定 `WIKI_CLASSIFY_MIN`。只启用向量检索不会自动改变类型选择。
+先使用管理员指定的投向、已发布投向和唯一的名称、别名或字面提示。若有多个字面匹配，交给管理员选择。为新原件启用[语义归类](../apps/api/internal/biz/semantic_routing.go)需要配置可信 `WIKI_EMBED_URL` 和 `WIKI_EMBED_MODEL`，并单独指定 `WIKI_CLASSIFY_MIN`。只启用向量检索不会自动改变类型选择。
 
 服务把本空间允许选择的类型名称与说明、原件标题和正文开头最多 2,048 个 Unicode 码点送给该模型。按余弦相似度四舍五入到百万分之一，最高分要达到 `WIKI_CLASSIFY_MIN`，还要领先另一候选至少 `WIKI_CLASSIFY_GAP`（默认 0.08）。两者均应为 (0, 1] 内且取整后为正的数，部署前应按实际领域校准。例中模型仅负责选类型。它拿不到为页面命名、撰写字段、合并身份、替换原文或作答的接口。遇到含声明的原件、转述、人工投向、待核定来源和未开放回溯的历史材料时不会发起归类请求。独立的原文检索索引仍可能编码这些材料。严格实体清单在选型之后照常生效。
 
@@ -62,19 +61,19 @@
 导入表格时出现 ERR_ROW_12
 ```
 
-[分配器](../src/internal/biz/semantic_sections.go)只向模型提供板块名称、撰写要求及各段原文的开头。每项要求和段落各限 2,048 个 Unicode 码点。模型每批最多处理 8 项输入，只返回向量。编号步骤、列表与普通段落先由程序确定可以选的形式。普通段落不能被模型改成操作步骤。引用按原稿定位，即使蓝图把症状排在处理之前，症状仍引用第二段，两个步骤仍来自第一段。
+[分配器](../apps/api/internal/biz/semantic_sections.go)只向模型提供板块名称、撰写要求及各段原文的开头。每项要求和段落各限 2,048 个 Unicode 码点。模型每批最多处理 8 项输入，只返回向量。编号步骤、列表与普通段落先由程序确定可以选的形式。普通段落不能被模型改成操作步骤。引用按原稿定位，即使蓝图把症状排在处理之前，症状仍引用第二段，两个步骤仍来自第一段。
 
-已选定段落的人工归类、结构化声明、标明适用范围的条目、带有元数据头的文档和转述案例保留显式规则。整段模型分配有歧义时，该页不能凭部分结果发布。同类型、同一原稿修订的既有分配可沿用原板块键，模型变更不会改投新板块。删除板块或改变形式时仍须经过演进校验。相关边界见[测试](../src/integration/semantic_sections_test.go)。
+已选定段落的人工归类、结构化声明、标明适用范围的条目、带有元数据头的文档和转述案例保留显式规则。整段模型分配有歧义时，该页不能凭部分结果发布。同类型、同一原稿修订的既有分配可沿用原板块键，模型变更不会改投新板块。删除板块或改变形式时仍须经过演进校验。相关边界见[测试](../apps/api/tests/integration/semantic_sections_test.go)。
 
 ### 自动更新与重试
 
-[定时更新](../src/internal/biz/schedule.go)按当前分钟收集到期空间，释放数据库游标，再提交给[编译管线](../proto/api/compiler/v1/compiler.proto)。并发上限读取管线的实际工作线程数。手动刷新、全量重建、失败重试共用同一空间的执行名额。运行中收到的多次请求只登记一次补跑，定向重试取来源并集，全量重建优先。补跑使用新的任务号、最后一个请求的身份和新冻结的输入。每次执行的总时限由 `WIKI_REFRESH_TIMEOUT` 指定，格式如 `15m`。未设置或无法解析为正时长时使用 5 分钟。网络请求、格式解析和模型调用各自还受更短的独立时限约束。
+[定时更新](../apps/api/internal/biz/schedule.go)按当前分钟收集到期空间，释放数据库游标，再提交给[编译管线](../apps/api/internal/biz/pipeline.go)。并发上限读取管线的实际工作线程数。手动刷新、全量重建、失败重试共用同一空间的执行名额。运行中收到的多次请求只登记一次补跑，定向重试取来源并集，全量重建优先。补跑使用新的任务号、最后一个请求的身份和新冻结的输入。每次执行的总时限由 `WIKI_REFRESH_TIMEOUT` 指定，格式如 `15m`。未设置或无法解析为正时长时使用 5 分钟。网络请求、格式解析和模型调用各自还受更短的独立时限约束。
 
-手动更新和定向重试可设置 `background=true`。收到任务号时，[运行记录](../src/internal/biz/refresh_progress.go)已写入。省略该选项沿用同步调用。空间里正在更新时，后来请求共用[一次补跑](../src/internal/biz/refresh_queue.go)和独立的排队编号。补跑启动时再次核对请求者当前权限。页面只轮询更新记录，结束后再刷新本空间目录、当前页和治理数据。
+手动更新和定向重试可设置 `background=true`。收到任务号时，[运行记录](../apps/api/internal/biz/refresh_progress.go)已写入。省略该选项沿用同步调用。空间里正在更新时，后来请求共用[一次补跑](../apps/api/internal/biz/refresh_queue.go)和独立的排队编号。补跑启动时再次核对请求者当前权限。页面只轮询更新记录，结束后再刷新本空间目录、当前页和治理数据。
 
 每个外部来源显示同步情况。展开记录时按当前读取权限获取名称。`changed_count` 是变更页数，包含 `withdrawn_count` 计入的撤回页。页面从当前目录转为归档或移除时计入一次。以后再改动历史副本或再次全量重建不重复计数。`publication_count` 与发布、引用、检索变更及审计在同一事务内推进。仅当本轮正常结束且没有提交任何批次时显示“无变化”。即使页面数量没变，蓝图生效仍算一次发布。
 
-[选择数据库](../README.md#选择数据库)后，PostgreSQL 使用专用连接上的会话级咨询锁限制写入进程。SQLite 使用文件锁。同一个 SQLite 数据库文件只允许一个 Wiki 服务进程。多个用户可同时在线。应用工厂通过 `pragma_database_list` 取得 SQLite 已打开的主文件名，在恢复任务、启动工作线程和接收请求之前用 `gofrs/flock` 尝试取得排他锁。第二个进程即使换端口也会退出。文件查询、锁操作或文件身份核对出错时中止启动。匿名内存库没有跨进程共享的主文件，不需要锁。
+[选择数据库](../README.md#数据库与运行)后，PostgreSQL 使用专用连接上的会话级咨询锁限制写入进程。SQLite 使用文件锁。同一个 SQLite 数据库文件只允许一个 Wiki 服务进程。多个用户可同时在线。应用工厂通过 `pragma_database_list` 取得 SQLite 已打开的主文件名，在恢复任务、启动工作线程和接收请求之前用 `gofrs/flock` 尝试取得排他锁。第二个进程即使换端口也会退出。文件查询、锁操作或文件身份核对出错时中止启动。匿名内存库没有跨进程共享的主文件，不需要锁。
 
 Linux 直接锁住主文件。其余支持的平台使用解析符号链接后的 `.wiki.lock` 伴随文件，拒绝多硬链接的主文件。需使用可靠执行操作系统锁的本地文件系统。服务运行期间不得替换数据库、移动伴随文件或让其他写入程序绕开准入检查。停服排空后关闭锁，进程崩溃时由操作系统释放。不要用手动删除锁文件的方式接管数据库。
 
@@ -82,7 +81,7 @@ Linux 直接锁住主文件。其余支持的平台使用解析符号链接后�
 
 ## 2　如何验证
 
-在 `examples/wiki` 目录工作，工具安装见 [README](../README.md)。修改治理规则时，要补充对应的应用回归用例。日常开发用 `task dev` 快速启动，契约变化时可单独用 `task generate` 更新生成模块。
+在 `examples/wiki` 目录工作，工具安装见 [README](../README.md)。修改治理规则时，要补充对应的应用回归用例。日常开发用 `task dev` 快速启动，契约变化时可单独用 `task generate` 更新绑定。
 
 完成变更后运行一次 `task verify`，包括代码生成、前后端构建、应用测试和严格质量检查。涉及页面交互或多人协作时，再运行 `task test:browser`。浏览器验收使用临时数据库，需预先安装 Playwright Chromium 或配置 `WIKI_CHROMIUM`。
 
@@ -90,25 +89,25 @@ Linux 直接锁住主文件。其余支持的平台使用解析符号链接后�
 
 |命令|检查范围|
 |---|---|
-|`npm test`|客户端、路由、相对光标、含删除集的持久化确认|
-|`go -C src test -count=1 ./...`|临时 SQLite、Kratos、Connect、标准 WebSocket、受控连接器与 MCP 测试|
-|`go -C src test -race -count=1 ./...`|Go 竞态检测，需要启用 cgo|
+|`npm --prefix apps/web test`|客户端、路由、相对光标、含删除集的持久化确认|
+|`go -C apps/api test -count=1 ./...`|临时 SQLite、Kratos、Connect、标准 WebSocket、受控连接器与 MCP 测试|
+|`go -C apps/api test -race -count=1 ./...`|Go 竞态检测，需要启用 cgo|
 
 |验收情境|可复查的证据|
 |---|---|
-|空间切换、刷新并发、计划中再保存、审计失败回滚|[工作区](../src/integration/workspace_test.go)、[刷新进度](../src/integration/refresh_progress_test.go)、[演进](../src/integration/governance_test.go)|
-|清单调整、动态关联、稳定页面、三种退役与同名消歧|[演进测试](../src/integration/governance_test.go)、[身份历史](../src/internal/biz/schema_history.go)|
-|对象和适用条件不能交叉拼接，未知不能当通用，条件组合必须逐行核对|[反例实测](../src/integration/evidence_policy_test.go)、[检索](../src/integration/retrieval_test.go)|
-|截图、步骤媒体、原图回放、下载和撤销|[媒体](../src/integration/media_test.go)、[文件](../src/integration/uploads_test.go)|
-|外部资料、附件、分页、部分失败和重试|[受控 HTTP 服务](../src/integration/connectors_test.go)。真实租户还需验证授权、返回字段、配额和删除语义|
-|同一文档先后加入、同时修改、断线同步、降权|[标准提供者](../src/integration/live_test.go)、[编辑后发布](../src/integration/collaboration_test.go)、[浏览器](../src/web/e2e/workspace.spec.ts)|
-|Agent 只读接入、案例幂等和拒绝覆盖人工修订|[MCP](../src/integration/mcp_test.go)、[案例](../src/integration/cases_test.go)|
+|空间切换、刷新并发、计划中再保存、审计失败回滚|[工作区](../apps/api/tests/integration/workspace_test.go)、[刷新进度](../apps/api/tests/integration/refresh_progress_test.go)、[演进](../apps/api/tests/integration/governance_test.go)|
+|清单调整、动态关联、稳定页面、三种退役与同名消歧|[演进测试](../apps/api/tests/integration/governance_test.go)、[身份历史](../apps/api/internal/biz/schema_history.go)|
+|对象和适用条件不能交叉拼接，未知不能当通用，条件组合必须逐行核对|[反例实测](../apps/api/tests/integration/evidence_policy_test.go)、[检索](../apps/api/tests/integration/retrieval_test.go)|
+|截图、步骤媒体、原图回放、下载和撤销|[媒体](../apps/api/tests/integration/media_test.go)、[文件](../apps/api/tests/integration/uploads_test.go)|
+|外部资料、附件、分页、部分失败和重试|[受控 HTTP 服务](../apps/api/tests/integration/connectors_test.go)。真实租户还需验证授权、返回字段、配额和删除语义|
+|同一文档先后加入、同时修改、断线同步、降权|[标准提供者](../apps/api/tests/integration/live_test.go)、[编辑后发布](../apps/api/tests/integration/collaboration_test.go)、[浏览器](../apps/web/e2e/workspace.spec.ts)|
+|Agent 只读接入、案例幂等和拒绝覆盖人工修订|[MCP](../apps/api/tests/integration/mcp_test.go)、[案例](../apps/api/tests/integration/cases_test.go)|
 
 ## 3　协作服务
 
-浏览器先用生成的 `DocumentStatus` 获取当前角色、`serverPath`、`room`、已提交快照的状态向量与删除集。`serverPath` 默认为 `/live`，房间名为 `空间 UUID.文档 UUID`。浏览器在同源 Cookie 下直接连接标准 `WebsocketProvider`。普通的 Yjs 客户端不需要实现应用的 Protobuf 握手。应用的文档结构为顶层 `blocks` 数组和 `comments` 数组。每个正文区块是带有 `id`、`type` 及 `Y.Text` 类型 `text` 的 `Y.Map`，任务项另有完成标记。光标使用相对位置。第三方客户端必须遵守[文档约束](../src/internal/document/document.go)。
+浏览器先用生成的 `DocumentStatus` 获取当前角色、`serverPath`、`room`、已提交快照的状态向量与删除集。`serverPath` 默认为 `/live`，房间名为 `空间 UUID.文档 UUID`。浏览器在同源 Cookie 下直接连接标准 `WebsocketProvider`。普通的 Yjs 客户端不需要实现应用的 Protobuf 握手。应用的文档结构为顶层 `blocks` 数组和 `comments` 数组。每个正文区块是带有 `id`、`type` 及 `Y.Text` 类型 `text` 的 `Y.Map`，任务项另有完成标记。光标使用相对位置。第三方客户端必须遵守[文档约束](../apps/api/internal/document/document.go)。
 
-`ygo` 管理房间、副本、同步消息、Awareness 和背压。`/live/` 由通用 `http_handlers` 绑定挂载。Kratos 登录与空间角色接入由 [Wiki 适配层](../src/internal/realtime/handler.go)负责。连接时验证权限，写入前在事务内重验，发送前检查收件人，空闲连接也定期复查。客户端关闭 BroadcastChannel 旁路。本地未确认编辑使用账号、空间和文档隔离。会话撤销后服务端拒绝后续读写。无法收回已经显示或导出到设备的内容。
+`ygo` 管理房间、副本、同步消息、Awareness 和背压。`/live/` 由服务端注册。Kratos 登录与空间角色接入由 [Wiki 适配层](../apps/api/internal/realtime/handler.go)负责。连接时验证权限，写入前在事务内重验，发送前检查收件人，空闲连接也定期复查。客户端关闭 BroadcastChannel 旁路。本地未确认编辑使用账号、空间和文档隔离。会话撤销后服务端拒绝后续读写。无法收回已经显示或导出到设备的内容。
 
 浏览器只有在服务器的持久化快照包含本地新增和删除时才能提示“草稿已保存”。协作者仍可继续编辑。用户点击“保存完整修订”时，服务端再次检查完整修订、持久草稿序号和实际所见状态。落后时拒绝提交，并保留协作稿供核对。评论、光标和在线人数不构成原文。
 
@@ -136,7 +135,7 @@ Linux 直接锁住主文件。其余支持的平台使用解析符号链接后�
 ```
 ````
 
-`requires` 可以指定本原件的段落，也可引用另一件原文的精确位置。检索时切换到「按问题查询」，选择目标和所有条件。结果同时展示原始问句和完整证据。遇到同一键的新反证，纵使其尚未发布也立即暂停确定答复。移除唯一的旧依据后，后补来的同值新声明需先进入一次成功发布。参见[原文格式](../src/internal/biz/declarations.go)、[所需依据](../src/internal/biz/fact_dependencies.go)和[有序条件](ordered-conditions.md)。
+`requires` 可以指定本原件的段落，也可引用另一件原文的精确位置。检索时切换到「按问题查询」，选择目标和所有条件。结果同时展示原始问句和完整证据。遇到同一键的新反证，纵使其尚未发布也立即暂停确定答复。移除唯一的旧依据后，后补来的同值新声明需先进入一次成功发布。参见[原文格式](../apps/api/internal/biz/declarations.go)、[所需依据](../apps/api/internal/biz/fact_dependencies.go)和[有序条件](ordered-conditions.md)。
 
 ## 5　资料接入与检索
 
@@ -182,11 +181,11 @@ SQLite 的 FTS5 或 PostgreSQL 的全文索引负责词法召回，图片特征�
 
 部署时可配置 [全文检索与中文图文模型](retrieval.md)。目录按发布、当前输入和权限绑定分页游标。后台向量刷新不改变目录的阅读顺序。
 
-原件下载在读取前验证身份和资源，返回响应头和每段至多 32 KiB 的数据前重查同一份授权。授权失效会截断响应，不能撤销已经发送的字节。见[分段交付测试](../src/integration/download_delivery_test.go)。
+原件下载在读取前验证身份和资源，返回响应头和每段至多 32 KiB 的数据前重查同一份授权。授权失效会截断响应，不能撤销已经发送的字节。见[分段交付测试](../apps/api/tests/integration/download_delivery_test.go)。
 
 ## 6　Agent
 
-从 `examples/wiki` 运行 `go -C src run ./cmd/mcp` 可启动 stdio 服务。配置 `WIKI_ENDPOINT`（站点根地址）、`WIKI_SPACE_ID` 和 `WIKI_AGENT_TOKEN`。回环地址允许 HTTP，其他地址需要 HTTPS。使用有 `wiki:read`、`retrieval:read` 权限的独立凭证。只读工具为 `wiki_search`、`wiki_read_page`、`wiki_list_pages`、`raw_read_source`、`raw_get_file` 和 `raw_get_asset`。工具经过与浏览器相同的 Connect 接口和授权逻辑。
+从 `examples/wiki` 运行 `go -C apps/api run ./cmd/mcp` 可启动 stdio 服务。配置 `WIKI_ENDPOINT`（站点根地址）、`WIKI_SPACE_ID` 和 `WIKI_AGENT_TOKEN`。回环地址允许 HTTP，其他地址需要 HTTPS。使用有 `wiki:read`、`retrieval:read` 权限的独立凭证。只读工具为 `wiki_search`、`wiki_read_page`、`wiki_list_pages`、`raw_read_source`、`raw_get_file` 和 `raw_get_asset`。工具经过与浏览器相同的 Connect 接口和授权逻辑。
 
 `wiki_list_pages` 不传参数时只返回页面类型计数和至多五个常被引用的实体。按当前不同引用页数统计，排除自引用、归档、待更新和不可见页。同一页面的关系引用和正文链接只算一次。`include_recent` 可按需请求最近页面。`node_type` 为 `*` 时跨类型浏览，`sources` 是未分类目录，指定其他类型时按该类型约束。默认每页 50 项，上限 100。游标绑定查询、空间、调用方和资料状态。目录或授权变化后要从第一页重查，向量索引后台补算不影响原有翻页顺序。
 

@@ -1,0 +1,17 @@
+package {{.Name}}
+
+import (
+	"context"
+
+	todo "example.com/todo/api/todo/v1"
+	"example.com/todo/internal/domain"
+	"example.com/todo/internal/workers"
+)
+
+// Register gives this subscriber its own queue and in-memory count.
+func Register(rt *workers.Runtime, events *domain.EventBus, handle func(context.Context, *todo.TodoCreatedEvent)) {
+	domain.SubscribeTodoCreated(rt, events, uint64(0), func(ctx context.Context, n uint64, event *todo.TodoCreatedEvent) uint64 {
+		handle(ctx, event)
+		return n + 1
+	})
+}

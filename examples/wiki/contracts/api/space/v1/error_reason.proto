@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package space.v1;
+
+import "errors/errors.proto";
+
+option go_package = "example.com/wiki/api/space/v1;spacev1";
+
+enum ErrorReason {
+  SPACE_UNSPECIFIED = 0;
+  SPACE_NOT_FOUND = 1 [(errors.code) = 404];
+  SPACE_INVALID_ARGUMENT = 2 [(errors.code) = 400];
+  SPACE_VERSION_CONFLICT = 3 [(errors.code) = 409];
+}

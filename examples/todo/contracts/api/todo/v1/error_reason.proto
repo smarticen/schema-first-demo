@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package todo.v1;
+
+import "errors/errors.proto";
+
+option go_package = "example.com/todo/api/todo/v1;v1";
+
+enum ErrorReason {
+  TODO_UNSPECIFIED = 0;
+  TODO_NOT_FOUND = 1 [(errors.code) = 404];
+  TODO_INVALID_ARGUMENT = 2 [(errors.code) = 400];
+}

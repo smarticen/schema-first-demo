@@ -1,0 +1,21 @@
+version: "2"
+sql:
+  - engine: sqlite
+    schema: [schema/sql/sqlite/migrations, schema/sql/sqlite/sqlc_schema.sql]
+    queries: [schema/sql/sqlite/queries, schema/sql/queries]
+    gen:
+      go:
+        package: db
+        out: internal/queries
+        emit_exported_queries: true
+        omit_unused_structs: true
+        emit_interface: true
+        emit_empty_slices: true
+      json:
+        out: .task/sqlc/sqlite
+  - engine: postgresql
+    schema: schema/sql/postgres/migrations
+    queries: [schema/sql/postgres/queries, schema/sql/queries]
+    gen:
+      json:
+        out: .task/sqlc/postgres

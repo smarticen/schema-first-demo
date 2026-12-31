@@ -1,0 +1,22 @@
+package {{.Name}}
+
+import "testing"
+
+func TestTransitions(t *testing.T) {
+	for _, tc := range []struct {
+		from State
+		event Event
+		want State
+		valid bool
+	}{
+		{Queued, Start, Running, true},
+		{Running, Complete, Finished, true},
+		{Queued, Complete, Queued, false},
+		{Finished, Start, Finished, false},
+	} {
+		next, err := Next(tc.from, tc.event)
+		if next != tc.want || (err == nil) != tc.valid {
+			t.Errorf("%+v: got %d, %v", tc, next, err)
+		}
+	}
+}

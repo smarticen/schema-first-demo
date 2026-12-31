@@ -1,0 +1,15 @@
+# 新建空间的起始模板
+
+创建时按下列顺序建立页面类型。创建后，可在「空间设置」的「页面蓝图」中调整属性和正文板块。
+{{range .Data.templates}}
+## {{.title}}
+{{if .pages}}
+| 页面类型 | 组织方式 | 属性 | 正文板块 |
+| --- | --- | --- | --- |
+{{- range .pages}}
+{{- $page := .}}
+| {{$page.title}} | {{if eq $page.kind "record"}}每次事件单独成页{{else}}同一主题合为一页{{end}} | {{range $i, $p := $page.properties}}{{if $i}}、{{end}}{{$p.label}}{{if $p.required}}（必填）{{end}}{{else}}无{{end}} | {{range $i, $b := $page.blocks}}{{if $i}}、{{end}}{{$b.title}}{{else}}无{{end}} |
+{{- end}}
+{{else}}
+从空白页开始，创建后再添加页面类型。
+{{end}}{{end -}}

@@ -1,0 +1,39 @@
+version: "3"
+
+env:
+  MODEL_ID: eg2-tv-440m-92dcbea1-v1
+  MODEL_SHA256: 92dcbea108899e5d6e30d919b0744f90d9967e80c67a4ab5503ac16d54f62eb0
+  MODEL_URL: https://huggingface.co/litert-community/embeddinggemma-2-text-vision-440m-litert-lm/resolve/538e6574db281b4fe17993a3212f10c73bd678c6/embeddinggemma-2-text-vision-440m.litertlm
+  LITERT_PACKAGE: litert-lm==0.21.0
+
+tasks:
+  prepare:
+    desc: Verify or install the pinned Apache-2.0 text and vision model outside the working tree
+    cmds:
+      - |
+        set -eu
+        umask 077
+        export HOME="${WIKI_LITERT_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/wiki-litert-lm}"
+        artifact="$HOME/.litert-lm/models/$MODEL_ID/model.litertlm"
+        verify() { printf '%s  %s\n' "$MODEL_SHA256" "$1" | sha256sum -c -; }
+        if [ ! -f "$artifact" ]; then
+          mkdir -p "$HOME"
+          stage=$(mktemp -d "$HOME/import.XXXXXXXX")
+          trap 'rm -f "$stage/model.litertlm"; rmdir "$stage"' EXIT
+          curl --fail --location --retry 2 --proto '=https' --proto-redir '=https' "$MODEL_URL" -o "$stage/model.litertlm"
+          verify "$stage/model.litertlm"
+          uvx --python 3.12 --from "$LITERT_PACKAGE" litert-lm import "$stage/model.litertlm" "$MODEL_ID"
+        fi
+        verify "$artifact"
+
+  serve:
+    desc: Serve EmbeddingGemma 2 locally using Google's LiteRT-LM
+    deps: [prepare]
+    cmds:
+      - |
+        set -eu
+        export HOME="${WIKI_LITERT_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/wiki-litert-lm}"
+        # The CLI can log raw prompts and frames when a client disconnects.
+        uvx --python 3.12 --from "$LITERT_PACKAGE" litert-lm serve --help >/dev/null
+        echo "Starting $MODEL_ID at http://127.0.0.1:${WIKI_LITERT_PORT:-9379}/v1/embeddings"
+        exec uvx --python 3.12 --from "$LITERT_PACKAGE" litert-lm serve --host 127.0.0.1 --port "${WIKI_LITERT_PORT:-9379}" >/dev/null 2>&1

@@ -1,0 +1,16 @@
+server:
+  http:
+    addr: ${HTTP_ADDR:0.0.0.0:8000}
+    timeout: ${HTTP_TIMEOUT:5s}
+  grpc:
+    addr: ${GRPC_ADDR:0.0.0.0:9000}
+    timeout: ${GRPC_TIMEOUT:5s}
+data:
+  database:
+    driver: sqlite
+    source: ${DATABASE_SOURCE:./data/todo.db}
+    debug: false
+  redis:
+    addr: ${REDIS_ADDR:127.0.0.1:6379}
+    read_timeout: 0.2s
+    write_timeout: 0.2s

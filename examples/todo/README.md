@@ -1,88 +1,47 @@
-# Todo 全栈示例
+# Todo
 
-在本目录运行 `task dev`，打开[我的清单](http://localhost:8000/)。Go 同端口提供页面与 API。完成变更后运行一次 `task verify`，生成代码、构建前后端、执行测试并进行严格质量检查。
+在本目录运行 `task dev`，打开[我的清单](http://localhost:8000/)。服务和网页共用端口。首次启动需要 Go、Node.js 22、npm、Task 和 Atlas。开发命令按锁文件安装依赖，构建页面和服务，应用 SQLite 迁移，再以本地身份启动。开发库位于 `data/todo.db`。
 
-[应用入口](src/cmd/server/main.go)调用 `bootstrap.Run(biz.Build, web.Files())`，接入[业务](src/internal/biz/todo.go)、[开发身份](src/internal/biz/principal.go)和[页面](src/web/index.html)。[src/go.mod](src/go.mod) 通过 `replace example.com/todo => ../out/todo` 引用生成模块。业务与测试只在 `src/` 维护，禁止手改 `out/todo/`。
+## 运行组件
 
-[任务契约](proto/api/todo/v1/todo.proto)在 `file_arch.roles` 中声明 `reader` 与继承它的 `writer`。列表公开，读取详情需要 `todo:read`，写入需要 `todo:write`。[开发身份](src/internal/biz/principal.go)只给本机用户和有效令牌绑定 `writer`。插件为 Go 生成 Casbin 策略，为浏览器生成 CASL 规则。Todo 没有会话查询接口，页面默认由服务端判断每次受保护的请求。
+| 组件 | 职责 | 单独启动 |
+| --- | --- | --- |
+| [API](apps/api/) | 任务读写、授权、事件订阅和 SQLite 存储 | `task dev:api` |
+| [Web](apps/web/) | 编辑任务、展示清单，开发时把请求转发到 API | `task dev:web` |
 
-[前端入口](src/web/src/main.tsx)调用生成的 `mountApp`，只扩展清单与详情。去掉 `views` 即可使用完整的默认页面，导航、路由和 Connect Query 由插件接线。[任务契约](proto/api/todo/v1/todo.proto)生成 `@gen/pages/Todo`。[清单页面](src/web/src/TodoList.tsx)复用 `TodoList`、`TodoDetail` 和 `TodoForm`，快速添加只显示标题，完整编辑还可修改备注和完成状态。筛选、进度和弹窗由应用控制。标题长度取自 Proto 校验选项，更新只发送有变化的字段及其掩码。
+分开开发时，在 Todo 根目录打开两个终端，分别启动 API 和 Web。仅启动 API 需要 Go、Task 和 Atlas。两个组件各自管理依赖，[对外契约](contracts/)和[模块模板](templates/)由本项目维护。
 
-修改 Proto 后运行 `task generate`，按 [Buf 生成计划](buf.gen.yaml)重建 Go 模块和 TypeScript SDK。开发页面用 `npm run dev`，单独检查页面和[类型反例](src/web/test/client.contract.ts)用 `npm run check`。`npm run build` 检查类型并将前端打包到 `src/web/dist/`。
+## 从创建任务看模块边界
 
-Todo 是使用 `sf` 开发的独立应用。在框架仓库内，开发和验收命令默认运行当前源码。独立使用时请将 `sf` 加入 PATH，也可通过 `SF_BIN` 指定可执行文件。可以把本目录的源码单独复制到其他位置，无需保留框架源码。复制时保留 Git 跟踪的文件，排除本地数据库和编译产物。
+| 入口 | 职责 | 下一步 |
+| --- | --- | --- |
+| [任务页面](apps/web/src/TodoList.tsx) | 编辑标题、备注和完成状态，更新时只发送变化字段 | [客户端组件](apps/web/client/pages/)调用 [TodoService](contracts/api/todo/v1/todo.proto) |
+| [服务注册](apps/api/internal/server/) | 接入 HTTP、gRPC、Connect，校验输入与权限 | [请求处理](apps/api/internal/service/todo.go) |
+| [业务逻辑](apps/api/internal/biz/todo.go) | 规范化标题，连接创建通知和后台订阅 | [领域操作](apps/api/internal/domain/todo.go)和[事件处理](apps/api/internal/domain/workers.go) |
+| [数据访问](apps/api/internal/data/) | 在事务中执行查询，处理版本和存储错误 | [查询与迁移](apps/api/schema/sql/) |
 
-## 启动应用
+[应用入口](apps/api/cmd/server/main.go)通过 [Wire](apps/api/internal/bootstrap/wire.go) 组合这些模块。[开发身份](apps/api/internal/biz/principal.go)仅为直接的本机浏览器请求或有效令牌提供写权限。服务端执行[方法策略](apps/api/api/todo/v1/todo_policy.go)。单独运行服务可设置 `TODO_TOKEN`。请勿公开开发端口。
 
-需要 Go、Node.js 22.13+（22 系列）或 24+、npm 和 `sf` 工具链。安装 Task 后可使用下列快捷命令。
+## 复用事件订阅方式
 
-```powershell
-sf doctor           # 缺少工具时执行 sf tools install
-task dev            # 生成代码、应用待执行的迁移并启动服务
+[本地模板](templates/languages/go/modules/created-subscriber/)复用应用已有的单写者订阅接口。先在本目录创建模块，再在 `RegisterWorkers` 中调用新模块的 `Register`，传入处理函数。
+
+```sh
+sf add module created-subscriber apps/api/internal/metrics --lang go --purpose "统计新建任务"
 ```
 
-gRPC 监听 9000。按 Ctrl+C 停止服务。
+普通业务开发无需安装脚手架。只有添加模块时才用到上面的命令。
 
-| 命令 | 用途 |
+## 修改与生成
+
+本应用有一个 [Go 模块](apps/api/go.mod)。`apps/api/api/` 下的策略、错误消息和 `apps/web/client/pages/` 下的页面组件可以直接改。带生成标记的文件由各自工具更新，并与输入一起提交。
+
+| 修改 | 应用目录命令 |
 | --- | --- |
-| `task lint` | 检查契约、迁移和分层 |
-| `task generate` | 重新生成 Go 模块与 TypeScript SDK |
-| `task verify` | 检查契约、前端类型和构建、业务与生成模块单元测试 |
-| `task verify:ci` | 完整生成、前后端构建、应用测试和严格质量检查 |
-| `task build` | 重建代码和页面，将 Todo 服务编译到 `bin/` |
-| `task docs:build` | 独立生成文档并编译到 `out/todo-docs/` |
-| `task docs:open` | 构建文档服务并在默认浏览器打开 http://127.0.0.1:8081/ |
-| `task docs:dev` | 构建并启动 [独立文档服务](http://127.0.0.1:8081/) |
+| Go 业务、网页 | `task check:go`、`task check:web`。热更新用 `task dev:web` |
+| [服务协议](contracts/api/)或配置 | `task api` 更新 Go、TypeScript 和 [OpenAPI](contracts/openapi.yaml) |
+| SQL | `task sql` 更新 [sqlc 查询](apps/api/internal/data/db/)，由应用决定何时调用 |
+| 注入关系 | `task wire` |
+| 运行前构建或全量检查 | `task build` 或 `task verify` |
 
-在第二个终端进入本目录运行 `task docs:dev`，即可同时使用业务和文档服务。也可以仅运行 `sf docs build` 并单独部署生成的 `docs.exe` 或 `docs`。`sf docs build` 会从 Schema 生成 Markdown 页面、`openapi.yaml` 和分层 LikeC4 架构模型，使用 Astro Starlight（`starlight-openapi`、`astro-mermaid`）与 LikeC4 CLI 经 `pnpm` 依赖构建出静态站点，再把 `dist/` 内嵌到独立 Go 文档服务。内容覆盖 API 接口、数据模型、服务文档、治理矩阵（RBAC、错误、事件、配置与 PII）、数据库总览与逐表结构、交互式 LikeC4 架构图和 AI 上下文，默认仅供本机访问。架构图从 Proto 选项自动生成并按部署单元分层，点击元素可查看详情与文档链接，无需手写 `.c4`。构建文档需要 Node.js 22 与 pnpm。部署产物只依赖生成的二进制或静态文件。修改契约、迁移或拓扑后重新构建文档。
-
-## 本地数据
-
-`sf dev` 默认使用 `data/todo.db`。若生成目录中仍有旧库，请先停服备份，再将备份恢复到新路径，或用 `KRATOS_DATABASE_SOURCE` 指定数据库的绝对路径。独立部署时先运行 `sf migrate apply`，用 `--url` 或 `ATLAS_DATABASE_URL` 指定目标库。应用二进制本身不会执行迁移。
-
-## 源文件与生成结果
-
-- `proto/api/`、`proto/conf/` 定义服务与配置。[应用绑定](schema/bindings/app.yaml)指定自定义的创建、更新和身份解析方法。
-- `schema/sql/migrations/` 保存手写 SQL 和 `atlas.sum`。第一版建表，第二版添加部分索引，第三版通过建新表、复制数据和重建索引显式约束主键非空。
-- `schema/sql/queries/` 保存 sqlc 命名查询。列表的 AIP 筛选和排序由 Go 动态构建。
-- `out/todo/internal/data/sql/snapshot/` 保存回放后的 `schema.sql` 和 `schema.json`。SQL 快照只包含结构，供 sqlc 和测试使用。种子数据与回填逻辑由 Atlas 执行。
-
-## 手写迁移
-
-只编辑尚未应用的新脚本，结构变更和数据修复可以放在同一文件中。
-
-```powershell
-sf migrate new add_priority
-# 编辑新建文件，审查 SQL 后更新校验和
-sf migrate hash
-sf migrate validate
-sf migrate inspect
-```
-
-将新脚本与 `atlas.sum` 一起提交。历史迁移有误时增加修复版本。临时回放从空库开始，涉及旧数据的更新还应使用代表性数据验证。
-
-## 已有开发库首次接入
-
-先停止写入并备份数据库。只有旧库没有 Atlas 记录，且已确认结构和数据与某个版本一致时，才指定该版本为基线。Atlas 会跳过基线及之前的脚本，立即应用后续版本。以下例子适用于只有初始表、三个普通索引且尚无部分索引的旧版 Todo 库。若有空 ID，先处理这些记录。
-
-```powershell
-sf migrate apply --url sqlite://data/todo.db --baseline 20261223122455
-sf migrate status --url sqlite://data/todo.db
-```
-
-全新数据库直接运行 `task dev`。已有 Atlas 版本记录的数据库会自动应用待执行版本，不需要再设置基线。
-
-## 创建与审计
-
-`todo.v1.TodoService` 通过 `(sf.arch.v2.cell)` 声明数据库表与内部审计模块，通过 `(sf.arch.v2.port)` 声明 `todo.v1.TodoCreatedEvent`。Wire 注入共享的事件总线。`RegisterAuditSubscriber` 从本地订阅端口和事件通道生成，绑定 Proto.Actor Go 的单写者、stateless 状态转换与 Kratos 启停。应用只传入初始序号和 `recordCreated` 函数。发布时校验并复制事件，成功表示已入队。任务已经提交，审计入队超时时只记录告警。审计模块没有对外路由。
-
-- `sf dev` 的同源本机网页使用 `X-SF-Local: 1`。独立启动的服务默认拒绝受保护的请求，设置 `SF_TODO_TOKEN` 后可通过 Bearer 凭证调用。
-- 插入成功才发布创建事件。审计只记录序号、任务 ID 和创建时间。邮箱有 256 个位置，等待入队最多 25 毫秒。进程内投递至多一次，丢弃时记录 `todo.audit_dropped`，已经提交的创建仍返回成功。需要可靠审计时可把待发送事件与任务写入同一个事务。
-
-## 业务行为与回归
-
-[任务服务](proto/api/todo/v1/todo.proto)允许创建时直接设为已完成。更新掩码未包含 `completed` 时，编辑保持原状态。显式写入 `true` 表示完成，`false` 表示重新开启。重复写入同一值保持原状态。软删除后，读取、修改和再次删除该 ID 均返回未找到。
-
-[审计服务](proto/api/audit/v1/audit.proto)只记录当前实例实际处理的创建事件。首次处理后从 `empty` 进入 `nonempty`，之后保持 `nonempty`。新实例从 `empty` 开始。
-
-[业务测试](src/internal/biz/title_test.go)核对标题去除首尾空白、并发创建、审计内容和投递失败后的返回值。排查并发问题时，生成代码后可运行 `go -C src test -race ./internal/biz/... -run TestAuditOnlyRecordsCommittedCreates`。
+更新绑定需要 Buf、sqlc 以及 PATH 中的 Go 插件。用 `task tools` 安装插件和 Wire。数据库迁移单独用 `task migrate`，自定义 SQLite 路径由 `KRATOS_DATABASE_SOURCE` 指定。

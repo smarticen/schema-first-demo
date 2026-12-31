@@ -1,0 +1,38 @@
+package {{.Name}}
+
+import (
+	"context"
+	"sync"
+)
+
+// Join starts two independent reads. On error it cancels the sibling and waits
+// for both readers before returning. Readers should respect ctx cancellation.
+func Join[A, B any](ctx context.Context, left func(context.Context) (A, error), right func(context.Context) (B, error)) (A, B, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var a A
+	var b B
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		var err error
+		if a, err = left(ctx); err != nil {
+			cancel(err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		var err error
+		if b, err = right(ctx); err != nil {
+			cancel(err)
+		}
+	}()
+	wg.Wait()
+	if err := context.Cause(ctx); err != nil {
+		var zeroA A
+		var zeroB B
+		return zeroA, zeroB, err
+	}
+	return a, b, nil
+}

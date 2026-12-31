@@ -1,0 +1,373 @@
+syntax = "proto3";
+
+package space.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "example.com/wiki/api/space/v1;spacev1";
+
+// Account and space memberships are independent. Bind one space role per request.
+// SpaceService manages isolated knowledge spaces, refresh schedules, members, and agent tokens.
+service SpaceService {
+  // Only available over loopback HTTP when the development inbox is enabled.
+  rpc ListDevLetters(ListDevLettersRequest) returns (ListDevLettersResponse) {
+    option (google.api.http) = {get: "/v1/dev/mailbox"};
+  }
+  rpc ForgotPassword(ForgotPasswordRequest) returns (ForgotPasswordResponse) {
+    option (google.api.http) = {
+      post: "/v1/auth/forgot"
+      body: "*"
+    };
+  }
+  rpc ResetPassword(ResetPasswordRequest) returns (ResetPasswordResponse) {
+    option (google.api.http) = {
+      post: "/v1/auth/reset"
+      body: "*"
+    };
+  }
+  rpc RegisterAccount(RegisterAccountRequest) returns (RegisterAccountResponse) {
+    option (google.api.http) = {
+      post: "/v1/auth/register"
+      body: "*"
+    };
+  }
+  rpc LoginAccount(LoginAccountRequest) returns (LoginAccountResponse) {
+    option (google.api.http) = {
+      post: "/v1/auth/login"
+      body: "*"
+    };
+  }
+  rpc CurrentAccount(CurrentAccountRequest) returns (CurrentAccountResponse) {
+    option (google.api.http) = {get: "/v1/auth/me"};
+  }
+  rpc LogoutAccount(LogoutAccountRequest) returns (LogoutAccountResponse) {
+    option (google.api.http) = {
+      post: "/v1/auth/logout"
+      body: "*"
+    };
+  }
+  rpc ChangePassword(ChangePasswordRequest) returns (ChangePasswordResponse) {
+    option (google.api.http) = {
+      post: "/v1/auth/change"
+      body: "*"
+    };
+  }
+  rpc ListMembers(ListMembersRequest) returns (ListMembersResponse) {
+    option (google.api.http) = {get: "/v1/spaces/{space_id}/members"};
+  }
+  rpc ManageMember(ManageMemberRequest) returns (ManageMemberResponse) {
+    option (google.api.http) = {
+      post: "/v1/spaces/{space_id}/members"
+      body: "*"
+    };
+  }
+  // CreateSpace provisions a new isolated space inside a transaction and emits SpaceCreatedEvent.
+  rpc CreateSpace(CreateSpaceRequest) returns (Space) {
+    option (google.api.http) = {
+      post: "/v1/spaces"
+      body: "space"
+    };
+  }
+
+  // GetSpace fetches a space by ID.
+  rpc GetSpace(GetSpaceRequest) returns (Space) {
+    option (google.api.http) = {get: "/v1/spaces/{id}"};
+  }
+
+  // ListSpaces returns paginated spaces.
+  rpc ListSpaces(ListSpacesRequest) returns (SpaceSet) {
+    option (google.api.http) = {get: "/v1/spaces"};
+  }
+
+  // UpdateSpace updates space metadata and schedule with optimistic locking on version.
+  rpc UpdateSpace(UpdateSpaceRequest) returns (Space) {
+    option (google.api.http) = {
+      put: "/v1/spaces/{space.id}"
+      body: "space"
+    };
+  }
+
+  // DeleteSpace soft-deletes a space.
+  rpc DeleteSpace(DeleteSpaceRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {delete: "/v1/spaces/{id}"};
+  }
+
+  // InviteMember invites a collaborator into the space with a scoped role.
+  rpc InviteMember(InviteMemberRequest) returns (InviteMemberResponse) {
+    option (google.api.http) = {
+      post: "/v1/spaces/{space_id}/invitations"
+      body: "*"
+    };
+  }
+
+  // AcceptInvitation redeems a space invitation token.
+  rpc AcceptInvitation(AcceptInvitationRequest) returns (AcceptInvitationResponse) {
+    option (google.api.http) = {
+      post: "/v1/invitations/accept"
+      body: "*"
+    };
+  }
+
+  rpc MySpaces(MySpacesRequest) returns (MySpacesResponse) {
+    option (google.api.http) = {get: "/v1/me/spaces"};
+  }
+
+  // Default read grants. Write grants require an explicit Library folder.
+  rpc IssueAgentToken(IssueAgentTokenRequest) returns (IssueAgentTokenResponse) {
+    option (google.api.http) = {
+      post: "/v1/spaces/{space_id}/agent-tokens"
+      body: "*"
+    };
+  }
+  rpc ListAgentTokens(ListAgentTokensRequest) returns (ListAgentTokensResponse) {
+    option (google.api.http) = {get: "/v1/spaces/{space_id}/agent-tokens"};
+  }
+  rpc RevokeAgentToken(RevokeAgentTokenRequest) returns (RevokeAgentTokenResponse) {
+    option (google.api.http) = {delete: "/v1/spaces/{space_id}/agent-tokens/{token_id}"};
+  }
+}
+message ListAgentTokensRequest {
+  string space_id = 1;
+}
+message AgentToken {
+  string id = 1;
+  string label = 2;
+  repeated string scopes = 3;
+  int64 expires = 4;
+  string folder_id = 5;
+}
+message ListAgentTokensResponse {
+  repeated AgentToken tokens = 1;
+}
+message RevokeAgentTokenRequest {
+  string space_id = 1;
+  string token_id = 2;
+}
+message RevokeAgentTokenResponse {}
+
+enum SpaceStatus {
+  SPACE_STATUS_UNSPECIFIED = 0;
+  SPACE_STATUS_ACTIVE = 1;
+  SPACE_STATUS_DELETED = 2;
+}
+
+message Space {
+  option (google.api.resource) = {
+    type: "wiki.example.com/Space"
+    pattern: "{id}"
+    name_field: "id"
+  };
+  string id = 1 [
+    (google.api.field_behavior) = IDENTIFIER,
+    (buf.validate.field) = {
+      string: {uuid: true}
+      ignore: IGNORE_IF_ZERO_VALUE
+    }
+  ];
+  string slug = 2 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.field_behavior) = IMMUTABLE
+  ];
+  string name = 3 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field) = {
+      string: {pattern: "\\S"}
+      ignore: IGNORE_IF_ZERO_VALUE
+    }
+  ];
+  optional string description = 4;
+  string refresh_schedule = 5;
+  int64 version = 6;
+  SpaceStatus status = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp created_at = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp updated_at = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+message SpaceSet {
+  repeated Space spaces = 1;
+  string next_page_token = 2;
+}
+
+message CreateSpaceRequest {
+  Space space = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetSpaceRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListSpacesRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+  string filter = 3;
+  string order_by = 4;
+}
+
+message UpdateSpaceRequest {
+  Space space = 1 [(google.api.field_behavior) = REQUIRED];
+  google.protobuf.FieldMask update_mask = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message DeleteSpaceRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message InviteMemberRequest {
+  string space_id = 1;
+  string email = 2;
+  string role = 3;
+}
+
+message InviteMemberResponse {
+  string invitation_id = 1;
+  string token = 2;
+}
+
+message AcceptInvitationRequest {
+  string token = 1;
+  string invitation_id = 2;
+}
+
+message AcceptInvitationResponse {
+  string space_id = 1;
+  string role = 2;
+}
+
+message IssueAgentTokenRequest {
+  string space_id = 1;
+  string label = 2;
+  repeated string scopes = 3;
+  string folder_id = 4;
+}
+
+message IssueAgentTokenResponse {
+  string token_id = 1;
+  string token_preview = 2;
+  string token = 3;
+}
+message Account {
+  string email = 1;
+  string name = 2;
+  reserved 3;
+  reserved "permissions";
+  // The account role is independent of the selected space.
+  string role = 4;
+}
+// Match the existing password verifier's UTF-8 byte bounds. Leave empty
+// values to the existing account checks, including authentication on change.
+message RegisterAccountRequest {
+  string email = 1;
+  string name = 2;
+  string passphrase = 3 [(buf.validate.field) = {
+    string: {
+      min_bytes: 8
+      max_bytes: 72
+    }
+    ignore: IGNORE_IF_ZERO_VALUE
+  }];
+}
+message RegisterAccountResponse {
+  Account account = 1;
+}
+message LoginAccountRequest {
+  string email = 1;
+  string passphrase = 2;
+}
+message LoginAccountResponse {
+  Account account = 1;
+}
+message CurrentAccountRequest {}
+message CurrentAccountResponse {
+  Account account = 1;
+}
+message LogoutAccountRequest {}
+message LogoutAccountResponse {}
+message ChangePasswordRequest {
+  string passphrase = 1;
+  string replacement = 2 [(buf.validate.field) = {
+    string: {
+      min_bytes: 8
+      max_bytes: 72
+    }
+    ignore: IGNORE_IF_ZERO_VALUE
+  }];
+}
+message ChangePasswordResponse {}
+message Member {
+  string email = 1;
+  string name = 2;
+  string role = 3;
+  string invitation_id = 4;
+}
+message ListMembersRequest {
+  string space_id = 1;
+}
+message ListMembersResponse {
+  repeated Member members = 1;
+  string role = 2;
+  reserved 3;
+  reserved "permissions";
+}
+message ManageMemberRequest {
+  string space_id = 1;
+  string email = 2;
+  string role = 3;
+  string action = 4;
+  string invitation_id = 5;
+}
+message ManageMemberResponse {}
+message ForgotPasswordRequest {
+  string email = 1;
+}
+message ForgotPasswordResponse {}
+message ResetPasswordRequest {
+  string token = 1;
+  string replacement = 2 [(buf.validate.field) = {
+    string: {
+      min_bytes: 8
+      max_bytes: 72
+    }
+    ignore: IGNORE_IF_ZERO_VALUE
+  }];
+}
+message ResetPasswordResponse {}
+
+message ListDevLettersRequest {}
+
+message ListDevLettersResponse {
+  repeated DevLetter letters = 1;
+}
+
+message DevLetter {
+  string to = 1;
+  string subject = 2;
+  string link = 3;
+}
+
+message MySpacesRequest {}
+message SpaceSummary {
+  string id = 1;
+  string name = 2;
+  string role = 3;
+  int32 members = 4;
+  string updated = 5;
+  bool personal = 6;
+  string description = 7;
+}
+message SpaceInvitation {
+  string id = 1;
+  string name = 2;
+  string invited_by = 3;
+  string role = 4;
+  int64 expires = 5;
+}
+message MySpacesResponse {
+  repeated SpaceSummary spaces = 1;
+  repeated SpaceInvitation invitations = 2;
+}

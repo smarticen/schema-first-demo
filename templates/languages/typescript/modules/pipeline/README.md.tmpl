@@ -1,0 +1,5 @@
+# {{.Name}}
+
+{{if .Purpose}}{{.Purpose}}{{else}}将每批数据的负数归零，再将各值翻倍。{{end}}
+
+`processBatches` 按需拉取，每个阶段原地修改同一个 `Float64Array`。交出后由下游拥有缓冲区。调用方负责输入流的取消和资源释放。

@@ -1,0 +1,26 @@
+package {{.Name}}
+
+import (
+	"context"
+	"errors"
+	"testing"
+)
+
+func TestLabel(t *testing.T) {
+	ctx := t.Context()
+	get := func(_ context.Context, key string) (string, error) {
+		return map[string]string{"en": " English "}[key], nil
+	}
+	for key, want := range map[string]string{"en": "English", "other": "other"} {
+		if value, err := Label(ctx, key, get); err != nil || value != want {
+			t.Fatalf("got %q, %v, want %q", value, err, want)
+		}
+	}
+	failed := errors.New("offline")
+	_, err := Label(ctx, "en", func(context.Context, string) (string, error) {
+		return "", failed
+	})
+	if !errors.Is(err, failed) {
+		t.Fatal(err)
+	}
+}

@@ -1,0 +1,6 @@
+# {{.Name}}
+
+{{or .Purpose "按接收顺序处理任务创建事件。"}}
+
+在应用的 `RegisterWorkers` 中调用 `{{.Name}}.Register(rt, app.events, handle)`，传入业务处理函数。
+处理函数收到 `TodoCreatedEvent`，应响应取消并避免在日志中输出任务标题。内存队列随进程退出而消失，需要可靠送达时在写入事务里另存待发送记录。

@@ -1,0 +1,39 @@
+package {{.Name}}
+
+import "context"
+
+// Process streams batches through two ordered stages with a bounded handoff.
+// The sender transfers ownership on send. Cancel ctx when abandoning output.
+func Process(ctx context.Context, input <-chan []int) <-chan []int {
+	positive := stage(ctx, input, func(v int) int { return max(0, v) })
+	return stage(ctx, positive, func(v int) int { return 2 * v })
+}
+
+func stage(ctx context.Context, in <-chan []int, transform func(int) int) <-chan []int {
+	out := make(chan []int, 1)
+	go func() {
+		defer close(out)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case batch, ok := <-in:
+				if !ok {
+					return
+				}
+				for i, v := range batch {
+					if ctx.Err() != nil {
+						return
+					}
+					batch[i] = transform(v)
+				}
+				select {
+				case out <- batch:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}()
+	return out
+}
