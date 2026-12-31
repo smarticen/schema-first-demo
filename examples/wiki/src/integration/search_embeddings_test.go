@@ -34,6 +34,28 @@ func TestMain(m *testing.M) {
 
 const indexModelPrefix = "litert-lm/eg2-v1/"
 
+type liteRTPart struct {
+	Type, Text string
+	Image      struct{ URL string } `json:"image_url"`
+}
+
+func liteRTInputText(parts []liteRTPart) (string, bool) {
+	if len(parts) == 0 || parts[0].Type != "text" {
+		return "", false
+	}
+	for _, image := range parts[1:] {
+		if image.Type != "image_url" || !strings.HasPrefix(image.Image.URL, "data:image/png;base64,") {
+			return "", false
+		}
+	}
+	for _, prefix := range []string{"title: none | text: ", "task: search result | query: ", "task: sentence similarity | query: "} {
+		if text, ok := strings.CutPrefix(parts[0].Text, prefix); ok {
+			return text, true
+		}
+	}
+	return "", false
+}
+
 // Keep the real HTTP adapter in the loop, including task prefixes, grouped
 // image frames and indexed results. A nil vector simulates an omitted row.
 func liteRTStub(model string, encode func(context.Context, string, int) []float64) http.HandlerFunc {
@@ -41,10 +63,7 @@ func liteRTStub(model string, encode func(context.Context, string, int) []float6
 		var req struct {
 			Model  string
 			Format string `json:"encoding_format"`
-			Input  [][]struct {
-				Type, Text string
-				Image      struct{ URL string } `json:"image_url"`
-			}
+			Input  [][]liteRTPart
 		}
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/embeddings" ||
 			json.NewDecoder(r.Body).Decode(&req) != nil || req.Model != model || req.Format != "float" || len(req.Input) == 0 {
@@ -53,26 +72,10 @@ func liteRTStub(model string, encode func(context.Context, string, int) []float6
 		}
 		var rows []map[string]any
 		for i, parts := range req.Input {
-			if len(parts) == 0 || parts[0].Type != "text" {
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			var text string
-			var ok bool
-			for _, prefix := range []string{"title: none | text: ", "task: search result | query: ", "task: sentence similarity | query: "} {
-				if text, ok = strings.CutPrefix(parts[0].Text, prefix); ok {
-					break
-				}
-			}
+			text, ok := liteRTInputText(parts)
 			if !ok {
 				w.WriteHeader(http.StatusBadRequest)
 				return
-			}
-			for _, image := range parts[1:] {
-				if image.Type != "image_url" || !strings.HasPrefix(image.Image.URL, "data:image/png;base64,") {
-					w.WriteHeader(http.StatusBadRequest)
-					return
-				}
 			}
 			if v := encode(r.Context(), text, len(parts)-1); v != nil {
 				rows = append(rows, map[string]any{"index": i, "embedding": v})
