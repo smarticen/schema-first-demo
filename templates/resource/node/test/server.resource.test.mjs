@@ -126,7 +126,7 @@ test("SQLite validates pagination and deadlines, drains writes and rejects schem
     for (const query of [
       { ...next, orderBy: "id desc" },
       { ...request, filter: "id = 1 OR 1=1" },
-      { ...request, filter: selected[0] + " OR status = 2" },
+      { ...request, filter: `${selected[0]} OR status = 2` },
       { ...request, filter: Array(101).fill(selected[0]).join(" OR ") },
       { ...request, orderBy: "id; DROP TABLE records" },
     ]) {

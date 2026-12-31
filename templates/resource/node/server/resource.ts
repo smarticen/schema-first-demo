@@ -150,7 +150,10 @@ type StorageOptions = { database: string; resources?: ResourceDatabase };
 
 // A standalone caller owns its handle. The registry opens services in order
 // and closes the shared handle after all application handlers have drained.
-export async function openResource<D extends Table["resource"]["schema"]>(source: string | StorageOptions, schema: D) {
+export async function openResource<D extends Table["resource"]["schema"]>(
+  source: string | StorageOptions,
+  schema: D,
+) {
   const options: StorageOptions = typeof source === "string" ? { database: source } : source;
   const binding = tables.find(({ resource }) => resource.schema === schema);
   if (!binding) throw new Error("Unknown resource schema");
