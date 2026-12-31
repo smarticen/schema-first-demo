@@ -16,18 +16,16 @@ import (
 )
 
 // A raw module can be given directly (-d contracts), or under proto/.
-// Keep this separate from protoPaths, which also runs on empty destination
-// directories while creating a new application.
+// Only source discovery accepts these forms. Outputs always use standardProto.
 var (
 	rawModule   = protoLayout{".", "conf", "third_party"}
 	protoModule = protoLayout{"proto", "proto/conf", "proto/third_party"}
 )
 
 func sourceProtoPaths(root string) protoLayout {
-	layout := protoPaths(root)
-	if hasCRUDModels(root) || dirExists(filepath.Join(root, layout.api)) || fileExists(filepath.Join(root, "sf.yaml")) ||
+	if hasCRUDModels(root) || dirExists(apiRoot(root)) || fileExists(filepath.Join(root, "sf.yaml")) ||
 		fileExists(filepath.Join(root, "go.mod")) || fileExists(filepath.Join(root, "buf.yaml")) {
-		return layout
+		return standardProto
 	}
 	if dirExists(filepath.Join(root, "proto")) {
 		return protoModule
@@ -42,10 +40,11 @@ func skipSourceDir(root, name, out string) bool {
 		return false
 	}
 	switch name {
-	case "conf", "third_party", "out":
+	case rawModule.conf, rawModule.deps:
 		return true
 	}
-	if strings.HasPrefix(path.Base(name), ".") || path.Base(name) == "node_modules" || path.Base(name) == "vendor" {
+	base := path.Base(name)
+	if strings.HasPrefix(base, ".") || base == "node_modules" || base == "vendor" || base == "out" {
 		return true
 	}
 	dir := filepath.Join(root, filepath.FromSlash(name))
@@ -80,7 +79,7 @@ func hasModelInput(root string) (bool, error) {
 				return err
 			}
 			if entry.IsDir() {
-				if (in == rawModule || in == protoModule) && skipSourceDir(src, name, "") {
+				if in != standardProto && skipSourceDir(src, name, "") {
 					return fs.SkipDir
 				}
 			} else if strings.HasSuffix(name, ".proto") {
@@ -197,7 +196,7 @@ func initSourceModule(root string, cfg *ProjectConfig) error {
 	if fileExists(config) {
 		return nil
 	}
-	api := protoPaths(root).api
+	api := standardProto.api
 	files, err := fs.Glob(os.DirFS(root), api+"/*.proto")
 	if err != nil || len(files) == 0 {
 		return err
@@ -215,7 +214,7 @@ func initSourceModule(root string, cfg *ProjectConfig) error {
 		Modules []map[string]any `yaml:"modules"`
 		Other   map[string]any   `yaml:",inline"`
 	}
-	if err := yaml.Unmarshal(stockBufPlan(root, raw), &doc); err != nil {
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return err
 	}
 	for _, mod := range doc.Modules {
@@ -243,11 +242,11 @@ func checkModelDestination(src, out string) error {
 		return nil
 	}
 	top, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
-	switch top {
-	case ".", "schema", "proto", "api", "third_party", "conf":
+	in := sourceProtoPaths(src)
+	if top == "." || top == "schema" || top == "proto" || in == rawModule && (top == in.conf || top == in.deps) {
 		return fmt.Errorf("output directory cannot overwrite the source schema")
 	}
-	if sourceProtoPaths(src) == rawModule && isProtoSource(out) {
+	if in == rawModule && isProtoSource(out) {
 		return fmt.Errorf("output directory cannot overwrite an input package at %s", out)
 	}
 	return nil

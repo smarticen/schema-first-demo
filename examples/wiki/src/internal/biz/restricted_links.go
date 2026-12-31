@@ -3,11 +3,14 @@ package biz
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
 	queries "example.com/wiki/internal/queries"
+	"github.com/samber/lo"
 )
 
 // Only sources of incoming links to an unavailable target need changes.
@@ -24,27 +27,20 @@ func loadRestrictedLinks(ctx context.Context, db gen.Statements, space string, s
 		return nil, nil
 	}
 	links := restrictedLinks{}
-	err := readRows(db.Q(ctx).RestrictedLinks(ctx, queries.RestrictedLinksParams{
-		SpaceID:          space,
-		AllPages:         keys == nil,
-		PageKeys:         string(definitionJSON(keys)),
-		IncludeSummaries: summaries,
-		StatementFence:   statementFence,
-	})).each(func(record queries.RestrictedLinksRow) error {
-		var key, raw, body string
-		key, raw, body = record.FromKey, record.Targets, record.Excerpt
+	query := ops.SpaceID(space).PageKeys(definitionText(keys)).AllPages(keys == nil).
+		IncludeSummaries(summaries).StatementFence(statementFence)
+	err := readRows(query.RestrictedLinks(ctx, db.Q(ctx))).each(func(record queries.RestrictedLinksRow) error {
 		var keys []string
-		if err := json.Unmarshal([]byte(raw), &keys); err != nil {
+		if err := json.Unmarshal([]byte(record.Targets), &keys); err != nil {
 			return err
 		}
-		page := restrictedPage{targets: pageChanges{}}
-		for _, key := range keys {
-			page.targets[key] = pageChange{hidden: true}
-		}
-		if clean := page.targets.scrubLinks(body); clean != body {
+		page := restrictedPage{targets: lo.SliceToMap(keys, func(key string) (string, pageChange) {
+			return key, pageChange{hidden: true}
+		})}
+		if clean := page.targets.scrubLinks(record.Excerpt); clean != record.Excerpt {
 			page.summary = firstLine(internalLink.ReplaceAllString(clean, "$2"))
 		}
-		links[key] = page
+		links[record.FromKey] = page
 		return nil
 	})
 	return links, err
@@ -72,17 +68,16 @@ func (links restrictedLinks) cleanListing(page *wiki.PageListing, types definiti
 	}
 }
 
-func listedKeys(out *wiki.BrowseDirectoryResponse) []string {
-	keys := make([]string, 0, len(out.Items))
-	for _, page := range out.Items {
-		keys = append(keys, page.PageKey)
-	}
+func directoryListings(out *wiki.BrowseDirectoryResponse) []*wiki.PageListing {
+	pages := slices.Clip(out.Items)
 	for _, group := range out.Groups {
-		for _, page := range group.Recent {
-			keys = append(keys, page.PageKey)
-		}
+		pages = append(pages, group.Recent...)
 	}
-	return keys
+	return pages
+}
+
+func listedKeys(out *wiki.BrowseDirectoryResponse) []string {
+	return lo.Map(directoryListings(out), func(page *wiki.PageListing, _ int) string { return page.PageKey })
 }
 
 // Filtering must see exactly the text and attributes that a reader
@@ -98,13 +93,8 @@ func (links restrictedLinks) cleanDirectory(out *wiki.BrowseDirectoryResponse, t
 	if len(links) == 0 {
 		return
 	}
-	for _, page := range out.Items {
+	for _, page := range directoryListings(out) {
 		links.cleanListing(page, types)
-	}
-	for _, group := range out.Groups {
-		for _, page := range group.Recent {
-			links.cleanListing(page, types)
-		}
 	}
 }
 
@@ -118,15 +108,15 @@ func (q *searchSet) unavailableLinks(ctx context.Context) error {
 }
 
 func (q *searchSet) stripInaccessibleLinks(r indexRow, unit fragment, fields map[string]string) {
-	p, ok := q.restricted[r.subject]
+	p, ok := q.restricted[r.Subject]
 	if !ok {
 		return
 	}
-	p.cleanValues(q.typed[r.schema], fields)
+	p.cleanValues(q.typed[r.SchemaID], fields)
 	if clean := p.targets.scrubLinks(unit.Entry.Text); clean != unit.Entry.Text {
 		unit.Entry.Text = clean
-		q.scoreVisibleText(r.id, unit.Title, clean)
-		q.get(r.id).unlinked = true
+		q.scoreVisibleText(r.ID, unit.Title, clean)
+		q.get(r.ID).unlinked = true
 	}
 }
 

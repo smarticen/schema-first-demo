@@ -92,7 +92,7 @@ func (r ResourceSpec) InitialSQLiteMigration(override string) ([]byte, error) {
 	if err := r.ValidateCRUDColumns(); err != nil {
 		return nil, err
 	}
-	return RenderTemplate(override, "resource_migration.sql.tmpl", r)
+	return RenderTemplate(override, "sql/resource_migration.sql.tmpl", r)
 }
 
 func (s *ServiceModel) HasUniqueField() bool {

@@ -1,9 +1,11 @@
 package biz
 
 import (
-	"maps"
+	"cmp"
 	"slices"
 	"strings"
+
+	"github.com/samber/lo"
 
 	"example.com/wiki/app/internal/criteria"
 	"example.com/wiki/app/internal/vocabulary"
@@ -55,21 +57,16 @@ func (p *publicationPlan) resolver(t *blueprint) scopeResolver {
 		return &subjectValues{c.page.Attributes, c.page.Comparisons, c.schema, c.facts}
 	}}
 }
-func rule(field *property, rules map[string]string) string {
-	if field == nil {
-		return ""
-	}
-	if mode := rules[field.Key]; mode != "" {
-		return mode
-	}
-	return field.Comparison
+func (v *subjectValues) belongsTo(owner *property) bool {
+	return v != nil && v.schema != nil && v.schema.Id == owner.TargetType
 }
+
 func (r scopeResolver) subject(owner *property, key string) *subjectValues {
 	if owner == nil || key == "" || r.lookup == nil {
 		return nil
 	}
 	v := r.lookup(key)
-	if v == nil || v.schema == nil || v.schema.Id != owner.TargetType {
+	if !v.belongsTo(owner) {
 		return nil
 	}
 	return v
@@ -102,7 +99,7 @@ func (r scopeResolver) dynamicDomain(f *property, subject string) (vocabulary.Do
 	if field == nil || propertyControl(field) != "text" || field.RefRelationProp != "" {
 		return d, invalid("关联对象的候选清单已变更，请检查 " + f.Label)
 	}
-	d.Mode = rule(field, target.comparisons)
+	d.Mode = cmp.Or(target.comparisons[key], field.Comparison)
 	d.Catalog = target.attributes[key]
 	if d.Catalog == "" {
 		return d, invalid("关联对象未声明取值：" + f.Label)
@@ -110,20 +107,8 @@ func (r scopeResolver) dynamicDomain(f *property, subject string) (vocabulary.Do
 	return d, nil
 }
 
-// A page attribute or product label is never evidence for a particular
-// paragraph. Only a source-scoped row ("*") or the exact anchor may bind it.
-func (r scopeResolver) declaredOwners(attrs map[string]string) []string {
-	if relation := dimensions(r.schema).owner; relation != nil {
-		return choices(attrs[relation.Key])
-	}
-	return nil
-}
-
 func declaredScopes(snap Snapshot) (map[string][]*scope, error) {
-	value := snap.Attributes["@scopes"]
-	if value == "" {
-		value = snap.Attributes["scopes"]
-	}
+	value := cmp.Or(snap.Attributes["@scopes"], snap.Attributes["scopes"])
 	if value == "" {
 		return nil, nil
 	}
@@ -158,9 +143,14 @@ func (r scopeResolver) conditions(snap Snapshot, attrs map[string]string, anchor
 			}
 		}
 	}
-	owners := r.declaredOwners(attrs)
+	// Only explicit source and anchor rows can bind paragraph subjects.
+	owner := dimensions(r.schema).owner
+	var owners []string
+	if owner != nil {
+		owners = choices(attrs[owner.Key])
+	}
 	for _, one := range base {
-		if one.Subject != "" && dimensions(r.schema).owner != nil && !slices.Contains(owners, one.Subject) {
+		if one.Subject != "" && owner != nil && !slices.Contains(owners, one.Subject) {
 			return nil, invalid("该条目的适用对象未在本页实际关联")
 		}
 		if err = r.bind(one); err != nil {
@@ -190,10 +180,8 @@ func (r scopeResolver) narrow(rows, parents []*scope) ([]*scope, error) {
 func (r scopeResolver) identify(shape scopeShape, row *scope, parents []*scope) error {
 	if row.Subject == "" {
 		row.Subject = parents[0].Subject
-		for _, parent := range parents[1:] {
-			if parent.Subject != row.Subject {
-				return invalid("原稿涉及不同对象，请逐行指定适用对象")
-			}
+		if slices.ContainsFunc(parents[1:], func(parent *scope) bool { return parent.Subject != row.Subject }) {
+			return invalid("原稿涉及不同对象，请逐行指定适用对象")
 		}
 		return nil
 	}
@@ -201,11 +189,10 @@ func (r scopeResolver) identify(shape scopeShape, row *scope, parents []*scope) 
 		return invalid("请先定义适用对象的关联属性")
 	}
 	ref, err := r.resolve(shape.owner, row.Subject)
-	if err != nil {
-		return err
+	if err == nil {
+		row.Subject = ref
 	}
-	row.Subject = ref
-	return nil
+	return err
 }
 
 // Each surviving parent contributes one complete tuple. Inheriting the first
@@ -231,10 +218,7 @@ func (r scopeResolver) within(shape scopeShape, row *scope, parents []*scope) []
 }
 
 func (r scopeResolver) narrowValues(shape scopeShape, row, parent *scope) (map[string]string, bool) {
-	fields := maps.Clone(parent.Values)
-	if fields == nil {
-		fields = map[string]string{}
-	}
+	fields := lo.Assign(parent.Values)
 	for key, value := range row.Values {
 		field := shape.axes[key]
 		if !criteria.ValidLiteral(field, value) {
@@ -250,34 +234,24 @@ func (r scopeResolver) narrowValues(shape scopeShape, row, parent *scope) (map[s
 }
 
 func inheritFlag(parent, add, remove []string, values map[string]string) []string {
-	result := slices.Clone(parent)
-	for _, key := range add {
-		result = uniqueAppend(result, key)
-	}
-	result = slices.DeleteFunc(result, func(k string) bool { return slices.Contains(remove, k) || values[k] != "" })
+	result := lo.Without(lo.Union(parent, add), remove...)
+	result = slices.DeleteFunc(result, func(k string) bool { return values[k] != "" })
 	slices.Sort(result)
-	return result
+	return nilIfEmpty(result)
 }
 
 func validFlags(shape scopeShape, row, parent *scope) bool {
 	if len(row.Unrestricted)+len(row.Unknown) == 0 {
 		return true
 	}
-	seen := map[string]bool{}
-	for _, key := range row.Unrestricted {
-		if _, ok := parent.Values[key]; ok || slices.Contains(parent.Unknown, key) {
-			return false
-		}
-	}
-	for _, list := range [][]string{row.Unrestricted, row.Unknown} {
-		for _, key := range list {
-			if _, present := row.Values[key]; present || shape.axes[key] == nil || seen[key] {
-				return false
-			}
-			seen[key] = true
-		}
-	}
-	return true
+	flags := slices.Concat(row.Unrestricted, row.Unknown)
+	return len(lo.Keyify(flags)) == len(flags) && !lo.Some(row.Unrestricted, parent.Unknown) &&
+		lo.EveryBy(flags, func(k string) bool { return shape.axes[k] != nil && !lo.HasKey(row.Values, k) }) &&
+		lo.EveryBy(row.Unrestricted, func(k string) bool { return !lo.HasKey(parent.Values, k) })
+}
+
+func boundAxes(row *scope) []string {
+	return append(lo.Keys(row.Values), row.Unrestricted...)
 }
 
 func (r scopeResolver) bind(row *scope) error {
@@ -289,12 +263,7 @@ func (r scopeResolver) bind(row *scope) error {
 	if !validFlags(shape, row, &scope{}) {
 		return invalid("适用条件缺失或重复，请检查原稿")
 	}
-	for key := range row.Values {
-		if err := r.bindAxis(row, key, shape.axes[key]); err != nil {
-			return err
-		}
-	}
-	for _, key := range row.Unrestricted {
+	for _, key := range boundAxes(row) {
 		if err := r.bindAxis(row, key, shape.axes[key]); err != nil {
 			return err
 		}
@@ -317,7 +286,13 @@ func (r scopeResolver) bindAxis(row *scope, key string, f *property) error {
 	if !r.addContext(row, f, d) {
 		return invalid("缺少关联清单的原文依据，请检查 " + key)
 	}
-	bindDomain(row, key, d)
+	// Literal is currently the only accepted mode and is implicit on the wire.
+	if d.Catalog != "" {
+		if row.Catalogs == nil {
+			row.Catalogs = map[string]string{}
+		}
+		row.Catalogs[key] = d.Catalog
+	}
 	return nil
 }
 
@@ -329,38 +304,16 @@ func (r scopeResolver) addContext(row *scope, f *property, d vocabulary.Domain) 
 	}
 	_, field, _ := strings.Cut(f.RefRelationProp, ".")
 	target := r.lookup(row.Subject)
-	supported := map[string]bool{}
-	for _, fact := range target.facts {
-		if fact == nil || fact.Key != field || len(fact.Evidence) != 1 {
-			continue
-		}
-		if _, _, anchor := splitRef(fact.Evidence[0]); !strings.HasPrefix(anchor, "field/") {
-			continue
-		}
-		for _, value := range choices(fact.Value) {
-			supported[value] = true
-		}
-		row.ContextEvidence = uniqueAppend(row.ContextEvidence, fact.Evidence[0])
+	var supported []string
+	source := servingTopic{facts: target.facts}
+	for raw, ref := range source.fieldEvidence(field) {
+		supported = append(supported, choices(raw)...)
+		row.ContextEvidence = uniqueAppend(row.ContextEvidence, ref)
 	}
 	values := choices(d.Catalog)
-	return len(values) != 0 && !slices.ContainsFunc(values, func(value string) bool { return !supported[value] })
+	return len(values) != 0 && lo.Every(supported, values)
 }
 
-func bindDomain(row *scope, key string, d vocabulary.Domain) {
-	if d.Catalog != "" {
-		if row.Catalogs == nil {
-			row.Catalogs = map[string]string{}
-		}
-		row.Catalogs[key] = d.Catalog
-	}
-	if d.Mode == "" || d.Mode == vocabulary.Literal {
-		return
-	}
-	if row.Comparisons == nil {
-		row.Comparisons = map[string]string{}
-	}
-	row.Comparisons[key] = d.Mode
-}
 func scopeDomain(row *scope, key string) vocabulary.Domain {
 	return vocabulary.Domain{Mode: row.Comparisons[key], Catalog: row.Catalogs[key]}
 }

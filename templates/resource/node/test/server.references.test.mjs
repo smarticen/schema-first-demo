@@ -109,8 +109,22 @@ test("all resource handlers share one database and enforce live references", (t)
 
 if (driver) {
   test("a missing or incompatible server URL cannot silently select a local file", async () => {
-    await assert.rejects(openResource(""), /SF_DATABASE_URL/);
-    await assert.rejects(openResource("invalid://localhost/wrong"), /SF_DATABASE_URL/);
+    await assert.rejects(openResource("", standalone.schema), /SF_DATABASE_URL/);
+    await assert.rejects(openResource("invalid://localhost/wrong", standalone.schema), /SF_DATABASE_URL/);
+  });
+} else {
+  test("SQLite uses one application file unless SF_DATABASE is set", async (t) => {
+    const previous = process.env.SF_DATABASE;
+    t.after(() => {
+      if (previous === undefined) delete process.env.SF_DATABASE;
+      else process.env.SF_DATABASE = previous;
+    });
+    delete process.env.SF_DATABASE;
+    const defaults = await import("../.build/server/config.js?default");
+    assert.equal(defaults.config.database, "../data/resources.db");
+    process.env.SF_DATABASE = "custom.db";
+    const explicit = await import("../.build/server/config.js?explicit");
+    assert.equal(explicit.config.database, "custom.db");
   });
 }
 

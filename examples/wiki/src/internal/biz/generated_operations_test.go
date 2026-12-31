@@ -72,3 +72,22 @@ func TestScopedRevisionUsesNamedKeys(t *testing.T) {
 		t.Fatalf("revision argument %+v result %+v error %v", q.arg, row, err)
 	}
 }
+
+func TestProjectionChecksCountsAndWithholdsRawProblems(t *testing.T) {
+	const max = 1<<31 - 1
+	summary, err := ops.ProjectSpaceSummaries(queries.SpaceSummariesRow{Count: max})
+	if err != nil || summary.Members != max {
+		t.Fatalf("max member count = %+v, %v", summary, err)
+	}
+	for _, n := range []int64{max + 1, -max - 2} {
+		if out, err := ops.ProjectFrequentEntities(queries.FrequentEntitiesRow{N: n}); err == nil || out != nil {
+			t.Fatalf("unexpected result for %d references: %+v, %v", n, out, err)
+		}
+	}
+	issue, err := ops.ProjectVisibleConnectorIssues(queries.VisibleConnectorIssuesRow{
+		ExternalID: "doc", Detail: "private upstream detail", UpdatedAt: "now",
+	})
+	if err != nil || issue.ExternalId != "doc" || issue.Updated != "now" || issue.Reason != "" {
+		t.Fatalf("unfiltered connector problem = %+v, %v", issue, err)
+	}
+}

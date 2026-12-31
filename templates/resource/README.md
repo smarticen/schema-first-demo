@@ -7,7 +7,7 @@ sf doctor
 sf dev
 ```
 
-Open [the app](http://127.0.0.1:8000/). For hot reload, run `npm --prefix web run dev` in a second terminal. Use `PORT` and `SF_HOST` to configure the server. `SF_DATABASE` selects the local SQLite file. Keep `SF_DEV_LOCAL` disabled outside local development. Set `SF_API_TOKEN` for the sample bearer identity and replace the identity provider before deployment.
+Open [the app](http://127.0.0.1:8000/). For hot reload, run `npm --prefix web run dev` in a second terminal. Use `PORT` and `SF_HOST` to configure the server. All resources share `../data/resources.db` relative to the server working directory (`web/` under `sf dev`). Set `SF_DATABASE` to select a different SQLite file. Keep `SF_DEV_LOCAL` disabled outside local development. Set `SF_API_TOKEN` for the sample bearer identity and replace the identity provider before deployment.
 
 ## Make changes
 
@@ -34,11 +34,9 @@ npm --prefix web test
 
 ## SQLite migrations
 
-New tables record their field names and Protobuf types in `__sf_resource_types`. Startup checks both this record and the physical columns. SQLite stores `int64` and `uint64` as signed integers, so reading an old `-1` as unsigned would produce `18446744073709551615`. A missing or mismatched record blocks startup.
+SQLite records each table’s field names and Protobuf types in `__sf_resource_types`. Startup checks this record and the physical columns. SQLite stores both `int64` and `uint64` as signed integers, so reading a stored `-1` as unsigned would produce `18446744073709551615`. If an existing table has missing or mismatched metadata, startup stops without changing the database.
 
-When upgrading an older starter, merge `web/server/schema.ts` and the initialization changes in `web/server/resource-store.ts` from a freshly generated TypeScript resource project. `sf generate` preserves application-owned server files.
-
-1. Stop all writers and back up the database. Compare the previous deployed `.proto` with the proposed one. For a legacy database without metadata, recover the original field types before proceeding.
-2. Run `sf generate` and then `node web/.build/server/schema.js` from the project root. The command prints the catalog DDL and the expected `INSERT` for review. It opens no database.
-3. In your migration tool, use a single transaction for any column changes, data conversion, and the printed SQL. For an existing metadata row, remove only the matching row using both `table_name` and the reviewed old `field_types` in the `WHERE` clause. Require exactly one match. Skip removal on a legacy database. The printed `INSERT` refuses to overwrite a conflicting record.
-4. Verify representative values on a migrated copy before applying the migration and restarting the service. A signature change alone cannot convert data.
+1. Stop all writers, back up the database and compare the deployed Protobuf contract with the proposed one. If metadata is missing, restore a verified backup before continuing.
+2. Run `sf generate` and then `node web/.build/server/schema.js` from the project root. The command prints the catalog DDL and each table’s expected `INSERT` for review. It opens no database.
+3. In a single transaction, migrate the columns and convert existing values. For each changed table, delete the metadata row only if both `table_name` and the reviewed `field_types` match. Require exactly one deletion, then run the corresponding `INSERT`. Roll back on any mismatch or conflict.
+4. Verify representative values on a migrated copy before applying the migration and restarting the service. Changing a type signature alone cannot convert data.

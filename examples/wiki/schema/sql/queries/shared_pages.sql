@@ -28,9 +28,6 @@ SELECT p.source_id,p.page_id,p.cursor,p.page_version,p.schema_id,p.schema_versio
 -- name: CurrentSources :many
 SELECT id,sync_cursor FROM sources WHERE status=1 AND space_id=sqlc.arg('space_id');
 
--- name: ResolveTitle :many
-SELECT id,title FROM wiki_pages WHERE space_id=sqlc.arg('space_id') AND status=1 AND schema_id=sqlc.arg('schema_id') ORDER BY page_key;
-
 -- name: RemoveIssuePage :exec
 DELETE FROM governance_issues WHERE space_id=sqlc.arg('space_id') AND page_key=sqlc.arg('page_key');
 
@@ -39,9 +36,6 @@ DELETE FROM publications WHERE page_id=sqlc.arg('page_id');
 
 -- name: InitializePage :exec
 UPDATE wiki_pages SET schema_id=sqlc.arg('schema_id'),identity_key=sqlc.arg('identity_key'),entries=sqlc.arg('entries'),topic_id=sqlc.arg('topic_id'),quality='current' WHERE id=sqlc.arg('id');
-
--- name: SourceChildren :many
-SELECT source_id,external_id FROM connector_items WHERE parent_id=sqlc.arg('parent_id') AND state='active';
 
 -- name: PublishedReferences :many
 SELECT source_id,cursor,page_key,anchor FROM entry_evidence WHERE space_id=sqlc.arg('space_id');

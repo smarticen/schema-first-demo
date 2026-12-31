@@ -1,3 +1,5 @@
+import { composingKey } from "./capturedInput";
+import { equalFlat } from "lib0/array";
 import { atBlock, orderedBlocks } from "../data/blockOrder";
 import { liveTables } from "../data/liveTable";
 import {
@@ -55,29 +57,7 @@ export function visualRange(
 // selection could otherwise become invisible but still delete source rows.
 export function selectionVisible(all: Block[], range: Range) {
   const now = visualRange(all, range.anchor, range.end);
-  return (
-    now?.nodes.length === range.nodes.length &&
-    range.nodes.every((node, i) => now.nodes[i] === node)
-  );
-}
-
-function current(
-  edit: Editing,
-  box: HTMLTextAreaElement,
-  includeCells = false,
-) {
-  if (includeCells && box.matches(".live-table textarea[data-cell]")) {
-    const id = box.closest("tr")?.querySelector("textarea")?.id;
-    return readBlock(
-      orderedBlocks(edit.blocks).find((row) => "block-" + row.get("id") === id),
-    );
-  }
-  const index = Number(box.dataset.blockIndex);
-  if (!Number.isInteger(index) || index < 0 || index >= edit.blocks.length)
-    return;
-  const node = atBlock(edit.blocks, index);
-  const entry = readBlock(node);
-  if (entry && box.id === "block-" + entry.id) return entry;
+  return !!now && equalFlat(range.nodes, now.nodes);
 }
 
 export function useBlockSelection(edit: Options) {
@@ -104,6 +84,16 @@ export function useBlockSelection(edit: Options) {
     return () => doc?.off("update", disarm);
   }, [blocks, writable]);
 
+  function current(box: EventTarget | null, cells = !!range) {
+    if (!(box instanceof HTMLTextAreaElement)) return;
+    const index = Number(
+      box.dataset.blockIndex ?? (cells ? box.dataset.rowIndex : undefined),
+    );
+    if (!Number.isInteger(index) || index < 0 || index >= blocks.length) return;
+    const entry = readBlock(atBlock(blocks, index));
+    if (entry && (box.dataset.rowId ?? box.id) === "block-" + entry.id)
+      return entry;
+  }
   function choose(anchor: Block, end: Block, step: -1 | 0 | 1 = 0) {
     const next = visualRange(orderedBlocks(blocks), anchor, end, step);
     if (next || !step) select(next);
@@ -139,7 +129,7 @@ export function useBlockSelection(edit: Options) {
   function paste(event: ClipboardEvent) {
     const box = event.target;
     if (!writable || !(box instanceof HTMLTextAreaElement)) return;
-    const entry = current(edit, box, !!range);
+    const entry = current(box);
     const raw = event.clipboardData.getData("text/plain");
     if (!entry || !raw || (!range && entry.kind === "代码")) return;
     const lines = raw.split(/\r\n?|\n/);
@@ -162,14 +152,9 @@ export function useBlockSelection(edit: Options) {
   function pointer(event: MouseEvent) {
     const box = event.target;
     const active = document.activeElement;
-    if (
-      event.shiftKey &&
-      box instanceof HTMLTextAreaElement &&
-      active instanceof HTMLTextAreaElement &&
-      active !== box
-    ) {
-      const a = current(edit, active, true),
-        b = current(edit, box, true);
+    if (event.shiftKey && active !== box) {
+      const a = current(active, true),
+        b = current(box, true);
       if (a && b) {
         event.preventDefault();
         choose(range?.anchor ?? a.node, b.node);
@@ -182,22 +167,14 @@ export function useBlockSelection(edit: Options) {
     const box = event.target;
     if (
       !(box instanceof HTMLTextAreaElement) ||
-      event.nativeEvent.isComposing ||
-      event.nativeEvent.keyCode === 229
-    ) {
-      disarm();
-      return;
-    }
-    const entry = current(edit, box, !!range);
+      composingKey(event.nativeEvent)
+    )
+      return disarm();
+    const entry = current(box);
     if (!entry) return disarm();
     const command = event.ctrlKey || event.metaKey;
-    const key = event.key;
-    if (
-      command &&
-      !event.altKey &&
-      !event.shiftKey &&
-      key.toLowerCase() === "a"
-    ) {
+    const { key, altKey, shiftKey } = event;
+    if (command && !altKey && !shiftKey && key.toLowerCase() === "a") {
       event.preventDefault();
       if (event.repeat) return;
       const allText =
@@ -219,7 +196,7 @@ export function useBlockSelection(edit: Options) {
     const boundary = up
       ? box.selectionStart === 0
       : box.selectionEnd === box.value.length;
-    if (!command && event.shiftKey && (up || down) && (range || boundary)) {
+    if (!command && shiftKey && (up || down) && (range || boundary)) {
       event.preventDefault();
       event.stopPropagation();
       choose(
@@ -230,18 +207,15 @@ export function useBlockSelection(edit: Options) {
       return;
     }
     if (!range) return;
-    if (key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      select(undefined);
-    } else if (
-      writable &&
-      (key === "Delete" || key === "Backspace" || key === "Enter")
+    if (
+      key === "Escape" ||
+      (writable && ["Delete", "Backspace", "Enter"].includes(key))
     ) {
       event.preventDefault();
       event.stopPropagation();
-      replace(key === "Enter" ? [""] : []);
-    } else if (writable && !command && !event.altKey && key.length === 1) {
+      if (key === "Escape") select(undefined);
+      else replace(key === "Enter" ? [""] : []);
+    } else if (writable && !command && !altKey && key.length === 1) {
       event.preventDefault();
       replace([key]);
     } else if (

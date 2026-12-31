@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"schema-first-demo/templates"
 )
@@ -24,10 +23,6 @@ func ExportTemplates(outDir string, exportLayout bool) error {
 	}
 	count := 0
 	err = templates.Walk(root, func(rel string, raw []byte) error {
-		if !exportLayout {
-			// The first directory groups built-ins by target, outside the override key.
-			_, rel, _ = strings.Cut(rel, "/")
-		}
 		dst := filepath.Join(absOut, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return err
@@ -42,13 +37,13 @@ func ExportTemplates(outDir string, exportLayout bool) error {
 	if exportLayout {
 		fmt.Printf("Customize and use with: sf new my-app -r %s --module example.com/my-app\n", outDir)
 	} else {
-		fmt.Printf("Override any *.tmpl file in %s and run `sf generate`.\n", outDir)
+		fmt.Printf("Edit *.tmpl or *.partial files under %s, keeping their target directories.\n", outDir)
 	}
 	return nil
 }
 
 // InitCustomTemplate scaffolds a starter custom template directory demonstrating
-// project-level and per-service (__service__) templates driven by sf.v1 options.
+// project-level and per-service (__service__) templates driven by sf.arch.v2 options.
 func InitCustomTemplate(outDir string) error {
 	absOut, err := filepath.Abs(outDir)
 	if err != nil {

@@ -96,6 +96,9 @@ func (d *Data) QueryContext(ctx context.Context, query string, args ...any) (*sq
 // reconnect. Explicit modernc.org/sqlite options take precedence.
 func sqliteSource(source string) (string, error) {
 	path, raw, _ := strings.Cut(source, "?")
+	if err := ensureSQLiteDir(path); err != nil {
+		return "", err
+	}
 	options, err := url.ParseQuery(raw)
 	if err != nil {
 		return "", err
@@ -144,16 +147,18 @@ func NewData(c *conf.Data) (*Data, func(), error) {
 	dc := c.GetDatabase()
 	driver := dc.GetDriver()
 	source := dc.GetSource()
- {{if .SQLCAlternative}}if driver=="postgres"{driver="pgx"}
- if driver!=""&&driver!="sqlite"&&driver!="pgx"{return nil,nil,fmt.Errorf("unsupported database driver %q",driver)}{{end}}
-	if driver == ""{{if eq .DB "postgres"}} || driver == "postgres"{{end}} {
+{{if .SQLCAlternative}}	switch driver {
+	case "", "sqlite":
+		driver = "sqlite"
+	case "postgres", "pgx":
+		driver = "pgx"
+	default:
+		return nil, nil, fmt.Errorf("unsupported database driver %q", driver)
+	}
+{{else}}	if driver == ""{{if eq .DB "postgres"}} || driver == "postgres"{{end}} {
 		driver = "{{if eq .DB "postgres"}}pgx{{else}}{{.DB}}{{end}}"
 	}
-{{if eq .DB "sqlite"}}	if driver == "sqlite" {
-		path, _, _ := strings.Cut(source, "?")
-		if err := ensureSQLiteDir(path); err != nil {
-			return nil, nil, err
-		}
+{{end}}{{if eq .DB "sqlite"}}	if driver == "sqlite" {
 		var err error
 		source, err = sqliteSource(source)
 		if err != nil {

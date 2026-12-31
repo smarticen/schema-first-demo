@@ -17,6 +17,7 @@ type Operation struct {
 	Service, Method, Input, Output        string
 	Kind, ScopeField, DeliveryGuard, View string
 	Invalidates, Projection               []string
+	Compose                               *QueryPlan `json:",omitempty"`
 }
 
 // InputOperations excludes imported services that participate in validation
@@ -44,7 +45,7 @@ func (arch *Architecture) resolveOperations() error {
 			if cell.Internal || md.IsStreamingClient() || md.IsStreamingServer() {
 				return fmt.Errorf("%s: operation requires a public unary RPC", md.FullName())
 			}
-			op, err := parseOperation(md, port.Operation)
+			op, err := parseOperation(md, port)
 			if err != nil {
 				return fmt.Errorf("%s: operation: %w", md.FullName(), err)
 			}
@@ -54,6 +55,7 @@ func (arch *Architecture) resolveOperations() error {
 				}
 				views[op.View] = md.FullName()
 			}
+			op.Compose = cell.Queries[op.Method]
 			arch.Operations = append(arch.Operations, op)
 		}
 	}
@@ -74,13 +76,13 @@ func (arch *Architecture) resolveOperations() error {
 	return nil
 }
 
-func parseOperation(md protoreflect.MethodDescriptor, spec *v2.OperationSpec) (Operation, error) {
+func parseOperation(md protoreflect.MethodDescriptor, port *v2.PortOptions) (Operation, error) {
 	// collectInputs already validates the effective scope path against the request.
-	policy, _ := sfopts.EffectiveMethodOptions(md)
+	spec := port.Operation
 	op := Operation{
 		Service: string(md.Parent().FullName()), Method: string(md.Name()),
 		Input: string(md.Input().FullName()), Output: string(md.Output().FullName()),
-		ScopeField: policy.GetAuth().GetScopeField(), DeliveryGuard: spec.DeliveryGuard,
+		ScopeField: port.GetPolicy().GetAuth().GetScopeField(), DeliveryGuard: spec.DeliveryGuard,
 		View: spec.View, Projection: slices.Clone(spec.Projection), Invalidates: slices.Clone(spec.Invalidates),
 	}
 	if op.DeliveryGuard != "" && !protoreflect.Name(op.DeliveryGuard).IsValid() {

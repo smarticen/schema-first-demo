@@ -1,8 +1,7 @@
 package integration
 
 import (
-	"net/http"
-	"net/http/httptest"
+	"context"
 	"net/url"
 	"sync"
 	"testing"
@@ -49,13 +48,10 @@ func TestSearchStopsAfterSessionLogout(t *testing.T) {
 
 	loggedOut := make(chan error, 1)
 	var once sync.Once
-	encoder := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		once.Do(func() { loggedOut <- s.work.Logout(r.Context(), session) })
-		_, _ = w.Write([]byte(`{"vectors":[[1,0]]}`))
-	}))
-	defer encoder.Close()
-	t.Setenv("WIKI_EMBED_URL", encoder.URL)
-	t.Setenv("WIKI_EMBED_MODEL", "logout-test")
+	useLiteRTStub(t, "logout-test", func(ctx context.Context, _ string, _ int) []float64 {
+		once.Do(func() { loggedOut <- s.work.Logout(ctx, session) })
+		return []float64{1, 0}
+	})
 	response, err := s.work.SearchKnowledge(search, req)
 	select {
 	case logoutErr := <-loggedOut:

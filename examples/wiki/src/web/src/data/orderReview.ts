@@ -3,7 +3,6 @@ import type {
   MetaSchema,
   OrderedRange,
   OrderedBranch,
-  OrderedSet,
   PropertyDef,
 } from "@gen/metaschema/v1/metaschema_pb";
 import { collections } from "./orderDraft";
@@ -39,15 +38,20 @@ function source(model: MetaSchema, field: PropertyDef) {
     "关联待核对"
   );
 }
-function scope(label: string, set: OrderedSet, branch: OrderedBranch): Scope {
+function scope(
+  label: string,
+  collection: string,
+  owner = "",
+  branch?: OrderedBranch,
+): Scope {
   return {
     label,
-    owner: set.ownerId,
-    collection: set.label,
-    branch: branch.label,
+    owner,
+    collection,
+    branch: branch?.label || "",
     source: "",
-    revision: branch.revision,
-    order: branch.members.map((m) => m.id),
+    revision: branch?.revision || 0,
+    order: branch?.members.map((m) => m.id) || [],
     bounds: [],
     members: new Map(),
   };
@@ -59,7 +63,7 @@ function scopes(item: MetaSchema, types: MetaSchema[]) {
   for (const set of item.orderedSets) {
     for (const branch of set.branches) {
       const key = JSON.stringify(["order", set.ownerId, set.id, branch.id]);
-      const group = scope("分支顺序", set, branch);
+      const group = scope("分支顺序", set.label, set.ownerId, branch);
       for (const m of branch.members) group.members.set(m.id, m.label);
       results.set(key, group);
     }
@@ -76,14 +80,7 @@ function scopes(item: MetaSchema, types: MetaSchema[]) {
         field.ownerRelation,
       ]);
       results.set(key, {
-        label: field.label,
-        owner: "",
-        collection: [...names].join(" / "),
-        branch: "",
-        order: [],
-        revision: 0,
-        members: new Map(),
-        bounds: [],
+        ...scope(field.label, [...names].join(" / ")),
         source: source(item, field),
       });
     }
@@ -100,7 +97,8 @@ function scopes(item: MetaSchema, types: MetaSchema[]) {
         r.setId,
         r.branchId,
       ]);
-      const group = results.get(key) ?? scope(field.label, set, branch);
+      const group =
+        results.get(key) ?? scope(field.label, set.label, set.ownerId, branch);
       group.source = source(item, field);
       group.bounds.push(
         endpoint(r.lower, true, branch) +

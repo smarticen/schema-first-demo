@@ -90,7 +90,7 @@ func syncOptionSchema(root, name, module string) error {
 		}
 		raw = bytes.Replace(raw, []byte(prefix), []byte(`option go_package = "`+module+"/api/"), 1)
 	}
-	dst := filepath.Join(root, protoPaths(root).deps, name)
+	dst := filepath.Join(root, standardProto.deps, name)
 	if existing, err := os.ReadFile(dst); err == nil && bytes.Equal(existing, raw) {
 		return nil
 	}
@@ -100,82 +100,17 @@ func syncOptionSchema(root, name, module string) error {
 	return os.WriteFile(dst, raw, 0644)
 }
 
-func SyncSFOptionsProto(projectDir, goModule string) error {
-	return syncOptionSchema(projectDir, "sf/v1/options.proto", goModule)
-}
+const (
+	archProto   = "sf/arch/v2/arch.proto"
+	errorsProto = "errors/errors.proto"
+)
 
-func SyncSFArchProto(projectDir, goModule string) error {
-	return syncOptionSchema(projectDir, "sf/arch/v2/arch.proto", goModule)
-}
-
-func SyncKratosErrorsProto(projectDir string) error {
-	return syncOptionSchema(projectDir, "errors/errors.proto", "")
-}
-
-// SyncCompileTimeProtos installs the upstream option schemas consumed by code generation.
+// SyncCompileTimeProtos installs the architecture and Kratos option schemas.
 func SyncCompileTimeProtos(projectDir, goModule string) error {
-	if err := SyncSFOptionsProto(projectDir, goModule); err != nil {
+	if err := syncOptionSchema(projectDir, archProto, goModule); err != nil {
 		return err
 	}
-	if err := SyncSFArchProto(projectDir, goModule); err != nil {
-		return err
-	}
-	return SyncKratosErrorsProto(projectDir)
-}
-
-const bufProtovalidateDep = "buf.build/bufbuild/protovalidate"
-
-// EnsureBufProtovalidateDep adds the Protovalidate BSR module to buf.yaml deps when it is missing,
-// so existing projects receive the dependency required by buf/validate/validate.proto imports.
-// It reports whether buf.yaml was modified.
-func EnsureBufProtovalidateDep(projectDir string) (bool, error) {
-	path := filepath.Join(projectDir, "buf.yaml")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return false, nil
-		}
-		return false, err
-	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		return false, fmt.Errorf("parse %s: %w", path, err)
-	}
-	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return false, fmt.Errorf("expected a mapping in %s", path)
-	}
-	root := doc.Content[0]
-	var deps *yaml.Node
-	for i := 0; i < len(root.Content); i += 2 {
-		if root.Content[i].Value == "deps" {
-			deps = root.Content[i+1]
-			break
-		}
-	}
-	if deps == nil {
-		deps = &yaml.Node{Kind: yaml.SequenceNode}
-		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "deps"}, deps)
-	}
-	if deps.Kind != yaml.SequenceNode {
-		return false, fmt.Errorf("expected a list in %s deps", path)
-	}
-	for _, dep := range deps.Content {
-		module, _, _ := strings.Cut(dep.Value, ":")
-		if module == bufProtovalidateDep {
-			return false, nil
-		}
-	}
-	deps.Content = append(deps.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: bufProtovalidateDep})
-	var encoded strings.Builder
-	encoder := yaml.NewEncoder(&encoded)
-	encoder.SetIndent(2)
-	if err := encoder.Encode(&doc); err != nil {
-		return false, err
-	}
-	if err := encoder.Close(); err != nil {
-		return false, err
-	}
-	return true, os.WriteFile(path, []byte(encoded.String()), 0644)
+	return syncOptionSchema(projectDir, errorsProto, "")
 }
 
 // bufLockNeedsUpdate reports whether buf.lock is missing or lacks a declared module.

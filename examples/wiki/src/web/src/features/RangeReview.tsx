@@ -46,7 +46,10 @@ export function RangeReview({
   const page = useOrderPage(groups, "复核项");
   if (!groups.length) return null;
   return (
-    <section className="review-ranges" aria-label="范围复核">
+    <section
+      className="my-section-sm field-grid gap-control"
+      aria-label="范围复核"
+    >
       <h3>复核覆盖范围</h3>
       {page.controls}
       {page.entries.map(({ value: { key, a, b, group, from } }) => {

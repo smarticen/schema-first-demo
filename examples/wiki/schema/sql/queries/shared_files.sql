@@ -11,9 +11,6 @@ INSERT INTO file_revisions(source_id,cursor,space_id,filename,mime_type,digest,p
 SELECT f.filename,f.mime_type,f.digest,length(o.content) FROM file_revisions f JOIN document_objects o ON f.space_id=o.space_id AND f.digest=o.digest
 WHERE f.space_id=sqlc.arg('space_id') AND f.source_id=sqlc.arg('source_id') AND f.cursor=sqlc.arg('cursor');
 
--- name: UpdateOriginal :exec
-UPDATE sources SET config=sqlc.arg('config'),sync_cursor=sqlc.arg('sync_cursor'),updated_at=sqlc.arg('updated_at') WHERE id=sqlc.arg('id') AND space_id=sqlc.arg('space_id') AND status=1;
-
 -- name: RoutePointers :many
 SELECT p.source_id,p.route_key,p.page_id,p.cursor,p.page_version,p.schema_id,p.schema_version FROM publication_routes p JOIN sources s ON s.id=p.source_id WHERE s.status=1 AND s.space_id=sqlc.arg('space_id');
 

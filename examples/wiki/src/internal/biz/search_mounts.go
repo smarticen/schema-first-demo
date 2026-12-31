@@ -3,6 +3,8 @@ package biz
 import (
 	"context"
 
+	"github.com/samber/lo"
+
 	ops "example.com/wiki/gen/operations"
 	queries "example.com/wiki/internal/queries"
 )
@@ -14,38 +16,28 @@ func (q *searchSet) mediaVectors(ctx context.Context) error {
 		return nil
 	}
 	q.mountScores = map[int64]map[string]float64{}
-	return readRows(ops.SpaceID(q.req.SpaceId).MatchMediaEmbeddings(ctx, q.db.Q(ctx), q.model)).each(func(record queries.MatchMediaEmbeddingsRow) error {
-		var id int64
-		var ref string
-		var blob []byte
-		id, ref, blob = record.ChunkID, record.AssetRef, record.Embedding
-		score := cosine(q.semantic, decodeVector(blob))
-		if score >= q.threshold {
+	return readRows(ops.SpaceID(q.req.SpaceId).MatchMediaEmbeddings(ctx, q.db.Q(ctx), q.model)).visit(func(row queries.MatchMediaEmbeddingsRow) {
+		if score := cosine(q.semantic, decodeVector(row.Embedding)); score >= q.threshold {
+			id := row.ChunkID
 			q.get(id)
 			if q.mountScores[id] == nil {
 				q.mountScores[id] = map[string]float64{}
 			}
-			q.mountScores[id][ref] = score
+			q.mountScores[id][row.AssetRef] = score
 		}
-		return nil
 	})
 }
 
 func (q *searchSet) rankMedia(row *scored) {
 	scores := q.mountScores[row.id]
-	if len(scores) == 0 {
+	if len(scores) == 0 || len(row.hit.AssetIds) == 0 {
 		return
 	}
-	best := 0.0
-	for _, ref := range row.hit.AssetIds {
-		if scores[ref] > best {
-			best = scores[ref]
-			if row.visual == 0 {
-				row.closest = ref
-			}
+	ref := lo.MaxBy(row.hit.AssetIds, func(a, b string) bool { return scores[a] > scores[b] })
+	if best := scores[ref]; best > 0 {
+		if row.visual == 0 {
+			row.closest = ref
 		}
-	}
-	if best > 0 {
 		row.semantic = max(row.semantic, best)
 		preferImage(row.hit.AssetIds, row.closest)
 	}

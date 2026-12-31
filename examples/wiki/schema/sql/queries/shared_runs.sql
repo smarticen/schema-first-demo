@@ -1,13 +1,13 @@
 -- name: StartRefreshRun :exec
 INSERT INTO refresh_runs(id,space_id,phase,state,started_at) VALUES(sqlc.arg('id'),sqlc.arg('space_id'),sqlc.arg('phase'),sqlc.arg('state'),sqlc.arg('started_at'));
 
--- name: SetSourceProgress :execresult
+-- name: SetSourceProgress :execrows
 UPDATE refresh_runs SET source_results=sqlc.arg('source_results') WHERE id=sqlc.arg('id') AND space_id=sqlc.arg('space_id') AND state='running';
 
--- name: SetRunPhase :execresult
+-- name: SetRunPhase :execrows
 UPDATE refresh_runs SET phase=sqlc.arg('phase') WHERE id=sqlc.arg('id') AND space_id=sqlc.arg('space_id') AND state='running';
 
--- name: CheckpointRun :execresult
+-- name: CheckpointRun :execrows
 UPDATE refresh_runs SET changed_count=sqlc.arg('changed_count'),withdrawn_count=sqlc.arg('withdrawn_count'),publication_count=publication_count+1,phase='publish'
 WHERE id=sqlc.arg('id') AND space_id=sqlc.arg('space_id') AND state='running' AND publication_count=sqlc.arg('publication_count');
 
@@ -31,7 +31,7 @@ FROM refresh_runs WHERE space_id=sqlc.arg('space_id') ORDER BY started_at DESC,i
 -- name: ListFailedSources :many
 SELECT source_id FROM refresh_failures WHERE run_id=sqlc.arg('run_id');
 
--- name: IssueEmailAction :execresult
+-- name: IssueEmailAction :execrows
 INSERT INTO email_actions(email,purpose,digest,expires) SELECT email,sqlc.arg('purpose'),sqlc.arg('digest'),unixepoch()+1800 FROM accounts WHERE accounts.email=sqlc.arg('email') ON CONFLICT(email,purpose) DO UPDATE SET digest=excluded.digest,expires=excluded.expires WHERE email_actions.expires<=unixepoch()+1770;
 
 -- name: ConsumeEmailAction :one
@@ -40,7 +40,7 @@ DELETE FROM email_actions WHERE digest=sqlc.arg('digest') AND purpose=sqlc.arg('
 -- name: ResetVerifier :exec
 UPDATE accounts SET verifier=sqlc.arg('verifier') WHERE email=sqlc.arg('email');
 
--- name: PromoteQueuedRun :execresult
+-- name: PromoteQueuedRun :execrows
 UPDATE refresh_runs SET phase='sync' WHERE id=sqlc.arg('id') AND space_id=sqlc.arg('space_id') AND state='running' AND phase='queued';
 
 -- name: AbandonRun :exec

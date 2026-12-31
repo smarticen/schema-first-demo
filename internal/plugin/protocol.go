@@ -21,6 +21,16 @@ import (
 // Unlike Options.Run, it can supply import mappings *before* Options.New, so
 // schemas targeting other languages don't need dummy Go package annotations.
 func RunPortable(options protogen.Options, generate func(*protogen.Plugin) error) error {
+	return runPlugin(options, generate, true)
+}
+
+// RunGo preserves protogen's requirement for real Go package mappings while
+// sharing the same diagnostics for foreign option declarations as RunPortable.
+func RunGo(options protogen.Options, generate func(*protogen.Plugin) error) error {
+	return runPlugin(options, generate, false)
+}
+
+func runPlugin(options protogen.Options, generate func(*protogen.Plugin) error, portable bool) error {
 	in, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		return err
@@ -42,7 +52,10 @@ func RunPortable(options protogen.Options, generate func(*protogen.Plugin) error
 			return decodeErr
 		}
 	}
-	out, err := proto.Marshal(portableResponse(req, options, generate))
+	if portable {
+		supplyImports(req)
+	}
+	out, err := proto.Marshal(pluginResponse(req, options, generate))
 	if err != nil {
 		return err
 	}
@@ -50,17 +63,7 @@ func RunPortable(options protogen.Options, generate func(*protogen.Plugin) error
 	return err
 }
 
-func portableResponse(req *pluginpb.CodeGeneratorRequest, options protogen.Options, generate func(*protogen.Plugin) error) *pluginpb.CodeGeneratorResponse {
-	// Keep dependency order intact. Only independent roots may be reordered.
-	slices.Sort(req.FileToGenerate)
-	if set := options.ParamFunc; set != nil {
-		options.ParamFunc = func(name, value string) error {
-			if err := set(name, value); err != nil {
-				return fmt.Errorf("plugin option %q: %w", name, err)
-			}
-			return nil
-		}
-	}
+func supplyImports(req *pluginpb.CodeGeneratorRequest) {
 	var module string
 	params := strings.Split(req.GetParameter(), ",")
 	for _, opt := range params {
@@ -77,6 +80,19 @@ func portableResponse(req *pluginpb.CodeGeneratorRequest, options protogen.Optio
 				file.Options = &descriptorpb.FileOptions{}
 			}
 			file.Options.GoPackage = proto.String(path)
+		}
+	}
+}
+
+func pluginResponse(req *pluginpb.CodeGeneratorRequest, options protogen.Options, generate func(*protogen.Plugin) error) *pluginpb.CodeGeneratorResponse {
+	// Keep dependency order intact. Only independent roots may be reordered.
+	slices.Sort(req.FileToGenerate)
+	if set := options.ParamFunc; set != nil {
+		options.ParamFunc = func(name, value string) error {
+			if err := set(name, value); err != nil {
+				return fmt.Errorf("plugin option %q: %w", name, err)
+			}
+			return nil
 		}
 	}
 	gen, err := options.New(req)

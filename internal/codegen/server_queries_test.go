@@ -33,7 +33,7 @@ func TestServerQueryProjection(t *testing.T) {
 				}
 				return string(text)
 			}
-			query, repo := render("sql_queries.sql.tmpl"), render("data.go.tmpl")
+			query, repo := render("sql/sql_queries.sql.tmpl"), render("go/data.go.tmpl")
 			for _, col := range []string{"groups", "group", "order"} {
 				if !strings.Contains(query, tc.delimiter+col+tc.delimiter) {
 					t.Errorf("unquoted identifier %q in %s", col, query)

@@ -12,6 +12,7 @@ import (
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
 	queries "example.com/wiki/internal/queries"
+	"github.com/samber/lo"
 )
 
 // One space is selected at the transaction boundary. The wire selector
@@ -24,7 +25,7 @@ type factKey struct {
 	Axes     []*meta.Dimension `json:"axes,omitempty"`
 }
 
-func (k factKey) identity() string { return string(definitionJSON(k)) }
+func (k factKey) identity() string { return definitionText(k) }
 
 type factRecord struct {
 	Key        factKey
@@ -67,11 +68,8 @@ func newFactCatalog(types definitions, registry topicRegistry) (*factCatalog, er
 	if err != nil {
 		return nil, invalid(err.Error())
 	}
-	c := &factCatalog{checked, map[string]servingTopic{}, map[string][]string{}, map[string]bool{}, types}
-	for id, t := range registry {
-		c.retired[id] = t.Retired
-	}
-	return c, nil
+	retired := lo.MapValues(registry, func(t topicRow, _ string) bool { return t.Retired })
+	return &factCatalog{checked, map[string]servingTopic{}, map[string][]string{}, retired, types}, nil
 }
 
 func (c *factCatalog) addRef(ref, topic string) {
@@ -83,30 +81,22 @@ func (c *factCatalog) addRef(ref, topic string) {
 func (c *factCatalog) read(ctx context.Context, db gen.Statements, space string) error {
 	byPage := map[string]string{}
 	err := readRows(db.Q(ctx).ServingTopics(ctx, space)).each(func(record queries.ServingTopicsRow) error {
-		var id, attrs, raw string
-		var t servingTopic
-		id = record.TopicID
-		t.schema = record.SchemaID
-		t.key = record.PageKey
-		t.title = record.Title
-		attrs = record.Attributes
-		raw = record.AttributeFacts
-		if err := json.Unmarshal([]byte(attrs), &t.attrs); err != nil {
+		t := servingTopic{schema: record.SchemaID, key: record.PageKey, title: record.Title}
+		if err := json.Unmarshal([]byte(record.Attributes), &t.attrs); err != nil {
 			return err
 		}
-		if err := json.Unmarshal([]byte(raw), &t.facts); err != nil {
+		if err := json.Unmarshal([]byte(record.AttributeFacts), &t.facts); err != nil {
 			return err
 		}
-		c.topics[id] = t
-		byPage[t.key] = id
+		c.topics[record.TopicID] = t
+		byPage[t.key] = record.TopicID
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	return readRows(db.Q(ctx).PublishedReferences(ctx, space)).each(func(record queries.PublishedReferencesRow) error {
+	return readRows(db.Q(ctx).PublishedReferences(ctx, space)).visit(func(record queries.PublishedReferencesRow) {
 		c.addRef(record.SourceID+"@"+record.Cursor+"#"+record.Anchor, byPage[record.PageKey])
-		return nil
 	})
 }
 
@@ -146,7 +136,7 @@ func (c *factCatalog) normalize(k factKey) (factKey, error) {
 }
 
 func (o occurrence) identity() string {
-	return string(definitionJSON([]any{declarationParser, o.Joint[0], o.Index}))
+	return definitionText([]any{declarationParser, o.Joint[0], o.Index})
 }
 
 func (c *factCatalog) locate(o occurrence, pinned string) (factKey, error) {
@@ -213,18 +203,17 @@ func (c *factCatalog) project(o occurrence, prior, next *evidenceSnapshot) (stri
 	if err != nil {
 		return k.Topic, err
 	}
-	var batch []factRecord
-	for _, pt := range points {
+	batch, err := lo.MapErr(points, func(pt *meta.Point, _ int) (factRecord, error) {
 		k.Primary = pt
 		key, err := c.normalize(k)
 		if err != nil {
-			return k.Topic, err
+			return factRecord{}, err
 		}
 		needs, err := c.dependencies(key)
-		if err != nil {
-			return k.Topic, err
-		}
-		batch = append(batch, factRecord{key, o.Statement.Value, id, o.Joint, needs})
+		return factRecord{key, o.Statement.Value, id, o.Joint, needs}, err
+	})
+	if err != nil {
+		return k.Topic, err
 	}
 	if len(original) == 0 {
 		original = points
@@ -275,7 +264,7 @@ func (r factRecord) retainedKey() string {
 		pt.Revision = 0
 		k.Primary = &pt
 	}
-	return string(definitionJSON([]any{r.Occurrence, k, r.Value, r.Joint}))
+	return definitionText([]any{r.Occurrence, k, r.Value, r.Joint})
 }
 
 func (inv *inventory) omitted(c *factCatalog, next *evidenceSnapshot) bool {

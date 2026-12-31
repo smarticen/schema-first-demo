@@ -1,10 +1,10 @@
 package biz
 
 import (
-	"encoding/json"
 	"slices"
 	"strings"
 
+	"github.com/samber/lo"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"example.com/wiki/app/internal/criteria"
@@ -17,7 +17,7 @@ import (
 // against the complete in-memory publication, never against an old DB row.
 func compileAttributes(t *blueprint) (*jsonschema.Schema, error) {
 	props := map[string]any{}
-	required := []string{}
+	required := []any{}
 	for _, p := range t.Properties {
 		rule := map[string]any{"type": "string", "minLength": 1}
 		if p.ValuePolicy == "strict" && p.RefRelationProp == "" {
@@ -25,7 +25,7 @@ func compileAttributes(t *blueprint) (*jsonschema.Schema, error) {
 			if err != nil {
 				return nil, err
 			}
-			rule["enum"] = names
+			rule["enum"] = lo.Ternary[any](names == nil, nil, lo.ToAnySlice(names))
 		}
 		if p.Multiple {
 			rule = map[string]any{"type": "array", "items": rule, "minItems": 1, "uniqueItems": true}
@@ -35,11 +35,7 @@ func compileAttributes(t *blueprint) (*jsonschema.Schema, error) {
 			required = append(required, p.Key)
 		}
 	}
-	raw := map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}
-	var schema any
-	if err := json.Unmarshal(definitionJSON(raw), &schema); err != nil {
-		return nil, err
-	}
+	schema := map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}
 	c := jsonschema.NewCompiler()
 	const resource = "urn:wiki:attributes"
 	if err := c.AddResource(resource, schema); err != nil {
@@ -73,14 +69,11 @@ func (p *publicationPlan) checkAttributes(page *candidate) error {
 // Two valid but different values are still invalid for a scalar field.
 func (p *publicationPlan) checkHiddenValues(c *candidate) error {
 	for _, fact := range c.facts {
-		if fact == nil || propertyByKey(c.schema, fact.Key) == nil {
+		field := propertyByKey(c.schema, lo.FromPtr(fact).Key)
+		if fact == nil || field == nil {
 			return invalid("属性观察缺少对应定义")
 		}
-		if fact.Value == c.page.Attributes[fact.Key] {
-			continue
-		}
-		field := propertyByKey(c.schema, fact.Key)
-		if field.Multiple {
+		if field.Multiple || fact.Value == c.page.Attributes[fact.Key] {
 			continue
 		}
 		rows := valueRows(fact.Value)
@@ -109,11 +102,8 @@ func (p *publicationPlan) attributeObject(page *candidate) (map[string]any, erro
 		}
 		values := choices(raw)
 		if field.Multiple {
-			array := make([]any, 0, len(values))
-			for _, v := range slices.Compact(slices.Sorted(slices.Values(values))) {
-				array = append(array, v)
-			}
-			object[key] = array
+			slices.Sort(values)
+			object[key] = lo.ToAnySlice(slices.Compact(values))
 		} else {
 			object[key] = values[0]
 		}
@@ -126,9 +116,13 @@ func (p *publicationPlan) attributeObject(page *candidate) (map[string]any, erro
 	return object, nil
 }
 
+func validCardinality(f *property, size int) bool {
+	return f != nil && size > 0 && (f.Multiple || size == 1)
+}
+
 func (p *publicationPlan) validateValues(c *candidate, f *property, raw string) error {
 	values := valueRows(raw)
-	if len(values) == 0 || !f.Multiple && len(values) != 1 {
+	if !validCardinality(f, len(values)) {
 		return invalid("属性的取值数量不符 " + f.Label)
 	}
 	for i := range values {
@@ -154,34 +148,27 @@ func (p *publicationPlan) checkValue(c *candidate, f *property, row *attributeCh
 		return invalid("属性类型不符 " + f.Label)
 	}
 	switch propertyControl(f) {
+	case "relation":
+		if !liveRelation(p.current[row.Value], f) {
+			return invalid("关联目标无效 " + f.Label)
+		}
 	case "date":
 		if !criteria.ValidDate(row.Value) {
 			return invalid("日期无效 " + f.Label)
 		}
-	case "relation":
-		return p.checkRelation(f, row.Value)
 	case "text":
-		return p.checkText(c, f, *row)
+		if f.RefRelationProp != "" {
+			return p.verifyReference(c, f, *row)
+		}
+		if !criteria.ValidLiteral(f, row.Value) {
+			return invalid("属性「" + f.Label + "」不符合取值清单")
+		}
 	}
 	return nil
 }
 
-func (p *publicationPlan) checkRelation(f *property, value string) error {
-	target := p.current[value]
-	if target == nil || target.page.Archived || target.page.SchemaId != f.TargetType {
-		return invalid("关联目标无效 " + f.Label)
-	}
-	return nil
-}
-
-func (p *publicationPlan) checkText(c *candidate, f *property, row attributeChoice) error {
-	if f.RefRelationProp != "" {
-		return p.verifyReference(c, f, row)
-	}
-	if f.ValuePolicy == "strict" && !slices.Contains(strings.Split(f.Options, "\n"), row.Value) {
-		return invalid("属性「" + f.Label + "」不符合取值清单")
-	}
-	return nil
+func liveRelation(target *candidate, f *property) bool {
+	return target != nil && !target.page.Archived && target.page.SchemaId == f.TargetType
 }
 
 func (p *publicationPlan) validator(schema *blueprint) (*jsonschema.Schema, error) {
@@ -207,17 +194,12 @@ func (p *publicationPlan) verifyReference(c *candidate, f *property, row attribu
 	if row.Owner == "" && len(refs) > 1 {
 		return invalid("请为「" + f.Label + "」逐项明确关联对象")
 	}
-	for _, ref := range refs {
+	if slices.ContainsFunc(refs, func(ref string) bool {
 		target := p.current[ref]
-		if target == nil || target.page.Archived {
-			continue
-		}
-		if row.Owner != "" && row.Owner != target.page.TopicId {
-			continue
-		}
-		if slices.Contains(choices(target.page.Attributes[key]), row.Value) {
-			return nil
-		}
+		return target != nil && !target.page.Archived && (row.Owner == "" || row.Owner == target.page.TopicId) &&
+			slices.Contains(choices(target.page.Attributes[key]), row.Value)
+	}) {
+		return nil
 	}
 	return invalid("属性 " + f.Label + " 不符合实际关联对象的取值清单")
 }
@@ -287,14 +269,12 @@ func (p *publicationPlan) extract(c *candidate, snap Snapshot, origins map[strin
 
 func (p *publicationPlan) fieldValue(c *candidate, snap Snapshot, f *property, value string) (string, error) {
 	rows := valueRows(value)
-	if len(rows) == 0 || !f.Multiple && len(rows) != 1 {
+	if !validCardinality(f, len(rows)) {
 		return "", invalid("属性取值数量无效 " + f.Label)
 	}
 	if propertyControl(f) == "relation" {
-		for _, row := range rows {
-			if row.Owner != "" || row.Point != nil {
-				return "", invalid("关联属性只能引用实体 " + f.Label)
-			}
+		if slices.ContainsFunc(rows, structuredChoice) {
+			return "", invalid("关联属性只能引用实体 " + f.Label)
 		}
 		return p.resolveRelation(snap, f, value)
 	}
@@ -308,11 +288,8 @@ func (p *publicationPlan) fieldValue(c *candidate, snap Snapshot, f *property, v
 }
 func (p *publicationPlan) suggest(c *candidate, snap Snapshot, f *property, rows []attributeChoice) {
 	options := strings.Split(f.Options, "\n")
-	for _, row := range rows {
-		if slices.Contains(options, row.Value) {
-			continue
-		}
-		p.issues = append(p.issues, &meta.GovernanceIssue{Kind: "suggested_value", SchemaId: c.schema.Id, PageKey: c.page.PageKey, SourceId: snap.ID, Detail: f.Label + " · " + row.Value})
+	for _, value := range lo.Without(choiceValues(rows), options...) {
+		p.issues = append(p.issues, &meta.GovernanceIssue{Kind: "suggested_value", SchemaId: c.schema.Id, PageKey: c.page.PageKey, SourceId: snap.ID, Detail: f.Label + " · " + value})
 	}
 }
 
@@ -335,7 +312,7 @@ func (p *publicationPlan) relationTarget(f *property, ref string) (*candidate, e
 
 func (p *publicationPlan) relations(f *property, value string) (string, error) {
 	refs := choices(value)
-	if len(refs) == 0 || !f.Multiple && len(refs) != 1 {
+	if !validCardinality(f, len(refs)) {
 		return "", invalid("关联数量无效 " + f.Label)
 	}
 	for i, ref := range refs {
@@ -343,7 +320,7 @@ func (p *publicationPlan) relations(f *property, value string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if target == nil || target.page.Archived || target.page.SchemaId != f.TargetType {
+		if !liveRelation(target, f) {
 			return "", invalid("找不到关联实体 " + ref)
 		}
 		refs[i] = target.page.PageKey

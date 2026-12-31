@@ -3,6 +3,8 @@ package criteria
 import (
 	"fmt"
 
+	"github.com/samber/lo"
+
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 )
 
@@ -39,10 +41,7 @@ func (c *Catalog) RebaseObserved(owner string, ranges []*meta.OrderedRange, obse
 	if err != nil {
 		return nil, err
 	}
-	allowed := make(map[meta.Point]bool, len(covered))
-	for _, p := range covered {
-		allowed[*p] = true
-	}
+	allowed := lo.KeyBy(covered, lo.FromPtr[meta.Point])
 	result := make([]*meta.Point, 0, len(observed))
 	for _, p := range observed {
 		if p == nil {
@@ -51,7 +50,7 @@ func (c *Catalog) RebaseObserved(owner string, ranges []*meta.OrderedRange, obse
 		v := epochs[edition{p.SetId, p.BranchId, p.Revision}]
 		point := *p
 		point.Revision = v
-		if !allowed[point] {
+		if allowed[point] == nil {
 			return nil, fmt.Errorf("旧声明的覆盖发生缩减或来源不明，需先核对证据")
 		}
 		delete(allowed, point)
@@ -66,7 +65,7 @@ func (c *Catalog) rebind(owner string, ranges []*meta.OrderedRange) ([]*meta.Ord
 		if r == nil || owner != r.OwnerId || r.Revision < 1 {
 			return nil, nil, fmt.Errorf("旧区间的所属对象或修订不符")
 		}
-		b, ok := c.branches[series{scope{owner, r.SetId}, r.BranchId}]
+		b, ok := c.branches[series{owner, r.SetId, r.BranchId}]
 		if !ok || b.definition.Revision < r.Revision {
 			return nil, nil, fmt.Errorf("区间分支已移除或修订过期")
 		}

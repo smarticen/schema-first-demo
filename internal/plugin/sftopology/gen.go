@@ -32,6 +32,7 @@ var topologyTemplates = template.Must(template.ParseFS(topologyTemplatesFS, "top
 
 // Graph is the JSON schema emitted to topology.json.
 type Graph struct {
+	PipelineWarnings []string   `json:"pipeline_warnings,omitempty"`
 	Pipelines        []Pipeline `json:"pipelines,omitempty"`
 	Nodes            []Node     `json:"nodes"`
 	Edges            []Edge     `json:"edges"`
@@ -54,6 +55,9 @@ type Stage struct {
 }
 
 type Node struct {
+	Needs            *sfarchv2.EffectRequirements   `json:"needs,omitempty"`
+	PipelineDispatch *sfarchv2.PipelineDispatchSpec `json:"pipeline_dispatch,omitempty"`
+
 	Behavior        *sfarchv2.BehaviorSpec `json:"behavior,omitempty"`
 	ID              string                 `json:"id"`
 	Name            string                 `json:"name"`
@@ -197,8 +201,10 @@ func generate(gen *protogen.Plugin, fallback sfarchv2.TargetLanguage, reference 
 
 	// The default language resolves omissions. Explicit deployments in a
 	// polyglot project remain visible irrespective of that default.
-	plans, _ := arch.LocalPipelines(sfarchv2.TargetLanguage_TARGET_LANGUAGE_GO)
-	nodePlans, _ := arch.LocalPipelines(sfarchv2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT)
+	plans, warnings := arch.LocalPipelines(sfarchv2.TargetLanguage_TARGET_LANGUAGE_GO)
+	nodePlans, nodeWarnings := arch.LocalPipelines(sfarchv2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT)
+	graph.PipelineWarnings = append(warnings, nodeWarnings...)
+	sort.Strings(graph.PipelineWarnings)
 	plans = append(plans, nodePlans...)
 	sort.Slice(plans, func(i, j int) bool { return plans[i].Name < plans[j].Name })
 	for _, plan := range plans {
@@ -232,6 +238,9 @@ func generate(gen *protogen.Plugin, fallback sfarchv2.TargetLanguage, reference 
 			LocalityZone:    si.localityZone,
 			Supervision:     si.supervision,
 			CodegenBoundary: si.codegenBoundary,
+
+			PipelineDispatch: arch.CellByFullName[n].PipelineDispatch,
+			Needs:            arch.CellByFullName[n].Needs,
 		})
 		units[si.unit] = append(units[si.unit], si)
 

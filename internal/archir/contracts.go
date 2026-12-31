@@ -46,12 +46,8 @@ func checkContracts(enums protoreflect.EnumDescriptors, fields ...fieldList) err
 					return fmt.Errorf("%s: unknown fault_class %d", value.FullName(), c.FaultClass)
 				}
 			}
-			// Preserve Kratos precedence and SF's omitted-status inference.
-			opts, _ := sfopts.EffectiveErrorOptions(value)
-			if status := opts.GetHttpStatus(); status != 0 && (status < 400 || status >= 600) {
-				if _, official := sfopts.OfficialErrorStatus(enum, value); !official {
-					return fmt.Errorf("%s: invalid error status %d, expected 400..599", value.FullName(), status)
-				}
+			if err := sfopts.ValidateErrorStatus(enum, value); err != nil {
+				return err
 			}
 		}
 	}

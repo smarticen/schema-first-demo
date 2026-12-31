@@ -4,44 +4,37 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	source "example.com/wiki/internal/biz/contracts/source"
 	queries "example.com/wiki/internal/queries"
 )
 
-func (work *Workspace) DescribeConnector(ctx context.Context, req *source.DescribeConnectorRequest) (*source.DescribeConnectorResponse, error) {
-	var result *source.DescribeConnectorResponse
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		root, err := work.sourceForRead(ctx, uuidFrom(req.SourceId))
-		if err != nil || root.SpaceId != req.SpaceId || !isRoot(root) {
-			return gen.ErrSourceNotFound
-		}
-		result, err = work.connectorState(ctx, root.ID.String())
-		return err
-	})
-	return result, err
-}
-func (work *Workspace) connectorItems(ctx context.Context, id string) ([]*source.ConnectorItem, error) {
-	return collect(readRows(work.store.Q(ctx).ConnectorItems(ctx, id)), connectorItem)
-}
-func connectorItem(row queries.ConnectorItemsRow) (*source.ConnectorItem, error) {
-	return &source.ConnectorItem{ExternalId: row.ExternalID, SourceId: row.SourceID, Version: row.RemoteCursor, Container: row.Container, Kind: row.Kind, State: row.State}, nil
-}
-func (work *Workspace) connectorState(ctx context.Context, id string) (*source.DescribeConnectorResponse, error) {
-	items, err := collect(readRows(work.store.Q(ctx).VisibleConnectorItems(ctx, id)), func(row queries.VisibleConnectorItemsRow) (*source.ConnectorItem, error) {
-		return connectorItem(queries.ConnectorItemsRow(row))
-	})
-	if err != nil {
-		return nil, err
+func (work *Workspace) ApplyDescribeConnector(ctx context.Context, req *source.DescribeConnectorRequest, out *source.DescribeConnectorResponse) error {
+	root, err := work.sourceForRead(ctx, uuidFrom(req.SourceId))
+	if err != nil || root.SpaceId != req.SpaceId || !isRoot(root) {
+		return gen.ErrSourceNotFound
 	}
-	issues, err := collect(readRows(work.store.Q(ctx).VisibleConnectorIssues(ctx, id)), func(record queries.VisibleConnectorIssuesRow) (*source.ConnectorProblem, error) {
-		issue := &source.ConnectorProblem{}
-		issue.ExternalId, issue.Reason, issue.Updated = record.ExternalID, record.Detail, record.UpdatedAt
-		issue.Reason = storedProblem(issue.ExternalId, issue.Reason).Message
+	id := root.ID.String()
+	out.Items, err = collect(readRows(work.store.Q(ctx).VisibleConnectorItems(ctx, id)), ops.ProjectVisibleConnectorItems)
+	if err != nil {
+		return err
+	}
+	out.Issues, err = collect(readRows(work.store.Q(ctx).VisibleConnectorIssues(ctx, id)), func(record queries.VisibleConnectorIssuesRow) (*source.ConnectorProblem, error) {
+		issue, err := ops.ProjectVisibleConnectorIssues(record)
+		if err != nil {
+			return nil, err
+		}
+		issue.Reason = storedProblem(issue.ExternalId, record.Detail).Message
 		return issue, nil
 	})
-	return &source.DescribeConnectorResponse{Items: items, Issues: issues}, err
+	return err
+}
+func (work *Workspace) activeConnectorItems(ctx context.Context, id string) ([]*source.ConnectorItem, error) {
+	items, err := collect(readRows(work.store.Q(ctx).ConnectorItems(ctx, id)), ops.ProjectConnectorItems)
+	return slices.DeleteFunc(items, func(item *source.ConnectorItem) bool { return item.State != "active" }), err
 }
 
 func (work *Workspace) independentSource(ctx context.Context, id string) error {

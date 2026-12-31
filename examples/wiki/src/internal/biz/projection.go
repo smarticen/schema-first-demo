@@ -1,14 +1,15 @@
 package biz
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
-	"slices"
 	"strings"
 
 	ops "example.com/wiki/gen/operations"
 	queries "example.com/wiki/internal/queries"
+	"github.com/samber/lo"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	gen "example.com/wiki/internal/biz"
@@ -23,15 +24,15 @@ type inputDocument struct {
 	reuse    bool
 }
 type candidate struct {
-	page       *gen.WikiPage
-	schema     *blueprint
-	previous   *gen.WikiPage
-	documents  []inputDocument
-	entries    []*wiki.KnowledgeEntry
-	oldEntries []*wiki.KnowledgeEntry
-	attrs      []map[string]string
-	keep       bool
-	facts      []*wiki.AttributeFact
+	page         *gen.WikiPage
+	schema       *blueprint
+	previous     *gen.WikiPage
+	documents    []inputDocument
+	entries      []*wiki.KnowledgeEntry
+	oldEntries   []*wiki.KnowledgeEntry
+	attrs        []map[string]string
+	keep, reused bool
+	facts        []*wiki.AttributeFact
 }
 
 // This plan is request-local. The only durable Wiki is the result of commit.
@@ -51,7 +52,7 @@ type publicationPlan struct {
 	sectionChoices         map[string]*section
 	priorPlacements        map[string]Snapshot
 	inventory              *inventory
-	retiredEntries         map[string]map[string]bool
+	retiredEntries         map[[2]string]bool
 	reviews                map[[2]string]review
 	validators             map[string]*jsonschema.Schema
 	old                    map[string]*gen.WikiPage
@@ -70,28 +71,18 @@ type publicationPlan struct {
 }
 
 func planFor(space string, e *evolution) *publicationPlan {
-	p := &publicationPlan{
-		space: space, schema: e, strategies: map[string]string{}, retiredEntries: map[string]map[string]bool{}, reviews: map[[2]string]review{}, validators: map[string]*jsonschema.Schema{},
+	return &publicationPlan{
+		space: space, schema: e, validators: map[string]*jsonschema.Schema{},
+		strategies: lo.SliceToMap(e.plan(), func(change *meta.SchemaChange) (string, string) {
+			return change.SchemaId, change.Strategy
+		}),
 		byID: map[string]*gen.WikiPage{}, byIdentity: map[identity]string{}, old: map[string]*gen.WikiPage{}, current: map[string]*candidate{}, identity: map[identity]*candidate{},
 		redirects: map[string]string{}, pointers: map[string]Publication{}, frozen: map[string]Snapshot{}, history: map[string]Snapshot{}, skipped: map[string]bool{},
 	}
-	for _, change := range e.plan() {
-		p.strategies[change.SchemaId] = change.Strategy
-	}
-	return p
-}
-
-func invalidateRevision(ctx context.Context, db queries.Querier, space ops.SpaceID, id ops.SourceID, cursor string) error {
-	return db.MarkOutdated(ctx, queries.MarkOutdatedParams{
-		SpaceID:         string(space),
-		SourceID:        textParam(string(id)),
-		CurrentSource:   textParam(string(id)),
-		CurrentRevision: textParam(cursor),
-	})
 }
 
 func (work *Workspace) markOutdated(ctx context.Context, space string, snap Snapshot) error {
-	if err := invalidateRevision(ctx, work.store.Q(ctx), ops.SpaceID(space), ops.SourceID(snap.ID), snap.Cursor); err != nil {
+	if err := ops.SpaceID(space).SourceID(snap.ID).MarkOutdated(ctx, work.store.Q(ctx), snap.Cursor); err != nil {
 		return err
 	}
 	return work.invalidateCopies(ctx, snap)
@@ -184,7 +175,7 @@ func (work *Workspace) freeze(ctx context.Context, space string, full bool, ids 
 		if err := p.loadHistory(ctx, work); err != nil {
 			return err
 		}
-		return p.loadFence(ctx, work.store)
+		return p.loadFence(ctx, work)
 	})
 	return p, err
 }
@@ -195,12 +186,9 @@ func (work *Workspace) freezeSources(ctx context.Context, p *publicationPlan, fu
 	if err != nil {
 		return err
 	}
-	if p.inventory, err = work.loadInventory(ctx, space); err != nil {
-		return err
-	}
 	// Resolve possible declaration fences before deciding which originals
 	// can be classified as ordinary prose.
-	if err = p.inventory.checkEvidence(ctx, work.store); err != nil {
+	if p.inventory, err = work.checkedInventory(ctx, space); err != nil {
 		return err
 	}
 	// All members of an entity and all cross-type dependencies are frozen,
@@ -225,12 +213,7 @@ func (p *publicationPlan) fail(id string, err error) {
 	if p.first == nil {
 		p.first = err
 	}
-	if id == "" {
-		id = "*"
-	}
-	if !slices.Contains(p.failed, id) {
-		p.failed = append(p.failed, id)
-	}
+	p.failed = uniqueAppend(p.failed, cmp.Or(id, "*"))
 }
 
 func (p *publicationPlan) loadPrevious(ctx context.Context, work *Workspace) error {
@@ -260,47 +243,28 @@ func (p *publicationPlan) loadPrevious(ctx context.Context, work *Workspace) err
 		return err
 	}
 	p.priorRedirects = maps.Clone(p.redirects)
-	if err := readRows(work.store.Q(ctx).RoutePointers(ctx, p.space)).each(func(record queries.PublicationRoute) error {
-		var pub Publication
-		var id, key string
-		id = record.SourceID
-		key = record.RouteKey
-		pub.ID = record.PageID
-		pub.Cursor = record.Cursor
-		pub.Version = record.PageVersion
-		pub.Schema = record.SchemaID
-		pub.SchemaVersion = record.SchemaVersion
-		p.pointers[id+"#"+key] = pub
-		return nil
-	}); err != nil {
+	q := work.store.Q(ctx)
+	routes, err := q.RoutePointers(ctx, p.space)
+	if err != nil {
 		return err
 	}
-	return readRows(work.store.Q(ctx).SourcePointers(ctx, p.space)).each(func(record queries.Publication) error {
-		var pub Publication
-		var id string
-		id = record.SourceID
-		pub.ID = record.PageID
-		pub.Cursor = record.Cursor
-		pub.Version = record.PageVersion
-		pub.Schema = record.SchemaID
-		pub.SchemaVersion = record.SchemaVersion
-		p.pointers[id] = pub
-		return nil
+	for _, r := range routes {
+		p.pointers[r.SourceID+"#"+r.RouteKey] = Publication{r.PageID, r.Cursor, r.SchemaID, r.PageVersion, r.SchemaVersion}
+	}
+	return readRows(q.SourcePointers(ctx, p.space)).visit(func(r queries.Publication) {
+		p.pointers[r.SourceID] = Publication{r.PageID, r.Cursor, r.SchemaID, r.PageVersion, r.SchemaVersion}
 	})
 }
 
 func (p *publicationPlan) loadRedirects(ctx context.Context, work *Workspace) error {
-	return readRows(work.store.Q(ctx).Redirects(ctx, p.space)).each(func(record queries.RedirectsRow) error {
+	return readRows(work.store.Q(ctx).Redirects(ctx, p.space)).visit(func(record queries.RedirectsRow) {
 		p.redirects[record.OldKey] = record.NewKey
-		return nil
 	})
 }
 
 func (p *publicationPlan) verifyFrozen(ctx context.Context, work *Workspace) error {
-	current := map[string]string{}
-	err := readRows(work.store.Q(ctx).CurrentSources(ctx, p.space)).each(func(record queries.CurrentSourcesRow) error {
-		current[record.ID] = record.SyncCursor
-		return nil
+	current, err := queryMap(readRows(work.store.Q(ctx).CurrentSources(ctx, p.space)), func(r queries.CurrentSourcesRow) (string, string) {
+		return r.ID, r.SyncCursor
 	})
 	if err != nil {
 		return err
@@ -328,16 +292,9 @@ func (work *Workspace) compileSource(ctx context.Context, p *publicationPlan, so
 		}
 	}
 	p.frozen[snap.ID] = snap
-	parts, err := snap.routes()
-	if err != nil {
-		return err
-	}
-	for _, part := range parts {
-		if err := p.compilePart(part, full); err != nil {
-			return err
-		}
-	}
-	return nil
+	return readRows(snap.routes()).each(func(part Snapshot) error {
+		return p.compilePart(part, full)
+	})
 }
 
 func (p *publicationPlan) compilePart(snap Snapshot, full bool) error {
@@ -382,11 +339,7 @@ func (p *publicationPlan) build() {
 }
 
 func (p *publicationPlan) reject(c *candidate, err error) {
-	id := ""
-	if len(c.documents) > 0 {
-		id = c.documents[0].snap.ID
-	}
-	p.fail(id, fmt.Errorf("%s: %w", c.page.Title, err))
+	p.fail(lo.FirstOrEmpty(c.documents).snap.ID, fmt.Errorf("%s: %w", c.page.Title, err))
 }
 
 func (p *publicationPlan) loadHistory(ctx context.Context, work *Workspace) error {

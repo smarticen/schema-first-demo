@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/format"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ func TemplateFuncMap() template.FuncMap {
 		"pascal":           PascalName,
 		"snake":            toSnake,
 		"lowerFirst":       lowerFirst,
+		"esMethod":         ESMethod,
 		"plural":           PluralName,
 		"join":             strings.Join,
 		"quote":            func(s string) string { return fmt.Sprintf("%q", s) },
@@ -88,57 +90,65 @@ func hasPolicyAny(services []*ServiceModel) bool {
 	return false
 }
 
-// RenderTemplate loads name from overrideDir if present, else from embedded templates/codegen/<target>/<name>.
-func RenderTemplate(overrideDir, name string, data any) ([]byte, error) {
-	var raw []byte
-	var err error
+// Both templates and their companions use the same target-relative path.
+// Only a missing override falls back to the embedded source.
+func readTemplate(overrideDir, name string) ([]byte, error) {
+	if !fs.ValidPath(name) || !strings.Contains(name, "/") || strings.Contains(name, `\`) {
+		return nil, fmt.Errorf("invalid template path %q", name)
+	}
 	if overrideDir != "" {
-		cand := filepath.Join(overrideDir, filepath.FromSlash(name))
-		if b, readErr := os.ReadFile(cand); readErr == nil {
-			raw = b
+		f, err := os.OpenInRoot(overrideDir, filepath.FromSlash(name))
+		if err == nil {
+			defer f.Close()
+			return io.ReadAll(f)
+		}
+		if !os.IsNotExist(err) {
+			return nil, err
 		}
 	}
-	if raw == nil {
-		raw, err = templates.ReadCodegen(name)
-		if err != nil {
-			return nil, fmt.Errorf("read template codegen/%s: %w", name, err)
-		}
+	return templates.ReadCodegen(name)
+}
+
+// TemplateChanged reports whether an override differs from the embedded template.
+// Exporting an unmodified template must preserve automatic migration planning.
+func TemplateChanged(overrideDir, name string) (bool, error) {
+	source, err := readTemplate(overrideDir, name)
+	if err != nil {
+		return false, err
+	}
+	builtin, err := templates.ReadCodegen(name)
+	if err != nil {
+		return false, err
+	}
+	return !bytes.Equal(source, builtin), nil
+}
+
+// RenderTemplate loads a target-relative path from the override or embedded tree.
+func RenderTemplate(overrideDir, name string, data any) ([]byte, error) {
+	raw, err := readTemplate(overrideDir, name)
+	if err != nil {
+		return nil, fmt.Errorf("read template %s: %w", name, err)
 	}
 	t, err := template.New(name).Funcs(TemplateFuncMap()).Parse(string(raw))
 	if err != nil {
 		return nil, fmt.Errorf("parse template %s: %w", name, err)
+	}
+	// A block named after the companion .partial opts in to a separate
+	// override. Existing whole-file overrides need no companion.
+	if part := strings.TrimSuffix(name, ".tmpl") + ".partial"; t.Lookup(part) != nil {
+		source, err := readTemplate(overrideDir, part)
+		if err != nil {
+			return nil, fmt.Errorf("read partial template %s: %w", part, err)
+		}
+		if _, err := t.New(part).Parse(string(source)); err != nil {
+			return nil, fmt.Errorf("parse partial template %s: %w", part, err)
+		}
 	}
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, data); err != nil {
 		return nil, fmt.Errorf("execute template %s: %w", name, err)
 	}
 	return buf.Bytes(), nil
-}
-
-// RenderPreset renders a built-in template preset ("mcp" or "agent-skill"),
-// returning its output file name and formatted contents.
-func RenderPreset(preset string, model *ProjectModel) (outName string, body []byte, err error) {
-	var tmplName string
-	var formatGo bool
-	switch preset {
-	case "mcp":
-		tmplName, outName, formatGo = "mcp_tools.go.tmpl", "mcp_tools_gen.go", true
-	case "agent-skill":
-		tmplName, outName = "agent_skill.md.tmpl", "SKILL.md"
-	default:
-		return "", nil, fmt.Errorf("unknown template preset %q (supported: mcp, agent-skill)", preset)
-	}
-	body, err = RenderTemplate("", tmplName, model)
-	if err != nil {
-		return "", nil, err
-	}
-	if formatGo {
-		body, err = format.Source(body)
-		if err != nil {
-			return "", nil, fmt.Errorf("format %s: %w", outName, err)
-		}
-	}
-	return outName, body, nil
 }
 
 // RenderCustomDir writes the same files that the standalone template plugin

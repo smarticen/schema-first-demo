@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
-	v1 "schema-first-demo/gen/go/sf/v1"
 	"schema-first-demo/internal/sfopts"
 
 	"google.golang.org/protobuf/proto"
@@ -41,7 +40,7 @@ func TestStateFieldReferences(t *testing.T) {
 			}
 			tenant, revision := new(descriptorpb.FieldOptions), new(descriptorpb.FieldOptions)
 			proto.SetExtension(tenant, v2.E_FieldContract, &v2.FieldContractOptions{Column: "tenant_id"})
-			proto.SetExtension(revision, v1.E_Field, &v1.FieldOptions{Column: "rev"})
+			proto.SetExtension(revision, v2.E_FieldContract, &v2.FieldContractOptions{Column: "rev"})
 			state := &descriptorpb.DescriptorProto{Name: proto.String("Entry"), Field: []*descriptorpb.FieldDescriptorProto{
 				{Name: proto.String("tenant"), Number: proto.Int32(1), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Options: tenant},
 				{Name: proto.String("revision"), Number: proto.Int32(2), Type: descriptorpb.FieldDescriptorProto_TYPE_INT64.Enum(), Options: revision},
@@ -60,7 +59,7 @@ func TestStateFieldReferences(t *testing.T) {
 }
 
 func TestEffectiveAccessRequirements(t *testing.T) {
-	for _, test := range []string{"no policy", "authenticated", "blank permission", "blank role", "inherit v1", "allow explicit public", "conflicting grants"} {
+	for _, test := range []string{"no policy", "authenticated", "blank permission", "blank role", "audit and permission", "allow explicit public", "conflicting grants"} {
 		t.Run(test, func(t *testing.T) {
 			fds := deploymentFDS()
 			fd := fds.File[0]
@@ -70,24 +69,20 @@ func TestEffectiveAccessRequirements(t *testing.T) {
 				Options: new(descriptorpb.MethodOptions),
 			}
 			fd.Service[0].Method = []*descriptorpb.MethodDescriptorProto{m}
-			switch test {
-			case "blank permission":
-				proto.SetExtension(m.Options, v1.E_Method, &v1.MethodOptions{Auth: &v1.AuthPolicy{Permissions: []string{"read", ""}}})
-			case "authenticated", "blank role":
+			if test != "no policy" {
 				auth := &v2.AuthPolicySpec{}
-				if test == "blank role" {
+				switch test {
+				case "blank role":
 					auth.Roles = []string{" \t "}
+				case "blank permission":
+					auth.Permissions = []string{"read", ""}
+				case "audit and permission", "conflicting grants":
+					auth.Permissions = []string{"read"}
+					auth.Public = test == "conflicting grants"
+				case "allow explicit public":
+					auth.Public = true
 				}
-				proto.SetExtension(m.Options, v2.E_Port, &v2.PortOptions{Policy: &v2.PolicySpec{Auth: auth}})
-			case "inherit v1", "conflicting grants":
-				proto.SetExtension(m.Options, v1.E_Method, &v1.MethodOptions{Auth: &v1.AuthPolicy{Permissions: []string{"read"}}})
-				p := &v2.PolicySpec{AuditLog: true}
-				if test == "conflicting grants" {
-					p.Auth = &v2.AuthPolicySpec{Public: true}
-				}
-				proto.SetExtension(m.Options, v2.E_Port, &v2.PortOptions{Policy: p})
-			case "allow explicit public":
-				proto.SetExtension(m.Options, v2.E_Port, &v2.PortOptions{Policy: &v2.PolicySpec{Auth: &v2.AuthPolicySpec{Public: true}}})
+				proto.SetExtension(m.Options, v2.E_Port, &v2.PortOptions{Policy: &v2.PolicySpec{Auth: auth, AuditLog: test == "audit and permission"}})
 			}
 			_, err := Build(fds)
 			if strings.HasPrefix(test, "blank") {
@@ -96,7 +91,7 @@ func TestEffectiveAccessRequirements(t *testing.T) {
 				}
 				return
 			} else if test == "conflicting grants" {
-				if err == nil || !strings.Contains(err.Error(), "conflicting") {
+				if err == nil || !strings.Contains(err.Error(), "public RPC cannot require") {
 					t.Fatalf("expected conflicting auth error: %v", err)
 				}
 				return
@@ -107,13 +102,14 @@ func TestEffectiveAccessRequirements(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			policy, _ := sfopts.EffectiveMethodOptions(file.Services().Get(0).Methods().Get(0))
+			port, _ := sfopts.GetPortOptions(file.Services().Get(0).Methods().Get(0))
+			policy := port.GetPolicy()
 			auth := policy.GetAuth()
 			if (auth == nil) != (test == "no policy") || auth.GetPublic() != (test == "allow explicit public") {
 				t.Fatalf("wrong public or authentication default: %v", auth)
 			}
-			if test == "inherit v1" && (!policy.GetAuditLog() || len(auth.GetPermissions()) != 1 || auth.GetPermissions()[0] != "read") {
-				t.Fatalf("lost mixed-version protection: %v", policy)
+			if test == "audit and permission" && (!policy.GetAuditLog() || len(auth.GetPermissions()) != 1 || auth.GetPermissions()[0] != "read") {
+				t.Fatalf("lost auth or audit policy: %v", policy)
 			}
 		})
 	}

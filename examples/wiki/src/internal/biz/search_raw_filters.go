@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/samber/lo"
+
 	"example.com/wiki/app/internal/criteria"
 )
 
@@ -35,9 +37,7 @@ func (q *searchSet) prepareFilterOwners(owners map[string]bool) bool {
 		if f.Applicability {
 			continue
 		}
-		if orderedProperty(f) {
-			ordered = true
-		}
+		ordered = ordered || orderedProperty(f)
 		rel, _, ok := strings.Cut(f.RefRelationProp, ".")
 		if owner := propertyByKey(t, rel); ok && owner != nil {
 			owners[owner.TargetType] = true
@@ -56,14 +56,10 @@ func (q *searchSet) rawLinks(t *blueprint, attrs map[string]string) error {
 		if f == nil || f.Applicability {
 			continue
 		}
-		switch {
-		case propertyControl(f) == "relation":
+		if propertyControl(f) == "relation" {
 			relations[key] = f
-		case f.RefRelationProp != "":
-			rel, _, _ := strings.Cut(f.RefRelationProp, ".")
+		} else if rel := filterRelation(f); rel != "" || f.RefRelationProp != "" {
 			relations[rel] = propertyByKey(t, rel)
-		case f.OwnerRelation != "":
-			relations[f.OwnerRelation] = propertyByKey(t, f.OwnerRelation)
 		}
 	}
 	for key, owner := range relations {
@@ -81,16 +77,14 @@ func (q *searchSet) rawOwners(f *property, raw string) (string, error) {
 	if f == nil || propertyControl(f) != "relation" || !f.Multiple && len(rows) > 1 {
 		return "", invalid("原稿关联类型或数量不符")
 	}
-	var names []string
-	for _, row := range rows {
-		if row.Owner != "" || row.Point != nil {
+	names, err := lo.MapErr(rows, func(row attributeChoice, _ int) (string, error) {
+		if structuredChoice(row) {
 			return "", invalid("原稿关联只能引用实体")
 		}
-		key, err := q.entity(f, row.Value)
-		if err != nil {
-			return "", err
-		}
-		names = append(names, key)
+		return q.entity(f, row.Value)
+	})
+	if err != nil {
+		return "", err
 	}
 	slices.Sort(names)
 	return packChoices(slices.Compact(names)), nil
@@ -119,16 +113,12 @@ func (q *searchSet) rawFilters(t *blueprint, fields map[string]string, scopes []
 }
 
 func (q *searchSet) rawChoice(f *property, row attributeChoice, fields map[string]string, scopes []*scope) bool {
-	if orderedProperty(f) {
-		// A raw chunk carries no attested self topic. Only an explicit
-		// relation can establish its owner before publication.
-		if f.OwnerRelation == "" || !slices.Contains(choices(fields[f.OwnerRelation]), q.topicKeys[row.Owner]) {
-			return false
-		}
-		return validOrderedFilter(q.filterCatalog, f, row)
-	}
-	if row.Point != nil || !criteria.ValidLiteral(f, row.Value) {
+	if !validFilterValue(q.filterCatalog, f, row) {
 		return false
+	}
+	if orderedProperty(f) {
+		// An original has no attested self topic before publication.
+		return f.OwnerRelation != "" && slices.Contains(choices(fields[f.OwnerRelation]), q.topicKeys[row.Owner])
 	}
 	if f.RefRelationProp == "" {
 		return row.Owner == ""
@@ -139,26 +129,24 @@ func (q *searchSet) rawChoice(f *property, row attributeChoice, fields map[strin
 func (q *searchSet) rawDynamic(f *property, row attributeChoice, fields map[string]string, scopes []*scope) bool {
 	relation, key, _ := strings.Cut(f.RefRelationProp, ".")
 	refs := choices(fields[relation])
-	owner := q.topicKeys[row.Owner]
-	if row.Owner == "" && len(refs) == 1 {
-		owner = refs[0]
-	}
+	owner := q.rowOwner(row.Owner, refs)
 	v := q.entities[owner]
 	if v == nil || !slices.Contains(refs, owner) || !slices.Contains(choices(v.attributes[key]), row.Value) {
 		return false
 	}
 	anchors := servingTopic{facts: v.facts}.observations(key, row.Value)
 	for _, scope := range scopes {
-		for _, ref := range anchors {
-			scope.ContextEvidence = uniqueAppend(scope.ContextEvidence, ref)
-		}
+		scope.ContextEvidence = nilIfEmpty(lo.Union(scope.ContextEvidence, anchors))
 		slices.Sort(scope.ContextEvidence)
 	}
 	return len(anchors) > 0
 }
 
-func validOrderedFilter(cat *criteria.Catalog, f *property, row attributeChoice) bool {
-	if cat == nil || row.Point == nil || row.Point.SetId != f.OrderedSetId || cat.CheckMember(row.Owner, row.Point) != nil {
+func validFilterValue(cat *criteria.Catalog, f *property, row attributeChoice) bool {
+	if !orderedProperty(f) {
+		return row.Point == nil && criteria.ValidLiteral(f, row.Value)
+	}
+	if cat == nil || row.Point == nil || row.Point.SetId != f.OrderedSetId {
 		return false
 	}
 	label, ok := cat.MemberLabel(row.Owner, row.Point)

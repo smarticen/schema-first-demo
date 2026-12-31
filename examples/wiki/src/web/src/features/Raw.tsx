@@ -1,3 +1,5 @@
+import { ui } from "@gen/pages/actions";
+import { select as selectField } from "./draftFields";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@connectrpc/connect-query";
 import {
@@ -15,10 +17,7 @@ import {
   readRawSource,
   shareMedia,
 } from "@gen/retrieval/v1/retrieval-RetrievalService_connectquery";
-import type {
-  GetRawAssetResponse,
-  ReadRawSourceResponse,
-} from "@gen/retrieval/v1/retrieval_pb";
+import type { GetRawAssetResponse } from "@gen/retrieval/v1/retrieval_pb";
 import { message, type WorkspaceProps } from "../app/workspace";
 import { inKeyOrder, usePageTitles } from "../data/pageTitles";
 import { activeRead, visibleData } from "../data/queryAccess";
@@ -136,18 +135,16 @@ export function Asset({
       </a>
       <figcaption className="row">
         {caption && <span>{caption}</span>}
-        {isAnimated && (
-          <button className="plain-action" onClick={() => play(!playing)}>
-            {playing ? <Pause size={14} /> : <Play size={14} />}
-            {playing ? "暂停动图" : "播放动图"}
-          </button>
-        )}
-        {onSource && (
-          <button className="plain-action" onClick={onSource}>
-            <FileText size={14} />
-            {isAnimated ? "查看动图来源" : "查看图片来源"}
-          </button>
-        )}
+        {isAnimated &&
+          ui.plain(playing ? "暂停动图" : "播放动图", () => play(!playing), {
+            icon: playing ? Pause : Play,
+            size: 14,
+          })}
+        {onSource &&
+          ui.plain(isAnimated ? "查看动图来源" : "查看图片来源", onSource, {
+            icon: FileText,
+            size: 14,
+          })}
         <a className="plain-action" download href={signedUrl}>
           <Download size={14} />
           原图
@@ -156,21 +153,16 @@ export function Asset({
           <details>
             <summary>公开链接</summary>
             <div className="stack">
-              <button
-                disabled={share.isPending}
-                onClick={publish}
-                className="plain-action"
-              >
-                <Link2 size={14} />
-                生成新链接
-              </button>
-              <button
-                disabled={share.isPending}
-                onClick={() => share.mutate({ ...request, enabled: false })}
-                className="plain-action"
-              >
-                撤销此图的公开链接
-              </button>
+              {ui.plain("生成新链接", publish, {
+                icon: Link2,
+                size: 14,
+                disabled: share.isPending,
+              })}
+              {ui.plain(
+                "撤销此图的公开链接",
+                () => share.mutate({ ...request, enabled: false }),
+                { disabled: share.isPending },
+              )}
               {url && (
                 <input
                   className="input"
@@ -188,33 +180,6 @@ export function Asset({
   );
 }
 
-function Excerpt({
-  data,
-  spreadsheet,
-  anchor,
-  info,
-  notify,
-  library,
-}: Pick<Props, "info" | "notify"> & {
-  data: ReadRawSourceResponse;
-  anchor: string;
-  library: boolean;
-  spreadsheet: boolean;
-}) {
-  return (
-    <section className="excerpt">
-      {anchor && <div className="muted">{locate(data.locator || anchor)}</div>}
-      {spreadsheet ? (
-        <Cells key={data.version + "#" + anchor} content={data.content} />
-      ) : (
-        <div className="verbatim">{data.content}</div>
-      )}
-      {data.mediaIds.map((item) => (
-        <Asset key={item} {...{ info, notify, item }} compact={library} />
-      ))}
-    </section>
-  );
-}
 function LinkOut({ href }: { href: string }) {
   if (!/^https?:\/\//i.test(href)) return null;
   return (
@@ -266,12 +231,7 @@ export function FilePreview({
   const { data: file, error } = useQuery(
     getRawFile,
     { spaceId: info.id, fileId: id, version: latest ? "" : version },
-    {
-      gcTime: 0,
-      retry: false,
-      refetchInterval: 30_000,
-      refetchOnWindowFocus: "always",
-    },
+    activeRead,
   );
   const target = useMemo(
     () =>
@@ -286,7 +246,7 @@ export function FilePreview({
     [file, focus],
   );
   const selection = target?.anchor ?? focus;
-  const excerpt = useQuery(
+  const { data: excerpt, error: excerptError } = useQuery(
     readRawSource,
     {
       spaceId: info.id,
@@ -296,21 +256,17 @@ export function FilePreview({
     },
     { enabled: !!file && !error, gcTime: 0, retry: false },
   );
-  if (error || excerpt.error)
+  if (error || excerptError)
     return (
       <div className="stack">
         <p role="alert">
           {target?.field && !error ? "指定位置不可访问" : "原件不可访问"} ·{" "}
-          {message(error ?? excerpt.error)}
+          {message(error ?? excerptError)}
         </p>
-        {!error && target?.field && (
-          <button className="plain-action" onClick={() => move("")}>
-            返回表格
-          </button>
-        )}
+        {!error && target?.field && ui.plain("返回表格", () => move(""))}
       </div>
     );
-  if (!file || !excerpt.data) return <p>正在打开原件…</p>;
+  if (!file || !excerpt) return <p>正在打开原件…</p>;
   const selected = file.locations.find((x) => x.anchor === focus);
   const internal = info.libraryDocs.some((d) => d.id === id);
   const page =
@@ -318,7 +274,10 @@ export function FilePreview({
     (focus
       ? file.locations.find((x) => x.locator === focus)
       : file.locations[0]);
-  const marks = file.locations.flatMap((v) => v.mediaIds);
+  const media = (item: string) => (
+    <Asset key={item} {...{ item, info, notify }} compact={library} />
+  );
+
   return (
     <section className="file-preview stack">
       <div className="bar">
@@ -333,12 +292,9 @@ export function FilePreview({
           {file.filename} · {Math.ceil(Number(file.size) / 1024)} KB
         </span>
         {!library && <LinkOut href={file.originUrl} />}
-        {!library && internal && (
-          <button className="plain-action" onClick={() => go("library", id)}>
-            <FileText size={15} />
-            在文档库打开
-          </button>
-        )}
+        {!library &&
+          internal &&
+          ui.plain("在文档库打开", () => go("library", id), { icon: FileText })}
       </div>
       {!library && (
         <div className="stack">
@@ -346,18 +302,16 @@ export function FilePreview({
             {latest ? "最新原文" : version ? "引用快照" : "当前快照"} ·{" "}
             {file.version.slice(0, 14)}
           </small>
-          {version && version !== file.latestVersion && (
-            <button
-              className="plain-action notice"
-              onClick={() => {
+          {version &&
+            version !== file.latestVersion &&
+            ui.plain(
+              latest ? "返回引用时的原文" : "原件有更新，查看最新全文",
+              () => {
                 compare(!latest);
                 move(latest ? anchor : "");
-              }}
-            >
-              <RotateCcw size={15} />
-              {latest ? "返回引用时的原文" : "原件有更新，查看最新全文"}
-            </button>
-          )}
+              },
+              { icon: RotateCcw, className: "plain-action notice" },
+            )}
         </div>
       )}
       {target && (
@@ -367,22 +321,18 @@ export function FilePreview({
           move={move}
         />
       )}
-      {!target && file.locations.length > 0 && (
-        <select
-          className="input"
-          aria-label="原文位置"
-          value={focus}
-          onChange={(e) => move(e.target.value)}
-        >
-          <option value="">显示全文</option>
-          {focus && !selected && <option value={focus}>{locate(focus)}</option>}
-          {file.locations.map((v) => (
-            <option key={v.anchor} value={v.anchor}>
-              {locate(v.locator || v.anchor)}　{v.preview.slice(0, 42)}
-            </option>
-          ))}
-        </select>
-      )}
+      {!target &&
+        file.locations.length > 0 &&
+        selectField(
+          "原文位置",
+          focus,
+          move,
+          file.locations.map(({ anchor: id, locator, preview }) => ({
+            id,
+            label: locate(locator || id) + "　" + preview.slice(0, 42),
+          })),
+          { inline: true, empty: "显示全文", missing: locate(focus) },
+        )}
       {page?.previewUrl && (
         <PageImage
           key={page.previewUrl}
@@ -392,16 +342,21 @@ export function FilePreview({
           label={locate(page.locator)}
         />
       )}
-      <Excerpt
-        {...{ info, notify, library }}
-        data={excerpt.data}
-        anchor={selection}
-        spreadsheet={!!target}
-      />
-      {!selection &&
-        marks.map((ref) => (
-          <Asset key={ref} item={ref} {...{ info, notify }} compact={library} />
-        ))}
+      <section className="excerpt p-paper surface-subtle min-w-zero rounded-[7px]">
+        {selection && (
+          <div className="muted">{locate(excerpt.locator || selection)}</div>
+        )}
+        {target ? (
+          <Cells
+            key={excerpt.version + "#" + selection}
+            content={excerpt.content}
+          />
+        ) : (
+          <div className="verbatim">{excerpt.content}</div>
+        )}
+        {excerpt.mediaIds.map(media)}
+      </section>
+      {!selection && file.locations.flatMap((v) => v.mediaIds).map(media)}
       {!library && !!file.citedBy.length && (
         <VisibleCitations spaceId={info.id} keys={file.citedBy} go={go} />
       )}
@@ -410,34 +365,26 @@ export function FilePreview({
 }
 export function RawDrawer({ docs, ...props }: Props & { docs: string[] }) {
   const refs = Array.from(new Set(docs));
-  const [at, select] = useState(0);
-  const current = refs[at];
+  const [at, select] = useState("0");
+  const current = refs[Number(at)];
   if (!current) return <p className="muted">暂无引用</p>;
   return (
     <div className="stack">
-      {refs.length > 1 && (
-        <label className="control">
-          共 {refs.length} 处引用
-          <select
-            className="input"
-            aria-label="选择引用"
-            value={at}
-            onChange={(e) => select(Number(e.target.value))}
-          >
-            {refs.map((v, i) => {
-              // A cached library or source title may outlive its grant.
-              // The current title is shown only by the checked preview.
-              const { anchor } = splitRef(v);
-              return (
-                <option value={i} key={v}>
-                  引用 {i + 1}
-                  {/^p\d+$/.test(anchor) ? " · " + locate(anchor) : ""}
-                </option>
-              );
-            })}
-          </select>
-        </label>
-      )}
+      {refs.length > 1 &&
+        selectField(
+          "共 " + refs.length + " 处引用",
+          at,
+          select,
+          refs.map((ref, i) => {
+            // Only the checked preview may reveal a source title.
+            const { anchor } = splitRef(ref);
+            const location = /^p\d+$/.test(anchor)
+              ? " · " + locate(anchor)
+              : "";
+            return { id: String(i), label: "引用 " + (i + 1) + location };
+          }),
+          { name: "选择引用" },
+        )}
       <FilePreview key={current} item={current} {...props} />
     </div>
   );

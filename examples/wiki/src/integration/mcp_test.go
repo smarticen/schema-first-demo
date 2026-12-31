@@ -35,6 +35,13 @@ func TestGeneratedMCPRoundTrip(t *testing.T) {
 		if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
 			t.Fatal(tool)
 		}
+		schema := jsonString(tool.InputSchema)
+		if strings.Contains(schema, "space_id") || strings.Contains(schema, "spaceId") {
+			t.Fatalf("bound scope exposed in %s", tool.Name)
+		}
+		if tool.Name == "wiki_search" && (!strings.Contains(schema, `"question_id"`) || !strings.Contains(schema, `"axes"`)) {
+			t.Fatalf("missing nested selector: %s", schema)
+		}
 	}
 	for _, tc := range []struct {
 		name string
@@ -66,6 +73,10 @@ func TestGeneratedMCPRoundTrip(t *testing.T) {
 		}
 	}
 	checkError(map[string]any{"space_id": "override"})
+	checkError(map[string]any{"space_id": ""})
+	checkError(map[string]any{"spaceId": nil})
+	checkError(map[string]any{"spaceId": "override"})
+	checkError(map[string]any{"unknown_option": true})
 	_, err = l.work.RevokeAgentToken(l.ctx, &space.RevokeAgentTokenRequest{SpaceId: l.space, TokenId: tid})
 	checkCall(t, err)
 	checkError(map[string]any{})

@@ -8,6 +8,28 @@ import (
 	"testing"
 )
 
+func TestCustomPresetOutputOwnership(t *testing.T) {
+	root := t.TempDir()
+	entries := []CustomTemplate{
+		{Name: "scopes", Preset: sqlcPreset, SQLC: true, Data: "scopes.yaml", Out: "gen/library"},
+		{Name: "projections", Preset: sqlcPreset, SQLC: true, Data: "rows.yaml", Out: "gen/library"},
+	}
+	// Report the conflict before loading files, running sqlc or writing output.
+	err := new(ProjectModel).RenderCustom(root, "", entries)
+	for _, want := range []string{"scopes", "projections", "gen/library", sqlcPreset} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("missing %s in %v", want, err)
+		}
+	}
+	entries[1].Out = "gen/lists"
+	entries = append(entries,
+		CustomTemplate{Preset: "embeddinggemma2", Out: "gen/library"},
+		CustomTemplate{Preset: "agent-skill", Out: "gen/library"})
+	if err := ValidateCustomTemplates(entries); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCustomTemplateDataSchemaPartialsAndDescriptorContext(t *testing.T) {
 	root := t.TempDir()
 	fds := syntheticArticleFDS()
@@ -145,7 +167,7 @@ func TestCustomTemplateDataScopedToEntry(t *testing.T) {
 		}
 	}
 	model := &ProjectModel{Services: []*ServiceModel{{Slug: "billing"}}}
-	if err := model.RenderCustom(root, []CustomTemplate{
+	if err := model.RenderCustom(root, "", []CustomTemplate{
 		{TemplateDir: "tmpl", Data: "labels.json", Out: "custom"},
 		{TemplateDir: "tmpl", Out: "plain"},
 	}); err != nil {
@@ -416,7 +438,7 @@ func TestValidateAgainstJSONSchemaBlocksExternalFiles(t *testing.T) {
 	}
 }
 
-func TestRenderTemplatesUnderscoreCompatAndPartials(t *testing.T) {
+func TestRenderTemplatesUnderscoreOutputsAndPartials(t *testing.T) {
 	tmplDir := t.TempDir()
 	writeFile := func(rel, content string) {
 		t.Helper()
@@ -429,7 +451,7 @@ func TestRenderTemplatesUnderscoreCompatAndPartials(t *testing.T) {
 		}
 	}
 
-	// Legacy underscore-prefixed .tmpl files must continue to be emitted intact.
+	// All .tmpl files produce output, including names starting with an underscore.
 	writeFile("_config.yml.tmpl", "module: {{.GoModule}}\ndb: {{.DB}}\n")
 	writeFile("_redirects.tmpl", "/old /new 301\n")
 	writeFile("nested/_headers.tmpl", "X-Module: {{.GoModule}}\n")

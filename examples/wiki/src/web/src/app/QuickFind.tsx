@@ -1,7 +1,8 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@connectrpc/connect-query";
 import { Dialog } from "radix-ui";
 import {
+  type LucideIcon,
   Search,
   FileText,
   Folder,
@@ -10,12 +11,12 @@ import {
 } from "lucide-react";
 import { browseDirectory } from "@gen/wiki/v1/wiki-WikiService_connectquery";
 import { activeRead, visibleData } from "../data/queryAccess";
-import { libraryLabels, message, type WorkspaceProps } from "./workspace";
+import { message, type WorkspaceProps } from "./workspace";
 
-export function useDelayed(value: string, wait = 200) {
-  const [delayed, set] = useState(value);
+export function useDelayed<T>(value: T, wait = 200) {
+  const [delayed, set] = useState(() => value);
   useEffect(() => {
-    const timer = setTimeout(() => set(value), wait);
+    const timer = setTimeout(() => set(() => value), wait);
     return () => clearTimeout(timer);
   }, [value, wait]);
   return delayed;
@@ -25,7 +26,7 @@ type Target = {
   name: string;
   detail: string;
   view: string;
-  folder?: boolean;
+  icon: LucideIcon;
 };
 export default function QuickFind({
   info,
@@ -38,48 +39,43 @@ export default function QuickFind({
 }) {
   const [text, change] = useState(""),
     [index, select] = useState(0);
-  const query = useDelayed(text.trim(), 120);
+  const term = text.trim();
+  const query = useDelayed(term, 120);
   const library = view === "library";
-  const typing = text.trim() !== query;
+  const typing = term !== query;
+  const enabled = !library && !typing;
   const result = useQuery(
     browseDirectory,
     { spaceId: info.id, query, nodeType: "*", limit: 8 },
-    { ...activeRead, enabled: !library && !typing },
+    { ...activeRead, enabled },
   );
-  const data = visibleData(result, !typing && !library);
-  const error = !typing && !library ? result.error : null;
-  const label = useMemo(
-    () => libraryLabels(library ? info.libraryDocs : []),
-    [library, info.libraryDocs],
-  );
+  const data = visibleData(result, enabled);
+  const error = enabled && result.error;
+  const needle = term.toLocaleLowerCase();
   const choices: Target[] = library
     ? info.libraryDocs
-        .filter((item) =>
-          item.title
-            .toLocaleLowerCase()
-            .includes(text.trim().toLocaleLowerCase()),
-        )
+        .filter((item) => item.title.toLocaleLowerCase().includes(needle))
         .slice(0, 10)
         .map((item) => ({
           id: item.id,
-          name: label(item),
+          name: info.library.label(item),
           detail: item.author,
           view: "library",
-          folder: item.kind === "folder",
+          icon: item.kind === "folder" ? Folder : FileText,
         }))
     : (data?.items || []).map((item) => ({
         id: item.pageKey,
         name: item.title,
         detail: groups.find((g) => g.id === item.schemaId)?.name || "",
         view: "WikiPage",
+        icon: FileText,
       }));
   const deep: Target = {
-    id: text.trim() ? "q-" + text.trim() : "",
-    name: text.trim()
-      ? "在全部知识中搜索「" + text.trim() + "」"
-      : "打开知识检索",
+    id: term ? "q-" + term : "",
+    name: term ? "在全部知识中搜索「" + term + "」" : "打开知识检索",
     detail: "含原文与图片",
     view: "ask",
+    icon: ArrowUpRight,
   };
   if (!library) choices.push(deep);
   const active = Math.max(0, Math.min(index, choices.length - 1));
@@ -89,12 +85,7 @@ export default function QuickFind({
     go(choice.view, choice.id);
   }
   return (
-    <Dialog.Root
-      open
-      onOpenChange={(value) => {
-        if (!value) close();
-      }}
-    >
+    <Dialog.Root open onOpenChange={close}>
       <Dialog.Portal>
         <Dialog.Overlay className="scrim" />
         <Dialog.Content aria-describedby={undefined} className="finder">
@@ -126,20 +117,14 @@ export default function QuickFind({
                 if (e.key === "Enter") {
                   e.preventDefault();
                   visit(
-                    !library && (e.shiftKey || text.trim() !== query)
-                      ? deep
-                      : choices[active],
+                    !library && (e.shiftKey || typing) ? deep : choices[active],
                   );
                 }
-                if (
-                  !choices.length ||
-                  !["ArrowDown", "ArrowUp"].includes(e.key)
-                )
-                  return;
+                const delta =
+                  e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+                if (!delta || !choices.length) return;
                 e.preventDefault();
-                const next =
-                  (active + (e.key === "ArrowDown" ? 1 : -1) + choices.length) %
-                  choices.length;
+                const next = (active + delta + choices.length) % choices.length;
                 select(next);
                 document
                   .getElementById("match-" + next)
@@ -167,13 +152,7 @@ export default function QuickFind({
                 onPointerMove={() => select(i)}
                 onClick={() => visit(item)}
               >
-                {item.view === "ask" ? (
-                  <ArrowUpRight size={17} />
-                ) : item.folder ? (
-                  <Folder size={17} />
-                ) : (
-                  <FileText size={17} />
-                )}
+                <item.icon size={17} />
                 <span className="truncate">{item.name}</span>
                 <small>{item.detail}</small>
                 {active === i && <CornerDownLeft size={14} />}

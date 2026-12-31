@@ -43,7 +43,7 @@
       "additionalProperties": {
         "type": "object", "additionalProperties": false,
         "properties": {
-          "input": { "type": "object", "propertyNames": { "not": { "enum": ["spaceId", "pageSize", "pageToken"] } } }
+          "input": { "type": "object", "propertyNames": { "not": { "enum": ["spaceId", "pageToken", "__proto__"] } } }
         }
       }
     }

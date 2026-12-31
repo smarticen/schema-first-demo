@@ -11,6 +11,7 @@ import (
 	gen "example.com/wiki/internal/biz"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	"github.com/samber/lo"
 )
 
 type entry = wiki.KnowledgeEntry
@@ -23,7 +24,9 @@ func (p *publicationPlan) prepare(c *candidate) error {
 	if err := c.decodePrior(); err != nil {
 		return err
 	}
-	if c.keep || c.reusable() {
+	// The frozen document set is shared by every entry on this page.
+	c.reused = c.keep || c.reusable()
+	if c.reused {
 		if err := p.checkReusedLinks(c); err != nil {
 			return err
 		}
@@ -48,8 +51,7 @@ func (p *publicationPlan) prepare(c *candidate) error {
 			return err
 		}
 		c.attrs = append(c.attrs, fields)
-		p.mergeAttributes(c, doc.snap, fields, origins)
-		if err := c.recordValues(doc.snap, fields, origins); err != nil {
+		if err := p.recordValues(c, doc.snap, fields, origins); err != nil {
 			return err
 		}
 	}
@@ -63,7 +65,7 @@ func (p *publicationPlan) compose(c *candidate) error {
 	if c.keep {
 		return nil
 	}
-	if c.reusable() {
+	if c.reused {
 		return p.refreshScopes(c)
 	}
 	for i, doc := range c.documents {
@@ -76,7 +78,7 @@ func (p *publicationPlan) compose(c *candidate) error {
 	if len(c.entries) == 0 {
 		return invalid("没有可发布的有效证据")
 	}
-	c.assignIDs(p.retiredEntries[c.page.PageKey])
+	c.assignIDs(p.retiredEntries)
 	return nil
 }
 
@@ -84,29 +86,19 @@ func (c *candidate) reusable() bool {
 	if c.previous == nil || len(c.oldEntries) == 0 || c.previous.Quality != "current" {
 		return false
 	}
-	refs := distinctVersions(c.previous.SourceRefs)
-	if len(refs) != len(c.documents) {
-		return false
-	}
-	for _, doc := range c.documents {
-		if !doc.reuse || doc.previous.ID != c.previous.ID.String() || !slices.Contains(refs, doc.snap.ID+"@"+doc.snap.Cursor) {
-			return false
-		}
-	}
-	return true
+	refs := lo.KeyBy(c.previous.SourceRefs, versionKey)
+	pageID := c.previous.ID.String()
+	return len(refs) == len(c.documents) && lo.EveryBy(c.documents, func(doc inputDocument) bool {
+		return doc.reuse && doc.previous.ID == pageID && lo.HasKey(refs, doc.snap.ID+"@"+doc.snap.Cursor)
+	})
 }
 
 func (c *candidate) reuse() error {
-	c.page.Attributes = maps.Clone(c.previous.Attributes)
+	c.page.Attributes = lo.Assign(c.previous.Attributes)
 	c.page.Comparisons = maps.Clone(c.previous.Comparisons)
 	c.page.AttributeFacts = c.previous.AttributeFacts
-	if len(c.page.AttributeFacts) > 0 {
-		if err := json.Unmarshal(c.page.AttributeFacts, &c.facts); err != nil {
-			return err
-		}
-	}
-	if c.page.Attributes == nil {
-		c.page.Attributes = map[string]string{}
+	if err := decodeProjection(c.page.AttributeFacts, &c.facts); err != nil {
+		return err
 	}
 	for _, e := range c.oldEntries {
 		var next entry
@@ -133,45 +125,35 @@ func (c *candidate) reuse() error {
 	return nil
 }
 
-func (p *publicationPlan) mergeAttributes(c *candidate, snap Snapshot, attrs, origins map[string]string) {
-	for _, key := range slices.Sorted(maps.Keys(attrs)) {
-		val := attrs[key]
-		old := c.page.Attributes[key]
-		if old == "" || old == val {
-			c.page.Attributes[key] = val
-			continue
+// New observations and surviving observations after a withdrawal use the
+// same merge rules. Keep conflicting scalars as evidence for validation.
+func (p *publicationPlan) mergeFact(c *candidate, id string, fact *wiki.AttributeFact) {
+	key, value := fact.Key, fact.Value
+	old := c.page.Attributes[key]
+	if old == "" || old == value {
+		c.page.Attributes[key] = value
+	} else if f := propertyByKey(c.schema, key); f.Multiple {
+		c.page.Attributes[key] = mergeChoices(old, value)
+	} else {
+		c.page.Quality = "conflict"
+		refs := []string{fact.Evidence[0]}
+		if prior, ok := lo.Find(c.facts, func(f *wiki.AttributeFact) bool { return f.Key == key && f.Value == old }); ok {
+			refs = slices.Concat(prior.Evidence, refs)
 		}
-		f := propertyByKey(c.schema, key)
-		switch {
-		case f.Multiple:
-			c.page.Attributes[key] = mergeChoices(old, val)
-		default:
-			c.page.Quality = "conflict"
-			p.attributeConflict(c, f, snap.ID, []string{fieldReference(snap, key, origins)})
-		}
+		p.issues = append(p.issues, &meta.GovernanceIssue{Kind: "conflict", SchemaId: c.schema.Id, PageKey: c.page.PageKey, SourceId: id, Detail: "属性「" + f.Label + "」的原稿取值不一致", Evidence: refs})
 	}
-}
-
-func (p *publicationPlan) attributeConflict(c *candidate, f *property, id string, refs []string) {
-	for _, fact := range c.facts {
-		if fact.Key == f.Key && fact.Value == c.page.Attributes[f.Key] {
-			refs = slices.Concat(fact.Evidence, refs)
-			break
-		}
-	}
-	p.issues = append(p.issues, &meta.GovernanceIssue{Kind: "conflict", SchemaId: c.schema.Id, PageKey: c.page.PageKey, SourceId: id, Detail: "属性「" + f.Label + "」的原稿取值不一致", Evidence: refs})
+	c.facts = append(c.facts, fact)
 }
 
 func (c *candidate) mergeEntries(input []*entry) {
 	for _, next := range input {
-		found := slices.IndexFunc(c.entries, func(old *entry) bool {
+		target, ok := lo.Find(c.entries, func(old *entry) bool {
 			return old.AssertionKey == next.AssertionKey && old.BlockKey == next.BlockKey && old.Text == next.Text && reflect.DeepEqual(old.Scopes, next.Scopes) && !sameDocument(old, next)
 		})
-		if found == -1 {
+		if !ok {
 			c.entries = append(c.entries, next)
 			continue
 		}
-		target := c.entries[found]
 		target.Evidence = append(target.Evidence, next.Evidence...)
 		target.MediaRefs = append(target.MediaRefs, next.MediaRefs...)
 		target.Support = append(target.Support, next.Support...)
@@ -179,27 +161,22 @@ func (c *candidate) mergeEntries(input []*entry) {
 }
 
 func sameDocument(a, b *entry) bool {
-	for _, ref := range a.Evidence {
+	return slices.ContainsFunc(a.Evidence, func(ref string) bool {
 		id, _, _ := strings.Cut(ref, "@")
-		for _, other := range b.Evidence {
-			if strings.HasPrefix(other, id+"@") {
-				return true
-			}
-		}
-	}
-	return false
+		return slices.ContainsFunc(b.Evidence, func(other string) bool { return strings.HasPrefix(other, id+"@") })
+	})
 }
 
 // Explicit source keys survive a genuine correction. For unkeyed material
 // reuse only an unambiguous, identical observation of the same source.
-func (c *candidate) assignIDs(retired map[string]bool) {
+func (c *candidate) assignIDs(retired map[[2]string]bool) {
 	used := map[string]bool{}
 	for i, e := range c.entries {
 		e.Id = c.priorID(e, used)
 		if e.Id == "" {
 			for salt := 0; ; salt++ {
 				id := digest(fmt.Sprintf("%s:%s:%v:%d:%d", c.page.PageKey, e.BlockKey, e.Evidence, i, salt))[:20]
-				if !used[id] && !retired[id] {
+				if !used[id] && !retired[[2]string{c.page.PageKey, id}] {
 					e.Id = id
 					break
 				}
@@ -228,7 +205,7 @@ func (c *candidate) priorID(e *entry, used map[string]bool) string {
 	return matched
 }
 
-func (c *candidate) recordValues(s Snapshot, values, origins map[string]string) error {
+func (p *publicationPlan) recordValues(c *candidate, s Snapshot, values, origins map[string]string) error {
 	var overrides map[string]string
 	if raw := s.Attributes["@rules"]; raw != "" {
 		if err := strictSource([]byte(raw), &overrides); err != nil {
@@ -236,7 +213,7 @@ func (c *candidate) recordValues(s Snapshot, values, origins map[string]string) 
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(values)) {
-		c.facts = append(c.facts, &wiki.AttributeFact{Key: key, Value: values[key], Comparison: overrides[key], Evidence: []string{fieldReference(s, key, origins)}})
+		p.mergeFact(c, s.ID, &wiki.AttributeFact{Key: key, Value: values[key], Comparison: overrides[key], Evidence: []string{fieldReference(s, key, origins)}})
 	}
 	return nil
 }
@@ -283,61 +260,51 @@ func (p *publicationPlan) finish(c *candidate) error {
 }
 
 func (c *candidate) order() error {
-	order := map[string]int{}
-	counts := map[string]int32{}
+	var blocks []*section
 	if c.schema != nil && !c.keep {
-		for i, b := range c.schema.Blocks {
-			order[b.Key] = i
-		}
+		blocks = c.schema.Blocks
 	}
+	order := lo.SliceToMapI(blocks, func(b *section, i int) (string, int) { return b.Key, i })
 	slices.SortStableFunc(c.entries, func(a, b *entry) int { return order[a.BlockKey] - order[b.BlockKey] })
+	counts := map[string]int32{}
 	for _, e := range c.entries {
 		counts[e.BlockKey]++
 		if e.Rule == "procedure" {
 			e.StepNo = counts[e.BlockKey]
 		}
 	}
-	if c.schema != nil && !c.keep {
-		for _, b := range c.schema.Blocks {
-			if b.Required && counts[b.Key] == 0 {
-				return invalid("缺少必填板块 " + b.Title)
-			}
+	for _, b := range blocks {
+		if b.Required && counts[b.Key] == 0 {
+			return invalid("缺少必填板块 " + b.Title)
 		}
 	}
 	return nil
 }
 
+const declarationSummary = "原文声明 · 请按问题查看适用条件和完整依据"
+
 func (c *candidate) render() {
 	var body, refs []string
-	titles := map[string]string{}
-	if c.schema != nil {
-		for _, b := range c.schema.Blocks {
-			titles[b.Key] = b.Title
-		}
-	}
+	titles := lo.SliceToMap(lo.FromPtr(c.schema).Blocks, func(b *section) (string, string) { return b.Key, b.Title })
 	previous := ""
 	for _, e := range c.entries {
-		if titles[e.BlockKey] != "" {
-			e.SectionTitle = titles[e.BlockKey]
-		}
-		if previous != e.BlockKey && titles[e.BlockKey] != "" {
-			body = append(body, "## "+titles[e.BlockKey])
+		if title := titles[e.BlockKey]; title != "" {
+			e.SectionTitle = title
+			if previous != e.BlockKey {
+				body = append(body, "## "+title)
+			}
 		}
 		previous = e.BlockKey
-		line := entryMarkdown(e)
-		body = append(body, line)
+		body = append(body, entryMarkdown(e))
 		refs = append(refs, e.Evidence...)
 	}
 	c.page.MarkdownBody = strings.Join(body, "\n\n")
 	c.page.Summary = ""
-	for _, item := range c.entries {
-		if !isDeclaration(item.Text) {
-			c.page.Summary = firstLine(internalLink.ReplaceAllString(item.Text, "$2"))
-			break
-		}
+	if item, ok := lo.Find(c.entries, func(e *entry) bool { return !isDeclaration(e.Text) }); ok {
+		c.page.Summary = firstLine(internalLink.ReplaceAllString(item.Text, "$2"))
 	}
 	if c.page.Summary == "" && len(c.entries) > 0 {
-		c.page.Summary = "原文声明 · 请按问题查看适用条件和完整依据"
+		c.page.Summary = declarationSummary
 	}
 	c.page.Entries = definitionJSON(c.entries)
 	c.page.SourceRefs = refs
@@ -362,7 +329,7 @@ func matchesPage(a, b *gen.WikiPage) bool {
 func entryMarkdown(e *entry) string {
 	line := e.Text
 	if isDeclaration(e.Text) {
-		line = "原文声明 · 请按问题查看适用条件和完整依据"
+		line = declarationSummary
 	}
 	switch e.Rule {
 	case "procedure":

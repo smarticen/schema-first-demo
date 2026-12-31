@@ -94,7 +94,7 @@ const entry{{$i}} = {
     },
 {{- end}}
   ]),
-  client(transport: Transport) {
+  client(transport: Transport): ResourceClient<MessageInitShape<typeof schema{{$i}}>, MessageShape<typeof schema{{$i}}>> {
     const api = createClient(service{{$i}}, transport);
     return {
       async list(pageToken = "", options?: CallOptions, filter = "", orderBy = "") {
@@ -117,15 +117,6 @@ const entry{{$i}} = {
   },
 } satisfies ResourceDefinition;
 {{end}}
-export const resources: readonly ResourceDefinition[] = [
+export const resources = [
   {{range $i, $r := .Resources}}entry{{$i}}, {{end}}
-];
-
-// Preserve the original typed API for the first resource.
-export { schema0 as ResourceSchema, service0 as ResourceService };
-export type Resource = MessageShape<typeof schema0>;
-export type ResourceInput = MessageInitShape<typeof schema0>;
-export const resource: ResourceDefinition = entry0;
-export function resourceClient(transport: Transport): ResourceClient<ResourceInput, Resource> {
-  return entry0.client(transport);
-}
+] as const satisfies readonly ResourceDefinition[];

@@ -26,7 +26,7 @@ func exclusiveWindow(req *wiki.BrowseDirectoryRequest) bool {
 }
 
 func (work *Workspace) exactPages(ctx context.Context, space string, keys []string, accept func(*wiki.PageListing, []byte)) error {
-	return readRows(ops.SpaceID(space).DirectoryPageKeys(ctx, work.store.Q(ctx), string(definitionJSON(keys)))).each(readListings[queries.DirectoryPageKeysRow](accept))
+	return readRows(ops.SpaceID(space).DirectoryPageKeys(ctx, work.store.Q(ctx), definitionText(keys))).each(readListings[queries.DirectoryPageKeysRow](accept))
 }
 
 func (work *Workspace) keyWindow(ctx context.Context, req *wiki.BrowseDirectoryRequest, out *wiki.BrowseDirectoryResponse) error {
@@ -61,22 +61,6 @@ func (work *Workspace) directoryLinkMode(ctx context.Context, req *wiki.BrowseDi
 	return !visible, err
 }
 
-func listingParams(req *wiki.BrowseDirectoryRequest, id string) queries.ListingParams {
-	return queries.ListingParams{
-		IncludeEntries: len(req.Filters) > 0,
-		SpaceID:        req.SpaceId,
-		Archived:       storedFlag(req.Archived),
-		FilterSchema:   id,
-		SchemaID:       id,
-		LinkedTo:       req.LinkedTo,
-		BacklinkSpace:  req.SpaceId,
-		ToKey:          req.LinkedTo,
-		LinkedFrom:     req.LinkedFrom,
-		OutboundSpace:  req.SpaceId,
-		FromKey:        req.LinkedFrom,
-	}
-}
-
 func pageGroup(types definitions, id string) *wiki.DirectoryGroup {
 	group := &wiki.DirectoryGroup{SchemaId: id, SchemaKey: "sources", Title: "未分类"}
 	if t := types[id]; t != nil {
@@ -89,7 +73,15 @@ func pageGroup(types definitions, id string) *wiki.DirectoryGroup {
 // if both inline text and a structured relationship refer to it.
 func (work *Workspace) groupLinks(ctx context.Context, req *wiki.BrowseDirectoryRequest, types definitions, out *wiki.BrowseDirectoryResponse) error {
 	byType := make(map[string]*wiki.DirectoryGroup)
-	return readRows(work.store.Q(ctx).Listing(ctx, listingParams(req, ""))).each(readListings[queries.ListingRow](func(page *wiki.PageListing, _ []byte) {
+	query := ops.SpaceID(req.SpaceId).SchemaID("").Archived(0).IncludeEntries(false).
+		LinkedFrom(req.LinkedFrom).LinkedTo(req.LinkedTo)
+	rows := readRows(query.Listing(ctx, work.store.Q(ctx)))
+	total, err := queryCount(int64(len(rows.items)), rows.err)
+	if err != nil {
+		return err
+	}
+	out.Total = total
+	return rows.each(readListings[queries.ListingRow](func(page *wiki.PageListing, _ []byte) {
 		group := byType[page.SchemaId]
 		if group == nil {
 			group = pageGroup(types, page.SchemaId)
@@ -97,7 +89,6 @@ func (work *Workspace) groupLinks(ctx context.Context, req *wiki.BrowseDirectory
 			out.Groups = append(out.Groups, group)
 		}
 		group.Count++
-		out.Total++
 		if len(group.Recent) < 4 {
 			group.Recent = append(group.Recent, page)
 		}

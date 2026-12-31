@@ -28,10 +28,12 @@ type catalog struct {
 	biz.Catalog
 	calls string
 	deny  bool
+	rpc   biz.RPCInfo
 }
 
 func (c *catalog) Access(ctx context.Context, _ protoreflect.Message, _, _ string) (context.Context, error) {
 	c.calls += "A"
+	c.rpc, _ = biz.LookupRPC(ctx, "article.v1.PingRequest")
 	return context.WithValue(ctx, userKey{}, c), nil
 }
 func (c *catalog) Recheck(context.Context, protoreflect.Message) error { c.calls += "R"; return nil }
@@ -74,6 +76,9 @@ func TestAccess(t *testing.T) {
 			return result, nil
 		})
 		got, err := handler(ctx, wrapperspb.String("request"))
+		if app.rpc.Method != tc.op || app.rpc.Public != (tc.op == "Public") {
+			t.Fatalf("incorrect operation for shared input %s: %+v", tc.op, app.rpc)
+		}
 		if app.calls != tc.calls {
 			t.Fatalf("%+v: calls %s", tc, app.calls)
 		}
@@ -84,5 +89,21 @@ func TestAccess(t *testing.T) {
 		} else if got != result || err != nil {
 			t.Fatalf("unexpected result: %v %v", got, err)
 		}
+	}
+}
+
+func TestRPCBindingRejectsAmbiguousAndMismatchedInput(t *testing.T) {
+	for _, ctx := range []context.Context{
+		t.Context(),
+		biz.WithRPCOperation(t.Context(), ""),
+		biz.WithRPCOperation(t.Context(), "/other.ArticleService/Public"),
+	} {
+		if op, ok := biz.LookupRPC(ctx, "article.v1.PingRequest"); ok || op.Public {
+			t.Fatalf("unbound request matched %+v", op)
+		}
+	}
+	ctx := biz.WithRPCOperation(t.Context(), "/article.v1.ArticleService/Public")
+	if op, ok := biz.LookupRPC(ctx, "other.PingRequest"); ok || op.Public {
+		t.Fatalf("wrong input matched public path %+v", op)
 	}
 }

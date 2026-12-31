@@ -13,7 +13,7 @@ func CheckSQLiteStorage(db *sql.DB, r *codegen.ResourceSpec) error {
 	var actual string
 	err := db.QueryRow("SELECT field_types FROM __sf_resource_types WHERE table_name = ?", r.Table).Scan(&actual)
 	if err != nil {
-		return fmt.Errorf("SQLite types for %s: %w. Review existing data and add a new migration to register its types:\n%s\n%s", r.Table, err, r.StorageCatalog(), r.StorageRegistration())
+		return fmt.Errorf("check __sf_resource_types for %s: %w. Restore the reviewed migration history", r.Table, err)
 	}
 	if expected := r.StorageSignature(); actual != expected {
 		return fmt.Errorf("SQLite types for %s: migrations specify %s, Protobuf requires %s. Add a reviewed migration converting the data and updating __sf_resource_types", r.Table, actual, expected)

@@ -6,7 +6,6 @@ import (
 
 	kerrors "schema-first-demo/gen/go/errors"
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
-	v1 "schema-first-demo/gen/go/sf/v1"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
@@ -71,7 +70,7 @@ func TestNestedContracts(t *testing.T) {
 	for _, tc := range []struct{ name, issue string }{
 		{"real oneof", ""}, {"missing oneof", "SUM_ONEOF"}, {"optional only", "SUM_ONEOF"},
 		{"unknown field join", "crdt_join"}, {"invalid nested fault", "fault_class"}, {"invalid top-level fault", "fault_class"},
-		{"inferred status", ""}, {"invalid status", "status"}, {"official status wins", ""}, {"v2 overrides v1", ""},
+		{"metadata only", ""}, {"invalid status", "status"}, {"official status wins", ""}, {"explicit status", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fds := deploymentFDS()
@@ -105,15 +104,14 @@ func TestNestedContracts(t *testing.T) {
 				if tc.name == "invalid top-level fault" {
 					fd.EnumType, inner.EnumType = inner.EnumType, nil
 				}
-			case "inferred status":
+			case "metadata only":
 				proto.SetExtension(opts, v2.E_ErrorContract, &v2.ErrorContractOptions{Message: "invalid input"})
 			case "invalid status", "official status wins":
 				proto.SetExtension(opts, v2.E_ErrorContract, &v2.ErrorContractOptions{StatusCode: 900})
 				if tc.name == "official status wins" {
 					proto.SetExtension(opts, kerrors.E_Code, int32(422))
 				}
-			case "v2 overrides v1":
-				proto.SetExtension(opts, v1.E_Error, &v1.ErrorOptions{HttpStatus: 300})
+			case "explicit status":
 				proto.SetExtension(opts, v2.E_ErrorContract, &v2.ErrorContractOptions{StatusCode: 422})
 			}
 			checkContractResult(t, fds, tc.issue)

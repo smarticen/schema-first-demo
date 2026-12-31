@@ -8,6 +8,7 @@ import (
 
 	ops "example.com/wiki/gen/operations"
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 
 	gen "example.com/wiki/internal/biz"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
@@ -18,9 +19,7 @@ import (
 type caseBasis struct{ refs []string }
 
 func caseMetadata(attrs map[string]string) bool {
-	_, marked := attrs["@case"]
-	_, linked := attrs["@upstream"]
-	return marked || linked
+	return lo.HasKey(attrs, "@case") || lo.HasKey(attrs, "@upstream")
 }
 
 // A nil slice denotes an ordinary original. An explicit empty JSON array
@@ -51,23 +50,23 @@ func (data *State) checkCaseRegistry(ctx context.Context, s Snapshot) error {
 		return nil
 	}
 	registered, err := ops.SpaceID(s.Space).RegisteredCase(ctx, data.Q(ctx), s.ID)
-	if err != nil {
-		return err
-	}
-	if registered != marked {
+	if err == nil && registered != marked {
 		return gen.ErrSourceNotFound
 	}
-	return nil
+	return err
+}
+
+func readUpstream(s Snapshot, err error) ([]string, error) {
+	if err != nil {
+		return nil, err
+	}
+	return upstreamRefs(s)
 }
 
 func (data *State) attachCaseBasis(ctx context.Context, d draft, attrs map[string]string, basis *caseBasis) error {
 	if basis == nil && d.version != "" {
 		// A human editing a case does not turn it into a new observation.
-		prior, err := data.Read(ctx, d.key.Space, d.key.ID, d.version)
-		if err != nil {
-			return err
-		}
-		refs, err := upstreamRefs(prior)
+		refs, err := readUpstream(data.Read(ctx, d.key.Space, d.key.ID, d.version))
 		if err != nil {
 			return err
 		}
@@ -77,7 +76,7 @@ func (data *State) attachCaseBasis(ctx context.Context, d draft, attrs map[strin
 	}
 	if basis != nil {
 		attrs["@case"] = "true"
-		attrs["@upstream"] = string(definitionJSON(basis.refs))
+		attrs["@upstream"] = definitionText(basis.refs)
 	}
 	return nil
 }
@@ -85,11 +84,8 @@ func (data *State) attachCaseBasis(ctx context.Context, d draft, attrs map[strin
 func (work *Workspace) caseEvidence(ctx context.Context, req *wiki.WriteCaseRequest, target string) (*caseBasis, error) {
 	basis := &caseBasis{refs: []string{}}
 	if req.Action == "append" {
-		old, err := work.Read(ctx, req.SpaceId, target, req.BaseVersion)
-		if err != nil {
-			return nil, err
-		}
-		basis.refs, err = upstreamRefs(old)
+		var err error
+		basis.refs, err = readUpstream(work.Read(ctx, req.SpaceId, target, req.BaseVersion))
 		if err != nil {
 			return nil, err
 		}
@@ -102,12 +98,11 @@ func (work *Workspace) caseEvidence(ctx context.Context, req *wiki.WriteCaseRequ
 		}
 	}
 	chain := caseChain{work: work, space: req.SpaceId, target: target, seen: make(map[string]bool)}
-	for _, ref := range basis.refs {
-		if err := chain.check(ctx, ref); err != nil {
-			return nil, err
-		}
-	}
-	return basis, nil
+	return discardOnError(basis, chain.checkRefs(ctx, readRows(basis.refs, nil)))
+}
+
+func (c *caseChain) checkRefs(ctx context.Context, refs queryRows[string]) error {
+	return refs.each(func(ref string) error { return c.check(ctx, ref) })
 }
 
 // A missing map entry is unseen, false is on the current path and true is
@@ -161,14 +156,8 @@ func (c *caseChain) check(ctx context.Context, ref string) error {
 		return nil
 	}
 	c.seen[id] = false
-	refs, err := upstreamRefs(doc)
-	if err != nil {
+	if err := c.checkRefs(ctx, readRows(upstreamRefs(doc))); err != nil {
 		return err
-	}
-	for _, source := range refs {
-		if err = c.check(ctx, source); err != nil {
-			return err
-		}
 	}
 	c.seen[id] = true
 	return nil

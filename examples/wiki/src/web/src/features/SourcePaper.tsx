@@ -1,12 +1,18 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { cellLabel, PipeGrid } from "./PipeGrid";
+import { ui } from "@gen/pages/actions";
+import { useEffectEvent, useLayoutEffect, useState } from "react";
 import { EditorView, keymap, placeholder } from "@codemirror/view";
 import { EditorState } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { Braces, TextCursorInput } from "lucide-react";
-import { formatted, eraseEmptyRuns, SelectionTools } from "./LiveText";
 import {
-  inlineLayout,
-  markers,
+  formatted,
+  useProse,
+  selectedStyles,
+  SelectionTools,
+} from "./LiveText";
+import { composingKey } from "./capturedInput";
+import {
   styleEdit,
   styleKey,
   visibleSlice,
@@ -20,6 +26,8 @@ import {
   declarationBody,
   type editableClaim,
 } from "../data/facts";
+import { updateAt } from "../data/orderDraft";
+import { bind } from "./draftFields";
 import { rangeMembers } from "../data/attributeValues";
 import type { WorkspaceInfo } from "../app/workspace";
 
@@ -35,9 +43,7 @@ function SourceProse({
   onChange,
   compact,
 }: Input & { compact?: boolean }) {
-  const host = useRef<HTMLDivElement>(null);
-  const editor = useRef<EditorView | null>(null);
-  const latest = useRef(onChange);
+  const write = useEffectEvent(onChange);
   const [selection, select] = useState<Style[]>();
   function apply(style: Style) {
     const view = editor.current;
@@ -52,18 +58,11 @@ function SourceProse({
     });
     return true;
   }
-  useLayoutEffect(() => {
-    latest.current = onChange;
-  });
-  useLayoutEffect(() => {
-    const view = new EditorView({
-      parent: host.current!,
+  const { root, editor } = useProse(
+    () => ({
       doc: value,
       extensions: [
         EditorState.lineSeparator.of("\n"),
-        EditorView.lineWrapping,
-        formatted,
-        eraseEmptyRuns,
         EditorView.contentAttributes.of({
           role: "textbox",
           "aria-label": "原文",
@@ -73,7 +72,7 @@ function SourceProse({
         history(),
         EditorView.domEventHandlers({
           keydown(e) {
-            if (e.isComposing || e.keyCode === 229) return false;
+            if (composingKey(e)) return false;
             const style = styleKey(e);
             return style ? apply(style) : false;
           },
@@ -83,38 +82,22 @@ function SourceProse({
         EditorView.clipboardInputFilter.of((text) =>
           text.replaceAll("\r\n", "\n"),
         ),
-        EditorView.clipboardOutputFilter.of((value, state) => {
-          const { from, to } = state.selection.main;
-          return from === to
-            ? value
-            : visibleSlice(state.doc.toString(), from, to);
-        }),
         EditorView.updateListener.of((update) => {
-          const { from, to } = update.state.selection.main;
-          if (update.docChanged) latest.current(update.state.doc.toString());
-          if (update.focusChanged || update.docChanged || update.selectionSet)
-            select(
-              from === to || !update.view.hasFocus
-                ? undefined
-                : inlineLayout(update.state.doc.toString()).flatMap((s) =>
-                    s.style &&
-                    Object.hasOwn(markers, s.style) &&
-                    s.outer &&
-                    s.outer.from <= from &&
-                    s.outer.to >= to
-                      ? [s.style as Style]
-                      : [],
-                  ),
-            );
+          const { state, docChanged, focusChanged, selectionSet } = update;
+          if (docChanged) write(state.doc.toString());
+          if (!focusChanged && !docChanged && !selectionSet) return;
+          const { from, to } = state.selection.main;
+          const syntax = state.field(formatted).syntax;
+          select(
+            from !== to && update.view.hasFocus
+              ? selectedStyles(syntax, from, to)
+              : undefined,
+          );
         }),
       ],
-    });
-    editor.current = view;
-    return () => {
-      editor.current = null;
-      view.destroy();
-    };
-  }, []);
+    }),
+    [],
+  );
   useLayoutEffect(() => {
     const view = editor.current;
     if (view && view.state.doc.toString() !== value)
@@ -125,13 +108,12 @@ function SourceProse({
   return (
     <div className="source-prose live-prose">
       {selection && <SelectionTools pressed={selection} onStyle={apply} />}
-      <div ref={host} />
+      <div ref={root} />
     </div>
   );
 }
 
 function SourceContent({ value, onChange }: Input) {
-  const id = useId();
   const [error, report] = useState<number>();
   const parts = sourceMedia(value);
   if (!parts.length) return <SourceProse {...{ value, onChange }} />;
@@ -142,28 +124,21 @@ function SourceContent({ value, onChange }: Input) {
         const original = value.slice(from, to);
         const replace = (next: string) =>
           onChange(replaceSegment(value, part, next));
-        if (image) {
-          const target = id + "-" + index;
+        if (image)
           return (
-            <IllustrationFrame key={index} {...image} id={target}>
-              <input
-                type="text"
-                id={target}
-                aria-label="图片替代文字"
-                placeholder="添加图片描述"
-                value={image.alt}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.nativeEvent.isComposing)
-                    e.preventDefault();
-                }}
-                onChange={(e) => {
-                  const next = replaceCaption(original, e.currentTarget.value);
-                  if (next !== undefined) replace(next);
-                }}
-              />
-            </IllustrationFrame>
+            <IllustrationFrame
+              key={index}
+              {...image}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !composingKey(e.nativeEvent))
+                  e.preventDefault();
+              }}
+              onChange={(e) => {
+                const next = replaceCaption(original, e.currentTarget.value);
+                if (next !== undefined) replace(next);
+              }}
+            />
           );
-        }
         if (!table)
           return (
             <SourceProse
@@ -173,52 +148,32 @@ function SourceContent({ value, onChange }: Input) {
               onChange={replace}
             />
           );
-        const rowAt = (n: number) => {
-          const { from: start, cells } = table.rows[n]!;
-          const Tag = n ? "td" : "th";
-          return (
-            <tr key={n}>
-              {cells.map((cell, column) => (
-                <Tag key={column} scope={n ? undefined : "col"}>
+        return (
+          <section className="live-table" key={index}>
+            <PipeGrid
+              table={table}
+              label="原文表格"
+              render={({ cells, from }, row, column) => {
+                const cell = cells[column]!;
+                return (
                   <textarea
                     rows={1}
                     value={cell.value}
-                    aria-label={
-                      (n ? "第 " + (n - 1) + " 行" : "表头") +
-                      "第 " +
-                      (column + 1) +
-                      " 列"
-                    }
+                    aria-label={cellLabel(row, column)}
                     onChange={(e) => {
                       const next = e.currentTarget.value;
-                      if (ambiguous.test(next)) {
-                        report(index);
-                        return;
-                      }
+                      if (ambiguous.test(next)) return report(index);
                       report(undefined);
                       onChange(
-                        value.slice(0, start + cell.start) +
+                        value.slice(0, from + cell.start) +
                           next +
-                          value.slice(start + cell.end),
+                          value.slice(from + cell.end),
                       );
                     }}
                   />
-                </Tag>
-              ))}
-            </tr>
-          );
-        };
-        return (
-          <section className="live-table" key={index}>
-            <div className="live-table-scroll">
-              <table
-                aria-label="原文表格"
-                style={{ minWidth: table.columns * 102 }}
-              >
-                <thead>{rowAt(0)}</thead>
-                <tbody>{table.rows.slice(2).map((_, i) => rowAt(i + 2))}</tbody>
-              </table>
-            </div>
+                );
+              }}
+            />
             {error === index && (
               <small role="alert">
                 单元格仅接受单行文本。请使用全角竖线、反斜线或引号。
@@ -255,29 +210,28 @@ function Declaration({
     id === "$page"
       ? "本页"
       : info.pages.find((p) => p.topicId === id)?.title || "待核对的主题";
-  const point = range ?? key.primary;
-  const set = types
-    .flatMap((t) => t.orderedSets)
-    .find((s) => s.id === point?.setId && s.ownerId === key.ownerId);
-  const branch = set?.branches.find(
-    (b) => b.id === point?.branchId && b.revision === point.revision,
-  );
-  const covered = range
-    ? rangeMembers(set, range)
-        .map((m) => m.label)
-        .join("、")
-    : undefined;
-  const scope =
-    point &&
-    ("kind" in point && point.kind === "text"
-      ? point.text
-      : "kind" in point && point.kind === "none"
-        ? "无附加条件"
-        : (branch?.label ? branch.label + " · " : "") +
-          (covered ||
-            branch?.members.find((m) => m.id === key.primary?.memberId)
-              ?.label ||
-            "范围待核对"));
+  function condition() {
+    if (key.primary?.kind === "text") return key.primary.text;
+    if (key.primary?.kind === "none") return "无附加条件";
+    const point = range ?? key.primary;
+    if (!point) return;
+    const set = types
+      .flatMap((t) => t.orderedSets)
+      .find((s) => s.id === point.setId && s.ownerId === key.ownerId);
+    const branch = set?.branches.find(
+      (b) => b.id === point.branchId && b.revision === point.revision,
+    );
+    const covered = range
+      ? rangeMembers(set, range)
+          .map((m) => m.label)
+          .join("、")
+      : branch?.members.find((m) => m.id === key.primary?.memberId)?.label;
+    const title = covered || "范围待核对";
+    return branch?.label ? branch.label + " · " + title : title;
+  }
+  const scope = condition();
+  const write = (text: string, requires = refs) =>
+    onChange(declarationBody(key, text, requires, range));
   return (
     <section className="source-claim" aria-label="原文声明">
       <small>
@@ -306,10 +260,7 @@ function Declaration({
             node?.setCustomValidity(value.trim() ? "" : "请填写原文值")
           }
           aria-label="原文值"
-          value={value}
-          onChange={(e) =>
-            onChange(declarationBody(key, e.target.value, refs, range))
-          }
+          {...bind(value, write)}
         />
       </label>
       {refs.map((ref, i) => {
@@ -319,18 +270,13 @@ function Declaration({
           <small key={i}>
             第 {n} 段 ·{" "}
             {original
-              ? original.trimStart().startsWith("```ares-facts")
+              ? isSourceBlock(original)
                 ? "原文声明"
                 : visibleSlice(original).slice(0, 120)
               : "这条依据需要重新核对"}
             <select
               aria-label={"更换第 " + n + " 段依据"}
-              value={ref}
-              onChange={(event) => {
-                const next = [...refs];
-                next[i] = event.target.value;
-                onChange(declarationBody(key, value, next, range));
-              }}
+              {...bind(ref, (next) => write(value, updateAt(refs, i, next)))}
             >
               {(!original || isSourceBlock(original)) && (
                 <option value={ref} disabled>
@@ -366,29 +312,18 @@ export function SourcePaper({
   info: WorkspaceInfo;
 }) {
   const [raw, toggle] = useState(false);
-  const pieces = sourceSegments(body);
-  const paragraphs = sourceParagraphs(body);
+  const pieces = raw ? [] : sourceSegments(body);
+  const paragraphs = pieces.some((piece) => piece.claim?.refs.length)
+    ? sourceParagraphs(body)
+    : [];
   return (
     <section className="source-paper">
       <div className="bar">
         <span className="muted">原文</span>
-        <button
-          type="button"
-          className="plain-action"
-          onClick={() => toggle(!raw)}
-        >
-          {raw ? (
-            <>
-              <TextCursorInput size={14} />
-              返回正文
-            </>
-          ) : (
-            <>
-              <Braces size={14} />
-              查看原始文本
-            </>
-          )}
-        </button>
+        {ui.plain(raw ? "返回正文" : "查看原始文本", () => toggle(!raw), {
+          icon: raw ? TextCursorInput : Braces,
+          size: 14,
+        })}
       </div>
       <textarea
         className="input"
@@ -398,39 +333,30 @@ export function SourcePaper({
         hidden={!raw}
         readOnly={!raw}
         required={raw}
-        value={body}
-        onChange={(e) => write(e.target.value)}
+        {...bind(body, write)}
       />
-      {!raw &&
-        pieces.map((piece, index) => {
-          const { from, to, claim, unknown } = piece;
-          const replace = (next: string) =>
-            write(replaceSegment(body, piece, next));
-          if (unknown)
-            return (
-              <button
-                type="button"
-                key={index}
-                className="plain-action"
-                onClick={() => toggle(true)}
-              >
-                此声明需要在原始文本中核对
-              </button>
-            );
-          return claim ? (
-            <Declaration
-              key={index}
-              {...{ claim, info, paragraphs }}
-              onChange={replace}
-            />
-          ) : (
-            <SourceContent
-              key={pieces.length + "-" + index}
-              value={body.slice(from, to)}
-              onChange={replace}
-            />
-          );
-        })}
+      {pieces.map((piece, index) => {
+        const { from, to, claim, unknown } = piece;
+        const replace = (next: string) =>
+          write(replaceSegment(body, piece, next));
+        if (unknown)
+          return ui.plain("此声明需要在原始文本中核对", () => toggle(true), {
+            key: index,
+          });
+        return claim ? (
+          <Declaration
+            key={index}
+            {...{ claim, info, paragraphs }}
+            onChange={replace}
+          />
+        ) : (
+          <SourceContent
+            key={pieces.length + "-" + index}
+            value={body.slice(from, to)}
+            onChange={replace}
+          />
+        );
+      })}
     </section>
   );
 }

@@ -122,8 +122,6 @@ func prepareAPI(gen *protogen.Plugin, cfg Config) (*contracts, error) {
 		switch name {
 		case "errors/errors.proto":
 			pkg = "github.com/go-kratos/kratos/v3/errors;errors"
-		case "sf/v1/options.proto":
-			pkg = cfg.GoModule + "/api/sf/v1;sfv1"
 		case "sf/arch/v2/arch.proto":
 			pkg = cfg.GoModule + "/api/sf/arch/v2;sfarchv2"
 		default:

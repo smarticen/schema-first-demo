@@ -136,23 +136,34 @@ func buildDocs(dir, out string, public bool) error {
 }
 
 type reference struct {
-	API     map[string]any
-	DB      *dbsnapshot.Schema
-	Graph   *sftopology.Graph
-	Mermaid string
-	C4      string
-	Docs    *richDocs
-	Public  bool
+	API             map[string]any
+	DB              *dbsnapshot.Schema
+	Graph           *sftopology.Graph
+	Mermaid         string
+	C4              string
+	Docs            *richDocs
+	Public          bool
+	GoHTTP          bool
+	TransactionRPCs map[string]bool
 }
 
 func (ref *reference) publicView() *reference {
 	pub := &reference{
 		API:    ref.API,
 		Public: true,
+		GoHTTP: ref.GoHTTP,
 	}
 	if ref.Docs != nil {
 		d := &richDocs{
 			Errors: ref.Docs.Errors,
+		}
+		// Match only published OpenAPI schema identities. Do not include
+		// internal contracts, database column names or private rule bodies.
+		d.Models = make(map[string][]richField)
+		for name := range anyMap(anyMap(ref.API["components"])["schemas"]) {
+			for _, f := range ref.Docs.Models[name] {
+				d.Models[name] = append(d.Models[name], richField{Name: f.Name, JSONName: f.JSONName, Required: f.Required, Constraints: f.Constraints})
+			}
 		}
 		for _, svc := range ref.Docs.Services {
 			if !svc.Internal {
@@ -165,6 +176,15 @@ func (ref *reference) publicView() *reference {
 }
 
 func buildReference(root, tmp string, cfg *ProjectConfig) (*reference, error) {
+	ref := &reference{GoHTTP: cfg.plan().GoModule()}
+	var hasTransactions bool
+	if ref.GoHTTP {
+		binding, err := codegen.ReadBindings(root)
+		if err != nil {
+			return nil, err
+		}
+		hasTransactions = binding != nil && binding.TransactionEffect != ""
+	}
 	if isSchemaOnlyDir(root) {
 		project := filepath.Join(tmp, "project")
 		if err := materializeSchemaDir(root, project, cfg); err != nil {
@@ -198,9 +218,8 @@ plugins:
 	// Include project configuration for the reference and keep dependencies
 	// out of FileToGenerate. Buf requires file paths for multi-module inputs.
 	args := []string{"generate", ".", "--template", plan, "--output", tmp}
-	paths := protoPaths(root)
-	for _, dir := range []string{paths.api, paths.conf} {
-		if dir == paths.conf && !dirExists(filepath.Join(root, dir)) {
+	for _, dir := range []string{standardProto.api, standardProto.conf} {
+		if dir == standardProto.conf && !dirExists(filepath.Join(root, dir)) {
 			continue
 		}
 		start := len(args)
@@ -213,7 +232,7 @@ plugins:
 		if err != nil {
 			return nil, err
 		}
-		if dir == paths.api && len(args) == start {
+		if dir == standardProto.api && len(args) == start {
 			return nil, fmt.Errorf("no .proto inputs in %s", dir)
 		}
 	}
@@ -236,7 +255,7 @@ plugins:
 	if err := json.Unmarshal(graphRaw, &graph); err != nil {
 		return nil, err
 	}
-	ref := &reference{API: api, Graph: &graph}
+	ref.API, ref.Graph = api, &graph
 	if raw, err := os.ReadFile(filepath.Join(tmp, "topology.mmd")); err == nil {
 		ref.Mermaid = string(raw)
 	}
@@ -261,6 +280,22 @@ plugins:
 	ref.Docs = new(richDocs)
 	if err := json.Unmarshal(raw, ref.Docs); err != nil {
 		return nil, err
+	}
+	// Only execution claims need a backend plan. The topology request also
+	// includes configuration files, so select the same API roots as lint.
+	if hasTransactions || len(ref.Docs.Operations) > 0 {
+		fds, err := compileDescriptors(root, env, filepath.Join(tmp, "api.binpb"))
+		if err != nil {
+			return nil, err
+		}
+		app, err := prepareApplication(root, cfg, fds)
+		if err != nil {
+			return nil, err
+		}
+		ref.Docs.Operations = app.Arch.InputOperations()
+		if app.goApp != nil {
+			ref.TransactionRPCs = app.goApp.TransactionRPCs
+		}
 	}
 	return ref, nil
 }
@@ -439,6 +474,9 @@ func (ref *reference) pagesForSite(site docSite) []docPage {
 	}
 
 	if ref.Docs != nil {
+		if len(ref.Docs.Operations) != 0 {
+			add("product/operations", groupProduct, "操作与视图", "查询投影、写后失效范围与交付复核", ref.Docs.operationMarkdown(), "", "")
+		}
 		add("product/overview", groupProduct, "产品概览与模块全景", "产品定位、领域模块与目标角色", ref.productOverviewMarkdown(site), "", "")
 		for _, mod := range site.Modules {
 			slugID := strings.ReplaceAll(strings.ToLower(mod.ID), "_", "-")
@@ -463,7 +501,7 @@ func (ref *reference) pagesForSite(site docSite) []docPage {
 			slug := "services/" + svc.Slug
 			add(slug, groupSvc, svc.Name, svc.Summary, serviceMarkdown(svc), "", "")
 		}
-		add("specs/rbac-matrix", groupGov, "RBAC 与策略矩阵", "鉴权、缓存、限流、幂等与审计声明", ref.Docs.rbacMarkdown(), "", "")
+		add("specs/rbac-matrix", groupGov, "RBAC 与策略矩阵", "鉴权、缓存、限流、幂等、审计与事务声明", ref.policyMarkdown(), "", "")
 		add("specs/error-catalog", groupGov, "错误目录", "错误码、HTTP 状态与 i18n key", ref.Docs.errorMarkdown(), "", "")
 		add("specs/event-catalog", groupGov, "领域事件目录", "事件生产者与消费者", ref.Docs.eventMarkdown(), "", "")
 		add("specs/config-reference", groupGov, "配置参考", "配置 Proto 字段说明", ref.Docs.configMarkdown(), "", "")

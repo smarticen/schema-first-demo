@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	sfv1 "schema-first-demo/gen/go/sf/v1"
+	v2 "schema-first-demo/gen/go/sf/arch/v2"
 	sfproto "schema-first-demo/proto"
 	"schema-first-demo/templates"
 
@@ -80,6 +80,29 @@ func TestMalformedInputFailsBeforeGenerating(t *testing.T) {
 	}
 }
 
+func TestGoPluginsRequireImportMapping(t *testing.T) {
+	data, err := proto.Marshal(&pluginpb.CodeGeneratorRequest{
+		FileToGenerate: []string{"catalog.proto"},
+		ProtoFile: []*descriptorpb.FileDescriptorProto{{
+			Name: proto.String("catalog.proto"), Package: proto.String("catalog"), Syntax: proto.String("proto3"),
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"errors", "policy"} {
+		cmd := exec.Command(executable(name))
+		cmd.Stdin = bytes.NewReader(data)
+		var res pluginpb.CodeGeneratorResponse
+		if err := proto.Unmarshal(invoke(t, name, cmd), &res); err != nil {
+			t.Fatal(err)
+		}
+		if len(res.File) != 0 || !strings.Contains(res.GetError(), "go_package") {
+			t.Errorf("%s: expected a missing Go import diagnostic, got %v", name, &res)
+		}
+	}
+}
+
 func TestGenerationErrorsUseResponseNotProcessFailure(t *testing.T) {
 	for _, tc := range []struct{ plugin, option, want string }{
 		{"crud", "", "expected proto3 resource messages"},
@@ -92,9 +115,9 @@ func TestGenerationErrorsUseResponseNotProcessFailure(t *testing.T) {
 	} {
 		t.Run(tc.plugin, func(t *testing.T) {
 			opts := new(descriptorpb.EnumValueOptions)
-			proto.SetExtension(opts, sfv1.E_Error, &sfv1.ErrorOptions{Message: "busy"})
+			proto.SetExtension(opts, v2.E_ErrorContract, &v2.ErrorContractOptions{StatusCode: 503, Message: "busy"})
 			policy := new(descriptorpb.MethodOptions)
-			proto.SetExtension(policy, sfv1.E_Method, &sfv1.MethodOptions{Auth: &sfv1.AuthPolicy{ScopeField: "missing"}})
+			proto.SetExtension(policy, v2.E_Port, &v2.PortOptions{Policy: &v2.PolicySpec{Auth: &v2.AuthPolicySpec{ScopeField: "missing"}}})
 			file := &descriptorpb.FileDescriptorProto{
 				Name: proto.String("app.proto"), Package: proto.String("app.v1"), Syntax: proto.String("proto3"),
 				Options:     &descriptorpb.FileOptions{GoPackage: proto.String("example.org/app")},
@@ -146,17 +169,16 @@ func TestProtocSubsetWithImports(t *testing.T) {
 	}
 	put(t, dir, "dep.proto", `syntax = "proto3";
 package support.v1;
-import "sf/v1/options.proto";
-message Row { string secret = 1 [(sf.v1.field).pii = true]; }
+import "sf/arch/v2/arch.proto";
+message Row { string secret = 1 [(sf.arch.v2.field_contract).pii = true]; }
 message DefaultErrorBusy {}
 message ExportServicePrincipal {}
 service Reader { rpc Get(Row) returns (Row); }
 service Unrelated {}
-enum ImportedFailure { NONE = 0; OTHER = 1 [(sf.v1.error).message = "imported"]; }`)
+enum ImportedFailure { NONE = 0; OTHER = 1 [(sf.arch.v2.error_contract) = {status_code: 409 message: "imported"}]; }`)
 	put(t, dir, "app.proto", `syntax = "proto3";
 package app.v1;
 import "dep.proto";
-import "sf/v1/options.proto";
 import "sf/arch/v2/arch.proto";
 option (sf.arch.v2.file_arch) = {
   manifest: { topology: { channels: [{
@@ -168,10 +190,10 @@ option (sf.arch.v2.file_arch) = {
   }] } }
 };
 message Reply { optional string note = 1; }
-enum Failure { NONE = 0; BUSY = 1 [(sf.v1.error).message = "local"]; }
+enum Failure { NONE = 0; BUSY = 1 [(sf.arch.v2.error_contract) = {status_code: 503 message: "local"}]; }
 service ExportService {
-  option (sf.v1.service) = { depends_on: ["support.v1.Reader", "kv:counter"] };
-  rpc Constructor(support.v1.Row) returns (Reply) { option (sf.v1.method).audit_log = true; }
+  option (sf.arch.v2.cell) = { depends_on: ["support.v1.Reader", "kv:counter"] };
+  rpc Constructor(support.v1.Row) returns (Reply) { option (sf.arch.v2.port).policy.audit_log = true; }
 }`)
 	put(t, dir, "index.txt.tmpl", `{{range .Services}}{{.FullName}} {{.PkgImportPath}}{{end}}`)
 	const goOptions = "paths=source_relative,Mapp.proto=example.org/app,Mdep.proto=example.org/support"

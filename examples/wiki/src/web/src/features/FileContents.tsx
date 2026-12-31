@@ -1,3 +1,5 @@
+import { ui } from "@gen/pages/actions";
+import { select } from "./draftFields";
 import { PageTurns } from "../components/controls";
 import { useMemo, useState } from "react";
 import { Search, ZoomIn, ZoomOut } from "lucide-react";
@@ -22,12 +24,8 @@ export function SheetControls({
   const [bad, invalid] = useState(false);
   function navigate(value: string) {
     const next = sheetAddress(target.sheet, value);
-    if (next === undefined) {
-      invalid(true);
-      return;
-    }
-    invalid(false);
-    move(next);
+    invalid(next === undefined);
+    if (next !== undefined) move(next);
   }
   return (
     <div className="stack">
@@ -38,20 +36,14 @@ export function SheetControls({
           navigate(address);
         }}
       >
-        {target.sheet && (
-          <select
-            className="input"
-            aria-label="工作表"
-            value={target.sheet}
-            onChange={(e) => move(sheetAddress(e.target.value, "") ?? "")}
-          >
-            {target.sheets.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
-        )}
+        {target.sheet &&
+          select(
+            "工作表",
+            target.sheet,
+            (name) => move(sheetAddress(name, "") ?? ""),
+            target.sheets.map((id) => ({ id, label: id })),
+            { inline: true },
+          )}
         <input
           className="input"
           aria-label="单元格、区域或行号"
@@ -62,19 +54,8 @@ export function SheetControls({
             setAddress(e.target.value);
           }}
         />
-        <button className="btn btn-outline" type="submit">
-          <Search size={15} />
-          定位
-        </button>
-        {target.field && (
-          <button
-            className="plain-action"
-            type="button"
-            onClick={() => navigate("")}
-          >
-            全部行
-          </button>
-        )}
+        {ui.outline("定位", "submit", { icon: Search })}
+        {target.field && ui.plain("全部行", () => navigate(""))}
       </form>
       {bad && <small role="alert">请输入 B2、B2:D8 或行号。</small>}
     </div>
@@ -86,51 +67,38 @@ export function Cells({ content }: { content: string }) {
   const [start, page] = useState(0),
     [col, shift] = useState(0);
   const grid = useMemo(() => gridRows(lines, start, col), [lines, start, col]);
-  const changePage = (target: number) => {
-    page(target);
-    shift(0);
-  };
+  function pageAt(target: number) {
+    if (target < 0 || target >= lines.length) return;
+    return () => {
+      page(target);
+      shift(0);
+    };
+  }
   if (!grid.cols.length) return <div className="verbatim">{content}</div>;
   return (
     <>
       {(lines.length > rowWindow || grid.total > columnWindow) && (
         <nav className="row" aria-label="预览范围">
           {lines.length > rowWindow && (
-            <>
-              <PageTurns
-                mode="rows"
-                previous={
-                  start === 0 ? undefined : () => changePage(start - rowWindow)
-                }
-                next={
-                  start + rowWindow >= lines.length
-                    ? undefined
-                    : () => changePage(start + rowWindow)
-                }
-              >
-                <small>
-                  第 {start + 1}–{start + grid.rows.length} 条，共{" "}
-                  {lines.length} 条
-                </small>
-              </PageTurns>
-            </>
+            <PageTurns
+              mode="rows"
+              previous={pageAt(start - rowWindow)}
+              next={pageAt(start + rowWindow)}
+            >
+              <small>
+                第 {start + 1}–{start + grid.rows.length} 条，共 {lines.length}{" "}
+                条
+              </small>
+            </PageTurns>
           )}
           {grid.total > columnWindow && (
             <>
-              <button
-                className="plain-action"
-                disabled={col === 0}
-                onClick={() => shift(col - columnWindow)}
-              >
-                前一组列
-              </button>
-              <button
-                className="plain-action"
-                disabled={col + columnWindow >= grid.total}
-                onClick={() => shift(col + columnWindow)}
-              >
-                后一组列
-              </button>
+              {ui.plain("前一组列", () => shift(col - columnWindow), {
+                disabled: col === 0,
+              })}
+              {ui.plain("后一组列", () => shift(col + columnWindow), {
+                disabled: col + columnWindow >= grid.total,
+              })}
             </>
           )}
         </nav>
@@ -155,12 +123,8 @@ export function Cells({ content }: { content: string }) {
                   const cell = row.get(n);
                   return (
                     <td key={n}>
-                      {cell && (
-                        <>
-                          <small>{cell.address}</small>
-                          {cell.value}
-                        </>
-                      )}
+                      {cell && <small>{cell.address}</small>}
+                      {cell?.value}
                     </td>
                   );
                 })}
@@ -189,8 +153,8 @@ export function PageImage({
   const prev = locations[index - 1],
     next = locations[index + 1];
   return (
-    <figure className="preview-page">
-      <figcaption className="row">
+    <figure className="min-w-zero m-zero">
+      <figcaption className="row mb-control quiet-detail">
         <PageTurns
           mode="preview"
           previous={prev?.previewUrl ? () => move(prev.anchor) : undefined}
@@ -198,12 +162,10 @@ export function PageImage({
         >
           <span>{label}</span>
         </PageTurns>
-        {status === "ok" && (
-          <button className="plain-action" onClick={() => toggle(!zoom)}>
-            {zoom ? <ZoomOut size={15} /> : <ZoomIn size={15} />}
-            {zoom ? "适合窗口" : "放大"}
-          </button>
-        )}
+        {status === "ok" &&
+          ui.plain(zoom ? "适合窗口" : "放大", () => toggle(!zoom), {
+            icon: zoom ? ZoomOut : ZoomIn,
+          })}
       </figcaption>
       {status === "loading" && <small role="status">正在加载原件预览…</small>}
       {status === "failed" ? (

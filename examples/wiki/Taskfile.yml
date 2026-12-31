@@ -40,6 +40,11 @@ tasks:
     cmds:
       - go -C src build -o ../bin/ ./cmd/server
 
+  model:serve:
+    desc: 按需获取图文模型并在本机运行 Google LiteRT-LM
+    cmds:
+      - task --dir out/wiki/gen/encoder serve
+
   test:browser:
     desc: 在临时数据库中验证多用户协作、蓝图编辑与知识检索
     deps: [build]
@@ -55,6 +60,16 @@ tasks:
     desc: 首次建库，后续复用数据并启动前后端 http://localhost:8000
     cmds:
       - '{{.SF_CMD}} dev'
+
+  dev:gemma:
+    desc: 使用本机 EmbeddingGemma 2 服务启动 Wiki
+    env:
+      WIKI_EMBED_URL: 'http://127.0.0.1:{{.SF_LITERT_PORT | default "9379"}}/v1/embeddings'
+      WIKI_EMBED_MODEL: eg2-tv-440m-92dcbea1-v1
+      WIKI_EMBED_QUERY_TIMEOUT: 45s
+      WIKI_EMBED_BATCH_TIMEOUT: 4m
+    cmds:
+      - 'task dev{{if .SF_BIN}} SF_BIN={{.SF_BIN | shellQuote}}{{end}}'
 
   lint:
     vars: *sf

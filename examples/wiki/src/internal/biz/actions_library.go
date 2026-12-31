@@ -13,7 +13,7 @@ func (item LibraryItem) listing() *wiki.LibraryItem {
 		Id: item.ID, Title: item.Title, Kind: item.Kind, Parent: item.Parent,
 		Updated: item.Updated, Author: item.Author, Version: item.Version, MimeType: item.MimeType, IsMine: item.IsMine,
 	}
-	entry.Etag = digest(string(definitionJSON(wikirules.DirectoryVersion(entry))))
+	entry.Etag = digestJSON(wikirules.DirectoryVersion(entry))
 	return entry
 }
 
@@ -46,11 +46,7 @@ func (work *Workspace) SyncDocument(ctx context.Context, req *wiki.SyncDocumentR
 		Peer: Presence{Client: peer.Client, Author: User(ctx).Name, Focus: peer.Focus}, currentOnly: true,
 	}
 	batch, err := work.applyChanges(ctx, change, work.requireEditor)
-	reply := &wiki.SyncDocumentResponse{Cursor: batch.Cursor, Updates: batch.Updates}
-	for _, entry := range batch.Peers {
-		reply.Peers = append(reply.Peers, &wiki.Collaborator{Client: entry.Client, Author: entry.Author, Focus: entry.Focus})
-	}
-	return reply, err
+	return &batch, err
 }
 func (work *Workspace) SpaceGraph(ctx context.Context, req *wiki.SpaceGraphRequest) (*wiki.SpaceGraphResponse, error) {
 	if !legacyGraph(req) {

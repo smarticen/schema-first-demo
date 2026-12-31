@@ -5,6 +5,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/samber/lo"
+	"github.com/samber/lo/it"
 )
 
 // Older indexes could attach an unpositioned image to every step that
@@ -35,19 +38,13 @@ func (q *searchSet) guardStepMounts(ctx context.Context, work *Workspace) error 
 
 func (q *searchSet) checkStepMounts(s Snapshot, rows []*scored) {
 	paras := paragraphs(s.Content)
-	witnesses := map[string]mountLine{}
-	for _, m := range s.Media {
-		witnesses[m.ID] = mountLine{m.Anchor, m.Line}
-	}
+	witnesses := lo.Associate(s.Media, func(m mediaObject) (string, mountLine) {
+		return m.ID, mountLine{m.Anchor, m.Line}
+	})
 	if s.Asset != "" {
 		witnesses[s.ID] = mountLine{mediaAnchor(s), 0}
 	}
-	seen := map[*scored]bool{}
-	for _, row := range rows {
-		if seen[row] {
-			continue
-		}
-		seen[row] = true
+	for row := range it.Uniq(slices.Values(rows)) {
 		before := len(row.hit.AssetIds)
 		row.hit.AssetIds = slices.DeleteFunc(row.hit.AssetIds, func(ref string) bool {
 			id, v, a := splitRef(ref)
@@ -69,26 +66,27 @@ type mountLine struct {
 	line   int
 }
 
+func procedureLines(body string) ([]string, int) {
+	lines := strings.Split(body, "\n")
+	return lines, lo.Ternary(heading.MatchString(strings.TrimSpace(lines[0])), 1, 0)
+}
+
 func (m mountLine) owns(paras []string, r *scored) bool {
 	n, err := strconv.Atoi(strings.TrimPrefix(m.anchor, "p"))
 	if err != nil || n < 1 || n > len(paras) {
 		return false
 	}
 	body := paras[n-1]
-	lines := strings.Split(body, "\n")
+	lines, header := procedureLines(body)
 	if r.hit.StepNo == 0 {
 		return !multiStep(body) || m.line > 0 && m.line <= len(lines)
 	}
-	count := len(lines)
-	if heading.MatchString(strings.TrimSpace(lines[0])) {
-		count--
-	}
-	if count <= 1 {
+	if len(lines)-header <= 1 {
 		return true
 	}
 	if m.line < 1 || m.line > len(lines) {
 		return false
 	}
-	text := strings.TrimSpace(bullet.ReplaceAllString(lines[m.line-1], ""))
+	text := stepText(lines[m.line-1])
 	return text != "" && normalized(text) == normalized(r.hit.Snippet)
 }

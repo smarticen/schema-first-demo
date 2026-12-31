@@ -3,7 +3,8 @@ import type { MetaSchema, PropertyDef } from "@gen/metaschema/v1/metaschema_pb";
 import type { PageListing } from "@gen/wiki/v1/wiki_pb";
 import { pointOptions } from "../data/attributeValues";
 import { collections, ownerType, visibleCollections } from "../data/orderDraft";
-import { MemberOptions, OwnerPicker } from "./OrderedSets";
+import { select } from "./draftFields";
+import { useMemberTitles, OwnerPicker } from "./OrderedSets";
 
 type Choice = ReturnType<typeof pointOptions>[number];
 type Props = {
@@ -35,17 +36,9 @@ function selectedOwner(value: string): string {
   return "";
 }
 
-export function MemberField({
-  field,
-  model,
-  types,
-  pages,
-  label,
-  placeholder,
-  value,
-  original,
-  pick,
-}: Props) {
+export function MemberField(props: Props) {
+  const { field, model, types, pages, label, value, pick } = props;
+  const space = model.spaceId;
   const [focused, focus] = useState("");
   const sets = collections(model, types).filter(
     (s) => s.id === field.orderedSetId,
@@ -57,48 +50,34 @@ export function MemberField({
     selectedOwner(value) || focused,
   );
   const options = pointOptions(field, types, many ? owner : undefined);
-  const valid = options.some((option) => option.key === value);
+  const titles = useMemberTitles(space, pages, options, target);
+  const missing = options.some((o) => o.key === value)
+    ? "请核对所属对象与成员"
+    : props.original
+      ? "请重新核对 · " + props.original
+      : "原成员已变化，请重新选择";
+  const choose = (id: string) => pick(options.find((o) => o.key === id));
   return (
     <>
       {many && (
         <OwnerPicker
-          space={model.spaceId}
-          pages={pages}
+          {...{ space, pages, types, allowed }}
           label={label + "所属对象"}
-          types={types}
           targetType={target}
-          allowed={allowed}
           id={owner}
-          locked={false}
           pick={(id) => {
             focus(id);
             if (value && id !== owner) pick();
           }}
         />
       )}
-      <select
-        className="input grow"
-        aria-label={label}
-        value={value}
-        disabled={many && !owner && !value}
-        onChange={(e) => pick(options.find((v) => v.key === e.target.value))}
-      >
-        <option value="">
-          {many && !owner ? "请先选择所属对象" : placeholder}
-        </option>
-        {value && !valid && (
-          <option disabled value={value}>
-            {original ? "请重新核对 · " + original : "原成员已变化，请重新选择"}
-          </option>
-        )}
-        <MemberOptions
-          items={options}
-          value={value}
-          targetType={target}
-          space={model.spaceId}
-          pages={pages}
-        />
-      </select>
+      {select(label, value, choose, titles, {
+        inline: "grow",
+        empty: many && !owner ? "请先选择所属对象" : props.placeholder,
+        disabled: many && !owner && !value,
+        missing,
+        disableMissing: true,
+      })}
     </>
   );
 }

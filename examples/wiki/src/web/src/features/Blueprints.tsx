@@ -1,8 +1,7 @@
-import {
-  ConfirmModal,
-  NamedOptions,
-  useLeaveGuard,
-} from "../components/controls";
+import { catalog } from "@gen/wiki/rules";
+import { ui } from "@gen/pages/actions";
+import { ConfirmModal, useLeaveGuard } from "../components/controls";
+import { select, bind } from "./draftFields";
 import { useId, useState } from "react";
 import { create, equals } from "@bufbuild/protobuf";
 import { useMutation } from "@connectrpc/connect-query";
@@ -37,19 +36,7 @@ import { MergeDefinitions } from "./MergeDefinitions";
 import { RangeReview } from "./RangeReview";
 import { BlueprintFields, Published } from "./BlueprintFields";
 
-const actions: Record<string, string> = {
-  add: "新增类型",
-  lazy: "后续更新时补充",
-  migrate: "迁移已有内容",
-  rebuild: "重新核验内容",
-  unchanged: "与线上一致",
-  archive: "归档页面",
-  unresolved: "待确认处理方式",
-  merge: "合并类型",
-  delete: "移除页面",
-  obsolete: "移除过期目标",
-  restore: "移除过期目标",
-};
+const actions = catalog.changes;
 export function pendingStatus(change: SchemaChange) {
   if (change.blockedBy.length) return "待调整";
   if (change.reviewRequired) return "待复核";
@@ -70,20 +57,12 @@ function ChangeIndicator({ change }: { change?: SchemaChange }) {
   if (state === "待生效") return <span className="change-dot" title={state} />;
   return <small className="revision-change">{state}</small>;
 }
-function ImpactPages({
-  title,
-  keys,
-  pages,
-  types,
-}: {
-  title: string;
-  keys: string[];
-  pages?: PageListing[];
-  types: MetaSchema[];
-}) {
+type ImpactContext = { pages?: PageListing[]; types: MetaSchema[] };
+type PageGroup = ImpactContext & { title: string; keys: string[] };
+function ImpactPages({ title, keys, pages = [], types }: PageGroup) {
   const [query, search] = useState("");
   const names = choiceTitles(
-    (pages || []).map((p) => ({ key: p.pageKey, label: p.title })),
+    pages.map((p) => ({ key: p.pageKey, label: p.title })),
     "",
   );
   const folders = new Map(types.map((t) => [t.schemaKey, t.title] as const));
@@ -114,11 +93,10 @@ function ImpactPages({
           type="search"
           aria-label={"搜索" + title}
           placeholder="按页面名称筛选"
-          value={query}
-          onChange={(e) => {
-            search(e.target.value);
+          {...bind(query, (next) => {
+            search(next);
             page.reveal(0);
-          }}
+          })}
         />
       )}
       {page.controls}
@@ -136,13 +114,16 @@ function ImpactPages({
 
 export function Impact({
   report,
-  types,
-  pages,
-}: {
-  pages?: PageListing[];
-  report: SchemaChange;
-  types: MetaSchema[];
-}) {
+  ...context
+}: ImpactContext & { report: SchemaChange }) {
+  const {
+    reviewPageKeys: review = [],
+    exitingPageKeys: exiting = [],
+    impactedPageKeys: direct,
+  } = report;
+  const list = (title: string, keys: string[]) => (
+    <ImpactPages {...context} {...{ title, keys }} />
+  );
   return (
     <div className="impact">
       <strong>
@@ -158,7 +139,7 @@ export function Impact({
         <p>
           关联类型　
           {report.affectedTypes
-            .map((v) => types.find((t) => t.id === v)?.title || v)
+            .map((v) => context.types.find((t) => t.id === v)?.title || v)
             .join("、")}
         </p>
       )}
@@ -171,35 +152,20 @@ export function Impact({
           {historicalDetail(reason)}
         </p>
       ))}
-      <ImpactPages
-        title="需复核的候选页"
-        keys={report.reviewPageKeys || []}
-        pages={pages}
-        types={types}
-      />
-      <ImpactPages
-        title="退出当前发布的旧页"
-        keys={report.exitingPageKeys || []}
-        pages={pages}
-        types={types}
-      />
-      {!!report.exitingPageKeys?.length && report.strategy === "merge" && (
+      {list("需复核的候选页", review)}
+      {list("退出当前发布的旧页", exiting)}
+      {!!exiting.length && report.strategy === "merge" && (
         <small>
           原类型下的页面会退出。保留主题，在目标类型重新生成，按当前页面名称列入复核。
         </small>
       )}
-      {!report.exitingPageKeys?.length && !report.reviewPageKeys?.length && (
-        <ImpactPages
-          title={
-            report.pageCount > report.impactedPageKeys.length
-              ? "直接影响的页面（部分）"
-              : "直接影响的页面"
-          }
-          keys={report.impactedPageKeys}
-          pages={pages}
-          types={types}
-        />
-      )}
+      {!exiting.length &&
+        !review.length &&
+        list(
+          "直接影响的页面" +
+            (report.pageCount > direct.length ? "（部分）" : ""),
+          direct,
+        )}
     </div>
   );
 }
@@ -217,6 +183,7 @@ export default function Blueprints(workspace: WorkspaceProps) {
   const { info, refresh, notify, go, selected } = workspace;
   const {
     schemas,
+    pages,
     governance: { published, pending },
     id: spaceId,
   } = info;
@@ -235,10 +202,12 @@ export default function Blueprints(workspace: WorkspaceProps) {
   const previewId = useId();
   const [fullPage, showPage] = useState(false);
   const [next, ask] = useState<string | null>(null);
-  const [strategy, retire] = useState("");
+  const [{ strategy, target }, setPlan] = useState({
+    strategy: "",
+    target: "",
+  });
   const [approval, confirm] = useState("");
-  const [target, setTarget] = useState("");
-  const saved = schemas.find((s) => s.id === key);
+  const saved = targets.get(key);
   const live = published.find((s) => s.id === key);
   const current = draft ?? saved;
   const change = pending.find((c) => c.schemaId === key);
@@ -267,8 +236,7 @@ export default function Blueprints(workspace: WorkspaceProps) {
     clearPreview();
     showPage(false);
     set(null);
-    retire("");
-    setTarget("");
+    setPlan({ strategy: "", target: "" });
     ask(null);
   }
   function choose(id: string) {
@@ -276,7 +244,12 @@ export default function Blueprints(workspace: WorkspaceProps) {
     setKey(id);
     if (!id) set(createDraft(spaceId));
   }
-  function select(id: string) {
+  function plan(strategy: string, target = "") {
+    clearPreview();
+    showPage(false);
+    setPlan({ strategy, target });
+  }
+  function navigate(id: string) {
     if (id && id === key) return;
     if (dirty) ask(id);
     else choose(id);
@@ -336,11 +309,11 @@ export default function Blueprints(workspace: WorkspaceProps) {
       ...fields,
       coverageReview: saved?.coverageReview || "",
     };
-    if (saved && equals(MetaSchemaSchema, updated, saved)) {
-      set(null);
-      return;
-    }
-    set({ ...updated, coverageReview: "" });
+    set(
+      saved && equals(MetaSchemaSchema, updated, saved)
+        ? null
+        : { ...updated, coverageReview: "" },
+    );
   }
   function revert() {
     reset();
@@ -363,13 +336,7 @@ export default function Blueprints(workspace: WorkspaceProps) {
     });
   }
   function apply() {
-    if (
-      !current ||
-      !report ||
-      report.blockedBy.length > 0 ||
-      (inboundReview && !approved)
-    )
-      return;
+    if (!current || !report || blocked) return;
     if (strategy)
       remove.mutate({
         spaceId,
@@ -405,21 +372,24 @@ export default function Blueprints(workspace: WorkspaceProps) {
   const approved = !!report?.coverageToken && report.coverageToken === approval;
   const inboundReview =
     (strategy === "merge" || strategy === "restore") && !!report?.coverageToken;
+  const blocked = !!report?.blockedBy.length || (inboundReview && !approved);
+  const strategies = new Map(Object.entries(catalog.retirement));
+  strategies.delete("restore"); // Restoration has a separate confirmation.
+  if (current?.kind !== "entity") strategies.delete("merge");
+  const references = { types: schemas, published, pages, moves };
   const issue = failure && (
     <div role="alert" className="blueprint-issue">
       <strong>{failure.title}</strong>
       <p>{failure.detail}</p>
       {dirty && <small>本地草稿仍在。重新加载不会覆盖你的修改。</small>}
-      <button
-        className="plain-action"
-        disabled={busy}
-        onClick={() => {
+      {ui.plain(
+        "重新加载已保存的蓝图",
+        () => {
           clearPreview();
           refresh();
-        }}
-      >
-        重新加载已保存的蓝图
-      </button>
+        },
+        { disabled: busy },
+      )}
     </div>
   );
   return (
@@ -432,7 +402,7 @@ export default function Blueprints(workspace: WorkspaceProps) {
             className="nav-btn"
             aria-current={t.id === key ? "page" : undefined}
             disabled={busy}
-            onClick={() => select(t.id)}
+            onClick={() => navigate(t.id)}
           >
             <PanelsTopLeft size={16} />
             <span className="truncate">{t.title}</span>
@@ -443,7 +413,7 @@ export default function Blueprints(workspace: WorkspaceProps) {
         ))}
         <button
           className="nav-btn secondary"
-          onClick={() => select("")}
+          onClick={() => navigate("")}
           disabled={busy}
         >
           <Plus size={16} />
@@ -459,29 +429,26 @@ export default function Blueprints(workspace: WorkspaceProps) {
         {live && (
           <details className="live-summary" open={retired || undefined}>
             <summary>线上生效 · {live.title}</summary>
-            <Published schema={live} pages={info.pages} />
-            {saved && change && (
-              <button
-                className="plain-action"
-                disabled={busy || dirty}
-                onClick={() =>
+            <Published schema={live} pages={pages} />
+            {saved &&
+              change &&
+              ui.plain(
+                "用线上结构填入草稿",
+                () =>
                   patch({
                     ...live,
                     id: saved.id,
                     version: saved.version,
                     updatedAt: saved.updatedAt,
-                  })
-                }
-              >
-                用线上结构填入草稿
-              </button>
-            )}
+                  }),
+                { disabled: busy || dirty },
+              )}
           </details>
         )}
         {dirty && saved && (
           <details className="saved-summary" open={stale || undefined}>
             <summary>已保存目标 · {saved.title}</summary>
-            <Published schema={saved} pages={info.pages} source="已保存清单" />
+            <Published schema={saved} pages={pages} source="已保存清单" />
           </details>
         )}
         {change && (
@@ -489,24 +456,22 @@ export default function Blueprints(workspace: WorkspaceProps) {
             <summary>
               {pendingStatus(change)} · {actions[change.strategy]}
             </summary>
-            <Impact report={change} types={items} pages={info.pages} />
+            <Impact report={change} types={items} pages={pages} />
           </details>
         )}
         {!current && issue}
-        {retired && !dirty && (
-          <button className="btn btn-outline" onClick={restore} disabled={busy}>
-            <CornerUpLeft size={14} />
-            撤销退役
-          </button>
-        )}
+        {retired &&
+          !dirty &&
+          ui.outline(catalog.retirement.restore, restore, {
+            icon: CornerUpLeft,
+            size: 14,
+            disabled: busy,
+          })}
         {!current && !retired && (
           <div className="empty-box">
             <h2>从一个页面类型开始</h2>
             <p>描述同类页面的属性和板块，再选择原稿如何归类。</p>
-            <button className="btn btn-primary" onClick={() => choose("")}>
-              <Plus size={15} />
-              新增页面类型
-            </button>
+            {ui.primary("新增页面类型", () => choose(""), { icon: Plus })}
           </div>
         )}
         {current && (
@@ -531,19 +496,14 @@ export default function Blueprints(workspace: WorkspaceProps) {
                   {fullPage ? "返回编辑" : "整页预览"}
                 </button>
               )}
-              {!dirty && saved && !strategy && (
-                <button
-                  className="plain-action"
-                  onClick={() => {
-                    clearPreview();
-                    showPage(false);
-                    retire(obsolete ? "restore" : "archive");
-                  }}
-                >
-                  <Archive size={14} />
-                  {obsolete ? "移除过期目标" : "停用此类型"}
-                </button>
-              )}
+              {!dirty &&
+                saved &&
+                !strategy &&
+                ui.plain(
+                  obsolete ? "移除过期目标" : "停用此类型",
+                  () => plan(obsolete ? "restore" : "archive"),
+                  { icon: Archive, size: 14 },
+                )}
             </div>
             {obsolete && (
               <p role="status">
@@ -563,73 +523,39 @@ export default function Blueprints(workspace: WorkspaceProps) {
                 ))}
               <BlueprintFields
                 key={key}
-                previewId={previewId}
+                {...{ previewId, workspace }}
                 fullPage={fullPage && !obsolete && !strategy}
                 edit={() => showPage(false)}
-                moves={moves}
-                item={current}
-                types={schemas}
-                published={published}
-                workspace={workspace}
-                patch={patch}
+                blueprint={{ ...references, item: current, patch }}
               />
             </fieldset>
             {strategy && !obsolete && (
-              <section className="retire">
+              <section className="my-group mx-zero grid gap-group">
                 <h3>刷新时如何处理原页面？</h3>
-                <select
-                  className="input"
-                  aria-label="停用方式"
-                  value={strategy}
-                  onChange={(e) => {
-                    clearPreview();
-                    retire(e.target.value);
-                    setTarget("");
-                  }}
-                >
-                  <option value="archive">归档 · 仍可在归档中查阅</option>
-                  {current.kind === "entity" && (
-                    <option value="merge">合并到其他主题类型</option>
+                {select("停用方式", strategy, plan, strategies, {
+                  inline: true,
+                })}
+                {strategy === "merge" &&
+                  select(
+                    "目标类型",
+                    target,
+                    (id) => plan(strategy, id),
+                    schemas.filter((t) => t.id !== key && t.kind === "entity"),
+                    { inline: true, empty: "选择目标" },
                   )}
-                  <option value="delete">删除页面 · 保留原稿</option>
-                </select>
-                {strategy === "merge" && (
-                  <select
-                    className="input"
-                    aria-label="目标类型"
-                    value={target}
-                    onChange={(e) => {
-                      clearPreview();
-                      setTarget(e.target.value);
-                    }}
-                  >
-                    <option value="">选择目标</option>
-                    <NamedOptions
-                      items={schemas.filter(
-                        (t) => t.id !== key && t.kind === "entity",
-                      )}
-                    />
-                  </select>
-                )}
               </section>
             )}
-            {report && (
-              <Impact report={report} types={items} pages={info.pages} />
-            )}
+            {report && <Impact report={report} types={items} pages={pages} />}
             {report?.reviewRequired &&
               (live || incoming.length > 0) &&
               !report.blockedBy.length && (
-                <RangeReview
-                  {...{ live, current, published, incoming }}
-                  types={schemas}
-                  pages={info.pages}
-                />
+                <RangeReview {...references} {...{ live, current, incoming }} />
               )}
             {report &&
               (report.reviewRequired || inboundReview) &&
               !!report.coverageToken &&
               !report.blockedBy.length && (
-                <label className="check review-coverage">
+                <label className="check mt-field text-detail body-relaxed">
                   <input
                     type="checkbox"
                     checked={approved}
@@ -655,37 +581,24 @@ export default function Blueprints(workspace: WorkspaceProps) {
             ) : null}
             {(intent || !current.id) && (
               <div className="save-bar">
-                <button
-                  className="btn btn-outline"
-                  onClick={revert}
-                  disabled={busy}
-                >
-                  {dirty && saved ? "还原修改" : "取消"}
-                </button>
+                {ui.outline(dirty && saved ? "还原修改" : "取消", revert, {
+                  disabled: busy,
+                })}
                 {!report ? (
-                  <button
-                    className="btn btn-primary"
-                    disabled={
+                  ui.primary("预览影响", preview, {
+                    disabled:
                       busy ||
                       stale ||
                       !current.title.trim() ||
-                      (strategy === "merge" && !target)
-                    }
-                    onClick={preview}
-                  >
-                    预览影响
-                  </button>
+                      (strategy === "merge" && !target),
+                  })
                 ) : (
                   <button
                     className={
                       "btn " +
                       (strategy === "delete" ? "btn-danger" : "btn-primary")
                     }
-                    disabled={
-                      busy ||
-                      !!report.blockedBy.length ||
-                      (inboundReview && !approved)
-                    }
+                    disabled={busy || blocked}
                     onClick={apply}
                   >
                     <Check size={15} />

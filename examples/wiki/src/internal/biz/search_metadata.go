@@ -6,6 +6,9 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/samber/lo"
+	"github.com/samber/lo/it"
+
 	ops "example.com/wiki/gen/operations"
 	queries "example.com/wiki/internal/queries"
 )
@@ -25,15 +28,9 @@ func (q *searchSet) metadata(ctx context.Context) error {
 // Filters and explicit subjects use a space-wide name lookup so duplicate
 // titles across types remain ambiguous. Plain attributes do not need it.
 func (q *searchSet) namesForFilters() bool {
-	if q.req.Subject != "" {
-		return true
-	}
-	for _, f := range q.filterFields {
-		if propertyControl(f) == "relation" || f.OwnerRelation != "" || f.RefRelationProp != "" {
-			return true
-		}
-	}
-	return false
+	return q.req.Subject != "" || it.SomeBy(it.Seq2ValueToSeq(q.filterFields), func(f *property) bool {
+		return propertyControl(f) == "relation" || f.OwnerRelation != "" || f.RefRelationProp != ""
+	})
 }
 
 func (q *searchSet) filterFields(yield func(*blueprint, *property) bool) {
@@ -55,30 +52,26 @@ func (q *searchSet) loadNames(ctx context.Context) error {
 	}
 	q.topicKeys = map[string]string{}
 	names := entityNames(q.typed)
-	if err := readRows(q.db.Q(ctx).SearchEntities(ctx, q.req.SpaceId)).each(func(record queries.SearchEntitiesRow) error {
-		var key, id, title, topic string
-		key, id, title, topic = record.PageKey, record.SchemaID, record.Title, record.TopicID
+	if err := readRows(q.db.Q(ctx).SearchEntities(ctx, q.req.SpaceId)).visit(func(record queries.SearchEntitiesRow) {
+		key, id, title := record.PageKey, record.SchemaID, normalized(record.Title)
 		q.entities[key] = &subjectValues{schema: q.typed[id]}
-		if topic != "" {
-			q.topicKeys[topic] = key
+		if record.TopicID != "" {
+			q.topicKeys[record.TopicID] = key
 		}
-		title = normalized(title)
 		// Both page keys and aliases within a single dictionary are
 		// unique. Same-title pages must remain visibly ambiguous.
 		q.aliases[title] = append(q.aliases[title], key)
 		for _, alias := range names[id][title] {
 			q.aliases[alias] = append(q.aliases[alias], key)
 		}
-		return nil
 	}); err != nil {
 		return err
 	}
 	q.redirected = map[string]string{}
-	return readRows(q.db.Q(ctx).Redirects(ctx, q.req.SpaceId)).each(func(record queries.RedirectsRow) error {
+	return readRows(q.db.Q(ctx).Redirects(ctx, q.req.SpaceId)).visit(func(record queries.RedirectsRow) {
 		if q.entities[record.NewKey] != nil {
 			q.redirected[record.OldKey] = record.NewKey
 		}
-		return nil
 	})
 }
 
@@ -86,7 +79,7 @@ func (q *searchSet) loadSubjects(ctx context.Context, owners map[string]bool) er
 	if err := q.loadNames(ctx); err != nil || len(owners) == 0 {
 		return err
 	}
-	return readRows(ops.SpaceID(q.req.SpaceId).SearchSubjects(ctx, q.db.Q(ctx), string(definitionJSON(slices.Sorted(maps.Keys(owners)))))).each(func(record queries.SearchSubjectsRow) error {
+	return readRows(ops.SpaceID(q.req.SpaceId).SearchSubjects(ctx, q.db.Q(ctx), definitionText(slices.Sorted(maps.Keys(owners))))).each(func(record queries.SearchSubjectsRow) error {
 		v := q.entities[record.PageKey]
 		if v == nil {
 			return invalid("关联对象不在当前目录")
@@ -110,16 +103,9 @@ func (q *searchSet) subjectTypes() map[string]string {
 		if !matchesKind(q.req.NodeType, t, id) {
 			continue
 		}
-		shape := dimensions(t)
-		if shape.owner == nil {
-			continue
-		}
-		owners[id] = ""
-		for _, axis := range shape.axes {
-			if axis.RefRelationProp != "" {
-				owners[id] = shape.owner.TargetType
-				break
-			}
+		if shape := dimensions(t); shape.owner != nil {
+			_, needsCatalog := lo.FindKeyBy(shape.axes, func(_ string, axis *property) bool { return axis.RefRelationProp != "" })
+			owners[id] = lo.Ternary(needsCatalog, shape.owner.TargetType, "")
 		}
 	}
 	return owners
@@ -146,7 +132,7 @@ func (s *subjectLookups) deferOriginal(r indexRow, unit fragment, routes []Snaps
 	}
 	needed := false
 	for _, route := range routes {
-		if owner, ok := s.types[route.Attributes["schema_id"]]; ok && route.selected(r.item) {
+		if owner, ok := s.types[route.Attributes["schema_id"]]; ok && route.selected(r.Item) {
 			needed = true
 			if owner != "" {
 				s.owners[owner] = true
@@ -156,7 +142,7 @@ func (s *subjectLookups) deferOriginal(r indexRow, unit fragment, routes []Snaps
 	if needed {
 		// The parsed entry and routes are sufficient. Do not retain the
 		// corresponding JSON payload for every matching paragraph.
-		r.payload, r.sourceAttrs = "", ""
+		r.Payload, r.SourceAttributes = "", ""
 		s.pending = append(s.pending, scopedOriginal{r, unit, routes})
 	}
 	return needed

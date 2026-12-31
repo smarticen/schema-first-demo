@@ -3,7 +3,7 @@
 {{- define "labels" -}}
 {
 {{- range .}}
-  {{toJSON .id}}: {{toJSON .label}},
+  [{{toJSON .id}}]: {{toJSON .label}},
 {{- end}}
 }
 {{- end}}
@@ -18,10 +18,29 @@ export function changedName(base: LibraryItem, current: LibraryItem) {
 }
 
 type Labels = Record<string, string>;
+
+export const catalog = {
+{{- range $name, $table := .Data.catalogs}}
+  [{{toJSON $name}}]: Object.assign(Object.create(null), {{template "labels" ($.StringChoices $table.field $table.values)}}) as Labels,
+{{- end}}
+};
+
+export const findings = {
+{{- range .StringChoices "metaschema.v1.GovernanceIssue.kind" .Data.findings}}
+  [{{toJSON .id}}]: {
+    label: {{toJSON .label}}, hint: {{toJSON .hint}}, tone: {{toJSON .tone}},
+    headline: {{if index . "headline"}}true{{else}}false{{end}},
+    parent: {{if index . "parent"}}true{{else}}false{{end}},
+  },
+{{- end}}
+} as const;
+export type FindingKind = keyof typeof findings;
+export const findingOrder = Object.keys(findings) as FindingKind[];
+
 export const roleLabels: Labels = {{template "labels" .Data.roles}};
 export const agentScopeLabels: Labels = {{template "labels" .Data.agent_scopes}};
 export const caseReviewScope = {{toJSON .Data.case_review_scope}} as const;
-export const caseActionLabels: Labels = {{template "labels" .Data.case_actions}};
+export const caseActionLabels: Labels = {{template "labels" (.StringChoices "wiki.v1.WriteCaseRequest.action" .Data.case_actions)}};
 
 export const writeScopes = new Set<string>([
 {{- range .Data.agent_scopes}}
@@ -32,7 +51,7 @@ export const writeScopes = new Set<string>([
 ]);
 
 const sources = [
-{{- range .Data.source_types}}
+{{- range .StringChoices "source.v1.Source.source_type" .Data.source_types}}
   {{toJSON .}},
 {{- end}}
 ];
@@ -64,7 +83,7 @@ export const contractErrorLabels = new Map<string, string>([
 {{- end}}
 ]);
 
-export const propertyLabels: Labels = {{template "labels" .Data.property_types}};
+export const propertyLabels: Labels = {{template "labels" (.StringChoices "metaschema.v1.PropertyDef.value_type" .Data.property_types)}};
 export function propertyControl(id: string | undefined) {
   switch (id) {
 {{- range .Data.property_types}}

@@ -1,9 +1,12 @@
 package biz
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/samber/lo"
 
 	"example.com/wiki/app/internal/vocabulary"
 	"example.com/wiki/gen/wikirules"
@@ -24,13 +27,10 @@ func orderedProperty(f *property) bool   { return wikirules.OrderedProperty(f.Va
 func literalProperty(f *property) bool   { return wikirules.LiteralProperty(f.ValueType) }
 
 func instanceChoices(list string) []string {
-	var result []string
-	for _, value := range strings.Split(list, "\n") {
-		if item := strings.TrimSpace(value); item != "" {
-			result = append(result, item)
-		}
-	}
-	return result
+	return nilIfEmpty(lo.FilterMap(strings.Split(list, "\n"), func(value string, _ int) (string, bool) {
+		item := strings.TrimSpace(value)
+		return item, item != ""
+	}))
 }
 
 func normalized(text string) string { return strings.ToLower(strings.Join(strings.Fields(text), " ")) }
@@ -56,43 +56,32 @@ func canonicalize(item *blueprint) {
 	item.Title = strings.TrimSpace(item.Title)
 	item.Hint = strings.TrimSpace(item.Hint)
 	item.InstanceList = strings.Join(instanceChoices(item.InstanceList), "\n")
-	if item.Kind == "" {
-		item.Kind = "entity"
-	}
-	if item.InstancePolicy == "" {
-		item.InstancePolicy = "free"
-	}
+	item.Kind = cmp.Or(item.Kind, "entity")
+	item.InstancePolicy = cmp.Or(item.InstancePolicy, "free")
 	normalizeLists(item)
 }
 
 // The protobuf wire and the stored [] represent the same empty repeated field.
 func normalizeLists(item *blueprint) {
-	if len(item.Questions) == 0 {
-		item.Questions = nil
+	item.Questions = nilIfEmpty(item.Questions)
+	item.OrderedSets = nilIfEmpty(item.OrderedSets)
+	for _, q := range lo.Compact(item.Questions) {
+		q.AxisIds = nilIfEmpty(q.AxisIds)
 	}
-	if len(item.OrderedSets) == 0 {
-		item.OrderedSets = nil
-	}
-	for _, q := range item.Questions {
-		if q != nil && len(q.AxisIds) == 0 {
-			q.AxisIds = nil
-		}
-	}
-	for _, field := range item.Properties {
-		if field == nil {
-			continue
-		}
+	for _, field := range lo.Compact(item.Properties) {
 		canonicalizeProperty(field)
 	}
-	for _, block := range item.Blocks {
-		if block == nil {
-			continue
-		}
+	for _, block := range lo.Compact(item.Blocks) {
 		block.Title = strings.TrimSpace(block.Title)
-		if block.Rule == "" {
-			block.Rule = "summary"
-		}
+		block.Rule = cmp.Or(block.Rule, "summary")
 	}
+}
+
+func nilIfEmpty[T any](list []T) []T {
+	if len(list) == 0 {
+		return nil
+	}
+	return list
 }
 
 func canonicalizeProperty(field *property) {
@@ -100,31 +89,22 @@ func canonicalizeProperty(field *property) {
 		// A reference always denotes its owner's actual, strict set of values.
 		field.ValuePolicy = "strict"
 	}
-	if field.ValuePolicy == "" {
-		field.ValuePolicy = "free"
-	}
-	if len(field.Ranges) == 0 {
-		field.Ranges = nil
-	}
+	field.ValuePolicy = cmp.Or(field.ValuePolicy, "free")
+	field.Ranges = nilIfEmpty(field.Ranges)
 	field.Options = strings.ReplaceAll(field.Options, "\r\n", "\n")
-	field.Label = strings.TrimSpace(field.Label)
-	if field.Label == "" {
-		field.Label = field.Key
-	}
+	field.Label = cmp.Or(strings.TrimSpace(field.Label), field.Key)
 }
 
 func definition(item *gen.MetaSchema) (*blueprint, error) {
 	result := &blueprint{Id: item.ID.String(), SpaceId: item.SpaceId, SchemaKey: item.SchemaKey, Title: item.Title, Version: item.Version, Kind: item.Kind, InstancePolicy: item.InstancePolicy, InstanceList: item.InstanceList, Hint: item.Hint, Backfill: item.Backfill}
-	if len(item.Properties) > 0 && strictSource(item.Properties, &result.Properties) != nil {
+	switch {
+	case len(item.Properties) > 0 && strictSource(item.Properties, &result.Properties) != nil:
 		return nil, invalid("属性定义无效")
-	}
-	if len(item.Blocks) > 0 && strictSource(item.Blocks, &result.Blocks) != nil {
+	case len(item.Blocks) > 0 && strictSource(item.Blocks, &result.Blocks) != nil:
 		return nil, invalid("板块定义无效")
-	}
-	if len(item.Questions) > 0 && strictSource(item.Questions, &result.Questions) != nil {
+	case len(item.Questions) > 0 && strictSource(item.Questions, &result.Questions) != nil:
 		return nil, invalid("问题定义无效")
-	}
-	if len(item.OrderedSets) > 0 && strictSource(item.OrderedSets, &result.OrderedSets) != nil {
+	case len(item.OrderedSets) > 0 && strictSource(item.OrderedSets, &result.OrderedSets) != nil:
 		return nil, invalid("有序清单无效")
 	}
 	result.CoverageReview = item.CoverageReview
@@ -133,16 +113,14 @@ func definition(item *gen.MetaSchema) (*blueprint, error) {
 }
 
 func validateDefinition(item *blueprint) error {
-	if !keySyntax.MatchString(item.SchemaKey) || item.Title == "" {
+	switch {
+	case !keySyntax.MatchString(item.SchemaKey) || item.Title == "":
 		return invalid("请填写有效的类型标识与名称")
-	}
-	if item.Kind != "entity" && item.Kind != "record" {
+	case item.Kind != "entity" && item.Kind != "record":
 		return invalid("请选择实体或记录")
-	}
-	if item.Kind == "record" && (item.InstancePolicy != "free" || item.InstanceList != "") {
+	case item.Kind == "record" && (item.InstancePolicy != "free" || item.InstanceList != ""):
 		return invalid("记录类型不能限定实体清单")
-	}
-	if !validInstancePolicy(item.InstancePolicy, item.InstanceList) {
+	case !validInstancePolicy(item.InstancePolicy, item.InstanceList):
 		return invalid("请填写实体清单")
 	}
 	if _, err := dictionary(item.InstanceList); err != nil {
@@ -175,41 +153,33 @@ func validatePropertyList(fields []*property) error {
 	return nil
 }
 func validateProperty(field *property) error {
-	if !vocabulary.Valid(field.Comparison) || field.Comparison != "" && (propertyControl(field) != "text" || field.RefRelationProp != "") {
-		return invalid("自定义取值规则须由基础文本属性声明")
-	}
-	if field.Applicability && orderedProperty(field) {
-		return invalid("有序条件须使用对应的问题定义")
-	}
-	return validateFieldKind(field)
-}
-func validateFieldKind(field *property) error {
 	control := propertyControl(field)
-	if control == "" {
+	switch {
+	case !vocabulary.Valid(field.Comparison) || field.Comparison != "" && (control != "text" || field.RefRelationProp != ""):
+		return invalid("自定义取值规则须由基础文本属性声明")
+	case field.Applicability && orderedProperty(field):
+		return invalid("有序条件须使用对应的问题定义")
+	case control == "":
 		return invalid("不支持的属性类型：" + field.Key)
-	}
-	if (control == "relation") != (field.TargetType != "") {
+	case (control == "relation") != (field.TargetType != ""):
 		return invalid("请检查关联目标：" + field.Label)
-	}
-	if field.Multiple && control == "date" {
+	case field.Multiple && control == "date":
 		return invalid("日期只能填写一个值")
 	}
-	return validateOptions(field)
+	return validateOptions(field, control)
 }
-func validateOptions(field *property) error {
-	if field.RefRelationProp != "" {
-		if field.Options != "" || propertyControl(field) != "text" || field.ValuePolicy != "strict" {
+func validateOptions(field *property, control string) error {
+	switch {
+	case field.RefRelationProp != "":
+		if field.Options != "" || control != "text" || field.ValuePolicy != "strict" {
 			return invalid("动态清单只能引用一个基础取值来源")
 		}
 		return nil
-	}
-	if propertyControl(field) != "text" && (field.Options != "" || field.ValuePolicy != "free") {
+	case control != "text" && (field.Options != "" || field.ValuePolicy != "free"):
 		return invalid("候选值仅适用于文本")
-	}
-	if field.ValuePolicy == "free" && field.Options != "" {
+	case field.ValuePolicy == "free" && field.Options != "":
 		return invalid("保留候选值时，请选择推荐清单或仅限清单")
-	}
-	if !validInstancePolicy(field.ValuePolicy, field.Options) {
+	case !validInstancePolicy(field.ValuePolicy, field.Options):
 		return invalid("请为属性设置候选值：" + field.Label)
 	}
 	_, err := literalOptions(field.Options)
@@ -222,12 +192,8 @@ func literalOptions(lines string) ([]string, error) {
 		return nil, nil
 	}
 	values := strings.Split(lines, "\n")
-	seen := make(map[string]bool, len(values))
-	for _, v := range values {
-		if strings.TrimSpace(v) == "" || seen[v] {
-			return nil, invalid("候选值为空或重复")
-		}
-		seen[v] = true
+	if slices.ContainsFunc(values, blankValue) || len(lo.Keyify(values)) != len(values) {
+		return nil, invalid("候选值为空或重复")
 	}
 	return values, nil
 }
@@ -252,12 +218,7 @@ func propertyByKey(item *blueprint, key string) *property {
 	if item == nil {
 		return nil
 	}
-	for _, p := range item.Properties {
-		if p != nil && p.Key == key {
-			return p
-		}
-	}
-	return nil
+	return lo.FindOrElse(item.Properties, nil, func(p *property) bool { return p != nil && p.Key == key })
 }
 
 func (types definitions) dependencies(item *blueprint) []string {

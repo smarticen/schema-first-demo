@@ -1,17 +1,19 @@
+import { ui } from "@gen/pages/actions";
 import {
-  useCallback,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
   useMemo,
+  useSyncExternalStore,
   useState,
+  useReducer,
   useRef,
   type CSSProperties,
-  type KeyboardEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { Link2, MessageSquare, Plus, Undo2, Redo2 } from "lucide-react";
 import BlockTools, { FormatLabel } from "./BlockTools";
-import { capturedInput, useTextSelection } from "./capturedInput";
+import { capturedInput, composingKey, useTextSelection } from "./capturedInput";
 import {
   atBlock,
   hasOrder,
@@ -26,7 +28,7 @@ import {
   saveCompleteDocument,
   saveLibraryItem,
 } from "@gen/wiki/v1/wiki-WikiService_connectquery";
-import type { DocumentStatusResponse, LibraryItem } from "@gen/wiki/v1/wiki_pb";
+import type { LibraryItem } from "@gen/wiki/v1/wiki_pb";
 import { requireCurrentAccount } from "../data/api";
 import type { DraftBuffer } from "../data/drafts";
 import DocumentComments, { type CommentDraft } from "./DocumentComments";
@@ -46,14 +48,16 @@ import {
   replaceSelection,
   type Block,
   type Focus,
+  type Editing,
 } from "../data/blockEditing";
 import { message, type WorkspaceProps } from "../app/workspace";
 import {
-  type LivePeer,
-  type DraftRecovery,
+  type Caret as RemoteCaret,
+  remoteCarets,
+  type Cursor,
+  type RoomState,
   type CommentAnchor,
   commentAnchor,
-  position,
   connect,
   observedSnapshot,
   block,
@@ -64,7 +68,6 @@ import {
 import {
   inlineLayout,
   formattedSplit,
-  markers as inlineMarkers,
   styleKey,
   toggleStyle,
   type Style,
@@ -72,10 +75,24 @@ import {
 import LiveIllustration, { illustration } from "./LiveIllustration";
 import LiveTable from "./LiveTable";
 import LibraryName, { type NameDraft } from "./LibraryName";
-import { liveTables } from "../data/liveTable";
-import { focusBlock, LiveText, SelectionTools } from "./LiveText";
+import { liveTables, type LiveTableData } from "../data/liveTable";
+import {
+  focusBlock,
+  focusRow,
+  LiveText,
+  selectedStyles,
+  SelectionTools,
+} from "./LiveText";
 
-type Cursor = Parameters<typeof connect>[3];
+export type LiveEditor = Editing & {
+  peer: Cursor;
+  writable: boolean;
+  focus: React.RefObject<Focus | null>;
+  readTable(index: number): LiveTableData | undefined;
+  carets: ReturnType<typeof remoteCarets>;
+  annotate(anchor: CommentAnchor): void;
+};
+
 type EditorProps = Pick<
   WorkspaceProps,
   "refresh" | "notify" | "space" | "info"
@@ -88,9 +105,8 @@ type EditorProps = Pick<
 // stays in memory only, apart from the Yjs update and its local backup.
 type RoomBuffer = DraftBuffer & { title?: NameDraft & { grant: string } };
 export default function Collaborative(props: EditorProps) {
-  const [generation, next] = useState(0);
+  const [generation, reopen] = useReducer((n: number) => n + 1, 0);
   const [kept] = useState<RoomBuffer>(() => ({}));
-  const reopen = useCallback(() => next((n) => n + 1), []);
   return <Editor key={generation} {...props} kept={kept} reopen={reopen} />;
 }
 
@@ -108,6 +124,38 @@ function previewPending(doc: Y.Doc, delta: Uint8Array) {
   }
 }
 
+// Read one projection per Yjs update, including deletes. The render and
+// stale-menu checks share it, even if React hasn't painted the update yet.
+function useLiveDocument() {
+  const [store] = useState(() => {
+    const doc = new Y.Doc(),
+      blocks = doc.getArray<Block>("blocks");
+    function read() {
+      const entries = orderedBlocks(blocks).map(readBlock);
+      const discussion = readComments(doc.getArray("comments"));
+      const tableAt = Array<LiveTableData | undefined>(entries.length);
+      for (const [index, table] of liveTables(entries))
+        tableAt.fill(table, index, index + table.length);
+      return { doc, blocks, entries, discussion, tableAt };
+    }
+    let view: ReturnType<typeof read> | undefined;
+    doc.on("update", () => {
+      view = undefined;
+    });
+    const snapshot = () => (view ??= read());
+    return {
+      snapshot,
+      readTable: (index: number) => snapshot().tableAt[index],
+      subscribe(notify: () => void) {
+        doc.on("update", notify);
+        return () => doc.off("update", notify);
+      },
+    };
+  });
+  const { snapshot, subscribe, readTable } = store;
+  return { ...useSyncExternalStore(subscribe, snapshot, snapshot), readTable };
+}
+
 function Editor({
   info,
   author,
@@ -118,38 +166,32 @@ function Editor({
   kept,
   reopen,
 }: EditorProps & { kept: RoomBuffer; reopen: () => void }) {
-  const [writable, permission] = useState(false);
-  const [orderSupported, supportOrder] = useState(false);
-  const [revoked, setRevoked] = useState(false);
-  const [recovery, setRecovery] = useState<DraftRecovery | null>();
-  const [revision, setRevision] = useState<DocumentStatusResponse>();
+  const [room, publish] = useReducer(
+    (state: RoomState, patch: Partial<RoomState>) => ({ ...state, ...patch }),
+    { writable: false, peers: [], status: "连接中" },
+  );
+  const { writable, peers, status, revision, revoked, recovery } = room;
+  const { orderSupported, grant } = room;
   const [renaming, setRenaming] = useState(false);
-  const [grant, setGrant] = useState<string>();
-  const [resume, setResume] = useState<NameDraft>();
   const allowed = info.can(saveLibraryItem);
   useLayoutEffect(() => {
     if (!allowed || revoked || recovery || (revision && !writable)) {
       kept.title = undefined;
-      setResume(undefined);
     }
   }, [allowed, revoked, recovery, revision, writable, kept]);
   const titleMismatch = !!revision && revision.title !== item.title;
   // A room can learn about a rename before the directory does. Reread
   // the directory entry, including its etag, without remounting Y.Doc.
-  const observeRevision = useEffectEvent((state?: DocumentStatusResponse) => {
-    if (state) {
-      // Reconnecting with pending body edits creates a fresh Y.Doc.
-      // Only restore a local title after the server confirms the same grant.
-      if (state.grantId !== grant) {
-        setGrant(state.grantId);
-        if (!state.grantId || kept.title?.grant !== state.grantId)
-          kept.title = undefined;
-        setResume(kept.title);
-      }
-      supportOrder(state.supportsBlockOrder);
-      if (state.title !== item.title) refresh();
-    }
-    setRevision(state);
+  const observe = useEffectEvent((patch: Partial<RoomState>) => {
+    publish(patch);
+    if (
+      patch.revoked ||
+      (patch.revision && patch.revision.title !== item.title)
+    )
+      refresh();
+    // Only restore a title under the same confirmed grant.
+    if (patch.revision && (!patch.grant || kept.title?.grant !== patch.grant))
+      kept.title = undefined;
   });
   const complete = useMutation(saveCompleteDocument, {
     networkMode: "always",
@@ -157,65 +199,49 @@ function Editor({
   });
   // Observe current grants without reconnecting and losing unacknowledged edits.
   const principal = useEffectEvent(() => info.principal);
-  const recheck = useEffectEvent((lostAccess: boolean) => {
-    if (lostAccess) setRevoked(true);
-    refresh();
-  });
-  const [doc] = useState(() => new Y.Doc()),
+  const { doc, blocks, entries, discussion, tableAt, readTable } =
+      useLiveDocument(),
     [peer] = useState<Cursor>(() => ({
       client: crypto.randomUUID(),
       author,
       focus: "",
     })),
-    [peers, setPeers] = useState<LivePeer[]>([]),
-    [status, setStatus] = useState("连接中"),
     [comments, toggle] = useState(false),
-    [, redraw] = useState(0),
     [linkFallback, setLinkFallback] = useState(""),
     [draft, setDraft] = useState<CommentDraft>({ text: "" });
-  const blocks = doc.getArray<Block>("blocks"),
-    thread = doc.getArray<unknown>("comments");
-  const discussion = readComments(thread);
-  const entries = orderedBlocks(blocks).map(readBlock);
-  const tables = liveTables(entries);
-  const tableRows = new Set<number>();
-  for (const [first, table] of tables) {
-    for (let row = 0; row < table.length; row++) tableRows.add(first + row);
-  }
   const [undo] = useState(() => historyFor(blocks));
   const focus = useRef<Focus | null>(null);
   const threadButton = useRef<HTMLButtonElement>(null);
-  const selection = useBlockSelection({
+  const editor: LiveEditor = {
     blocks,
     undo,
     focus,
     writable,
-    notify,
-  });
+    peer,
+    carets: remoteCarets(peers, peer),
+    readTable,
+    annotate,
+  };
+  const selection = useBlockSelection({ ...editor, notify });
   useLayoutEffect(() => {
     if (!focus.current) return;
-    const next = document.getElementById("block-" + focus.current.id);
-    const target = focus.current;
+    const { id, position, end } = focus.current;
     focus.current = null;
-    focusBlock(next, target.position, target.end);
+    focusBlock(document.getElementById("block-" + id), position, end);
   });
 
   useEffect(() => {
-    const draw = () => redraw((value) => value + 1);
-    doc.on("update", draw);
-    const stop = connect(space.id, item.id, doc, peer, {
-      peers: setPeers,
-      status: setStatus,
-      revision: observeRevision,
-      writable: permission,
-      principal,
-      denied: recheck,
-      recovery: setRecovery,
+    const stop = connect(
+      space.id,
+      item.id,
+      doc,
+      peer,
       kept,
+      principal,
+      observe,
       reopen,
-    });
+    );
     return () => {
-      doc.off("update", draw);
       stop();
       undo.destroy();
       doc.destroy();
@@ -229,9 +255,7 @@ function Editor({
     return (
       <div role="alert" className="empty-box">
         已失去访问权限
-        <button className="btn btn-outline" onClick={() => location.reload()}>
-          重新载入
-        </button>
+        {ui.outline("重新载入", () => location.reload())}
       </div>
     );
   if (recovery === null)
@@ -242,19 +266,13 @@ function Editor({
     );
   function save() {
     if (!writable || complete.isPending) return;
-    if (renaming) {
-      notify("请先确认或取消重命名");
-      return;
-    }
+    if (renaming) return notify("请先确认或取消重命名");
     if (titleMismatch) {
       notify("标题已变化，请核对后再保存完整修订");
       peer.recheck?.();
       return;
     }
-    if (!revision) {
-      notify("草稿仍在同步，请在保存完成后重新确认");
-      return;
-    }
+    if (!revision) return notify("草稿仍在同步，请在保存完成后重新确认");
     if (!revision.dirty) return;
     const snapshot = observedSnapshot(doc, revision.persisted);
     if (!snapshot) {
@@ -262,18 +280,14 @@ function Editor({
       peer.recheck?.();
       return;
     }
-    if (hasOrder(blocks) && !revision.supportsBlockOrder) {
-      notify("当前服务器不支持区块排序，请更新服务后再完整保存");
-      return;
-    }
+    if (hasOrder(blocks) && !revision.supportsBlockOrder)
+      return notify("当前服务器不支持区块排序，请更新服务后再完整保存");
     // Freeze the rendered order with the same click as the Yjs snapshot.
     const orderedIds = revision.supportsBlockOrder
       ? entries.map((entry) => entry?.id ?? "")
       : [];
-    if (orderedIds.includes("")) {
-      notify("当前区块未完整显示，请重新载入文档");
-      return;
-    }
+    if (orderedIds.includes(""))
+      return notify("当前区块未完整显示，请重新载入文档");
     complete.mutate(
       {
         spaceId: space.id,
@@ -286,7 +300,7 @@ function Editor({
       },
       {
         onSuccess() {
-          setRevision(undefined);
+          publish({ revision: undefined });
           notify("完整修订已保存");
           refresh();
         },
@@ -308,18 +322,11 @@ function Editor({
   function add(index: number, kind: string, value = "", position = 0) {
     if (!writable) return;
     const fresh = block(kind, value);
-    editBlocks({ blocks, undo }, () => insertBlocks(blocks, index, [fresh]));
+    editBlocks(editor, () => insertBlocks(blocks, index, [fresh]));
     focus.current = { id: String(fresh.get("id")), position };
   }
-  function remove(index: number) {
-    if (!writable) return;
-    const selected = entries[index]?.node;
-    if (selected)
-      focus.current =
-        replaceSelection({ blocks, undo }, [selected], []) ?? null;
-  }
   function join(right: number) {
-    if (!writable || tableRows.has(right) || tableRows.has(right - 1)) return;
+    if (!writable || tableAt[right] || tableAt[right - 1]) return;
     if (
       [right - 1, right].some((i) => {
         const entry = entries[i];
@@ -327,7 +334,7 @@ function Editor({
       })
     )
       return;
-    focus.current = joinBlocks({ blocks, undo }, right) ?? null;
+    focus.current = joinBlocks(editor, right) ?? null;
   }
   function reorder(
     source: Block,
@@ -340,10 +347,10 @@ function Editor({
     if (!target || (targetId !== undefined && targetId !== target.id)) return;
     const id = String(source.get("id"));
     const box = document.getElementById("block-" + id);
-    if (!box || tableRows.has(destination)) return;
+    if (!box || tableAt[destination]) return;
     const typed =
       box instanceof HTMLTextAreaElement || box instanceof HTMLInputElement;
-    if (moveBlock({ blocks, undo }, source, target.node, after))
+    if (moveBlock(editor, source, target.node, after))
       focus.current = {
         id,
         position: typed ? (box.selectionStart ?? 0) : 0,
@@ -368,34 +375,25 @@ function Editor({
     <div
       className="collab-shell"
       onKeyDown={(e) => {
-        if (
-          writable &&
-          (e.metaKey || e.ctrlKey) &&
-          e.key.toLowerCase() === "s"
-        ) {
+        if (!writable || !(e.metaKey || e.ctrlKey)) return;
+        const key = e.key.toLowerCase();
+        if (key === "s") {
           e.preventDefault();
           if (!e.nativeEvent.isComposing && !e.repeat) save();
-          return;
+        } else if (
+          (key === "z" || key === "y") &&
+          !e.nativeEvent.isComposing &&
+          e.target instanceof HTMLElement &&
+          e.target.closest('[id^="block-"],.live-table,.live-prose')
+        ) {
+          e.preventDefault();
+          history(e.shiftKey || key === "y");
         }
-        if (
-          !writable ||
-          !(e.metaKey || e.ctrlKey) ||
-          e.nativeEvent.isComposing ||
-          !["z", "y"].includes(e.key.toLowerCase()) ||
-          !(e.target instanceof HTMLElement) ||
-          !(
-            e.target.id.startsWith("block-") ||
-            e.target.closest(".live-table, .live-prose")
-          )
-        )
-          return;
-        e.preventDefault();
-        history(e.shiftKey || e.key.toLowerCase() === "y");
       }}
     >
       <article className="collab-paper">
         <div className="edit-toolbar">
-          <div className="presence-stack">
+          <div className="inline-flex pl-chip">
             {peers.slice(0, 3).map((entry) => (
               <span
                 className="presence-avatar"
@@ -428,24 +426,16 @@ function Editor({
           </small>
           {writable && (
             <div className="history-actions">
-              <button
-                className="icon-btn"
-                aria-label="撤销"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => history(false)}
-                disabled={!undo.canUndo()}
-              >
-                <Undo2 size={15} />
-              </button>
-              <button
-                className="icon-btn"
-                aria-label="重做"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => history(true)}
-                disabled={!undo.canRedo()}
-              >
-                <Redo2 size={15} />
-              </button>
+              {ui.icon(<Undo2 size={15} />, () => history(false), {
+                "aria-label": "撤销",
+                onMouseDown: (event) => event.preventDefault(),
+                disabled: !undo.canUndo(),
+              })}
+              {ui.icon(<Redo2 size={15} />, () => history(true), {
+                "aria-label": "重做",
+                onMouseDown: (event) => event.preventDefault(),
+                disabled: !undo.canRedo(),
+              })}
             </div>
           )}
           {writable && (
@@ -464,21 +454,16 @@ function Editor({
               {complete.isPending ? "正在完整保存…" : "保存完整修订"}
             </button>
           )}
-          <button
-            ref={threadButton}
-            onClick={() => toggle(!comments)}
-            className="plain-action"
-            aria-expanded={comments}
-            aria-controls={comments ? "document-comments" : undefined}
-          >
-            <MessageSquare size={14} />
-            评论 {discussion.length}
-          </button>
-          <button
-            className="icon-btn"
-            aria-label="复制协作链接"
-            title="复制协作链接"
-            onClick={async () => {
+          {ui.plain(`评论 ${discussion.length}`, () => toggle(!comments), {
+            icon: MessageSquare,
+            size: 14,
+            ref: threadButton,
+            "aria-expanded": comments,
+            "aria-controls": comments ? "document-comments" : undefined,
+          })}
+          {ui.icon(
+            <Link2 size={16} />,
+            async () => {
               const link = location.href;
               try {
                 await navigator.clipboard.writeText(link);
@@ -487,18 +472,16 @@ function Editor({
               } catch {
                 setLinkFallback(link);
               }
-            }}
-          >
-            <Link2 size={16} />
-          </button>
+            },
+            { "aria-label": "复制协作链接", title: "复制协作链接" },
+          )}
         </div>
         <LibraryName
           key={grant}
           item={item}
           paused={!writable && !revision && !recovery}
-          resume={resume}
+          resume={grant && kept.title?.grant === grant ? kept.title : undefined}
           onDraft={(draft) => {
-            if (resume) setResume(undefined);
             kept.title = draft && grant ? { ...draft, grant } : undefined;
           }}
           info={info}
@@ -507,7 +490,7 @@ function Editor({
           roomTitle={revision?.title}
           onBusy={setRenaming}
           onSaved={() => {
-            setRevision(undefined);
+            publish({ revision: undefined });
             peer.recheck?.();
           }}
         />
@@ -540,64 +523,36 @@ function Editor({
         <div className="bn-blocks" {...selection.handlers}>
           {entries.map((entry, index) => {
             if (!entry) return null;
-            const table = tables.get(index);
-            if (table)
-              return (
-                <section
-                  key={entry.id}
-                  data-selected={
-                    table.rows.every((row) =>
-                      selection.selected.has(row.node),
-                    ) || undefined
-                  }
-                  className="edit-block"
-                >
-                  <LiveTable
-                    {...{
-                      table,
-                      paragraphFocus: focus,
-                      blocks,
-                      writable,
-                      undo,
-                      peer,
-                      peers,
-                      annotate,
-                    }}
-                  />
-                </section>
-              );
-            if (tableRows.has(index)) return null;
+            const table = tableAt[index];
+            if (table && index !== table.index) return null;
+            const selected = selection.selected.has(entry.node);
             return (
-              <TextBlock
+              <section
                 key={entry.id}
-                selected={selection.selected.has(entry.node)}
-                move={
-                  orderSupported
-                    ? (index, after, id) =>
-                        reorder(entry.node, index, after, id)
-                    : undefined
-                }
-                {...entry}
-                {...{
-                  doc,
-                  index,
-                  blocks,
-                  peer,
-                  peers,
-                  writable,
-                  add,
-                  remove,
-                  join,
-                  annotate,
-                  undo,
-                }}
-              />
+                className="edit-block"
+                data-selected={selected || undefined}
+                data-drop-id={table ? undefined : entry.id}
+                data-drop-index={table ? undefined : index}
+              >
+                {table ? (
+                  <LiveTable {...editor} table={table} />
+                ) : (
+                  <TextBlock
+                    {...{ editor, index, entry, selected, add, join }}
+                    move={
+                      orderSupported
+                        ? (to, after, id) => reorder(entry.node, to, after, id)
+                        : undefined
+                    }
+                  />
+                )}
+              </section>
             );
           })}
         </div>
         {writable && (
           <button
-            className="plain-action secondary add-block"
+            className="plain-action secondary mt-paper -ml-tight"
             onClick={() => add(blocks.length, "段落")}
           >
             <Plus size={15} />
@@ -627,38 +582,25 @@ function hint(kind: string) {
 }
 
 function TextBlock({
-  writable,
-  node,
-  kind,
-  id,
-  text,
-  doc,
-  peer,
-  peers,
+  editor,
   index,
-  blocks,
+  entry,
+  selected,
   add,
-  remove,
   join,
   move,
-  annotate,
-  selected,
-  undo,
-}: NonNullable<ReturnType<typeof readBlock>> & {
-  writable: boolean;
-  doc: Y.Doc;
-  peer: Cursor;
-  peers: LivePeer[];
+}: {
+  editor: LiveEditor;
   index: number;
-  blocks: Y.Array<Block>;
+  entry: NonNullable<ReturnType<typeof readBlock>>;
+  selected: boolean;
   add(index: number, kind: string, value?: string, position?: number): void;
-  remove(index: number): void;
   join(right: number): void;
   move?: (index: number, after: boolean, targetId?: string) => void;
-  annotate(anchor: CommentAnchor): void;
-  selected: boolean;
-  undo: Y.UndoManager;
 }) {
+  const { id, text, node, kind } = entry;
+  const { peer, carets, writable, blocks, undo, annotate } = editor;
+  const doc = blocks.doc!;
   const value = text.toString();
   const [activeRich, holdRich] = useState(false);
   const [composing, compose] = useState(false);
@@ -680,12 +622,15 @@ function TextBlock({
   const pending = useRef(false);
   const tracking = useTextSelection(text, pending, !rich && !picture);
   const { ref } = tracking;
-  const others = peers.filter(
-    (entry) =>
-      entry.client !== peer.client && entry.focus === id && entry.cursor,
-  );
+  const others = carets(entry);
   const [chosen, choose] = useState<{ start: number; end: number }>();
-  const restore = useRef<{ start: number; end: number } | null>(null);
+  const restore = useRef<typeof chosen>(undefined);
+  const tools =
+    writable && !selected && !picture && kind !== "代码" ? chosen : undefined;
+  function remember(box: HTMLTextAreaElement) {
+    if (kind !== "代码" && inlineLayout(box.value).length)
+      restore.current = { start: box.selectionStart, end: box.selectionEnd };
+  }
   function selectionAt(start: number, end: number) {
     choose(start === end ? undefined : { start, end });
     peer.point?.(id, text, start);
@@ -701,8 +646,8 @@ function TextBlock({
   }
   useLayoutEffect(() => {
     const span = restore.current;
-    restore.current = null;
-    if (span)
+    restore.current = undefined;
+    if (span && (kind !== "代码" || ref.current === document.activeElement))
       focusBlock(document.getElementById("block-" + id), span.start, span.end);
   });
   const [query, menu] = useState(""),
@@ -721,16 +666,10 @@ function TextBlock({
     list.classList.toggle("above", below < list.scrollHeight && above > below);
     list.style.maxHeight =
       Math.max(88, Math.min(420, Math.max(above, below) - 8)) + "px";
-    const active = list.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (active) {
-      const top = active.offsetTop,
-        bottom = top + active.offsetHeight;
-      if (top < list.scrollTop) list.scrollTop = top;
-      else if (bottom > list.scrollTop + list.clientHeight)
-        list.scrollTop = bottom - list.clientHeight;
-    }
+    list
+      .querySelector('[aria-selected="true"]')
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [slash, choice, query]);
-  const codeSelection = useRef<{ start: number; end: number } | null>(null);
   const physicalEnter = useRef(false);
   const nativeTab = useRef(false);
   // Mobile keyboards can send beforeinput without a usable keydown. Let
@@ -756,34 +695,24 @@ function TextBlock({
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box) return;
-    const beforeInput = (event: InputEvent) => softEnter(event);
-    box.addEventListener("beforeinput", beforeInput);
-    return () => box.removeEventListener("beforeinput", beforeInput);
+    box.addEventListener("beforeinput", softEnter);
+    return () => box.removeEventListener("beforeinput", softEnter);
   }, [text, rich, picture]);
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box) return;
-    if (codeSelection.current && box === document.activeElement) {
-      const { start, end } = codeSelection.current;
-      box.setSelectionRange(start, end);
-    }
-    codeSelection.current = null;
-    function size() {
-      if (!box) return;
+    // Modern engines resize on wrapping and font changes. Only legacy
+    // browsers need a measuring pass when content or the column changes.
+    if (CSS.supports("field-sizing", "content")) return;
+    const size = () => {
       box.style.height = "auto";
       box.style.height = box.scrollHeight + "px";
-    }
+    };
     size();
-    let width = box.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (width !== box.clientWidth || box.scrollHeight > box.clientHeight) {
-        width = box.clientWidth;
-        size();
-      }
-    });
+    const observer = new ResizeObserver(size);
     observer.observe(box);
     return () => observer.disconnect();
-  }, [doc, text, value, kind, rich, picture]);
+  }, [text, value, kind, rich, picture]);
   function transform(type: string, command?: string, insertAfter = false) {
     if (!canEdit()) return;
     if (command !== undefined && text.toString() !== command) return;
@@ -795,12 +724,11 @@ function TextBlock({
       const cells = ["|列 1|列 2|", "|---|---|", "|||"];
       const rows = cells.map((v) => block("段落", v));
       const first = start === index ? node : rows[0]!;
-      const previous = start
-        ? readBlock(atBlock(blocks, start - 1))
-        : undefined;
-      const next = readBlock(atBlock(blocks, index + 1));
-      if (next?.text.toString().startsWith("|")) rows.push(block());
-      editBlocks({ blocks, undo }, () => {
+      const adjacentPipe = (at: number) =>
+        readBlock(atBlock(blocks, at))?.text.toString().startsWith("|");
+      const pad = adjacentPipe(start - 1);
+      if (adjacentPipe(index + 1)) rows.push(block());
+      editBlocks(editor, () => {
         if (start === index) {
           if (text.length) text.delete(0, text.length);
           node.set("type", "段落");
@@ -808,16 +736,17 @@ function TextBlock({
           text.insert(0, cells[0]!);
           insertBlocks(blocks, start + 1, rows.slice(1));
         } else insertBlocks(blocks, start, rows);
-        if (previous?.text.toString().startsWith("|"))
-          insertBlocks(blocks, start, [block()]);
+        if (pad) insertBlocks(blocks, start, [block()]);
       });
       menu("");
-      requestAnimationFrame(() => {
-        focusBlock(document.getElementById("block-" + first.get("id")), 0, 3);
-      });
+      editor.focus.current = {
+        id: String(first.get("id")),
+        position: 0,
+        end: 3,
+      };
       return;
     }
-    editBlocks({ blocks, undo }, () => {
+    editBlocks(editor, () => {
       if (command) text.delete(0, text.length);
       if (kind === "待办" && type !== "待办") node.delete("done");
       node.set("type", type);
@@ -827,7 +756,7 @@ function TextBlock({
   }
   function split(start: number, end: number) {
     if (!text.length && nextKind(kind) !== "段落") return transform("段落");
-    editBlocks({ blocks, undo }, () => {
+    editBlocks(editor, () => {
       const cut = rich
         ? formattedSplit(text.toString(), start, end)
         : { start, close: "", tail: text.toString().slice(end), cursor: 0 };
@@ -838,33 +767,12 @@ function TextBlock({
   }
   function mark(checked: boolean) {
     if (kind === "待办" && canEdit())
-      editBlocks({ blocks, undo }, () => node.set("done", checked));
+      editBlocks(editor, () => node.set("done", checked));
   }
-  function chooseFormat(event: globalThis.KeyboardEvent) {
-    if (!slash) return false;
-    if (event.key === "Escape") menu("");
-    else if (event.key === "Enter" || (event.key === "Tab" && !event.shiftKey))
-      transform(options[choice]!, query);
-    else if (event.key === "ArrowDown" || event.key === "ArrowUp")
-      highlight(
-        (choice + options.length + (event.key === "ArrowDown" ? 1 : -1)) %
-          options.length,
-      );
-    else return false;
-    return true;
-  }
-  function moveTo(other: number, atEnd: boolean) {
-    if (other < 0 || other >= blocks.length) return false;
-    const entry = readBlock(atBlock(blocks, other));
-    if (!entry) return false;
-    const box = document.getElementById("block-" + entry.id);
-    return focusBlock(box, atEnd ? entry.text.length : 0);
-  }
-  function keyboard(e: KeyboardEvent<HTMLTextAreaElement>) {
+  function keyboard(e: ReactKeyboardEvent<HTMLTextAreaElement>) {
     physicalEnter.current = e.key === "Enter";
     if (
-      e.nativeEvent.isComposing ||
-      e.nativeEvent.keyCode === 229 ||
+      composingKey(e.nativeEvent) ||
       pending.current ||
       atBlock(blocks, index) !== node
     ) {
@@ -879,56 +787,54 @@ function TextBlock({
       nativeTab.current = true;
       return;
     }
-    if (e.key !== "Shift") {
-      const leave = e.key === "Tab" && nativeTab.current;
-      nativeTab.current = false;
-      if (leave) return;
-    }
+    const leave = e.key === "Tab" && nativeTab.current;
+    if (e.key !== "Shift") nativeTab.current = false;
+    if (leave) return;
     const { selectionStart, selectionEnd } = e.currentTarget;
-    if (blockKey(e.nativeEvent, selectionStart, selectionEnd, true))
+    if (blockKey(e.nativeEvent, selectionStart, selectionEnd))
       e.preventDefault();
   }
 
   // CodeMirror consumes a handled key by return value. Textareas also own
   // slash choices, literal code indentation and physical keyboard shortcuts.
-  function blockKey(
-    event: globalThis.KeyboardEvent,
-    start: number,
-    end: number,
-    plain = false,
-  ) {
+  function blockKey(event: KeyboardEvent, start: number, end: number) {
     const { key, shiftKey, altKey } = event;
     const command = event.ctrlKey || event.metaKey;
-    const editable = plain ? writable : canEdit();
-    if (
-      editable &&
-      move &&
-      shiftKey &&
-      command &&
-      (key === "ArrowUp" || key === "ArrowDown")
-    ) {
-      const down = key === "ArrowDown";
-      if (!event.repeat) move(index + (down ? 1 : -1), down);
+    const editable = rich ? canEdit() : writable;
+    const step = key === "ArrowUp" ? -1 : key === "ArrowDown" ? 1 : 0;
+    if (editable && move && shiftKey && command && step) {
+      if (!event.repeat) move(index + step, step > 0);
       return true;
     }
-    if (plain && chooseFormat(event)) return true;
-
+    if (
+      !rich &&
+      slash &&
+      (step ||
+        key === "Escape" ||
+        key === "Enter" ||
+        (key === "Tab" && !shiftKey))
+    ) {
+      if (step) highlight((choice + options.length + step) % options.length);
+      else if (key === "Escape") menu("");
+      else transform(options[choice]!, query);
+      return true;
+    }
     // Read-only blocks still allow navigation. Rich blocks cross vertical
     // boundaries anywhere on a first/last line; plain ones only at the edge.
-    if (!command && !shiftKey && (!plain || !altKey) && start === end) {
-      if (key === "ArrowLeft" && start === 0) return moveTo(index - 1, true);
-      if (key === "ArrowRight" && end === text.length)
-        return moveTo(index + 1, false);
+    if (!command && !shiftKey && (rich || !altKey) && start === end) {
+      const up = step === -1,
+        down = step === 1;
       if (
-        key === "ArrowUp" &&
-        (plain ? start === 0 : !value.slice(0, start).includes("\n"))
+        (up || key === "ArrowLeft") &&
+        (start === 0 || (up && rich && !value.slice(0, start).includes("\n")))
       )
-        return moveTo(index - 1, true);
+        return focusRow(atBlock(blocks, index - 1), true);
       if (
-        key === "ArrowDown" &&
-        (plain ? end === text.length : !value.slice(end).includes("\n"))
+        (down || key === "ArrowRight") &&
+        (end === text.length ||
+          (down && rich && !value.slice(end).includes("\n")))
       )
-        return moveTo(index + 1, false);
+        return focusRow(atBlock(blocks, index + 1), false);
     }
     if (!editable) return false;
     const action = styleKey(event);
@@ -939,7 +845,7 @@ function TextBlock({
     if (
       command &&
       altKey &&
-      (key.toLowerCase() === "m" || (plain && event.code === "KeyM"))
+      (key.toLowerCase() === "m" || (!rich && event.code === "KeyM"))
     ) {
       annotate(commentAnchor(id, text, start, end));
       return true;
@@ -949,12 +855,12 @@ function TextBlock({
       else mark(!node.get("done"));
       return true;
     }
-    if (command || (plain && altKey)) return false;
+    if (command || (!rich && altKey)) return false;
     if (kind === "代码" && key === "Tab") {
       const edit = codeIndent(value, start, end, shiftKey);
       if (!edit) return false;
-      codeSelection.current = edit;
-      editBlocks({ blocks, undo }, () => patchText(doc, text, edit.value));
+      restore.current = edit;
+      editBlocks(editor, () => patchText(doc, text, edit.value));
       return true;
     }
     if (key === "Enter" && !shiftKey && !altKey && kind !== "代码") {
@@ -970,7 +876,7 @@ function TextBlock({
     if (
       key === "Delete" &&
       end === text.length &&
-      (!plain || index + 1 < blocks.length)
+      (rich || index + 1 < blocks.length)
     ) {
       join(index + 1);
       return true;
@@ -978,26 +884,13 @@ function TextBlock({
     return false;
   }
   return (
-    <section
-      className="edit-block"
-      data-selected={selected || undefined}
-      data-drop-id={id}
-      data-drop-index={index}
-    >
-      {writable && !selected && chosen && !picture && kind !== "代码" && (
+    <>
+      {tools && (
         <SelectionTools
-          pressed={syntax.flatMap((r) =>
-            r.style &&
-            Object.hasOwn(inlineMarkers, r.style) &&
-            r.outer &&
-            r.outer.from <= chosen.start &&
-            r.outer.to >= chosen.end
-              ? [r.style as Style]
-              : [],
-          )}
-          onStyle={(command) => style(command, chosen.start, chosen.end)}
+          pressed={selectedStyles(syntax, tools.start, tools.end)}
+          onStyle={(command) => style(command, tools.start, tools.end)}
           onComment={() =>
-            annotate(commentAnchor(id, text, chosen.start, chosen.end))
+            annotate(commentAnchor(id, text, tools.start, tools.end))
           }
         />
       )}
@@ -1011,7 +904,11 @@ function TextBlock({
             else add(index + 1, type);
           }}
           annotate={() => annotate(commentAnchor(id, text, 0, 0))}
-          remove={() => remove(index)}
+          remove={() => {
+            if (canEdit())
+              editor.focus.current =
+                replaceSelection(editor, [node], []) ?? null;
+          }}
         />
       )}
       {slash && (
@@ -1079,24 +976,25 @@ function TextBlock({
           />
         ) : (
           <>
-            {chosen && writable && !selected && kind !== "代码" && (
+            {tools && (
               <div
                 className="cursor-mirror selection-mirror"
                 aria-hidden="true"
               >
-                {value.slice(0, chosen.start)}
-                <span>{value.slice(chosen.start, chosen.end)}</span>
-                {value.slice(chosen.end)}
+                {value.slice(0, tools.start)}
+                <span>{value.slice(tools.start, tools.end)}</span>
+                {value.slice(tools.end)}
               </div>
             )}
             {others.map((entry) => (
-              <Caret key={entry.client} {...{ doc, text, entry, value }} />
+              <Caret key={entry.client} {...entry} value={value} />
             ))}
             <textarea
               readOnly={!writable}
               {...tracking}
               id={"block-" + id}
               rows={1}
+              style={{ fieldSizing: "content" }}
               data-block-index={index}
               aria-label={"正文 " + (index + 1)}
               aria-description={
@@ -1146,11 +1044,7 @@ function TextBlock({
               }}
               onCompositionEnd={(event) => {
                 compose(false);
-                if (inlineLayout(event.currentTarget.value).length)
-                  restore.current = {
-                    start: event.currentTarget.selectionStart,
-                    end: event.currentTarget.selectionEnd,
-                  };
+                remember(event.currentTarget);
                 pending.current = false;
               }}
               onKeyDown={keyboard}
@@ -1159,29 +1053,23 @@ function TextBlock({
               }}
               {...capturedInput((event) => {
                 if (!canEdit()) return;
-                const value = event.currentTarget.value;
-                const native = event.nativeEvent;
-                if (
-                  kind === "段落" &&
-                  !pending.current &&
-                  native instanceof InputEvent &&
-                  native.inputType === "insertText" &&
-                  !native.isComposing &&
-                  value === text.toString() + " "
-                ) {
-                  const type = typedShortcut(value, native.data);
-                  if (type) return transform(type, text.toString());
+                const box = event.currentTarget,
+                  value = box.value;
+                const input =
+                  event.nativeEvent instanceof InputEvent
+                    ? event.nativeEvent
+                    : undefined;
+                if (!pending.current && !input?.isComposing) {
+                  if (
+                    kind === "段落" &&
+                    input?.inputType === "insertText" &&
+                    value === text.toString() + " "
+                  ) {
+                    const type = typedShortcut(value, input.data);
+                    if (type) return transform(type, text.toString());
+                  }
+                  remember(box);
                 }
-                if (
-                  kind !== "代码" &&
-                  !pending.current &&
-                  !(native instanceof InputEvent && native.isComposing) &&
-                  inlineLayout(value).length > 0
-                )
-                  restore.current = {
-                    start: event.currentTarget.selectionStart,
-                    end: event.currentTarget.selectionEnd,
-                  };
                 patchText(doc, text, value);
                 menu(kind !== "代码" && value.startsWith("/") ? value : "");
                 highlight(0);
@@ -1191,21 +1079,15 @@ function TextBlock({
           </>
         )}
       </div>
-    </section>
+    </>
   );
 }
 function Caret({
-  doc,
-  text,
-  entry,
+  offset: index,
+  author,
+  client,
   value,
-}: {
-  doc: Y.Doc;
-  text: Y.Text;
-  entry: LivePeer;
-  value: string;
-}) {
-  const index = position(doc, text, entry.cursor);
+}: RemoteCaret & { value: string }) {
   const ref = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const caret = ref.current;
@@ -1225,13 +1107,10 @@ function Caret({
     observer.observe(mirror);
     observer.observe(label);
     return () => observer.disconnect();
-  }, [index, value, entry.author]);
-  if (index == null) return null;
+  }, [index, value, author]);
   const hue =
-    Array.from(entry.client).reduce(
-      (sum, letter) => sum + letter.charCodeAt(0),
-      0,
-    ) % 360;
+    Array.from(client).reduce((sum, letter) => sum + letter.charCodeAt(0), 0) %
+    360;
   const color: CSSProperties & { "--peer": string } = {
     "--peer": "hsl(" + hue + " 68% 42%)",
   };
@@ -1239,7 +1118,7 @@ function Caret({
     <div className="cursor-mirror" aria-hidden="true">
       {value.slice(0, index)}
       <i ref={ref} className="remote-caret" style={color}>
-        <b>{entry.author}</b>
+        <b>{author}</b>
       </i>
       {value.slice(index)}
     </div>

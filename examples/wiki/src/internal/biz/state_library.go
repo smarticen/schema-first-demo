@@ -68,12 +68,8 @@ func (data *State) saveEntry(ctx context.Context, space string, item LibraryItem
 	}
 	if item.Kind == "" {
 		// A directory operation must never freeze a collaborator's current draft.
-		return data.Q(ctx).UpdateLibraryItem(ctx, queries.UpdateLibraryItemParams{
-			Title:   item.Title,
-			Parent:  item.Parent,
-			ID:      item.ID,
-			SpaceID: space,
-		})
+		return ops.SpaceID(space).ID(item.ID).
+			Parent(item.Parent).Title(item.Title).UpdateLibraryItem(ctx, data.Q(ctx))
 	}
 	// Only trusted case intake and the starter handbook set creator. All
 	// interactive writes, including file uploads, use the authenticated user.
@@ -81,15 +77,9 @@ func (data *State) saveEntry(ctx context.Context, space string, item LibraryItem
 		user := User(ctx)
 		item.creator, item.Author = user.principalID(), user.Name
 	}
-	err := data.Q(ctx).InsertLibraryItem(ctx, queries.InsertLibraryItemParams{
-		ID:               item.ID,
-		SpaceID:          space,
-		Parent:           item.Parent,
-		Title:            item.Title,
-		Kind:             item.Kind,
-		Author:           item.Author,
-		CreatorPrincipal: item.creator,
-	})
+	err := ops.SpaceID(space).ID(item.ID).
+		Author(item.Author).CreatorPrincipal(item.creator).Kind(item.Kind).
+		Parent(item.Parent).Title(item.Title).InsertLibraryItem(ctx, data.Q(ctx))
 	if err != nil || len(initial) == 0 {
 		return err
 	}
@@ -142,10 +132,9 @@ func (data *State) syncUpdates(ctx context.Context, change Mutation, batch *Batc
 }
 
 func (data *State) updates(ctx context.Context, id string, batch *Batch) error {
-	return readRows(ops.ItemID(id).ListDocumentUpdates(ctx, data.Q(ctx), batch.Cursor)).each(func(record queries.ListDocumentUpdatesRow) error {
+	return readRows(ops.ItemID(id).ListDocumentUpdates(ctx, data.Q(ctx), batch.Cursor)).visit(func(record queries.ListDocumentUpdatesRow) {
 		batch.Cursor = record.Seq
 		batch.Updates = append(batch.Updates, record.Payload)
-		return nil
 	})
 }
 func (data *State) presence(ctx context.Context, change Mutation, batch *Batch) error {
@@ -153,17 +142,11 @@ func (data *State) presence(ctx context.Context, change Mutation, batch *Batch) 
 	if err := data.Q(ctx).ExpirePresence(ctx, change.ID); err != nil {
 		return err
 	}
-	if err := data.Q(ctx).UpsertPresence(ctx, queries.UpsertPresenceParams{
-		ItemID: change.ID,
-		Client: peer.Client,
-		Author: peer.Author,
-		Focus:  peer.Focus,
-	}); err != nil {
+	changePeer := ops.ItemID(change.ID).Client(peer.Client).Author(peer.Author).Focus(peer.Focus)
+	if err := changePeer.UpsertPresence(ctx, data.Q(ctx)); err != nil {
 		return err
 	}
-	peers, err := collect(readRows(data.Q(ctx).ListPresence(ctx, change.ID)), func(record queries.ListPresenceRow) (Presence, error) {
-		return Presence(record), nil
-	})
-	batch.Peers = append(batch.Peers, peers...)
+	var err error
+	batch.Peers, err = collect(readRows(data.Q(ctx).ListPresence(ctx, change.ID)), ops.ProjectListPresence)
 	return err
 }

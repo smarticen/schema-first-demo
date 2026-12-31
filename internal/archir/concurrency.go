@@ -24,6 +24,12 @@ type MailboxSpec struct {
 	DropNewest bool
 }
 
+// OneForOne reports whether the native local guardian can honor this policy.
+func (s SupervisionSpec) OneForOne() bool {
+	return (s.Strategy == 0 || s.Strategy == v2.SupervisionStrategy_SUPERVISION_STRATEGY_ONE_FOR_ONE) &&
+		s.SupervisorCell == "" && s.FailureThreshold == 0 && s.ResetTimeoutMS == 0
+}
+
 // Mailbox projects a local worker's port. An omitted policy waits for space,
 // whereas explicit UNBOUNDED, DROP_OLDEST and ring policies need custom wiring.
 func (b BackpressureSpec) Mailbox() (MailboxSpec, bool) {
@@ -109,4 +115,116 @@ func (c *Cell) LocalWorker() (MailboxSpec, error) {
 		return none, fmt.Errorf("unsupported delivery %s", p.Delivery)
 	}
 	return mb, nil
+}
+
+// LocalCommand selects a single, explicitly asynchronous internal RPC. Its
+// queue belongs to the application-side adapter, not to any event transport.
+func (c *Cell) LocalCommand() *PortDecl {
+	if c == nil || !c.Internal || !c.HasArchV2 || !c.IsInput() || c.CodegenBoundary == v2.CodegenBoundary_CODEGEN_BOUNDARY_FULL_CUSTOM {
+		return nil
+	}
+	var input *PortDecl
+	for i := range c.Ports {
+		p := &c.Ports[i]
+		if p.Direction != v2.PortDirection_PORT_DIRECTION_IN {
+			continue
+		}
+		// An implicit input already owns the mailbox.
+		if p.Interaction == 0 && p.RPC == "" {
+			return nil
+		}
+		if p.Interaction != v2.InteractionKind_INTERACTION_KIND_ASYNC_MESSAGE {
+			continue
+		}
+		if input != nil || p.RPC == "" || p.MessageType == "" || p.Locality == v2.LocalityMode_LOCALITY_MODE_ZERO_COPY_SHARED_MEM ||
+			!asyncAtMostOnce(p.Interaction, p.Delivery) {
+			return nil
+		}
+		if c.service != nil {
+			m := c.service.Methods().ByName(protoreflect.Name(p.RPC))
+			if m == nil || m.IsStreamingClient() || m.IsStreamingServer() {
+				return nil
+			}
+		}
+		if _, err := queueCapacity(p.Backpressure); err != nil {
+			return nil
+		}
+		input = p
+	}
+	return input
+}
+
+// LocalPollInterval recognizes the tick-only variant of a standalone pipeline.
+// The Go projection also checks for routing and an empty signal descriptor.
+func (c *Cell) LocalPollInterval() uint32 {
+	if c == nil || len(c.Ports) != 1 || c.Ports[0].Interaction != v2.InteractionKind_INTERACTION_KIND_TIMER_TICK ||
+		c.Concurrency.Model != v2.ConcurrencyModel_CONCURRENCY_MODEL_DATAFLOW_PIPELINE || c.Supervision != (SupervisionSpec{}) {
+		return 0
+	}
+	port := c.Ports[0]
+	if port.TimerIntervalMS == 0 || !port.Backpressure.omitted() || port.Delivery != 0 {
+		return 0
+	}
+	// A tick replaces admission, all other standalone restrictions still apply.
+	check := *c
+	check.Ports = []PortDecl{port}
+	check.Ports[0].Interaction = v2.InteractionKind_INTERACTION_KIND_ASYNC_MESSAGE
+	check.Ports[0].TimerIntervalMS = 0
+	if _, err := check.LocalWorker(); err != nil {
+		return 0
+	}
+	return port.TimerIntervalMS
+}
+
+// LocalWriter selects a command whose caller awaits the append handler.
+func (c *Cell) LocalWriter() *PortDecl {
+	if c.Concurrency.Model != v2.ConcurrencyModel_CONCURRENCY_MODEL_SINGLE_WRITER ||
+		c.State.AccessMode != v2.StateAccessMode_STATE_ACCESS_MODE_APPEND_ONLY_LOG {
+		return nil
+	}
+	return c.LocalCommand()
+}
+
+// LocalPoller requires an empty signal. Explicit routes are checked separately.
+func (a *Architecture) LocalPoller(c *Cell) bool {
+	if c.LocalPollInterval() == 0 {
+		return false
+	}
+	m := a.Message(c.Ports[0].MessageType)
+	return m != nil && m.Fields().Len() == 0
+}
+
+// ShardKey selects the command field used by the generated Go mailbox.
+func (c *Cell) ShardKey(input protoreflect.MessageDescriptor) protoreflect.FieldDescriptor {
+	if input == nil {
+		return nil
+	}
+	name := strings.TrimPrefix(c.Concurrency.PartitionKeyExpr, "msg.")
+	f := input.Fields().ByName(protoreflect.Name(name))
+	if f == nil || f.Kind() != protoreflect.StringKind || f.IsList() || f.IsMap() {
+		return nil
+	}
+	return f
+}
+
+// NativeActorProps is the subset whose queue policy a bare Proto.Actor PID
+// can honor. DROP_NEWEST and cancellation require the typed admission adapter.
+func (c *Cell) NativeActorProps() bool {
+	if c == nil || c.CodegenBoundary == v2.CodegenBoundary_CODEGEN_BOUNDARY_FULL_CUSTOM {
+		return false
+	}
+	var inputs int
+	for _, p := range c.Ports {
+		if p.Direction != v2.PortDirection_PORT_DIRECTION_IN || p.Interaction != v2.InteractionKind_INTERACTION_KIND_ASYNC_MESSAGE && (p.Interaction != 0 || p.RPC != "") {
+			continue
+		}
+		inputs++
+		if mb, ok := p.Backpressure.Mailbox(); !ok || mb.DropNewest || inputs > 1 {
+			return false
+		}
+		if p.RPC != "" && c.LocalCommand() == nil {
+			return false
+		}
+	}
+	return true
 }

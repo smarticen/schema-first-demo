@@ -169,3 +169,80 @@ func TestProtovalidateEnvelopes(t *testing.T) {
 	decl.Number = proto.Int32(98765)
 	checkProducer(t, plugin, "incompatible extension buf.validate.field")
 }
+
+func TestOptionNamespaces(t *testing.T) {
+	decl := &descriptorpb.FileDescriptorProto{
+		Name: proto.String("policy.proto"), Syntax: proto.String("proto2"),
+		Dependency:  []string{"google/protobuf/descriptor.proto"},
+		MessageType: []*descriptorpb.DescriptorProto{{Name: proto.String("Policy")}},
+	}
+	for _, pkg := range []string{"sf.v9", "sf.arch.v42", "sf.arch.v3beta1"} {
+		decl.Package = proto.String(pkg)
+		checkLinkedSchema(t, "", decl) // Ordinary messages do not declare options.
+		decl.MessageType[0].Extension = []*descriptorpb.FieldDescriptorProto{customOption("method", "MethodOptions", 81234)}
+		checkLinkedSchema(t, "unsupported option "+pkg+".Policy.method", decl)
+		decl.MessageType[0].Extension = nil
+	}
+}
+
+func customOption(name, owner string, number int32) *descriptorpb.FieldDescriptorProto {
+	return &descriptorpb.FieldDescriptorProto{
+		Name: proto.String(name), Extendee: proto.String(".google.protobuf." + owner), Number: proto.Int32(number),
+		Label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(), Type: descriptorpb.FieldDescriptorProto_TYPE_BYTES.Enum(),
+	}
+}
+
+func TestOpaqueOptionVisibility(t *testing.T) {
+	const tag = 81234
+	decl := &descriptorpb.FileDescriptorProto{
+		Name: proto.String("annotations.proto"), Package: proto.String("vendor.sf.v9"), Syntax: proto.String("proto2"),
+		Dependency: []string{"google/protobuf/descriptor.proto"},
+		Extension:  []*descriptorpb.FieldDescriptorProto{customOption("service", "ServiceOptions", tag)},
+	}
+	service, field := new(descriptorpb.ServiceOptions), new(descriptorpb.FieldOptions)
+	app := &descriptorpb.FileDescriptorProto{
+		Name: proto.String("app.proto"), Syntax: proto.String("proto3"),
+		Service: []*descriptorpb.ServiceDescriptorProto{{Name: proto.String("Catalog"), Options: service}},
+		MessageType: []*descriptorpb.DescriptorProto{{Name: proto.String("Item"), Field: []*descriptorpb.FieldDescriptorProto{{
+			Name: proto.String("id"), Number: proto.Int32(1), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Options: field,
+		}}}},
+	}
+	raw := protowire.AppendBytes(protowire.AppendTag(nil, tag, protowire.BytesType), []byte("private"))
+	service.ProtoReflect().SetUnknown(raw)
+	checkProducer(t, app, "undeclared extension 81234 of google.protobuf.ServiceOptions")
+	checkLinkedSchema(t, "undeclared extension 81234 of google.protobuf.ServiceOptions", app, decl)
+	app.Dependency = []string{decl.GetName()}
+	checkLinkedSchema(t, "", app, decl)
+	field.ProtoReflect().SetUnknown(raw)
+	checkLinkedSchema(t, "undeclared extension 81234 of google.protobuf.FieldOptions", app, decl)
+	decl.MessageType = []*descriptorpb.DescriptorProto{{
+		Name: proto.String("Rules"), Extension: []*descriptorpb.FieldDescriptorProto{customOption("field", "FieldOptions", tag)},
+	}}
+	checkLinkedSchema(t, "", app, decl)
+	app.Syntax, app.Edition = proto.String("editions"), descriptorpb.Edition_EDITION_2024.Enum()
+	app.Dependency, app.OptionDependency = nil, []string{decl.GetName()}
+	checkLinkedSchema(t, "", app, decl)
+	// Future built-in fields outside extension ranges are not custom options.
+	field.ProtoReflect().SetUnknown(protowire.AppendVarint(protowire.AppendTag(nil, 987, protowire.VarintType), 1))
+	checkLinkedSchema(t, "", app, decl)
+}
+
+func TestRejectIncompatiblePortSchema(t *testing.T) {
+	schema := v2.File_sf_arch_v2_arch_proto
+	f := protodesc.ToFileDescriptorProto(schema)
+	port := f.Extension[schema.Extensions().ByName("port").Index()]
+	port.Number = proto.Int32(59999)
+	checkProducer(t, f, "incompatible extension sf.arch.v2.port")
+
+	f = protodesc.ToFileDescriptorProto(schema)
+	timeout := schema.Messages().ByName("PolicySpec").Fields().ByName("timeout_ms")
+	f.MessageType[timeout.Parent().Index()].Field[timeout.Index()].Type = descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()
+	checkProducer(t, f, "incompatible field sf.arch.v2.PolicySpec.timeout_ms")
+
+	app := &descriptorpb.FileDescriptorProto{
+		Name: proto.String("app.proto"), Syntax: proto.String("proto3"),
+		Service: []*descriptorpb.ServiceDescriptorProto{{Name: proto.String("Catalog"), Options: new(descriptorpb.ServiceOptions)}},
+	}
+	app.Service[0].Options.ProtoReflect().SetUnknown(protowire.AppendBytes(protowire.AppendTag(nil, v2.E_Cell.TypeDescriptor().Number(), protowire.BytesType), nil))
+	checkProducer(t, app, "unsupported field")
+}

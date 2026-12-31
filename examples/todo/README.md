@@ -74,7 +74,7 @@ sf migrate status --url sqlite://data/todo.db
 
 ## 创建与审计
 
-`todo.v1.TodoService` 通过 `(sf.arch.v2.cell)` 声明数据库表与内部审计模块，通过 `(sf.arch.v2.port)` 声明 `todo.v1.TodoCreatedEvent`。Wire 注入共享的事件总线，Kratos 启停 `NewAuditSupervisor` 托管的单写者。审计模块没有对外路由。
+`todo.v1.TodoService` 通过 `(sf.arch.v2.cell)` 声明数据库表与内部审计模块，通过 `(sf.arch.v2.port)` 声明 `todo.v1.TodoCreatedEvent`。Wire 注入共享的事件总线。`RegisterAuditSubscriber` 从本地订阅端口和事件通道生成，绑定 Proto.Actor Go 的单写者、stateless 状态转换与 Kratos 启停。应用只传入初始序号和 `recordCreated` 函数。发布时校验并复制事件，成功表示已入队。任务已经提交，审计入队超时时只记录告警。审计模块没有对外路由。
 
 - `sf dev` 的同源本机网页使用 `X-SF-Local: 1`。独立启动的服务默认拒绝受保护的请求，设置 `SF_TODO_TOKEN` 后可通过 Bearer 凭证调用。
 - 插入成功才发布创建事件。审计只记录序号、任务 ID 和创建时间。邮箱有 256 个位置，等待入队最多 25 毫秒。进程内投递至多一次，丢弃时记录 `todo.audit_dropped`，已经提交的创建仍返回成功。需要可靠审计时可把待发送事件与任务写入同一个事务。

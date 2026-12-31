@@ -8,15 +8,27 @@ import (
 	"schema-first-demo/internal/archir"
 
 	"google.golang.org/protobuf/compiler/protogen"
-	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// GoActor is the closed, typed subset of actor and sharded constructors.
+// ActorBinding holds the Protobuf types and policy for a Proto.Actor mailbox.
 // The generic constructors remain available for application-defined routing.
-type GoActor struct {
+type ActorBinding struct {
 	Service              *ServiceModel
 	State, Input, Getter string
 	Shards               uint32
+	archir.MailboxSpec
+}
+
+// GoWriter acknowledges the local write before returning the borrowed context.
+type GoWriter struct {
+	Service *ServiceModel
+	Input   string
+}
+
+// GoSubscriber connects the selected Protobuf event to one local mailbox.
+type GoSubscriber struct {
+	Service      *ServiceModel
+	Input, Event string
 	archir.MailboxSpec
 }
 
@@ -44,11 +56,43 @@ func (p *ProjectModel) projectActors(messages map[string]*protogen.Message, type
 		return nil
 	}
 	for _, s := range p.Services {
+		cell := s.Cell
+		if cell == nil || !cell.Internal || !cell.HasArchV2 || cell.PipelineDispatch != nil {
+			continue
+		}
+		if port := p.Arch.LocalSubscription(cell); port != nil {
+			if err := claim("Register"+s.Resource+"Subscriber", s.FullName); err != nil {
+				return err
+			}
+			input, err := typeName(port.MessageType)
+			if err != nil {
+				return err
+			}
+			queue, _ := port.Backpressure.Mailbox()
+			p.LocalSubscribers = append(p.LocalSubscribers, GoSubscriber{Service: s, Input: input, Event: port.MessageType, MailboxSpec: queue})
+			continue
+		}
+		// An application may route events to this RPC itself. The generated
+		// command acknowledges one local call, never an entire remote channel.
+		if command := cell.LocalWriter(); command != nil {
+			if err := claim("Register"+s.Resource+"Writer", s.FullName); err != nil {
+				return err
+			}
+			input, err := typeName(command.MessageType)
+			if err != nil {
+				return err
+			}
+			p.LocalWriters = append(p.LocalWriters, GoWriter{Service: s, Input: strings.TrimPrefix(input, "*")})
+			continue
+		}
 		if routed[s.FullName] {
 			continue
 		}
-		cell := s.Cell
-		if cell == nil || !cell.Internal || !cell.HasArchV2 {
+		if p.Arch.LocalPoller(cell) {
+			if err := claim("New"+s.Resource+"Poller", s.FullName); err != nil {
+				return err
+			}
+			p.LocalPollers = append(p.LocalPollers, s)
 			continue
 		}
 		mailbox, err := cell.LocalWorker()
@@ -71,19 +115,14 @@ func (p *ProjectModel) projectActors(messages map[string]*protogen.Message, type
 			p.LocalStages = append(p.LocalStages, GoStage{Service: s, Input: name, MailboxSpec: mailbox})
 			continue
 		}
-		a := GoActor{Service: s, MailboxSpec: mailbox, Shards: 1}
+		a := ActorBinding{Service: s, MailboxSpec: mailbox, Shards: 1}
 		if cell.Concurrency.Model == v2.ConcurrencyModel_CONCURRENCY_MODEL_PARTITIONED_SHARDED {
-			key := strings.TrimPrefix(cell.Concurrency.PartitionKeyExpr, "msg.")
 			msg := messages[strings.TrimPrefix(input, ".")]
 			if msg == nil {
 				return fmt.Errorf("unknown actor input %q", input)
 			}
-			for _, field := range msg.Fields {
-				f := field.Desc
-				if string(f.Name()) == key && f.Kind() == protoreflect.StringKind && !f.IsList() && !f.IsMap() {
-					a.Getter, _ = field.MethodName("Get")
-					break
-				}
+			if key := cell.ShardKey(msg.Desc); key != nil {
+				a.Getter, _ = msg.Fields[key.Index()].MethodName("Get")
 			}
 			if a.Getter == "" {
 				p.PipelineWarnings = append(p.PipelineWarnings, fmt.Sprintf("[WARN] Go cell %s needs a singular string partition key or custom routing", s.FullName))
@@ -107,3 +146,5 @@ func (p *ProjectModel) projectActors(messages map[string]*protogen.Message, type
 	}
 	return nil
 }
+
+func (s *ServiceModel) NativeActorProps() bool { return s.Cell.NativeActorProps() }

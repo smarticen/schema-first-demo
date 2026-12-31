@@ -49,6 +49,104 @@ agent_read_methods:
   - GetRawAsset
   - SearchKnowledge
 
+# Display order and the raw identifiers used by stored data are stable.
+# A new id on a closed field must also appear in its buf.validate string.in.
+catalogs:
+  highlights:
+    field: wiki.v1.SpaceGraphRequest.highlight
+    title: 图谱标记
+    values:
+      - {id: "", label: 全部}
+      - {id: isolated, label: 孤岛页}
+      - {id: conflict, label: 来源冲突页}
+  retirement:
+    field: metaschema.v1.RetireSchemaRequest.strategy
+    title: 蓝图停用与恢复
+    values:
+      - {id: archive, label: 归档 · 仍可在归档中查阅}
+      - {id: merge, label: 合并到其他主题类型}
+      - {id: delete, label: 删除页面 · 保留原稿}
+      - {id: restore, label: 撤销退役}
+  changes:
+    field: metaschema.v1.SchemaChange.strategy
+    title: 蓝图变更预览
+    values:
+      - {id: add, label: 新增类型}
+      - {id: lazy, label: 后续更新时补充}
+      - {id: migrate, label: 迁移已有内容}
+      - {id: rebuild, label: 重新核验内容}
+      - {id: unchanged, label: 与线上一致}
+      - {id: archive, label: 归档页面}
+      - {id: unresolved, label: 待确认处理方式}
+      - {id: merge, label: 合并类型}
+      - {id: delete, label: 移除页面}
+      - {id: obsolete, label: 移除过期目标}
+      - {id: restore, label: 移除过期目标}
+  quality:
+    field: wiki.v1.PageListing.quality
+    title: 页面质量
+    values:
+      - {id: quoted, label: 据原文整理}
+      - {id: current, label: 当前发布}
+      - {id: verified, label: 当前发布}
+      - {id: conflict, label: 有冲突}
+      - {id: pending, label: 原稿有更新}
+      - {id: questioned, label: 有异议}
+      - {id: limited, label: 需核对适用条件与证据}
+      - {id: raw, label: 原文}
+  decision:
+    field: metaschema.v1.FactDecision.status
+    title: 事实查询结果
+    values:
+      - {id: certain, label: 有确定值}
+      - {id: conflict, label: 原件说法不一}
+      - {id: incomplete, label: 条件不完整}
+      - {id: unavailable, label: 依据不足}
+      - {id: pending, label: 等待核对}
+      - {id: unknown, label: 未找到对应声明}
+  refresh:
+    field: refresh.v1.RefreshRun.state
+    title: 刷新结果
+    values:
+      - {id: failed, label: 失败}
+      - {id: succeeded, label: 已完成}
+      - {id: partial, label: 部分完成}
+      - {id: running, label: 正在更新}
+      - {id: interrupted, label: 已中断}
+  phase:
+    field: refresh.v1.RefreshRun.phase
+    title: 刷新阶段
+    values:
+      - {id: sync, label: 同步原稿}
+      - {id: compile, label: 编译知识}
+      - {id: publish, label: 发布 Wiki}
+  section:
+    field: metaschema.v1.ContentBlockDef.rule
+    title: 内容结构
+    values:
+      - {id: summary, label: 段落}
+      - {id: procedure, label: 操作步骤}
+      - {id: items, label: 列表}
+  policy:
+    field: metaschema.v1.PropertyDef.value_policy
+    title: 取值来源
+    values:
+      - {id: free, label: 开放填写}
+      - {id: suggested, label: 推荐清单}
+      - {id: strict, label: 仅限清单}
+
+findings:
+  - {id: conflict, label: 来源冲突, hint: 对照分歧双方的原文，在来源中修订后重新同步。, tone: danger, headline: true}
+  - {id: source_sync_failed, label: 同步失败, hint: 检查来源内容、连接权限和同步范围后重试。, tone: danger, headline: true, parent: true}
+  - {id: parse_error, label: 解析异常, hint: 核对原始文件格式、内容和结构化声明，修正后重新同步。, tone: danger, headline: true, parent: true}
+  - {id: stale, label: 陈旧页面, hint: 核对原文是否仍然适用。超过时限只提醒复查。, tone: warn, headline: true}
+  - {id: pending_entity, label: 待确认实体, hint: 核对实体和别名，在页面蓝图中维护实体清单，或修正原稿归类。, tone: accent, headline: true}
+  - {id: suggested_value, label: 待确认选项, hint: 确认原值后补充字段选项，或修正原稿的属性。, tone: accent}
+  - {id: ambiguous_type, label: 归类待定, hint: 多个页面类型匹配了这份原稿，请指定归类。, tone: accent}
+  - {id: document_error, label: 原件异常, hint: 早期记录没有区分下载与解析失败，请检查该原件后重试。, tone: danger, parent: true}
+  - {id: refresh_error, label: 更新受阻, hint: 查看更新记录，核对原稿和当前页面蓝图。, tone: danger, parent: true}
+  - {id: other, label: 其他事项, hint: 核对原文与页面蓝图。, tone: accent}
+
 error_labels:
   err.meta_schema.not_found: 找不到这份页面蓝图，请重新加载页面类型。
   err.meta_schema.invalid_argument: 蓝图内容不完整，请核对页面类型、属性和板块。

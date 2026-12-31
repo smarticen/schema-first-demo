@@ -8,9 +8,7 @@ import (
 	"schema-first-demo/internal/codegen"
 )
 
-// A resource key is immutable even if both the API type and SQL name
-// change. Fixtures and early schemas without a key stay local
-// to their table and never participate in a guessed rename.
+// A resource key is immutable even if the API type and SQL name change.
 func (m Model) byIdentity() (map[string]string, error) {
 	out := map[string]string{}
 	for table := range m.Resources {
@@ -24,7 +22,7 @@ func (m Model) byIdentity() (map[string]string, error) {
 		}
 		key := m.Resources[table]
 		if key == "" {
-			continue
+			return nil, fmt.Errorf("missing resource identity for %s", table)
 		}
 		if other := out[key]; other != "" {
 			return nil, fmt.Errorf("duplicate resource identity %q on %s and %s", key, other, table)
@@ -61,9 +59,10 @@ func (p *Evolution) matchTables(old, next Model) (Model, error) {
 		switch {
 		case from == to:
 		case to == "":
-			if _, ok := next.Tables[from]; !ok {
-				removed = key
+			if _, ok := next.Tables[from]; ok {
+				return Model{}, fmt.Errorf("resource identity changed for %s: %s to %s", from, key, next.Resources[from])
 			}
+			removed = key
 		default:
 			if _, occupied := old.Tables[to]; occupied {
 				return Model{}, fmt.Errorf("resource identity %q cannot rename %s to occupied table %s", key, from, to)
@@ -79,15 +78,6 @@ func (p *Evolution) matchTables(old, next Model) (Model, error) {
 		if _, existed := old.Tables[after[key]]; !existed && before[key] == "" {
 			added = key
 			break
-		}
-	}
-	// A missing legacy identity must not turn a possible rename into a
-	// delete and create. Re-establish it against the unchanged model first.
-	if added != "" {
-		for table := range old.Tables {
-			if _, kept := next.Tables[table]; !kept && old.Resources[table] == "" {
-				return Model{}, fmt.Errorf("missing resource identity for %s, regenerate the original model before renaming it", table)
-			}
 		}
 	}
 	if removed != "" && added != "" {

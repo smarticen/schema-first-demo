@@ -1,10 +1,16 @@
-import { useLayoutEffect, useRef } from "react";
+import {
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  type DependencyList,
+} from "react";
 import { Bold, Italic, Strikethrough, Code, MessageSquare } from "lucide-react";
 import {
   Decoration,
   EditorView,
   WidgetType,
   type DecorationSet,
+  type EditorViewConfig,
 } from "@codemirror/view";
 import { EditorState, StateEffect, StateField } from "@codemirror/state";
 import { yCollab } from "y-codemirror.next";
@@ -13,10 +19,12 @@ import {
   erasedText,
   visibleSlice,
   inlineLayout,
+  markers,
   type Style,
 } from "../data/inlineFormat";
-import { position, type LivePeer } from "../data/collaboration";
-import { blockClass } from "../data/blockEditing";
+import type { Caret } from "../data/collaboration";
+import { composingKey } from "./capturedInput";
+import { blockClass, type Block, readBlock } from "../data/blockEditing";
 import "../styles/liveText.css";
 
 const choices = [
@@ -37,6 +45,18 @@ function selectedBounds(block: HTMLElement) {
   return selected.getRangeAt(0).getBoundingClientRect();
 }
 
+export function selectedStyles(
+  syntax: ReturnType<typeof inlineLayout>,
+  start: number,
+  end: number,
+) {
+  const pressed: Style[] = [];
+  for (const { style, outer } of syntax) {
+    if (!style || !outer || outer.from > start || outer.to < end) continue;
+    if (Object.hasOwn(markers, style)) pressed.push(style as Style);
+  }
+  return pressed;
+}
 export function SelectionTools({
   pressed,
   onStyle,
@@ -137,7 +157,8 @@ export function SelectionTools({
 function layout(state: EditorState) {
   const hidden = [];
   const visible = [];
-  for (const { from, to, style, hint } of inlineLayout(state.doc.toString())) {
+  const syntax = inlineLayout(state.doc.toString());
+  for (const { from, to, style, hint } of syntax) {
     if (!style) hidden.push(Decoration.replace({}).range(from, to));
     else if (/^(heading|quote|bullet)/.test(style))
       visible.push(
@@ -154,6 +175,7 @@ function layout(state: EditorState) {
       );
   }
   return {
+    syntax,
     all: Decoration.set([...hidden, ...visible], true),
     hidden: Decoration.set(hidden, true),
   };
@@ -178,10 +200,8 @@ export const eraseEmptyRuns = EditorState.transactionFilter.of((tr) => {
   if (
     !tr.docChanged ||
     tr.isUserEvent("input.type.compose") ||
-    !(
-      tr.isUserEvent("delete") ||
-      tr.isUserEvent("input.type") ||
-      tr.isUserEvent("input.paste")
+    !["delete", "input.type", "input.paste"].some((type) =>
+      tr.isUserEvent(type),
     )
   )
     return tr;
@@ -211,7 +231,7 @@ export const eraseEmptyRuns = EditorState.transactionFilter.of((tr) => {
 });
 
 class RemoteCaret extends WidgetType {
-  constructor(readonly person: LivePeer) {
+  constructor(readonly person: Caret) {
     super();
   }
   eq(other: RemoteCaret) {
@@ -240,6 +260,46 @@ const carets = StateField.define({
   provide: (field) => EditorView.decorations.from(field),
 });
 
+// Keep one view per mounted document. Only collaborative blocks are bound
+// to Y.Text. The source editor supplies its own history and line separator.
+export function useProse(
+  configure: () => EditorViewConfig,
+  dependencies: DependencyList,
+) {
+  const root = useRef<HTMLDivElement>(null);
+  const editor = useRef<EditorView | null>(null);
+  useLayoutEffect(() => {
+    const { extensions = [], ...config } = configure();
+    const view = new EditorView({
+      ...config,
+      parent: root.current!,
+      extensions: [
+        EditorView.lineWrapping,
+        formatted,
+        eraseEmptyRuns,
+        EditorView.clipboardOutputFilter.of((value, state) => {
+          const { from, to } = state.selection.main;
+          return from !== to && state.sliceDoc(from, to) === value
+            ? visibleSlice(
+                state.doc.toString(),
+                from,
+                to,
+                state.field(formatted).syntax,
+              )
+            : value;
+        }),
+        extensions,
+      ],
+    });
+    editor.current = view;
+    return () => {
+      editor.current = null;
+      view.destroy();
+    };
+  }, dependencies);
+  return { root, editor };
+}
+
 type Options = {
   id: string;
   kind: string;
@@ -247,22 +307,18 @@ type Options = {
   undo: Y.UndoManager;
   writable: boolean;
   index: number;
-  peers: LivePeer[];
+  peers: Caret[];
   select: (start: number, end: number) => void;
   blur: () => void;
   keyboard: (event: KeyboardEvent, start: number, end: number) => boolean;
 };
 export function LiveText(props: Options) {
   const { text, id, writable, undo, peers, index } = props;
-  const root = useRef<HTMLDivElement>(null);
-  const editor = useRef<EditorView | null>(null);
-  const latest = useRef(props);
-  useLayoutEffect(() => {
-    latest.current = props;
-  });
-  useLayoutEffect(() => {
-    const view = new EditorView({
-      parent: root.current!,
+  const keyboard = useEffectEvent(props.keyboard);
+  const blur = useEffectEvent(props.blur);
+  const select = useEffectEvent(props.select);
+  const { root, editor } = useProse(
+    () => ({
       doc: text.toString(),
       extensions: [
         EditorState.readOnly.of(!writable),
@@ -273,29 +329,17 @@ export function LiveText(props: Options) {
           "aria-readonly": String(!writable),
           tabindex: "0",
         }),
-        EditorView.lineWrapping,
-        formatted,
         carets,
-        eraseEmptyRuns,
-        EditorView.clipboardOutputFilter.of((value, state) => {
-          const { from, to } = state.selection.main;
-          const raw = state.doc.toString();
-          return from !== to && raw.slice(from, to) === value
-            ? visibleSlice(raw, from, to)
-            : value;
-        }),
         // Use the existing block, Yjs history and websocket room. Presence
         // uses the same document-relative anchors as unformatted blocks.
         yCollab(text, null, { undoManager: writable ? undo : false }),
         EditorView.domEventHandlers({
           keydown(e, v) {
-            if (e.isComposing || e.keyCode === 229) return false;
+            if (composingKey(e)) return false;
             const { from, to } = v.state.selection.main;
-            return latest.current.keyboard(e, from, to);
+            return keyboard(e, from, to);
           },
-          blur() {
-            latest.current.blur();
-          },
+          blur,
         }),
         EditorView.updateListener.of((update) => {
           if (
@@ -303,34 +347,26 @@ export function LiveText(props: Options) {
             (update.selectionSet || update.focusChanged || update.docChanged)
           ) {
             const { from, to } = update.state.selection.main;
-            latest.current.select(from, to);
+            select(from, to);
           }
         }),
       ],
-    });
-    editor.current = view;
-    return () => {
-      editor.current = null;
-      view.destroy();
-    };
-  }, [text, id, writable, undo]);
+    }),
+    [text, id, writable, undo],
+  );
 
   useLayoutEffect(() => {
     const view = editor.current;
     if (!view) return;
     view.contentDOM.setAttribute("aria-label", "正文 " + (index + 1));
     view.contentDOM.dataset.blockIndex = String(index);
-    const widgets = peers.flatMap((person) => {
-      const cursor = position(text.doc!, text, person.cursor);
-      return cursor == null || cursor > view.state.doc.length
-        ? []
-        : [
-            Decoration.widget({
-              widget: new RemoteCaret(person),
-              side: 1,
-            }).range(cursor),
-          ];
-    });
+    const widgets = peers
+      .filter((p) => p.offset <= view.state.doc.length)
+      .map((p) =>
+        Decoration.widget({ widget: new RemoteCaret(p), side: 1 }).range(
+          p.offset,
+        ),
+      );
     if (widgets.length || view.state.field(carets).size)
       view.dispatch({ effects: showPeers.of(Decoration.set(widgets, true)) });
   });
@@ -344,6 +380,13 @@ export function LiveText(props: Options) {
   );
 }
 
+export function focusRow(node: Block | undefined, atEnd: boolean) {
+  const row = readBlock(node);
+  if (!row) return false;
+  const control = document.getElementById("block-" + row.id);
+  return focusBlock(control, atEnd ? row.text.length : 0);
+}
+
 // Programmatic moves, comments and keyboard navigation keep using source
 // offsets, even when the selected content includes hidden formatting marks.
 export function focusBlock(
@@ -351,7 +394,7 @@ export function focusBlock(
   start: number,
   end = start,
 ) {
-  if (!control) return false;
+  if (!control?.isConnected) return false;
   if (
     control instanceof HTMLTextAreaElement ||
     control instanceof HTMLInputElement

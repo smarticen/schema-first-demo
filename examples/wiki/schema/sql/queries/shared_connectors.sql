@@ -4,9 +4,6 @@ SELECT external_id,source_id,remote_cursor,container,kind,state FROM connector_i
 -- name: ConnectorOwner :one
 SELECT parent_id FROM connector_items WHERE source_id=sqlc.arg('source_id');
 
--- name: ConnectorIssues :many
-SELECT external_id,detail,updated_at FROM connector_issues WHERE parent_id=sqlc.arg('parent_id') ORDER BY external_id LIMIT 100;
-
 -- name: ResolveParentIssue :exec
 DELETE FROM connector_issues WHERE parent_id=sqlc.arg('parent_id') AND external_id=sqlc.arg('external_id');
 
@@ -15,10 +12,6 @@ UPDATE connector_items SET state='withdrawn' WHERE source_id=sqlc.arg('source_id
 
 -- name: RemoveParentIssues :exec
 DELETE FROM connector_issues WHERE parent_id=sqlc.arg('parent_id');
-
--- name: MissingRawIndex :many
-SELECT s.id,s.space_id,s.sync_cursor FROM sources s WHERE s.status=1 AND s.sync_cursor<>'' AND s.space_id=sqlc.arg('space_id')
-AND NOT EXISTS(SELECT 1 FROM search_chunks c WHERE c.space_id=s.space_id AND c.channel='raw' AND c.subject=s.id);
 
 -- name: UnindexedCurrent :many
 SELECT page_key FROM wiki_pages w WHERE w.space_id=sqlc.arg('space_id') AND w.archived=0 AND w.status=1 AND NOT EXISTS(SELECT 1 FROM search_chunks c WHERE c.space_id=w.space_id AND c.channel='wiki' AND c.subject=w.page_key);

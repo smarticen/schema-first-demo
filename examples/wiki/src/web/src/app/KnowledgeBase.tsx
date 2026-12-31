@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { ui } from "@gen/pages/actions";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { PaperDialog } from "../components/controls";
 import type { Account } from "@gen/space/v1/space_pb";
@@ -10,10 +11,12 @@ import { can } from "@gen/sdk";
 import { createSpace } from "@gen/space/v1/space-SpaceService_connectquery";
 import { listLibrary } from "@gen/wiki/v1/wiki-WikiService_connectquery";
 import { extensions } from "@gen/pages/views/workspace";
-import { accountAccess, directoryPage, readPage } from "../data/api";
+import { accountAccess, readPage } from "../data/api";
 import { activeRead, visibleData } from "../data/queryAccess";
 import { useWorkspaceAccess } from "./useWorkspaceAccess";
 import {
+  directoryGroups,
+  libraryIndex,
   message,
   type WorkspaceDialog,
   type WorkspaceProps,
@@ -75,8 +78,8 @@ function OpenSpace({
   const navigate = useNavigate();
   const { state } = useLocation();
   const view = route.name || "WikiPage";
-  const selected = route.id;
-  const editing = route.mode === "create" || route.mode === "edit";
+  const { id: selected, mode } = route;
+  const editing = mode === "create" || mode === "edit";
   const [extra, show] = useState<WorkspaceDialog | null>(null);
   const [notice, setNotice] = useState("");
   const { present } = useViewDelivery(extra);
@@ -87,18 +90,10 @@ function OpenSpace({
   )
     ? view
     : "WikiPage";
-  const {
-    data,
-    changed,
-    blocked,
-    retired,
-    error,
-    refetch,
-    isFetching,
-    refreshInventory,
-    fetchingLibrary,
-    visit,
-  } = useWorkspaceAccess(user, id, section);
+  const access = useWorkspaceAccess(user, id, section);
+  const { data, changed, blocked, error, refreshInventory, visit } = access;
+  const items = section === "library" ? data?.libraryDocs : undefined;
+  const library = useMemo(() => libraryIndex(items), [items]);
   useEffect(() => {
     // A direct document link needs Yjs and the editor. Fetch the module
     // alongside the workspace, leaving all data access behind the role check.
@@ -117,7 +112,7 @@ function OpenSpace({
     section === "library" &&
     can(listLibrary, data.principal, id) &&
     !!selected &&
-    !data.libraryDocs.some((i) => i.id === selected);
+    !library.byId.has(selected);
   useEffect(() => {
     if (missingDoc) void refreshInventory();
   }, [id, selected, missingDoc, refreshInventory]);
@@ -126,7 +121,7 @@ function OpenSpace({
     !!data?.id && !!selected && view === "WikiPage" && !editing;
   const reading = useQuery({
     ...activeRead,
-    queryKey: [...visit, "page", selected, retired],
+    queryKey: [...visit, "page", selected, access.retired],
     queryFn: ({ signal }) => readPage(id, selected, signal),
     enabled: readingPage,
   });
@@ -173,36 +168,26 @@ function OpenSpace({
     return (
       <div role="alert" className="empty-box">
         {error ? message(error) : "权限已变化，正在核对当前空间…"}
-        <button
-          className="btn btn-outline"
-          disabled={isFetching}
-          onClick={() => void refetch()}
-        >
-          重试
-        </button>
+        {ui.outline("重试", () => void access.refetch(), {
+          disabled: access.isFetching,
+        })}
         <a href="/">我的空间</a>
       </div>
     );
   if (!data) return <div className="empty-box">加载中…</div>;
-  function scopedLink(scope: string) {
-    return pageLink(
-      view,
-      selected,
-      scope,
-      route.mode === "edit" || route.mode === "create" ? route.mode : undefined,
-    );
-  }
+  const scopedLink = (scope: string) =>
+    pageLink(view, selected, scope, editing ? mode : undefined);
   const space = data.spaces.find((item) => item.id === id);
   if (!data.id || !space) {
-    if (data.spaces.length && route.scope)
+    const first = data.spaces[0];
+    if (first && route.scope)
       return (
         <div role="alert" className="empty-box">
           无法访问此空间
-          <button onClick={() => switchSpace(data.spaces[0]!.id)}>返回</button>
+          <button onClick={() => switchSpace(first.id)}>返回</button>
         </div>
       );
-    if (data.spaces.length)
-      return <Navigate replace to={scopedLink(data.spaces[0]!.id)} />;
+    if (first) return <Navigate replace to={scopedLink(first.id)} />;
     return (
       <div className="empty-box">
         {can(createSpace, accountAccess(user)) ? (
@@ -222,21 +207,13 @@ function OpenSpace({
 
   const { spaces, principal } = data;
   const page = visibleData(reading, readingPage);
-  const groups = data.directory.groups
-    .map((g) => ({
-      id: g.schemaId || "sources",
-      key: g.schemaKey,
-      name: g.title,
-      count: g.count,
-      items: g.recent.map(directoryPage),
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
   const props: WorkspaceProps = {
     user,
     space,
     spaces,
     info: {
       ...data,
+      library,
       runs: progress.runs ?? data.runs,
       progressError: progress.error,
       user,
@@ -250,7 +227,7 @@ function OpenSpace({
     switchSpace,
     notify,
     selected,
-    groups,
+    groups: directoryGroups(data.directory),
     view,
   };
   function modal(dialog: WorkspaceDialog) {
@@ -301,18 +278,14 @@ function OpenSpace({
 
   const source = data.sources.find((item) => item.id === selected);
   const missing = <p role="alert">记录不存在</p>;
-  function resource(
-    base: ReactNode,
-    create: WorkspaceDialog,
-    update?: WorkspaceDialog,
-  ) {
+  function resource(create: WorkspaceDialog, update?: WorkspaceDialog) {
     return ({ mode }: PageRoute) => {
-      if (mode === "edit" && !update) return missing;
+      if ((mode === "edit" || mode === "detail") && !update) return missing;
       const form =
         mode === "create" ? create : mode === "edit" ? update : undefined;
       return (
         <>
-          {base}
+          {settings}
           {form && modal(form)}
         </>
       );
@@ -327,12 +300,10 @@ function OpenSpace({
       views={{
         WikiPage: reader,
         Space: resource(
-          selected && selected !== id ? missing : settings,
           { kind: "新建空间" },
           selected === id ? { kind: "编辑空间", item: space } : undefined,
         ),
         Source: resource(
-          route.mode === "detail" ? (source ? settings : missing) : settings,
           { kind: "添加数据源" },
           source && { kind: "编辑来源", item: source },
         ),
@@ -341,13 +312,17 @@ function OpenSpace({
         overview,
         settings,
         library: (
-          <Library key={selected} {...props} fetching={fetchingLibrary} />
+          <Library
+            key={selected}
+            {...props}
+            fetching={access.fetchingLibrary}
+          />
         ),
         graph: <Graph key={selected} {...props} />,
         ask: <Ask key={id + "/" + selected} {...props} />,
       })}
-      layout={({ navigation, content }) => (
-        <Shell key={id} {...props} navigation={navigation}>
+      layout={({ content }) => (
+        <Shell {...props}>
           {content}
           {extra && modal(extra)}
           {(notice || error) && (

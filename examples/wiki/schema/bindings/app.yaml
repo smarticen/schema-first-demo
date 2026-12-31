@@ -1,4 +1,5 @@
 application: Application
+transaction_effect: atomic
 hooks: [BeforeCreateSpace, AfterCreateSpace, BeforeUpdateSpace, BeforeDeleteSpace, BeforeListSpaces, AfterListSpaces, BeforeCreateMetaSchema, BeforeUpdateMetaSchema, BeforeDeleteMetaSchema, AfterDeleteMetaSchema, BeforeCreateSource, AfterGetSource, BeforeListSources, BeforeUpdateSource, BeforeDeleteSource, AfterDeleteSource, BeforeCreateWikiPage, AfterGetWikiPage, BeforeListWikiPages, AfterListWikiPages, BeforeUpdateWikiPage]
 scopes: {Space: VisibleSpaces, Source: VisibleSources, WikiPage: VisibleWikiPages}
 middleware: Authenticate

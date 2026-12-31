@@ -14,15 +14,7 @@ import (
 
 func (data *State) Register(ctx context.Context, user Account, hash string) error {
 	return data.InTx(ctx, func(ctx context.Context) error {
-		result, err := data.Q(ctx).RegisterAccount(ctx, queries.RegisterAccountParams{
-			Email:    user.Email,
-			Name:     user.Name,
-			Verifier: hash,
-		})
-		if err != nil {
-			return err
-		}
-		count, err := result.RowsAffected()
+		count, err := ops.Email(user.Email).Name(user.Name).RegisterAccount(ctx, data.Q(ctx), hash)
 		if err != nil {
 			return err
 		}
@@ -47,10 +39,7 @@ func (data *State) Session(ctx context.Context, digest string) (Account, error) 
 	if errors.Is(err, sql.ErrNoRows) {
 		err = LoginRequired()
 	}
-	if err != nil {
-		return Account{}, err
-	}
-	return Account(row), nil
+	return discardOnError(Account(row), err)
 }
 func (data *State) EndSession(ctx context.Context, digest string) error {
 	return data.Q(ctx).EndSession(ctx, digest)
@@ -93,16 +82,6 @@ func (data *State) Scope(ctx context.Context, kind, id string) (string, error) {
 		return "", Denied()
 	}
 }
-func (data *State) Roster(ctx context.Context, space string) ([]Member, error) {
-	return scanList(readRows(ops.SpaceID(space).ListSpaceRoster(ctx, data.Q(ctx), space)), func(record queries.ListSpaceRosterRow) (Member, error) {
-		var member Member
-		member.Email = record.Email
-		member.Name = record.Name
-		member.Role = record.Role
-		member.Invitation = record.InvitationID
-		return member, nil
-	}, false)
-}
 func modifyOne(result sql.Result, err error) error {
 	if err != nil {
 		return err
@@ -126,12 +105,8 @@ func (data *State) Manage(ctx context.Context, space, actor, action string, memb
 			return Denied()
 		}
 		if action == "cancel" {
-			return modifyOne(data.Q(ctx).CancelInvitation(ctx, queries.CancelInvitationParams{
-				SpaceID:   space,
-				ID:        member.Invitation,
-				ActorRole: role,
-				InvitedBy: actor,
-			}))
+			return modifyOne(ops.SpaceID(space).ID(member.Invitation).
+				ActorRole(role).InvitedBy(actor).CancelInvitation(ctx, data.Q(ctx)))
 		}
 		if role != "owner" || member.Email == actor {
 			return Denied()
@@ -145,13 +120,10 @@ func (data *State) mayDemote(ctx context.Context, space, email string) error {
 		return err
 	}
 	owners, err := data.Q(ctx).OwnerCount(ctx, space)
-	if err != nil {
-		return err
-	}
-	if personal || owners <= 1 {
+	if err == nil && (personal || owners <= 1) {
 		return invalid("须保留个人空间本人及至少一位创建者")
 	}
-	return nil
+	return err
 }
 
 func (data *State) amend(ctx context.Context, space, actor, action string, member Member) error {

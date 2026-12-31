@@ -1,12 +1,14 @@
+import { ui } from "@gen/pages/actions";
 import { FactForm } from "./FactForm";
 import { Decision } from "./FactDecision";
 import { SearchSnippet } from "./SearchSnippet";
 import { useState, useRef, useEffect, useEffectEvent } from "react";
 import { OriginalLink, originalPicker } from "./OriginalLink";
 import type { LibraryItem } from "@gen/wiki/v1/wiki_pb";
+import type { MessageInitShape } from "@bufbuild/protobuf";
 import { ReferenceCards } from "./ReferenceCards";
 import { callUnaryMethod, useTransport } from "@connectrpc/connect-query";
-import { skipToken, useQuery } from "@tanstack/react-query";
+import { skipToken, useMutation, useQuery } from "@tanstack/react-query";
 import { activeReadOptions } from "@gen/sdk";
 import { visibleData } from "../data/queryAccess";
 import {
@@ -22,10 +24,9 @@ import { searchKnowledge } from "@gen/retrieval/v1/retrieval-RetrievalService_co
 import type {
   SearchHit,
   SearchKnowledgeResponse,
-  SearchKnowledgeRequest,
 } from "@gen/retrieval/v1/retrieval_pb";
 import type { MetaSchema } from "@gen/metaschema/v1/metaschema_pb";
-import { SelectField } from "../components/controls";
+import { bind, select as selectFilter } from "./draftFields";
 import { groupByKey, message, type WorkspaceProps } from "../app/workspace";
 import { Asset, locate, splitRef } from "./Raw";
 import { Quality, Facets } from "./Directory";
@@ -33,23 +34,23 @@ import { image } from "../data/api";
 
 import { classifyFilters } from "../data/conditionFilters";
 export { classifyFilters };
-type Request = Partial<Omit<SearchKnowledgeRequest, "$typeName" | "$unknown">>;
-function newSearch(input: Request) {
-  return { id: crypto.randomUUID(), input };
-}
+type Request = MessageInitShape<typeof searchKnowledge.input>;
+
+type ResultsProps = {
+  data: SearchKnowledgeResponse;
+  props: WorkspaceProps;
+  schema?: MetaSchema;
+};
 
 function Details({
-  original,
   hit,
   data,
   props,
   schema,
-}: {
-  original?: LibraryItem;
+  original,
+}: ResultsProps & {
   hit: SearchHit;
-  data: SearchKnowledgeResponse;
-  props: WorkspaceProps;
-  schema?: MetaSchema;
+  original?: LibraryItem;
 }) {
   const { info, open, notify } = props;
   const raw = !hit.pageKey;
@@ -136,21 +137,17 @@ function Results({
   data,
   props,
   schema,
-}: {
+}: ResultsProps & {
   tab: string;
   select: (name: string) => void;
-  data: SearchKnowledgeResponse;
-  props: WorkspaceProps;
-  schema?: MetaSchema;
 }) {
   const { wikiHits: wiki, rawHits: raw, retrievalMode: mode } = data;
-  const rows =
-    tab === "知识页" ? wiki : tab === "原始资料" ? raw : [...wiki, ...raw];
-  const tabs: Record<string, number> = {
-    全部: wiki.length + raw.length,
-    知识页: wiki.length,
-    原始资料: raw.length,
+  const tabs: Record<string, SearchHit[]> = {
+    全部: [...wiki, ...raw],
+    知识页: wiki,
+    原始资料: raw,
   };
+  const rows = tabs[tab]!;
   const groups = groupByKey(
     rows,
     (hit) => hit.pageId || hit.sourceId + "@" + hit.version,
@@ -163,16 +160,8 @@ function Results({
       : "全文匹配";
   return (
     <>
-      {data.decision && (
-        <Decision
-          info={props.info}
-          open={props.open}
-          decision={data.decision}
-        />
-      )}
-      {data.decision?.status === "certain" && (
-        <ReferenceCards data={data} open={props.open} />
-      )}
+      {data.decision && <Decision {...props} decision={data.decision} />}
+      <ReferenceCards data={data} open={props.open} />
       {data.decision && !wiki.length && !raw.length ? null : (
         <>
           {data.decision && <h2 className="references-title">相关文档</h2>}
@@ -180,16 +169,12 @@ function Results({
             {tab}匹配 {rows.length} 个片段，来自 {groups.size} 个条目
           </div>
           <div className="view-tabs bar">
-            {Object.entries(tabs).map(([name, count]) => (
-              <button
-                className="plain-action"
-                key={name}
-                aria-pressed={tab === name}
-                onClick={() => select(name)}
-              >
-                {name} {count}
-              </button>
-            ))}
+            {Object.entries(tabs).map(([name, { length: count }]) =>
+              ui.plain(`${name} ${count}`, () => select(name), {
+                key: name,
+                "aria-pressed": tab === name,
+              }),
+            )}
             <span className="push muted">{index}</span>
           </div>
           {(mode.includes("encoder-offline") ||
@@ -251,29 +236,43 @@ function Results({
 export function Ask(props: WorkspaceProps) {
   const { info, selected, groups, notify } = props;
   const first = selected.startsWith("q-") ? selected.slice(2) : "";
-  const [text, change] = useState(first);
+  const [criteria, setCriteria] = useState({
+    text: first,
+    type: "",
+    sourceId: "",
+    fields: {} as Record<string, string>,
+  });
+  const { text, type, sourceId, fields } = criteria;
   const [guided, guide] = useState(false);
   const questionButton = useRef<HTMLButtonElement>(null);
-  const pendingPhoto = useRef(0);
-  const [attaching, setAttaching] = useState(false);
-  const hasQuestions = info.governance.published.some(
-    (t) => t.questions.length > 0,
-  );
+  // A local file can be read offline. Only the latest mutation observer
+  // delivers its callbacks, including when a previous upload is removed.
+  const upload = useMutation({
+    mutationFn: image,
+    networkMode: "always",
+    gcTime: 0,
+  });
+  const attaching = upload.isPending;
+  const types = info.governance.published;
+  const hasQuestions = types.some((t) => t.questions.length > 0);
   const asking = guided && hasQuestions;
-  const [type, choose] = useState("");
-  const [sourceId, source] = useState("");
-  const [fields, set] = useState<Record<string, string>>({});
   const [photo, picture] = useState("");
   const [tab, select] = useState("全部");
+  function newSearch(input: Request) {
+    return {
+      id: crypto.randomUUID(),
+      input: { ...input, spaceId: info.id, topK: 30 },
+    };
+  }
   const [submitted, submit] = useState(() =>
-    first ? newSearch({ spaceId: info.id, query: first, topK: 30 }) : undefined,
+    first ? newSearch({ query: first }) : undefined,
   );
   // New attachments and fact questions always require an explicit search.
   // Once submitted, a document search follows the visible controls.
   const [live, follow] = useState(!!first);
   const [composing, compose] = useState(false);
   const [delay, wait] = useState(0);
-  const schema = info.governance.published.find((t) => t.id === type);
+  const schema = types.find((t) => t.id === type);
   const transport = useTransport();
   // Give each submission its own lifetime. In A → B → A, a late A must not
   // refill the new visit. The query key also never contains an uploaded image.
@@ -294,34 +293,21 @@ export function Ask(props: WorkspaceProps) {
   );
   const invalid = Object.values(fields).some((v) => v && !v.trim());
   const ready = !!text.trim() || !!photo;
-  const updating =
-    !submitted &&
-    live &&
-    !asking &&
-    ready &&
-    !invalid &&
-    !attaching &&
-    !composing;
-  function invalidate(ms = 0) {
+  const idle = !submitted && !asking && !invalid && !attaching && !composing;
+  const updating = idle && live && ready;
+  function edit(patch: Partial<typeof criteria>, delay = 0) {
+    setCriteria((current) => ({ ...current, ...patch }));
     submit(undefined);
-    wait(ms);
+    wait(delay);
   }
-  function run(fact?: SearchKnowledgeRequest["fact"]) {
+  function run(fact?: Request["fact"]) {
     if (attaching || isFetching || composing) return;
-    if (invalid) {
-      notify("请填写完整的筛选值或清空输入框");
-      return;
-    }
-    if (!fact && !ready) {
-      notify("请输入关键词或选择截图");
-      return;
-    }
+    if (invalid) return notify("请填写完整的筛选值或清空输入框");
+    if (!fact && !ready) return notify("请输入关键词或选择截图");
     follow(!fact);
     submit(
       newSearch({
-        spaceId: info.id,
         query: text.trim(),
-        topK: 30,
         nodeType: type,
         sourceId,
         imageData: photo,
@@ -337,37 +323,18 @@ export function Ask(props: WorkspaceProps) {
     if (!updating) return;
     const timer = setTimeout(update, delay);
     return () => clearTimeout(timer);
-  }, [updating, delay, text, type, sourceId, fields, photo]);
-  function filter(
-    label: string,
-    all: string,
-    options: { id: string; name: string }[],
-    value: string,
-    apply: (id: string) => void,
-  ) {
-    return (
-      <SelectField
-        label={label}
-        value={value}
-        onChange={(e) => {
-          apply(e.target.value);
-          invalidate();
-        }}
-      >
-        <option value="">{all}</option>
-        {options.map(({ id, name }) => (
-          <option key={id} value={id}>
-            {name}
-          </option>
-        ))}
-      </SelectField>
-    );
+  }, [updating, delay, criteria, photo]);
+  function options(rows: { id: string; name: string }[]) {
+    return rows.map(({ id, name }) => ({ id, label: name }));
   }
-  function chooseType(id: string) {
-    choose(id);
-    set({});
+  function switchMode(next: boolean) {
+    if (guided === next) return;
+    guide(next);
+    select("全部");
+    follow(false);
+    submit(undefined);
   }
-  async function attach(file?: File) {
+  function attach(file?: File) {
     if (!file) return;
     if (
       !/^image\/(gif|png|jpe?g|webp)$/i.test(file.type) ||
@@ -376,18 +343,12 @@ export function Ask(props: WorkspaceProps) {
       notify("请选择 8 MB 以内的 PNG、JPEG、WebP 或 GIF");
       return;
     }
-    const attempt = ++pendingPhoto.current;
-    setAttaching(true);
     follow(false);
     submit(undefined);
-    try {
-      const payload = await image(file);
-      if (attempt === pendingPhoto.current) picture(payload);
-    } catch (e) {
-      if (attempt === pendingPhoto.current) notify(message(e));
-    } finally {
-      if (attempt === pendingPhoto.current) setAttaching(false);
-    }
+    upload.mutate(file, {
+      onSuccess: picture,
+      onError: (error) => notify(message(error)),
+    });
   }
   return (
     <article
@@ -397,24 +358,13 @@ export function Ask(props: WorkspaceProps) {
     >
       <h1 className="doc-title">知识检索</h1>
       {hasQuestions && (
-        <div className="view-tabs bar fact-tabs">
-          {["搜索资料", "按问题查询"].map((name, i) => (
-            <button
-              type="button"
-              key={name}
-              aria-pressed={guided === (i === 1)}
-              className="plain-action"
-              onClick={() => {
-                if (guided === (i === 1)) return;
-                guide(i === 1);
-                select("全部");
-                follow(false);
-                submit(undefined);
-              }}
-            >
-              {name}
-            </button>
-          ))}
+        <div className="view-tabs bar mt-field mb-paper mx-zero">
+          {ui.plain("搜索资料", () => switchMode(false), {
+            "aria-pressed": !guided,
+          })}
+          {ui.plain("按问题查询", () => switchMode(true), {
+            "aria-pressed": guided,
+          })}
         </div>
       )}
       <form
@@ -428,7 +378,7 @@ export function Ask(props: WorkspaceProps) {
           const file = e.clipboardData.files.item(0);
           if (file) {
             e.preventDefault();
-            void attach(file);
+            attach(file);
           }
         }}
       >
@@ -437,7 +387,7 @@ export function Ask(props: WorkspaceProps) {
           <input
             type="search"
             autoFocus
-            value={text}
+            {...bind(text, (text) => edit({ text }, 320))}
             maxLength={512}
             aria-label="检索词"
             placeholder={
@@ -445,10 +395,6 @@ export function Ask(props: WorkspaceProps) {
                 ? "可加关键词、错误码或截图查找相关步骤"
                 : "输入关键词、错误码，或粘贴截图"
             }
-            onChange={(e) => {
-              change(e.target.value);
-              invalidate(320);
-            }}
           />
           <label className="icon-btn file-chooser" title="添加截图">
             <ImagePlus size={18} />
@@ -457,96 +403,83 @@ export function Ask(props: WorkspaceProps) {
               aria-label="添加截图"
               accept="image/png,image/jpeg,image/gif,image/webp"
               onChange={(e) => {
-                void attach(e.target.files?.[0]);
+                attach(e.target.files?.[0]);
                 e.target.value = "";
               }}
             />
           </label>
-          {!asking && (
-            <button
-              className="btn btn-primary"
-              disabled={isFetching || attaching}
-            >
-              搜索
-            </button>
-          )}
+          {!asking &&
+            ui.primary("搜索", "submit", { disabled: isFetching || attaching })}
         </div>
         {attaching && <p role="status">正在读取截图…</p>}
         {photo && (
           <div className="row attachment">
             <img src={photo} alt="用于检索的截图" />
-            <button
-              type="button"
-              aria-label="移除图片"
-              className="icon-btn"
-              onClick={() => {
-                ++pendingPhoto.current;
-                setAttaching(false);
+            {ui.icon(
+              <X size={15} />,
+              () => {
+                upload.reset();
                 picture("");
-                invalidate();
-              }}
-            >
-              <X size={15} />
-            </button>
+                submit(undefined);
+                wait(0);
+              },
+              { "aria-label": "移除图片" },
+            )}
           </div>
         )}
       </form>
       <div className="facets search-facets">
         <SlidersHorizontal size={16} />
-        {filter("页面类型", "所有类型", groups, type, chooseType)}
+        {selectFilter(
+          "页面类型",
+          type,
+          (type) => edit({ type, fields: {} }),
+          options(groups),
+          { empty: "所有类型" },
+        )}
         {info.sources.length > 0 &&
-          filter("来源", "所有来源", info.sources, sourceId, source)}
+          selectFilter(
+            "来源",
+            sourceId,
+            (sourceId) => edit({ sourceId }),
+            options(info.sources),
+            { empty: "所有来源" },
+          )}
         {schema && (
           <Facets
             key={type}
             {...{ info, schema }}
             value={fields}
-            onChange={(v) => {
-              set(v);
-              invalidate(320);
-            }}
+            onChange={(fields) => edit({ fields }, 320)}
           />
         )}
-        {(type || sourceId) && (
-          <button
-            type="button"
-            className="plain-action clear-search-filters"
-            onClick={() => {
-              chooseType("");
-              source("");
-              invalidate();
-            }}
-          >
-            <X size={13} aria-hidden="true" />
-            清除筛选
-          </button>
-        )}
+        {(type || sourceId) &&
+          ui.plain(
+            "清除筛选",
+            () => edit({ type: "", sourceId: "", fields: {} }),
+            {
+              icon: X,
+              size: 13,
+              className: "plain-action clear-search-filters",
+            },
+          )}
       </div>
       {asking &&
         (schema?.questions.length === 0 || (type && !schema) ? (
           <p className="notice">
             这个类型还没有已发布的问题。
-            <button
-              type="button"
-              className="plain-action"
-              onClick={() => {
-                chooseType("");
-                submit(undefined);
-              }}
-            >
-              查看全部类型
-            </button>
+            {ui.plain("查看全部类型", () => edit({ type: "", fields: {} }))}
           </p>
         ) : (
           <>
-            <p className="search-guidance">
+            <p className="mt-paper mb-control mx-zero leading-[1.65] quiet-detail">
               按原件核对下列问题。关键词和截图用于查找相关内容，来源和属性筛选会限制本次可采用的依据。
             </p>
             <FactForm
               info={info}
               schemaId={type}
               reset={() => submit(undefined)}
-              choose={(fact) => run(fact)}
+              choose={run}
               submitButton={questionButton}
               busy={attaching || isFetching}
             />
@@ -561,16 +494,11 @@ export function Ask(props: WorkspaceProps) {
         <p role="status">联网后将重新检索</p>
       )}
       {data && <Results {...{ data, props, schema, tab, select }} />}
-      {!submitted &&
-        !asking &&
-        !updating &&
-        !invalid &&
-        !attaching &&
-        !composing && (
-          <p className="search-instructions">
-            同时查找当前空间的知识页、原文片段和图片。选择页面类型后，可按该类型的属性和适用条件缩小范围。
-          </p>
-        )}
+      {idle && !updating && (
+        <p className="text-control text-quiet leading-[1.8]">
+          同时查找当前空间的知识页、原文片段和图片。选择页面类型后，可按该类型的属性和适用条件缩小范围。
+        </p>
+      )}
     </article>
   );
 }

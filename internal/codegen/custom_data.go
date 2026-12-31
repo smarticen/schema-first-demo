@@ -36,6 +36,27 @@ func sqlcOwnsOutput(rel string) bool {
 	return false
 }
 
+// ValidateCustomTemplates checks the complete set before rendering anything.
+// Each built-in preset owns one fixed file per output directory, regardless
+// of the input data. Distinct presets can share a directory.
+func ValidateCustomTemplates(entries []CustomTemplate) error {
+	owners := make(map[string]string)
+	for _, ct := range entries {
+		if err := ValidateCustomTemplate(ct); err != nil {
+			return err
+		}
+		if ct.Preset == "" {
+			continue
+		}
+		key := path.Join(ct.Out, presetCatalog[ct.Preset].output)
+		if first, exists := owners[key]; exists {
+			return fmt.Errorf("custom templates %q and %q both write preset %q in %q: combine their inputs or choose separate outputs", first, ct.Name, ct.Preset, ct.Out)
+		}
+		owners[key] = ct.Name
+	}
+	return nil
+}
+
 // ValidateCustomTemplate checks a single codegen.custom entry before staging or rendering.
 func ValidateCustomTemplate(ct CustomTemplate) error {
 	if err := ValidateCustomPath(ct.Out); err != nil {
@@ -44,7 +65,22 @@ func ValidateCustomTemplate(ct CustomTemplate) error {
 	if ct.TemplateDir != "" && ct.Preset != "" {
 		return fmt.Errorf("custom template %q accepts either template_dir or preset, not both", ct.Name)
 	}
-	if ct.SQLC && (ct.Preset != "" || sqlcOwnsOutput(ct.Out)) {
+	if ct.Preset != "" {
+		p, err := lookupPreset(ct.Preset, true)
+		if err != nil {
+			return fmt.Errorf("custom template %q: %w", ct.Name, err)
+		}
+		if p.requiresSQLC && !ct.SQLC {
+			return fmt.Errorf("custom template %q: %s requires sqlc: true", ct.Name, ct.Preset)
+		}
+		if ct.SQLC && !p.requiresSQLC {
+			return fmt.Errorf("custom template %q: %s does not accept sqlc: true", ct.Name, ct.Preset)
+		}
+		if err := p.validateData(ct.Preset, ct.Data != ""); err != nil {
+			return fmt.Errorf("custom template %q: %w", ct.Name, err)
+		}
+	}
+	if ct.SQLC && sqlcOwnsOutput(ct.Out) {
 		return fmt.Errorf("custom template %q sqlc requires a template directory and a separate output", ct.Name)
 	}
 	if ct.TemplateDir == "" && ct.Preset == "" {
@@ -56,9 +92,6 @@ func ValidateCustomTemplate(ct CustomTemplate) error {
 		}
 	}
 	if ct.Data != "" {
-		if ct.Preset != "" {
-			return fmt.Errorf("custom template %q cannot combine preset with data", ct.Name)
-		}
 		if err := ValidateCustomPath(ct.Data); err != nil {
 			return fmt.Errorf("custom template %q data: %w", ct.Name, err)
 		}

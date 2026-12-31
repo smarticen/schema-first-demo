@@ -4,71 +4,27 @@ import (
 	"strings"
 	"testing"
 
-	"schema-first-demo/internal/sfopts"
+	v2 "schema-first-demo/gen/go/sf/arch/v2"
 
 	"google.golang.org/protobuf/compiler/protogen"
-	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/pluginpb"
 )
 
-func wrapExt(extNum protowire.Number, body []byte) []byte {
-	var b []byte
-	b = protowire.AppendTag(b, extNum, protowire.BytesType)
-	return protowire.AppendBytes(b, body)
-}
-
 func TestGeneratePolicy(t *testing.T) {
-	// PII field option
-	var piiRaw []byte
-	piiRaw = protowire.AppendTag(piiRaw, 1, protowire.VarintType)
-	piiRaw = protowire.AppendVarint(piiRaw, 1)
-	piiOpts := &descriptorpb.FieldOptions{}
-	if err := proto.Unmarshal(wrapExt(sfopts.ExtField, piiRaw), piiOpts); err != nil {
-		t.Fatal(err)
-	}
-
-	// CreateUser method option: auth (with scope_field) + rate_limit + idempotent + audit_log + timeout
-	var authRaw []byte
-	authRaw = protowire.AppendTag(authRaw, 2, protowire.BytesType)
-	authRaw = protowire.AppendString(authRaw, "user:write")
-	authRaw = protowire.AppendTag(authRaw, 4, protowire.BytesType)
-	authRaw = protowire.AppendString(authRaw, "tenant_id")
-	var rlRaw []byte
-	rlRaw = protowire.AppendTag(rlRaw, 1, protowire.VarintType)
-	rlRaw = protowire.AppendVarint(rlRaw, 60)
-	rlRaw = protowire.AppendTag(rlRaw, 2, protowire.BytesType)
-	rlRaw = protowire.AppendString(rlRaw, "user")
-	var createRaw []byte
-	createRaw = protowire.AppendTag(createRaw, 1, protowire.BytesType)
-	createRaw = protowire.AppendBytes(createRaw, authRaw)
-	createRaw = protowire.AppendTag(createRaw, 2, protowire.BytesType)
-	createRaw = protowire.AppendBytes(createRaw, rlRaw)
-	createRaw = protowire.AppendTag(createRaw, 4, protowire.VarintType)
-	createRaw = protowire.AppendVarint(createRaw, 1)
-	createRaw = protowire.AppendTag(createRaw, 5, protowire.VarintType)
-	createRaw = protowire.AppendVarint(createRaw, 1)
-	createRaw = protowire.AppendTag(createRaw, 6, protowire.VarintType)
-	createRaw = protowire.AppendVarint(createRaw, 3000)
-	createOpts := &descriptorpb.MethodOptions{}
-	if err := proto.Unmarshal(wrapExt(sfopts.ExtMethod, createRaw), createOpts); err != nil {
-		t.Fatal(err)
-	}
-
-	// GetUser method option: cache
-	var cacheRaw []byte
-	cacheRaw = protowire.AppendTag(cacheRaw, 1, protowire.VarintType)
-	cacheRaw = protowire.AppendVarint(cacheRaw, 30)
-	cacheRaw = protowire.AppendTag(cacheRaw, 2, protowire.BytesType)
-	cacheRaw = protowire.AppendString(cacheRaw, "id")
-	var getRaw []byte
-	getRaw = protowire.AppendTag(getRaw, 3, protowire.BytesType)
-	getRaw = protowire.AppendBytes(getRaw, cacheRaw)
-	getOpts := &descriptorpb.MethodOptions{}
-	if err := proto.Unmarshal(wrapExt(sfopts.ExtMethod, getRaw), getOpts); err != nil {
-		t.Fatal(err)
-	}
+	piiOpts := new(descriptorpb.FieldOptions)
+	proto.SetExtension(piiOpts, v2.E_FieldContract, &v2.FieldContractOptions{Pii: true})
+	createOpts := new(descriptorpb.MethodOptions)
+	proto.SetExtension(createOpts, v2.E_Port, &v2.PortOptions{Policy: &v2.PolicySpec{
+		Auth:       &v2.AuthPolicySpec{Permissions: []string{"user:write"}, ScopeField: "tenant_id"},
+		RateLimit:  &v2.RateLimitPolicySpec{RequestsPerMinute: 60, Scope: "user"},
+		Idempotent: true, AuditLog: true, TimeoutMs: 3000,
+	}})
+	getOpts := new(descriptorpb.MethodOptions)
+	proto.SetExtension(getOpts, v2.E_Port, &v2.PortOptions{Policy: &v2.PolicySpec{
+		Cache: &v2.CachePolicySpec{TtlSeconds: 30, KeyFields: []string{"id"}},
+	}})
 
 	file := &descriptorpb.FileDescriptorProto{
 		Name:    proto.String("api/user/v1/user.proto"),
@@ -114,7 +70,7 @@ func TestGeneratePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Generate(gen); err != nil {
+	if err := Generate(gen, ""); err != nil {
 		t.Fatal(err)
 	}
 	resp := gen.Response()

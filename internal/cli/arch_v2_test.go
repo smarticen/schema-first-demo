@@ -45,6 +45,7 @@ option (sf.arch.v2.file_arch) = {
           runtime_profile: "sf-core-go"
           cells: [
             "mesh.v1.TwinActorService",
+            "mesh.v1.CounterService",
             "mesh.v1.SupervisorActorService",
             "mesh.v1.ShardRouterService",
             "mesh.v1.StreamProcessorService",
@@ -95,9 +96,29 @@ message Ack {
   bool ok = 1;
 }
 
+service CounterService {
+  option (sf.arch.v2.cell) = {
+    cell_id: "counter"
+    internal: true
+    state: { access_mode: STATE_ACCESS_MODE_OWNED_EXCLUSIVE state_message: "mesh.v1.DocState" }
+    concurrency: { model: CONCURRENCY_MODEL_SINGLE_WRITER }
+    ports: [{port_name: "in" direction: PORT_DIRECTION_IN message_type: "mesh.v1.Signal" interaction: INTERACTION_KIND_ASYNC_MESSAGE}]
+    deployment: { unit: "core-go" language: TARGET_LANGUAGE_GO locality_zone: "rack-0" }
+  };
+}
+
 service TwinActorService {
   option (sf.arch.v2.cell) = {
     cell_id: "twin_actor"
+    behavior: {
+      states: ["idle", "running", "done"] initial: "idle" terminal: ["done"]
+      transitions: [
+        { source: "idle" event: "begin" target: "running" },
+        { source: "running" event: "refresh" target: "running" },
+        { source: "running" event: "finish" target: "idle" },
+        { source: "running" event: "finish" target: "done" }
+      ]
+    }
     internal: true
     state: { access_mode: STATE_ACCESS_MODE_OWNED_EXCLUSIVE }
     concurrency: { model: CONCURRENCY_MODEL_SINGLE_WRITER }
@@ -135,7 +156,7 @@ service StreamProcessorService {
     cell_id: "stream_processor"
     internal: true
     state: { access_mode: STATE_ACCESS_MODE_SHARED_READ_VIEW }
-    concurrency: { model: CONCURRENCY_MODEL_DATAFLOW_PIPELINE partition_key_expr: "msg.key" batch_size: 64 }
+    concurrency: { model: CONCURRENCY_MODEL_DATAFLOW_PIPELINE partition_key_expr: "msg.key" batch_size: 64 parallelism: 2 }
     deployment: { unit: "core-go" language: TARGET_LANGUAGE_GO locality_zone: "rack-0" }
   };
   rpc Process (Signal) returns (Ack);
@@ -159,6 +180,13 @@ service DocReplicaService {
 	if err := os.WriteFile(filepath.Join(projDir, "internal/biz/lifecycle_probe.go"), []byte(lifecycleProbe), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	probe, err := os.ReadFile("testdata/actor_pipeline_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projDir, "internal/biz/behavior_probe_test.go"), probe, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if out, err := runBin(projDir, sfBin, "lint"); err != nil {
 		t.Fatalf("sf lint failed (cyclic async Actor mesh must pass): %v\n%s", err, out)
 	}
@@ -173,7 +201,8 @@ service DocReplicaService {
 		t.Fatalf("generated go.mod must have zero lock-in:\n%s", goMod)
 	}
 	for _, wantMod := range []string{
-		"github.com/thejerf/suture/v4",
+		"github.com/asynkron/protoactor-go",
+		"github.com/qmuntal/stateless",
 		"github.com/smarty/go-disruptor",
 		"github.com/reugn/go-streams",
 	} {
@@ -192,13 +221,24 @@ service DocReplicaService {
 	}
 	for _, wantTest := range []string{
 		"PASS: TestArchLifecycle",
+		"PASS: TestTwinActorBehavior",
+		"PASS: TestConcurrentSteps",
+		"PASS: TestArchTypedRestartBudget",
+		"PASS: TestActorPipeline",
+		"PASS: TestActorDispatchCancellation",
 		"PASS: TestArchSingleWriterIsolation",
+		"PASS: TestArchRestartBudget",
+		"PASS: TestArchBoundedCancellation",
 		"PASS: TestArchShardedPartitionDeterminism",
+		"PASS: TestShardedShutdownRetry",
 		"PASS: TestArchRingBufferFIFO",
 		"PASS: TestArchRingConcurrentShutdown",
 		"PASS: TestArchPipelineFlow",
 		"PASS: TestArchPipelineConcurrentRequests",
 		"PASS: TestArchPipelineCancellation",
+		"PASS: TestArchPipelineBatchResults",
+		"PASS: TestArchPipelineInterruptedDrain",
+		"PASS: TestArchPipelineReturnsInputAfterCancellation",
 		"PASS: TestArchCRDTJoinSemilatticeLaws",
 	} {
 		if !strings.Contains(out, wantTest) {
@@ -246,7 +286,7 @@ func (*TwinActorUsecase) RegisterArchitecture(rt *ArchRuntime) {
 	rt.Add(p)
 	sup, actor := NewTwinActorSupervisor(p, 1)
 	rt.Supervise(sup, actor)
-	stage := NewStreamProcessorPipeline(1, func(v int) int { return v*2 })
+	stage := NewStreamProcessorPipeline(1, func(_ context.Context, v int) (int, error) { return v*2, nil })
 	rt.Add(stage)
 	ring, err := NewTwinToSupervisorRingBuffer(func(v int) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

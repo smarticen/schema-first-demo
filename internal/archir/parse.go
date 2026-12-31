@@ -14,7 +14,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
-// Build compiles a FileDescriptorSet and projects all sf.v1 and sf.arch.v2 annotations into an Architecture IR.
+// Build compiles a FileDescriptorSet and projects all sf.arch.v2 annotations into an Architecture IR.
 func Build(fds *descriptorpb.FileDescriptorSet) (*Architecture, error) {
 	return BuildWithLanguage(fds, sfarchv2.TargetLanguage_TARGET_LANGUAGE_GO)
 }
@@ -65,6 +65,7 @@ func BuildFromFilesForInputs(files []protoreflect.FileDescriptor, fallback sfarc
 
 	combSeen := map[sfarchv2.CompositionCombinator]bool{}
 	messages := make(map[string]protoreflect.MessageDescriptor)
+	arch.messages = messages
 
 	// Descriptor registry enumeration has no stable order.
 	files = append([]protoreflect.FileDescriptor(nil), files...)
@@ -86,7 +87,6 @@ func BuildFromFilesForInputs(files []protoreflect.FileDescriptor, fallback sfarc
 	}
 
 	sort.Slice(arch.Cells, func(i, j int) bool { return arch.Cells[i].FullName < arch.Cells[j].FullName })
-	assignCellIDs(arch.Cells)
 	if err := arch.resolveOperations(); err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ func BuildFromFilesForInputs(files []protoreflect.FileDescriptor, fallback sfarc
 		}
 	}
 
-	// Track explicit channels so synthetic projections from sf.v1 depends_on do not duplicate them.
+	// Track explicit channels so synthetic projections from cell dependencies do not duplicate them.
 	explicitPair := map[string]bool{}
 	explicitEvent := map[string]bool{}
 	ids := make(channelIDs)
@@ -139,7 +139,7 @@ func BuildFromFilesForInputs(files []protoreflect.FileDescriptor, fallback sfarc
 		}
 	}
 
-	// Project sf.v1 depends_on and emits/consumes events into synthetic channels.
+	// Project cell dependencies and emits/consumes events into synthetic channels.
 	emitters := map[string][]string{}
 	for _, c := range arch.Cells {
 		for _, ev := range c.EmitsEvents {
@@ -190,6 +190,15 @@ func BuildFromFilesForInputs(files []protoreflect.FileDescriptor, fallback sfarc
 	if err := arch.checkImportedBindings(); err != nil {
 		return nil, err
 	}
+	if err := arch.validateDispatches(); err != nil {
+		return nil, err
+	}
+	if err := arch.validateEffects(); err != nil {
+		return nil, err
+	}
+	if err := arch.validateQueries(); err != nil {
+		return nil, err
+	}
 	return arch, nil
 }
 
@@ -208,39 +217,6 @@ func buildCell(svc protoreflect.ServiceDescriptor) (*Cell, error) {
 		RPCInputs: map[string]string{},
 	}
 
-	// 1. Apply sf.v1 baseline projection
-	if so, ok := sfopts.GetServiceOptions(svc); ok {
-		c.Domain = so.Domain
-		c.Owner = so.Owner
-		c.Summary = so.Summary
-		c.Internal = so.Internal
-		if so.DeploymentUnit != "" {
-			c.Deployment.Unit = so.DeploymentUnit
-		}
-		c.DependsOn = appendUnique(c.DependsOn, so.DependsOn...)
-		c.ConsumesEvents = appendUnique(c.ConsumesEvents, so.ConsumesEvents...)
-		for k, v := range so.Meta {
-			c.Meta[k] = v
-		}
-		if so.Resource != nil {
-			c.ResourceName = so.Resource.Name
-			if so.Resource.Table != "" {
-				c.State.AccessMode = sfarchv2.StateAccessMode_STATE_ACCESS_MODE_EXTERNAL_STORE
-				c.State.StorageRef = "db:" + so.Resource.Table
-			}
-			c.State.ScopeField = so.Resource.ScopeField
-			c.State.VersionField = so.Resource.VersionField
-		}
-		for _, dep := range so.DependsOn {
-			if strings.HasPrefix(dep, "db:") && c.State.AccessMode == sfarchv2.StateAccessMode_STATE_ACCESS_MODE_STATELESS {
-				c.State.AccessMode = sfarchv2.StateAccessMode_STATE_ACCESS_MODE_EXTERNAL_STORE
-				c.State.StorageRef = dep
-				break
-			}
-		}
-	}
-
-	// 2. Overlay sf.arch.v2.cell specification when present
 	if co, ok := sfopts.GetCellOptions(svc); ok {
 		if b := co.GetBehavior(); b != nil {
 			if err := validateBehavior(b); err != nil {
@@ -248,47 +224,29 @@ func buildCell(svc protoreflect.ServiceDescriptor) (*Cell, error) {
 			}
 			c.Behavior = proto.CloneOf(b)
 		}
+		c.PipelineDispatch = proto.CloneOf(co.GetPipelineDispatch())
+		c.Needs = proto.CloneOf(co.GetNeeds())
 		c.HasArchV2 = true
-		if co.CellId != "" {
-			c.ID = co.CellId
-		}
-		if co.Domain != "" {
-			c.Domain = co.Domain
-		}
-		if co.Owner != "" {
-			c.Owner = co.Owner
-		}
-		if co.Summary != "" {
-			c.Summary = co.Summary
-		}
-		if co.Internal {
-			c.Internal = true
-		}
+		c.ID = co.CellId
+		c.Domain = co.Domain
+		c.Owner = co.Owner
+		c.Summary = co.Summary
+		c.Internal = co.Internal
 		c.DependsOn = appendUnique(c.DependsOn, co.DependsOn...)
 		c.ConsumesEvents = appendUnique(c.ConsumesEvents, co.ConsumesEvents...)
 		for k, v := range co.Meta {
 			c.Meta[k] = v
 		}
-		if co.State != nil {
-			if co.State.StateMessage != "" {
-				c.State.StateMessage = co.State.StateMessage
+		if state := co.State; state != nil {
+			if state.AccessMode != sfarchv2.StateAccessMode_STATE_ACCESS_MODE_UNSPECIFIED {
+				c.State.AccessMode = state.AccessMode
 			}
-			if co.State.AccessMode != sfarchv2.StateAccessMode_STATE_ACCESS_MODE_UNSPECIFIED {
-				c.State.AccessMode = co.State.AccessMode
-			}
-			if co.State.ScopeField != "" {
-				c.State.ScopeField = co.State.ScopeField
-			}
-			if co.State.VersionField != "" {
-				c.State.VersionField = co.State.VersionField
-			}
-			if co.State.Durability != nil {
-				c.State.WALEnabled = co.State.Durability.WalEnabled
-				c.State.SnapshotEveryNEvents = co.State.Durability.SnapshotEveryNEvents
-				if co.State.Durability.StorageRef != "" {
-					c.State.StorageRef = co.State.Durability.StorageRef
-				}
-			}
+			c.State.StateMessage = state.StateMessage
+			c.State.ScopeField = state.ScopeField
+			c.State.VersionField = state.VersionField
+			c.State.WALEnabled = state.Durability.GetWalEnabled()
+			c.State.SnapshotEveryNEvents = state.Durability.GetSnapshotEveryNEvents()
+			c.State.StorageRef = state.Durability.GetStorageRef()
 		}
 		if co.Concurrency != nil {
 			if co.Concurrency.Model != sfarchv2.ConcurrencyModel_CONCURRENCY_MODEL_UNSPECIFIED {
@@ -317,24 +275,13 @@ func buildCell(svc protoreflect.ServiceDescriptor) (*Cell, error) {
 			c.CodegenBoundary = co.CodegenBoundary.Boundary
 			c.KernelContract = co.CodegenBoundary.KernelContract
 		}
-		if co.Deployment != nil {
-			if co.Deployment.Unit != "" {
-				if prev := c.Deployment.Unit; prev != "" && prev != co.Deployment.Unit {
-					return nil, fmt.Errorf("%s: conflicting deployment units in sf.v1.service (%q) and sf.arch.v2.cell (%q)", c.FullName, prev, co.Deployment.Unit)
-				}
-				c.Deployment.Unit = co.Deployment.Unit
-			}
-			if co.Deployment.Language != sfarchv2.TargetLanguage_TARGET_LANGUAGE_UNSPECIFIED {
-				c.Deployment.Language = co.Deployment.Language
-			}
-			if co.Deployment.LocalityZone != "" {
-				c.Deployment.LocalityZone = co.Deployment.LocalityZone
-			}
-			if co.Deployment.DataAffinity != "" {
-				c.Deployment.DataAffinity = co.Deployment.DataAffinity
-			}
-			c.Deployment.MinReplicas = co.Deployment.GetScaling().GetMinReplicas()
-			c.Deployment.MaxReplicas = co.Deployment.GetScaling().GetMaxReplicas()
+		if deployment := co.Deployment; deployment != nil {
+			c.Deployment.Unit = deployment.Unit
+			c.Deployment.Language = deployment.Language
+			c.Deployment.LocalityZone = deployment.LocalityZone
+			c.Deployment.DataAffinity = deployment.DataAffinity
+			c.Deployment.MinReplicas = deployment.Scaling.GetMinReplicas()
+			c.Deployment.MaxReplicas = deployment.Scaling.GetMaxReplicas()
 		}
 		for _, p := range co.Ports {
 			c.Ports = append(c.Ports, PortDecl{
@@ -350,9 +297,13 @@ func buildCell(svc protoreflect.ServiceDescriptor) (*Cell, error) {
 		}
 	}
 
+	if c.ID == "" {
+		c.ID = c.FullName
+	}
+
 	if strings.HasPrefix(c.State.StorageRef, "db:") {
 		c.DependsOn = appendUnique(c.DependsOn, c.State.StorageRef)
-		if c.State.StateMessage != "" && c.ResourceName == "" {
+		if c.State.StateMessage != "" {
 			name := shortName(c.State.StateMessage)
 			if m := svc.Methods().ByName(protoreflect.Name("Create" + name)); m != nil && string(m.Output().FullName()) == c.State.StateMessage {
 				c.ResourceName = name
@@ -360,17 +311,15 @@ func buildCell(svc protoreflect.ServiceDescriptor) (*Cell, error) {
 		}
 	}
 
-	// 3. Scan methods for HTTP bindings, emitted events, and explicit port options
+	// Scan methods for HTTP bindings, emitted events, and explicit port options
 	for j := 0; j < svc.Methods().Len(); j++ {
 		m := svc.Methods().Get(j)
 		c.RPCInputs[string(m.Name())] = string(m.Input().FullName())
 		if _, ok := sfopts.GetHTTPRule(m); ok {
 			c.HasHTTP = true
 		}
-		if mo, ok := sfopts.EffectiveMethodOptions(m); ok {
-			c.EmitsEvents = appendUnique(c.EmitsEvents, mo.EmitsEvents...)
-		}
 		if po, ok := sfopts.GetPortOptions(m); ok {
+			c.EmitsEvents = appendUnique(c.EmitsEvents, po.EmitsEvents...)
 			name := po.PortName
 			if name == "" {
 				name = string(m.Name())
@@ -387,7 +336,6 @@ func buildCell(svc protoreflect.ServiceDescriptor) (*Cell, error) {
 			})
 		}
 	}
-	sort.Strings(c.DependsOn)
 	sort.Strings(c.EmitsEvents)
 	sort.Strings(c.ConsumesEvents)
 	return c, nil
@@ -416,7 +364,7 @@ func convertChannel(raw *sfarchv2.ChannelSpec) *Channel {
 
 func convertBackpressure(raw *sfarchv2.BackpressureSpec) BackpressureSpec {
 	if raw == nil {
-		return BackpressureSpec{Kind: sfarchv2.BackpressureKind_BACKPRESSURE_KIND_UNBOUNDED, implicit: true}
+		return BackpressureSpec{Kind: sfarchv2.BackpressureKind_BACKPRESSURE_KIND_UNBOUNDED, Defaulted: true}
 	}
 	return BackpressureSpec{Kind: raw.Kind, Capacity: raw.Capacity}
 }
@@ -488,27 +436,6 @@ func shortName(full string) string {
 func safeChannelID(s string) string {
 	r := strings.NewReplacer(".", "_", ":", "_", "-", "_", "/", "_", " ", "_")
 	return strings.ToLower(r.Replace(s))
-}
-
-// Preserve short implicit IDs in existing projects. When two packages use the
-// same service name, only implicit IDs may be disambiguated automatically.
-func assignCellIDs(cells []*Cell) {
-	counts := map[string]int{}
-	for _, c := range cells {
-		id := c.ID
-		if id == "" {
-			id = strings.ToLower(c.ShortName)
-		}
-		counts[id]++
-	}
-	for _, c := range cells {
-		if c.ID == "" {
-			c.ID = strings.ToLower(c.ShortName)
-			if counts[c.ID] > 1 {
-				c.ID = c.FullName
-			}
-		}
-	}
 }
 
 // Channel IDs are unique even for several emitters of an event or services

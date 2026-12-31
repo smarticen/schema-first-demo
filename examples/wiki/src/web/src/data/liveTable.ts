@@ -2,66 +2,44 @@ import { editBlocks, readBlock, type Editing } from "./blockEditing";
 import { insertBlocks, orderedBlocks } from "./blockOrder";
 import { block, patchText } from "./collaboration";
 
-import {
-  ambiguous,
-  cellBudget,
-  isPipe,
-  pipeTables,
-  type PipeTable,
-} from "./pipeTable";
+import { ambiguous, cellBudget, pipeTables, type PipeTable } from "./pipeTable";
 
 type Entry = NonNullable<ReturnType<typeof readBlock>>;
 export type LiveTableData = PipeTable<Entry>;
 export const liveTables = pipeTables<Entry>;
 
-type Editor = Editing & { writable: boolean };
-function current({ blocks, writable }: Editor, table: LiveTableData) {
+type Editor = Editing & {
+  writable: boolean;
+  readTable?: (index: number) => LiveTableData | undefined;
+};
+// Include fences and adjacent pipe rows when revalidating a stale view.
+// A changed cell in another column is fine. A replaced row is not.
+function current(
+  { blocks, writable, readTable }: Editor,
+  table: LiveTableData,
+) {
   if (!writable) return;
-  const nodes = orderedBlocks(blocks);
-  // A stale view can outlive a move, an undo or a merged insert. Match the
-  // underlying shared types, not merely a block ID or row number.
-  if (table.rows.some((row, i) => nodes[table.index + i] !== row.node)) return;
-  const range = nodes
-    .slice(table.index, table.index + table.length)
-    .map(readBlock);
-  const next = liveTables(range).get(0);
-  if (
-    !next ||
-    next.length !== table.length ||
-    next.columns !== table.columns ||
-    next.rows.some((row, i) => row.text !== table.rows[i]!.text) ||
-    isPipe(readBlock(nodes[table.index - 1])) ||
-    isPipe(readBlock(nodes[table.index + table.length]))
-  )
-    return;
-  return next;
+  const live = readTable
+    ? readTable(table.index)
+    : liveTables(orderedBlocks(blocks).map(readBlock)).get(table.index);
+  if (live?.index !== table.index) return;
+  if (live.length !== table.length || live.columns !== table.columns) return;
+  const same = live.rows.every(({ node, text, id }, i) => {
+    const prior = table.rows[i]!;
+    return node === prior.node && text === prior.text && id === prior.id;
+  });
+  if (same) return live;
 }
 
-// A menu can remain open through remote changes. Reparse in document
-// context (including fences) and verify the exact visible row identities.
-// Cell edits do not move the insertion boundary and need no rewriting.
 export function insertTableParagraph(
   editor: Editor,
   table: LiveTableData,
   side: "before" | "after",
 ) {
-  const { blocks, writable } = editor;
-  if (!writable || blocks.length >= 20_000) return;
-  const live = liveTables(orderedBlocks(blocks).map(readBlock)).get(
-    table.index,
-  );
-  if (
-    !live ||
-    live.length !== table.length ||
-    live.columns !== table.columns ||
-    live.rows.some(({ node, text, id }, i) => {
-      const previous = table.rows[i]!;
-      return (
-        node !== previous.node || text !== previous.text || id !== previous.id
-      );
-    })
-  )
-    return;
+  const { blocks } = editor;
+  if (blocks.length >= 20_000) return;
+  const live = current(editor, table);
+  if (!live) return;
   const at = live.index + (side === "after" ? live.length : 0);
   const fresh = block();
   editBlocks(editor, () => insertBlocks(blocks, at, [fresh]));

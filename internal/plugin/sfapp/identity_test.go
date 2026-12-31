@@ -73,7 +73,7 @@ message WorkItem {
 			t.Fatalf("%s: incorrect target after rename: %+v", target, ref)
 		}
 	}
-	if err := node.Render(""); err != nil {
+	if err := node.Render("", false); err != nil {
 		t.Fatal(err)
 	}
 	files := map[string]string{}
@@ -84,8 +84,5 @@ message WorkItem {
 		if !strings.Contains(files["resource.ts"], fragment) {
 			t.Errorf("missing SDK binding %s", fragment)
 		}
-	}
-	if !strings.Contains(files["__sf_node/gen/resource_sql.ts"], `databaseName: "task"`) {
-		t.Fatal("the Node database lost its original filename after the API rename")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	gen "example.com/wiki/internal/biz"
+	"github.com/samber/lo"
 )
 
 var paragraphBreak = regexp.MustCompile("\n[ \t]*\n(?:[ \t]*\n)*")
@@ -38,20 +39,12 @@ func (work *Workspace) CitePage(ctx context.Context, page *gen.WikiPage) error {
 	if page == nil {
 		return gen.ErrWikiPageInvalidArgument
 	}
-	var snapshots []Snapshot
-	seen := map[string]bool{}
-	for _, ref := range page.SourceRefs {
-		key, _, _ := strings.Cut(ref, "#")
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
+	snapshots, err := lo.MapErr(versionsInOrder(page.SourceRefs), func(key string, _ int) (Snapshot, error) {
 		id, version, _ := strings.Cut(key, "@")
-		snap, err := work.Read(ctx, page.SpaceId, id, version)
-		if err != nil {
-			return err
-		}
-		snapshots = append(snapshots, snap)
+		return work.Read(ctx, page.SpaceId, id, version)
+	})
+	if err != nil {
+		return err
 	}
 	refs, err := Cite(page.MarkdownBody, snapshots...)
 	if err != nil {

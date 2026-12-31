@@ -58,23 +58,29 @@ type Addition struct {
 	Field codegen.ResourceField
 }
 
-func numbered(fields map[string]Column) (map[int32]string, error) {
-	numbers := map[int32]string{}
-	for name, f := range fields {
-		if f.Number == 0 {
-			continue
+// Validate every table, including removed ones whose tags must be retired.
+func (m Model) fieldNumbers() (map[string]map[int32]string, error) {
+	tables := make(map[string]map[int32]string, len(m.Tables))
+	for _, table := range slices.Sorted(maps.Keys(m.Tables)) {
+		fields := m.Tables[table]
+		if fields == nil {
+			return nil, fmt.Errorf("missing fields for %s", table)
 		}
-		n := protowire.Number(f.Number)
-		if !n.IsValid() || (protowire.FirstReservedNumber <= n && n <= protowire.LastReservedNumber) || numbers[f.Number] != "" {
-			return nil, fmt.Errorf("invalid or duplicate field number %d on %s", f.Number, name)
+		numbers := make(map[int32]string, len(fields))
+		for _, name := range slices.Sorted(maps.Keys(fields)) {
+			n := protowire.Number(fields[name].Number)
+			_, duplicate := numbers[int32(n)]
+			if !n.IsValid() || (protowire.FirstReservedNumber <= n && n <= protowire.LastReservedNumber) || duplicate {
+				return nil, fmt.Errorf("invalid or duplicate field number %d on %s.%s", n, table, name)
+			}
+			numbers[int32(n)] = name
 		}
-		numbers[f.Number] = name
+		tables[table] = numbers
 	}
-	return numbers, nil
+	return tables, nil
 }
 
-// Evolve compares the numbered projections. Synthetic (unnumbered) inputs
-// retain the older conservative checks and never infer a rename by position.
+// Evolve matches fields by protobuf number within a stable resource identity.
 func Evolve(old Model, next *Model, resources []*codegen.ResourceSpec) (*Evolution, error) {
 	if old.Driver != next.Driver {
 		return nil, fmt.Errorf("migration history uses %s, requested %s", old.Driver, next.Driver)
@@ -85,28 +91,26 @@ func Evolve(old Model, next *Model, resources []*codegen.ResourceSpec) (*Evoluti
 	if err != nil {
 		return nil, err
 	}
+	before, err := old.fieldNumbers()
+	if err != nil {
+		return nil, fmt.Errorf("invalid previous model: %w", err)
+	}
+	after, err := next.fieldNumbers()
+	if err != nil {
+		return nil, err
+	}
 	next.Retired = map[string][]int32{}
 	for key, retired := range old.Retired {
 		next.Retired[key] = slices.Clone(retired)
 	}
 	for table, prior := range old.Tables {
 		key := old.Resources[table]
-		if key == "" {
-			key = table
-		}
-		after, ok := next.Tables[table]
+		ids, ok := after[table]
 		if !ok {
 			plan.Review = fmt.Sprintf("cannot drop table %s automatically", table)
 		}
-		if ok && old.Resources[table] != "" && old.Resources[table] != next.Resources[table] {
-			return nil, fmt.Errorf("resource identity changed for %s: %s to %s", table, old.Resources[table], next.Resources[table])
-		}
-		ids, err := numbered(after)
-		if err != nil {
-			return nil, err
-		}
 		for _, field := range prior {
-			if field.Number != 0 && ids[field.Number] == "" {
+			if ids[field.Number] == "" {
 				next.Retired[key] = append(next.Retired[key], field.Number)
 				plan.Review = fmt.Sprintf("dropping %s.%s needs review", table, field.Column)
 			}
@@ -117,27 +121,16 @@ func Evolve(old Model, next *Model, resources []*codegen.ResourceSpec) (*Evoluti
 		}
 	}
 	for _, r := range resources {
-		if err := plan.table(old, *next, r); err != nil {
+		if err := plan.table(old.Tables[r.Table], before[r.Table], *next, r); err != nil {
 			return nil, fmt.Errorf("%s: %w", r.Table, err)
 		}
 	}
 	return plan, nil
 }
 
-func (p *Evolution) table(old, next Model, r *codegen.ResourceSpec) error {
+func (p *Evolution) table(prior map[string]Column, byID map[int32]string, next Model, r *codegen.ResourceSpec) error {
 	key := next.Resources[r.Table]
-	if key == "" {
-		key = r.Table
-	}
-	prior := old.Tables[r.Table]
-	byID, err := numbered(prior)
-	if err != nil {
-		return err
-	}
 	after := next.Tables[r.Table]
-	if _, err = numbered(after); err != nil {
-		return err
-	}
 	byColumn := map[string]string{}
 	for name, c := range prior {
 		byColumn[c.Column] = name
@@ -152,13 +145,8 @@ func (p *Evolution) table(old, next Model, r *codegen.ResourceSpec) error {
 			return fmt.Errorf("retired field number %d reused by %s", n.Number, f.Name)
 		}
 		oldName := byID[n.Number]
-		if c, ok := prior[f.Name]; ok {
-			if c.Number != n.Number {
-				return fmt.Errorf("field number changed for %s from %d to %d", f.Name, c.Number, n.Number)
-			}
-			if c.Number == 0 {
-				oldName = f.Name
-			}
+		if c, ok := prior[f.Name]; ok && c.Number != n.Number {
+			return fmt.Errorf("field number changed for %s from %d to %d", f.Name, c.Number, n.Number)
 		}
 		if other := byColumn[n.Column]; other != "" && other != oldName {
 			return fmt.Errorf("field number for column %s belongs to %s, cannot reuse for %s", n.Column, other, f.Name)
@@ -181,12 +169,12 @@ func (p *Evolution) table(old, next Model, r *codegen.ResourceSpec) error {
 			if before.Reference != "" && n.Reference != "" && before.Reference != n.Reference {
 				return fmt.Errorf("retargeting %s requires an explicit relationship migration", f.Name)
 			}
-			if !canWiden(before.Kind, n.Kind) || (n.Number == 0 && before.Kind != n.Kind) {
+			if !canWiden(before.Kind, n.Kind) {
 				return fmt.Errorf("unsafe type change for %s (#%d) from %s to %s, introduce a new field number", f.Name, n.Number, before.Kind, n.Kind)
 			}
 			if before.Column != n.Column {
-				if n.Number == 0 || !codegen.ValidModelName(before.Column) {
-					return fmt.Errorf("cannot remap %s without a stable field number", f.Name)
+				if !codegen.ValidModelName(before.Column) {
+					return fmt.Errorf("invalid previous column name for %s", f.Name)
 				}
 				p.Renames = append(p.Renames, Rename{r.Table, before.Column, n.Column, before})
 			}
@@ -199,9 +187,6 @@ func (p *Evolution) table(old, next Model, r *codegen.ResourceSpec) error {
 			return fmt.Errorf("%s (#%d) needs a value for historical rows, set field_contract.backfill.literal or backfill.from_field", f.Name, n.Number)
 		}
 		if f.Backfill != nil && (!exists || needsValue || !before.Backfill) {
-			if n.Number == 0 {
-				return fmt.Errorf("%s backfill needs a field number", f.Name)
-			}
 			if !exists {
 				p.Add = append(p.Add, Addition{r.Table, f})
 			}

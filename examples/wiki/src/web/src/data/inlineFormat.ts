@@ -30,32 +30,22 @@ export function inlineLayout(value: string) {
     enter(node) {
       const { name, from, to } = node;
       const mark = marks.get(name);
-      if (mark) {
-        const left = node.node.firstChild,
-          right = node.node.lastChild;
+      if (mark || name === "Link") {
+        const token = node.node;
+        const url = mark ? null : token.getChild("URL");
+        if (!mark && !url) return;
+        const left = mark ? token.firstChild : token.getChildren("LinkMark")[0];
+        const right = mark ? token.lastChild : token.getChildren("LinkMark")[1];
         if (!left || !right || left.to >= right.from) return;
         hide(from, left.to);
         hide(right.from, to);
         ranges.push({
           from: left.to,
           to: right.from,
-          style: mark,
+          style: mark ?? "link",
           outer: { from, to },
+          ...(url && { hint: value.slice(url.from, url.to) }),
         });
-      } else if (name === "Link") {
-        const url = node.node.getChild("URL");
-        const close = node.node.getChildren("LinkMark")[1];
-        if (url && close && close.from > from + 1) {
-          hide(from, from + 1);
-          hide(close.from, to);
-          ranges.push({
-            from: from + 1,
-            to: close.from,
-            style: "link",
-            outer: { from, to },
-            hint: value.slice(url.from, url.to),
-          });
-        }
       } else if (
         name === "HeaderMark" ||
         name === "QuoteMark" ||
@@ -154,15 +144,12 @@ function sameLabel(
   start: number,
   end: number,
 ) {
+  const hidden = (a: number, b: number) =>
+    !visibleSlice(raw, Math.min(a, b), Math.max(a, b), spans);
   return (
     Math.max(start, span.from) < Math.min(end, span.to) &&
-    !visibleSlice(
-      raw,
-      Math.min(start, span.from),
-      Math.max(start, span.from),
-      spans,
-    ) &&
-    !visibleSlice(raw, Math.min(end, span.to), Math.max(end, span.to), spans)
+    hidden(start, span.from) &&
+    hidden(end, span.to)
   );
 }
 
@@ -256,17 +243,12 @@ export function styleEdit(
 // span on the right. At an edge move the cut outside the delimiters, so
 // deleting a selection never creates empty runs of formatting punctuation.
 export function formattedSplit(value: string, start: number, end: number) {
-  const spans = inlineLayout(value)
-    .filter((span) => span.outer)
-    .map((span) => ({
-      ...span,
-      left: value.slice(span.outer!.from, span.from),
-      right: value.slice(span.to, span.outer!.to),
-    }));
   let close = "",
     open = "";
-  for (const span of spans.slice().reverse()) {
-    const { from, to, left, right } = span;
+  for (const { from, to, outer } of inlineLayout(value).reverse()) {
+    if (!outer) continue;
+    const left = value.slice(outer.from, from),
+      right = value.slice(to, outer.to);
     if (start === from) start -= left.length;
     else if (start === to) start += right.length;
     else if (from < start && start < to) close += right;

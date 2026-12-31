@@ -28,13 +28,10 @@ func (work *Workspace) publishBatch(ctx context.Context, run *Run, p *publicatio
 		if err := work.recordPublication(ctx, run.Space, run.ID); err != nil {
 			return err
 		}
-		if err := work.checkpoint(ctx, &next); err != nil {
+		if err := work.checkpoint(ctx, &next); err != nil || !more {
 			return err
 		}
-		if more {
-			return updateOneRun(ops.SpaceID(p.space).BeginPublication(ctx, work.store.Q(ctx), run.ID))
-		}
-		return nil
+		return updateOneRun(ops.SpaceID(p.space).BeginPublication(ctx, work.store.Q(ctx), run.ID))
 	})
 	if err == nil {
 		*run = next
@@ -84,12 +81,14 @@ func (p *publicationPlan) importBatches() [][]string {
 	if p.starting == nil || len(p.current)-len(p.old) <= importPageBudget || len(p.redirects) != 0 {
 		return nil
 	}
-	if !p.sameImportedPages() {
-		return nil
+	for key, prev := range p.old {
+		if p.current[key] == nil || !matchesPage(prev, p.current[key].page) {
+			return nil
+		}
 	}
 	graph := map[string][]string{}
 	for key, c := range p.current {
-		if p.old[key] == nil && (c.previous != nil || len(c.documents) == 0 || c.page.Archived) {
+		if p.old[key] == nil && !c.additiveImport() {
 			return nil
 		}
 		if err := p.importEdges(graph, key, c); err != nil {
@@ -100,13 +99,8 @@ func (p *publicationPlan) importBatches() [][]string {
 	return packComponents(keys, graph, func(k string) bool { return p.old[k] != nil })
 }
 
-func (p *publicationPlan) sameImportedPages() bool {
-	for key, prev := range p.old {
-		if p.current[key] == nil || !matchesPage(prev, p.current[key].page) {
-			return false
-		}
-	}
-	return true
+func (c *candidate) additiveImport() bool {
+	return c.previous == nil && len(c.documents) > 0 && !c.page.Archived
 }
 
 func (p *publicationPlan) importEdges(graph map[string][]string, key string, c *candidate) error {
@@ -132,16 +126,7 @@ func packComponents(keys []string, graph map[string][]string, prior func(string)
 		if seen[key] || prior(key) {
 			continue
 		}
-		component := []string{key}
-		seen[key] = true
-		for i := 0; i < len(component); i++ {
-			for _, other := range graph[component[i]] {
-				if !seen[other] {
-					seen[other] = true
-					component = append(component, other)
-				}
-			}
-		}
+		component := expandComponent([]string{key}, graph, seen)
 		if len(batch) > 0 && len(batch)+len(component) > importPageBudget {
 			result = append(result, batch)
 			batch = nil
@@ -152,6 +137,24 @@ func packComponents(keys []string, graph map[string][]string, prior func(string)
 		result = append(result, batch)
 	}
 	return result
+}
+
+// Include every seed and traverse each new key once, preserving edge order.
+// For import batches the graph is undirected. For access holds it points
+// only to descendants, so siblings outside the denied branch remain visible.
+func expandComponent(keys []string, graph map[string][]string, seen map[string]bool) []string {
+	for _, key := range keys {
+		seen[key] = true
+	}
+	for i := 0; i < len(keys); i++ {
+		for _, next := range graph[keys[i]] {
+			if !seen[next] {
+				seen[next] = true
+				keys = append(keys, next)
+			}
+		}
+	}
+	return keys
 }
 
 type importSeries struct {

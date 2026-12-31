@@ -111,21 +111,17 @@ func documentText(lines []document.Line, attrs map[string]string) string {
 
 func (data *State) documentConfig(ctx context.Context, id, space string) (string, map[string]string, error) {
 	config := map[string]string{}
-	var previous, encoded string
-	activeDocumentRow, err := ops.SpaceID(space).ActiveDocument(ctx, data.Q(ctx), id)
-	if err == nil {
-		previous, encoded = activeDocumentRow.SyncCursor, activeDocumentRow.Config
-	}
+	row, err := ops.SpaceID(space).ActiveDocument(ctx, data.Q(ctx), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", config, nil
 	}
 	if err != nil {
 		return "", nil, err
 	}
-	if err = json.Unmarshal([]byte(encoded), &config); err != nil {
+	if err = json.Unmarshal([]byte(row.Config), &config); err != nil {
 		return "", nil, err
 	}
-	return previous, config, nil
+	return row.SyncCursor, config, nil
 }
 
 func nativeSnapshot(space, id, title, content string, attrs map[string]string) Snapshot {

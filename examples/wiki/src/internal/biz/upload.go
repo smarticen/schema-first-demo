@@ -11,9 +11,9 @@ import (
 	"time"
 
 	ops "example.com/wiki/gen/operations"
-	queries "example.com/wiki/internal/queries"
 	"github.com/go-kratos/kratos/v3/errors"
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 
 	"example.com/wiki/app/internal/ingest"
 	gen "example.com/wiki/internal/biz"
@@ -52,26 +52,24 @@ func prepareOriginal(s Snapshot, filename string, raw []byte, d *ingest.Document
 	if len(paragraphs(f.Content)) != len(d.Parts) {
 		return f, invalid("段落与原文位置不一致")
 	}
-	if f.Attributes == nil {
-		f.Attributes = map[string]string{}
-	}
-	f.Attributes["@locations"] = string(definitionJSON(f.Locations))
+	f.Attributes = lo.CoalesceMapOrEmpty(f.Attributes)
+	f.Attributes["@locations"] = definitionText(f.Locations)
 	for _, image := range d.Images {
-		data, err := parseImage(image)
-		if err != nil {
-			return f, err
-		}
-		if err = f.addImage(image, data); err != nil {
+		if err := f.addImage(image); err != nil {
 			return f, err
 		}
 	}
 	if len(f.Media) > 0 {
-		f.Attributes["@media"] = string(definitionJSON(f.Media))
+		f.Attributes["@media"] = definitionText(f.Media)
 	}
 	return f, nil
 }
 
-func (f *original) addImage(picture ingest.Picture, data []byte) error {
+func (f *original) addImage(picture ingest.Picture) error {
+	data, err := parseImage(picture)
+	if err != nil {
+		return err
+	}
 	typ := http.DetectContentType(data)
 	sample := Snapshot{Asset: dataURL(typ, data)}
 	if _, err := sample.frames(); err != nil {
@@ -89,7 +87,7 @@ func (f *original) addImage(picture ingest.Picture, data []byte) error {
 
 func (work *Workspace) saveOriginal(ctx context.Context, f original, config map[string]string, previous string) (string, error) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	signature := digest(string(definitionJSON([]any{f.Name, f.Origin, f.Filename, f.SHA, ingest.Revision, f.Attributes})))
+	signature := digestJSON([]any{f.Name, f.Origin, f.Filename, f.SHA, ingest.Revision, f.Attributes})
 	if previous != "" {
 		// A branch awaiting reconfirmation cannot serve the original.
 		// Compare only its stored signature after checking the current head.
@@ -103,36 +101,22 @@ func (work *Workspace) saveOriginal(ctx context.Context, f original, config map[
 	}
 	f.Attributes["@file_hash"] = signature
 	f.Cursor = digest(previous + "/" + signature)
-	if config == nil {
-		config = map[string]string{}
-	}
-	var err error
-	raw := string(definitionJSON(config))
-	if previous == "" {
-		err = f.createSource(ctx, work.store.Q(ctx), raw, now)
-	} else {
-		err = f.updateSource(ctx, work.store.Q(ctx), raw, now)
-	}
-	if err != nil {
+	q := work.store.Q(ctx)
+	write := lo.Ternary(previous == "", f.createSource, f.updateSource)
+	if err := write(ctx, q, definitionText(lo.CoalesceMapOrEmpty(config)), now); err != nil {
 		return "", err
 	}
 	for key, b := range f.Objects {
-		if err = ops.SpaceID(f.Space).Digest(key).StoreObject(ctx, work.store.Q(ctx), b); err != nil {
+		if err := ops.SpaceID(f.Space).Digest(key).StoreObject(ctx, q, b); err != nil {
 			return "", err
 		}
 	}
-	if err = work.store.Save(ctx, f.Snapshot); err != nil {
+	if err := work.store.Save(ctx, f.Snapshot); err != nil {
 		return "", err
 	}
-	if err = work.store.Q(ctx).StoreFile(ctx, queries.StoreFileParams{
-		SourceID: f.ID,
-		Cursor:   f.Cursor,
-		SpaceID:  f.Space,
-		Filename: f.Filename,
-		MimeType: f.MIME,
-		Digest:   f.SHA,
-		Parser:   ingest.Revision,
-	}); err != nil {
+	if err := ops.SpaceID(f.Space).Digest(f.SHA).
+		Cursor(f.Cursor).Filename(f.Filename).MimeType(f.MIME).
+		Parser(ingest.Revision).SourceID(f.ID).StoreFile(ctx, q); err != nil {
 		return "", err
 	}
 	return f.Cursor, work.markOutdated(ctx, f.Space, f.Snapshot)
@@ -149,10 +133,7 @@ func (work *Workspace) UploadDocument(ctx context.Context, req *wiki.UploadDocum
 	if err != nil {
 		return nil, invalid(err.Error())
 	}
-	id := req.ReplaceId
-	if id == "" {
-		id = uuid.NewString()
-	}
+	id := lo.IfF(req.ReplaceId == "", uuid.NewString).Else(req.ReplaceId)
 	snap := nativeSnapshot(req.SpaceId, id, name, "", nil)
 	snap.SourceType = "file"
 	f, err := prepareOriginal(snap, name, req.Content, d)

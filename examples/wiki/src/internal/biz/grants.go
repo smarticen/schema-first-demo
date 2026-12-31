@@ -14,85 +14,57 @@ import (
 )
 
 func (work *Workspace) ListAgentTokens(ctx context.Context, req *space.ListAgentTokensRequest) (*space.ListAgentTokensResponse, error) {
-	result := &space.ListAgentTokensResponse{}
-	err := readRows(work.store.Q(ctx).AgentTokens(ctx, req.SpaceId)).each(func(record queries.AgentTokensRow) error {
-		token := &space.AgentToken{}
-		var scopes string
-		token.Id = record.ID
-		token.Label = record.Label
-		scopes = record.Scopes
-		token.Expires = record.Expires
-		token.FolderId = record.FolderID
-		token.Scopes = strings.Split(scopes, ",")
-		result.Tokens = append(result.Tokens, token)
-		return nil
+	rows := readRows(work.store.Q(ctx).AgentTokens(ctx, req.SpaceId))
+	tokens, err := collect(rows, func(row queries.AgentTokensRow) (*space.AgentToken, error) {
+		token, err := ops.ProjectAgentTokens(row)
+		if err == nil {
+			token.Scopes = strings.Split(row.Scopes, ",")
+		}
+		return token, err
 	})
-	return result, err
+	return &space.ListAgentTokensResponse{Tokens: tokens}, err
 }
-func (work *Workspace) RevokeAgentToken(ctx context.Context, req *space.RevokeAgentTokenRequest) (*space.RevokeAgentTokenResponse, error) {
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.checkRequestPermission(ctx, req.SpaceId, "space:token"); err != nil {
-			return err
-		}
-		if err := ops.SpaceID(req.SpaceId).RevokeAgent(ctx, work.store.Q(ctx), req.TokenId); err != nil {
-			return err
-		}
-		return work.store.Log(ctx, req.SpaceId, User(ctx).Email, "agent.revoke", req.TokenId)
-	})
-	return &space.RevokeAgentTokenResponse{}, err
+func (work *Workspace) ApplyRevokeAgentToken(ctx context.Context, req *space.RevokeAgentTokenRequest, _ *space.RevokeAgentTokenResponse) error {
+	if err := work.checkRequestPermission(ctx, req.SpaceId, "space:token"); err != nil {
+		return err
+	}
+	if err := ops.SpaceID(req.SpaceId).RevokeAgent(ctx, work.store.Q(ctx), req.TokenId); err != nil {
+		return err
+	}
+	return work.store.Log(ctx, req.SpaceId, User(ctx).Email, "agent.revoke", req.TokenId)
 }
 
-func (work *Workspace) ShareMedia(ctx context.Context, req *retrieval.ShareMediaRequest) (*retrieval.ShareMediaResponse, error) {
-	result := &retrieval.ShareMediaResponse{}
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		s, err := work.asset(ctx, req.SpaceId, req.AssetId, req.Version)
-		if err != nil {
+func (work *Workspace) ApplyShareMedia(ctx context.Context, req *retrieval.ShareMediaRequest, result *retrieval.ShareMediaResponse) error {
+	s, err := work.asset(ctx, req.SpaceId, req.AssetId, req.Version)
+	if err != nil {
+		return err
+	}
+	if s.Asset == "" {
+		return gen.ErrSourceNotFound
+	}
+	if err = ops.SpaceID(req.SpaceId).SourceID(mediaSource(s.ID)).
+		AssetID(s.ID).Cursor(s.Cursor).RevokeMedia(ctx, work.store.Q(ctx)); err != nil {
+		return err
+	}
+	action := "media.private"
+	if req.Enabled {
+		action = "media.share"
+		token := rand.Text()
+		if err = ops.SpaceID(req.SpaceId).Digest(digest(token)).AssetID(s.ID).Cursor(s.Cursor).
+			SourceID(mediaSource(s.ID)).ShareMedia(ctx, work.store.Q(ctx)); err != nil {
 			return err
 		}
-		if s.Asset == "" {
-			return gen.ErrSourceNotFound
-		}
-		if err = work.store.Q(ctx).RevokeMedia(ctx, queries.RevokeMediaParams{
-			SpaceID:  req.SpaceId,
-			SourceID: mediaSource(s.ID),
-			Cursor:   s.Cursor,
-			AssetID:  s.ID,
-		}); err != nil {
-			return err
-		}
-		action := "media.private"
-		if req.Enabled {
-			action = "media.share"
-			token := rand.Text()
-			if err = work.store.Q(ctx).ShareMedia(ctx, queries.ShareMediaParams{
-				SpaceID:  req.SpaceId,
-				SourceID: mediaSource(s.ID),
-				Cursor:   s.Cursor,
-				Digest:   digest(token),
-				AssetID:  s.ID,
-			}); err != nil {
-				return err
-			}
-			result.Url = SignedLink(req.SpaceId, s, "asset") + "&share=" + url.QueryEscape(token)
-		}
-		return work.store.Log(ctx, req.SpaceId, User(ctx).Email, action, s.ID+"@"+s.Cursor)
-	})
-	return result, err
+		result.Url = SignedLink(req.SpaceId, s, "asset") + "&share=" + url.QueryEscape(token)
+	}
+	return work.store.Log(ctx, req.SpaceId, User(ctx).Email, action, s.ID+"@"+s.Cursor)
 }
 
 func (work *Workspace) verifyGrant(ctx context.Context, values url.Values) error {
 	if (values.Get("kind") != "asset" && values.Get("kind") != "poster") || len(values["share"]) != 1 {
 		return Denied()
 	}
-	ok, err := work.store.Q(ctx).VerifyMedia(ctx, queries.VerifyMediaParams{
-		SpaceID:  values.Get("space"),
-		SourceID: mediaSource(values.Get("id")),
-		Cursor:   values.Get("version"),
-		Digest:   digest(values.Get("share")),
-		AssetID:  values.Get("id"),
-	})
-	if err != nil || ok != 1 {
-		return Denied()
-	}
-	return nil
+	ok, err := ops.SpaceID(values.Get("space")).Digest(digest(values.Get("share"))).
+		AssetID(values.Get("id")).Cursor(values.Get("version")).
+		SourceID(mediaSource(values.Get("id"))).VerifyMedia(ctx, work.store.Q(ctx))
+	return requireAccess(err == nil && ok == 1)
 }

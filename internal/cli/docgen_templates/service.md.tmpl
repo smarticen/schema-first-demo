@@ -5,6 +5,12 @@
 ## 概览
 
 {{mdTable .OverviewHeaders .OverviewRows}}
+{{- with .Execution}}
+
+## 端口与执行机制
+
+{{.}}
+{{- end}}
 {{- if .Behavior}}
 
 <a id="behavior"></a>

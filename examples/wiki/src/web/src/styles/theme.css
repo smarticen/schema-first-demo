@@ -12,6 +12,46 @@
   --spacing-control: 8px;
   --spacing-field: 10px;
   --spacing-group: 12px;
+  --color-base: var(--bg);
+  --color-card: var(--bg-card);
+  --color-subtle: var(--bg-subtle);
+  --color-hover: var(--bg-hover);
+  --color-active: var(--bg-active);
+  --color-sidebar: var(--bg-sidebar);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-rule: var(--border);
+  --color-rule-strong: var(--border-strong);
+  --radius-tag: 4px;
+  --radius-chip: 5px;
+  --radius-control: 6px;
+  --radius-panel: 8px;
+  --radius-sheet: 10px;
+  --text-body: 16px;
+  --spacing-zero: 0;
+  --spacing-xs: 2px;
+  --spacing-inset: 3px;
+  --spacing-chip: 5px;
+  --spacing-row: 7px;
+  --spacing-item: 9px;
+  --spacing-section-sm: 14px;
+  --spacing-gutter: 16px;
+  --spacing-paper: 18px;
+  --spacing-shelf: 20px;
+  --spacing-section: 24px;
+  --spacing-tool: 28px;
+  --spacing-bar: 32px;
+  --spacing-target: 36px;
+  --text-tiny: 11px;
+  --text-title: 17px;
+  --text-heading: 19px;
+  --font-code: var(--mono);
 }
 @utility control-row {
   display: flex;
@@ -50,4 +90,92 @@
 @utility inset-panel {
   background: var(--bg-subtle);
   border-radius: 6px;
+}
+
+@utility surface-* {
+  background: --value(--color-*);
+}
+@utility rule-box {
+  border: 1px solid var(--border);
+}
+@utility rule-top {
+  border-top: 1px solid var(--border);
+}
+@utility rule-bottom {
+  border-bottom: 1px solid var(--border);
+}
+@utility surface-clear {
+  background: transparent;
+}
+@utility reset-border {
+  border: 0;
+}
+@utility reset-outline {
+  outline: none;
+}
+@utility weight-regular {
+  font-weight: 400;
+}
+@utility weight-medium {
+  font-weight: 500;
+}
+@utility weight-emphasis {
+  font-weight: 600;
+}
+@utility rule-strong {
+  border: 1px solid var(--border-strong);
+}
+@utility body-leading {
+  line-height: var(--body-line);
+}
+@utility body-size {
+  font-size: var(--body-size);
+}
+@utility pad-compact {
+  padding: 4px 6px;
+}
+@utility pad-item {
+  padding: 6px 9px;
+}
+@utility body-relaxed {
+  line-height: 1.6;
+}
+@utility weight-label {
+  font-weight: 550;
+}
+@utility fluid-item {
+  flex: 1 1 0;
+}
+@utility quiet-caption {
+  @apply text-quiet text-caption;
+}
+@utility quiet-detail {
+  @apply text-quiet text-detail;
+}
+@utility row-wrap {
+  @apply control-row flex-wrap;
+}
+@utility flex-fill {
+  @apply flex-1 min-w-zero;
+}
+@utility grid-center {
+  @apply grid place-items-center;
+}
+@utility wrap-pre {
+  @apply whitespace-pre-wrap wrap-anywhere;
+}
+@utility row-fit {
+  @apply control-row min-w-zero;
+}
+@utility emphasis-danger {
+  @apply surface-danger-soft text-danger;
+}
+@utility emphasis-warn {
+  @apply surface-warn-soft text-warn;
+}
+@utility emphasis-accent {
+  @apply surface-accent-soft text-accent;
+}
+@utility emphasis-ok {
+  @apply surface-ok-soft text-ok;
 }

@@ -3,14 +3,9 @@ import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, type Interceptor } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-web";
 import { callUnaryMethod } from "@connectrpc/connect-query";
-import {
-  can,
-  collectPages as all,
-  idempotency,
-  type Principal,
-} from "@gen/sdk";
+import { can, idempotency, type Principal } from "@gen/sdk";
 import { isExternalSourceType } from "@gen/wiki/rules";
-import type { ViewId } from "@gen/views";
+import { readers, views, type ViewId } from "@gen/views";
 import type { PageListing } from "@gen/wiki/v1/wiki_pb";
 import type { Account } from "@gen/space/v1/space_pb";
 import * as space from "@gen/space/v1/space-SpaceService_connectquery";
@@ -113,25 +108,11 @@ export async function load(
   section = "WikiPage",
 ) {
   const actor = accountAccess(account);
-  if (!can(space.listSpaces, actor)) throw new Error("无权访问知识空间");
-  const spaces = await all(
-    (pageToken) =>
-      callUnaryMethod(
-        transport,
-        space.listSpaces,
-        { pageSize: 50, pageToken },
-        { signal },
-      ),
-    (page) => page.spaces,
-  );
+  if (!can(views.spaces.method, actor)) throw new Error("无权访问知识空间");
+  const spaces = await readers.spaces(transport, { pageSize: 50 }, { signal });
   if (!spaces.some((entry) => entry.id === id))
     return { spaces, empty: !spaces.length };
-  const roster = await callUnaryMethod(
-    transport,
-    space.listMembers,
-    { spaceId: id },
-    { signal },
-  );
+  const roster = await readers.roster(transport, { spaceId: id }, { signal });
   // Member grants only apply to this workspace. Changing the scope refetches
   // the roster before starting any scoped queries.
   const principal: Principal = {

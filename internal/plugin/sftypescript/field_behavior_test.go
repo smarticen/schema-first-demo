@@ -46,7 +46,7 @@ func TestFieldBehaviorBindings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		runtime, err := codegen.RenderTemplate("", "arch_runtime.go.tmpl", project)
+		runtime, err := codegen.RenderTemplate("", "go/arch_runtime.go.tmpl", project)
 		if err != nil || !strings.Contains(string(runtime), "fieldbehavior.ValidateRequiredFields(msg)") {
 			t.Fatalf("%s: lost Go worker validator: %v", behavior.GetName(), err)
 		}

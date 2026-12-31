@@ -1,64 +1,16 @@
-// Package sfopts reads sf.v1 and sf.arch.v2 extension options through generated Protobuf types.
+// Package sfopts reads sf.arch.v2 extension options through generated Protobuf types.
 package sfopts
 
 import (
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 
 	kerrors "schema-first-demo/gen/go/errors"
 	sfarchv2 "schema-first-demo/gen/go/sf/arch/v2"
-	sfv1 "schema-first-demo/gen/go/sf/v1"
 
 	"google.golang.org/genproto/googleapis/api/annotations"
-	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
-)
-
-type ServiceOptions = sfv1.ServiceOptions
-type ResourceSpec = sfv1.ResourceSpec
-type MethodOptions = sfv1.MethodOptions
-type AuthPolicy = sfv1.AuthPolicy
-type RateLimitPolicy = sfv1.RateLimitPolicy
-type CachePolicy = sfv1.CachePolicy
-type FieldOptions = sfv1.FieldOptions
-type ErrorOptions = sfv1.ErrorOptions
-
-type CellOptions = sfarchv2.CellOptions
-type PortOptions = sfarchv2.PortOptions
-type FileArchOptions = sfarchv2.FileArchOptions
-type TypeContractOptions = sfarchv2.TypeContractOptions
-type FieldContractOptions = sfarchv2.FieldContractOptions
-type ErrorContractOptions = sfarchv2.ErrorContractOptions
-type ArchitectureManifest = sfarchv2.ArchitectureManifest
-type TopologySpec = sfarchv2.TopologySpec
-type ChannelSpec = sfarchv2.ChannelSpec
-type DeploymentUnitSpec = sfarchv2.DeploymentUnitSpec
-type EndpointRef = sfarchv2.EndpointRef
-type PortDeclaration = sfarchv2.PortDeclaration
-type BackpressureSpec = sfarchv2.BackpressureSpec
-type StateSpec = sfarchv2.StateSpec
-type ConcurrencySpec = sfarchv2.ConcurrencySpec
-type SupervisionSpec = sfarchv2.SupervisionSpec
-type CodegenBoundarySpec = sfarchv2.CodegenBoundarySpec
-type DeploymentSpec = sfarchv2.DeploymentSpec
-type PolicySpec = sfarchv2.PolicySpec
-
-// Extension numbers are exposed for tests that assemble descriptor option messages.
-var (
-	ExtService       = protowire.Number(sfv1.E_Service.TypeDescriptor().Number())
-	ExtMethod        = protowire.Number(sfv1.E_Method.TypeDescriptor().Number())
-	ExtField         = protowire.Number(sfv1.E_Field.TypeDescriptor().Number())
-	ExtError         = protowire.Number(sfv1.E_Error.TypeDescriptor().Number())
-	ExtCell          = protowire.Number(sfarchv2.E_Cell.TypeDescriptor().Number())
-	ExtPort          = protowire.Number(sfarchv2.E_Port.TypeDescriptor().Number())
-	ExtFileArch      = protowire.Number(sfarchv2.E_FileArch.TypeDescriptor().Number())
-	ExtTypeContract  = protowire.Number(sfarchv2.E_TypeContract.TypeDescriptor().Number())
-	ExtFieldContract = protowire.Number(sfarchv2.E_FieldContract.TypeDescriptor().Number())
-	ExtErrorContract = protowire.Number(sfarchv2.E_ErrorContract.TypeDescriptor().Number())
-	ExtHTTPRule      = protowire.Number(annotations.E_Http.TypeDescriptor().Number())
 )
 
 type HTTPRule struct {
@@ -71,43 +23,7 @@ func hasExtension(opts protoreflect.ProtoMessage, xt protoreflect.ExtensionType)
 	return opts != nil && opts.ProtoReflect().IsValid() && proto.HasExtension(opts, xt)
 }
 
-func GetServiceOptions(svc protoreflect.ServiceDescriptor) (*ServiceOptions, bool) {
-	opts := svc.Options()
-	if !hasExtension(opts, sfv1.E_Service) {
-		return nil, false
-	}
-	m, ok := proto.GetExtension(opts, sfv1.E_Service).(*sfv1.ServiceOptions)
-	return m, ok && m != nil
-}
-
-func GetMethodOptions(mtd protoreflect.MethodDescriptor) (*MethodOptions, bool) {
-	opts := mtd.Options()
-	if !hasExtension(opts, sfv1.E_Method) {
-		return nil, false
-	}
-	m, ok := proto.GetExtension(opts, sfv1.E_Method).(*sfv1.MethodOptions)
-	return m, ok && m != nil
-}
-
-func GetFieldOptions(fld protoreflect.FieldDescriptor) (*FieldOptions, bool) {
-	opts := fld.Options()
-	if !hasExtension(opts, sfv1.E_Field) {
-		return nil, false
-	}
-	m, ok := proto.GetExtension(opts, sfv1.E_Field).(*sfv1.FieldOptions)
-	return m, ok && m != nil
-}
-
-func GetErrorOptions(ev protoreflect.EnumValueDescriptor) (*ErrorOptions, bool) {
-	opts := ev.Options()
-	if !hasExtension(opts, sfv1.E_Error) {
-		return nil, false
-	}
-	m, ok := proto.GetExtension(opts, sfv1.E_Error).(*sfv1.ErrorOptions)
-	return m, ok && m != nil
-}
-
-func GetCellOptions(svc protoreflect.ServiceDescriptor) (*CellOptions, bool) {
+func GetCellOptions(svc protoreflect.ServiceDescriptor) (*sfarchv2.CellOptions, bool) {
 	opts := svc.Options()
 	if !hasExtension(opts, sfarchv2.E_Cell) {
 		return nil, false
@@ -116,7 +32,7 @@ func GetCellOptions(svc protoreflect.ServiceDescriptor) (*CellOptions, bool) {
 	return m, ok && m != nil
 }
 
-func GetPortOptions(mtd protoreflect.MethodDescriptor) (*PortOptions, bool) {
+func GetPortOptions(mtd protoreflect.MethodDescriptor) (*sfarchv2.PortOptions, bool) {
 	opts := mtd.Options()
 	if !hasExtension(opts, sfarchv2.E_Port) {
 		return nil, false
@@ -125,7 +41,7 @@ func GetPortOptions(mtd protoreflect.MethodDescriptor) (*PortOptions, bool) {
 	return m, ok && m != nil
 }
 
-func GetFileArchOptions(file protoreflect.FileDescriptor) (*FileArchOptions, bool) {
+func GetFileArchOptions(file protoreflect.FileDescriptor) (*sfarchv2.FileArchOptions, bool) {
 	opts := file.Options()
 	if !hasExtension(opts, sfarchv2.E_FileArch) {
 		return nil, false
@@ -134,7 +50,7 @@ func GetFileArchOptions(file protoreflect.FileDescriptor) (*FileArchOptions, boo
 	return m, ok && m != nil
 }
 
-func GetTypeContractOptions(msg protoreflect.MessageDescriptor) (*TypeContractOptions, bool) {
+func GetTypeContractOptions(msg protoreflect.MessageDescriptor) (*sfarchv2.TypeContractOptions, bool) {
 	opts := msg.Options()
 	if !hasExtension(opts, sfarchv2.E_TypeContract) {
 		return nil, false
@@ -143,7 +59,7 @@ func GetTypeContractOptions(msg protoreflect.MessageDescriptor) (*TypeContractOp
 	return m, ok && m != nil
 }
 
-func GetFieldContractOptions(fld protoreflect.FieldDescriptor) (*FieldContractOptions, bool) {
+func GetFieldContractOptions(fld protoreflect.FieldDescriptor) (*sfarchv2.FieldContractOptions, bool) {
 	opts := fld.Options()
 	if !hasExtension(opts, sfarchv2.E_FieldContract) {
 		return nil, false
@@ -152,7 +68,7 @@ func GetFieldContractOptions(fld protoreflect.FieldDescriptor) (*FieldContractOp
 	return m, ok && m != nil
 }
 
-func GetErrorContractOptions(ev protoreflect.EnumValueDescriptor) (*ErrorContractOptions, bool) {
+func GetErrorContractOptions(ev protoreflect.EnumValueDescriptor) (*sfarchv2.ErrorContractOptions, bool) {
 	opts := ev.Options()
 	if !hasExtension(opts, sfarchv2.E_ErrorContract) {
 		return nil, false
@@ -161,120 +77,9 @@ func GetErrorContractOptions(ev protoreflect.EnumValueDescriptor) (*ErrorContrac
 	return m, ok && m != nil
 }
 
-// EffectiveFieldOptions reads v1 and v2 without mutating the shared descriptor.
-// During migration an existing protection (PII, immutable) cannot be unset by
-// adding a partially populated field_contract.
-func EffectiveFieldOptions(fld protoreflect.FieldDescriptor) (*FieldOptions, bool) {
-	old, ok := GetFieldOptions(fld)
-	v, has := GetFieldContractOptions(fld)
-	if !has {
-		return old, ok
-	}
-	out := &FieldOptions{}
-	if ok {
-		out = proto.CloneOf(old)
-	}
-	out.Pii = out.Pii || v.Pii
-	out.Filterable = out.Filterable || v.Filterable
-	out.Sortable = out.Sortable || v.Sortable
-	out.Immutable = out.Immutable || v.Immutable
-	out.Unique = out.Unique || v.Unique
-	out.Index = out.Index || v.Index
-	out.Json = out.Json || v.Json
-	if v.Column != "" {
-		out.Column = v.Column
-	}
-	if v.SqlType != "" {
-		out.SqlType = v.SqlType
-	}
-	out.Meta = overlay(out.Meta, v.Meta)
-	return out, true
-}
-
-func overlay(dst, extra map[string]string) map[string]string {
-	if len(extra) == 0 {
-		return dst
-	}
-	if dst == nil {
-		return maps.Clone(extra)
-	}
-	maps.Copy(dst, extra)
-	return dst
-}
-
 func IsFieldPII(fld protoreflect.FieldDescriptor) bool {
-	opts, _ := EffectiveFieldOptions(fld)
+	opts, _ := GetFieldContractOptions(fld)
 	return opts.GetPii()
-}
-
-// EffectiveErrorOptions projects fault metadata. The official Kratos status
-// annotation always has priority (see EffectiveErrorStatus).
-func EffectiveErrorOptions(ev protoreflect.EnumValueDescriptor) (*ErrorOptions, bool) {
-	old, ok := GetErrorOptions(ev)
-	v, has := GetErrorContractOptions(ev)
-	if !has {
-		return old, ok
-	}
-	out := &ErrorOptions{}
-	if ok {
-		out = proto.CloneOf(old)
-	}
-	if v.Message != "" {
-		out.Message = v.Message
-	}
-	if v.I18NKey != "" {
-		out.I18NKey = v.I18NKey
-	}
-	if v.StatusCode != 0 {
-		out.HttpStatus = v.StatusCode
-	}
-	out.Retryable = out.Retryable || v.Retryable
-	return out, true
-}
-
-// EffectiveMethodOptions also preserves events and custom template metadata
-// on ports which intentionally carry no policy.
-func EffectiveMethodOptions(mtd protoreflect.MethodDescriptor) (*MethodOptions, bool) {
-	old, ok := GetMethodOptions(mtd)
-	po, has := GetPortOptions(mtd)
-	if !has || (po.Policy == nil && len(po.EmitsEvents) == 0 && len(po.Meta) == 0) {
-		return old, ok
-	}
-	out := &MethodOptions{}
-	if ok {
-		out = proto.CloneOf(old)
-	}
-	for _, event := range po.EmitsEvents {
-		if !slices.Contains(out.EmitsEvents, event) {
-			out.EmitsEvents = append(out.EmitsEvents, event)
-		}
-	}
-	out.Meta = overlay(out.Meta, po.Meta)
-	p := po.Policy
-	if p == nil {
-		return out, true
-	}
-	out.Idempotent = out.Idempotent || p.Idempotent
-	out.AuditLog = out.AuditLog || p.AuditLog
-	if p.TimeoutMs != 0 {
-		out.TimeoutMs = p.TimeoutMs
-	}
-	if p.Transaction != "" {
-		out.Transaction = p.Transaction
-	}
-	if p.Auth != nil {
-		out.Auth = &AuthPolicy{
-			Public: p.Auth.Public, ScopeField: p.Auth.ScopeField,
-			Permissions: slices.Clone(p.Auth.Permissions), Roles: slices.Clone(p.Auth.Roles),
-		}
-	}
-	if p.RateLimit != nil {
-		out.RateLimit = &RateLimitPolicy{RequestsPerMinute: p.RateLimit.RequestsPerMinute, Scope: p.RateLimit.Scope}
-	}
-	if p.Cache != nil {
-		out.Cache = &CachePolicy{TtlSeconds: p.Cache.TtlSeconds, KeyFields: slices.Clone(p.Cache.KeyFields)}
-	}
-	return out, true
 }
 
 // CachesResponses is evaluated once per service. A service with cached
@@ -282,8 +87,8 @@ func EffectiveMethodOptions(mtd protoreflect.MethodDescriptor) (*MethodOptions, 
 func CachesResponses(svc protoreflect.ServiceDescriptor) bool {
 	methods := svc.Methods()
 	for i := range methods.Len() {
-		opts, _ := EffectiveMethodOptions(methods.Get(i))
-		if opts.GetCache().GetTtlSeconds() > 0 {
+		port, _ := GetPortOptions(methods.Get(i))
+		if port.GetPolicy().GetCache().GetTtlSeconds() > 0 {
 			return true
 		}
 	}
@@ -292,8 +97,8 @@ func CachesResponses(svc protoreflect.ServiceDescriptor) bool {
 
 // InvalidatesCache treats uncached RPCs without an explicit read-only HTTP
 // binding as potential writes. Cache epochs are scoped to one service.
-func InvalidatesCache(hasCache bool, md protoreflect.MethodDescriptor, opts *MethodOptions) bool {
-	if !hasCache || opts.GetCache().GetTtlSeconds() > 0 {
+func InvalidatesCache(hasCache bool, md protoreflect.MethodDescriptor, policy *sfarchv2.PolicySpec) bool {
+	if !hasCache || policy.GetCache().GetTtlSeconds() > 0 {
 		return false
 	}
 	rule, ok := GetHTTPRule(md)
@@ -302,15 +107,17 @@ func InvalidatesCache(hasCache bool, md protoreflect.MethodDescriptor, opts *Met
 
 // ValidateMethodPolicy checks declared policies before projection to a target.
 func ValidateMethodPolicy(md protoreflect.MethodDescriptor) error {
-	if port, ok := GetPortOptions(md); ok && port.Policy != nil {
-		if err := validateWorkflowPolicy(md, port.Policy); err != nil {
-			return err
-		}
+	port, _ := GetPortOptions(md)
+	policy := port.GetPolicy()
+	if policy == nil {
+		return nil
 	}
-	effective, _ := EffectiveMethodOptions(md)
-	cache := effective.GetCache()
+	if err := validateWorkflowPolicy(md, policy); err != nil {
+		return err
+	}
+	cache := policy.GetCache()
 	if cache.GetTtlSeconds() > 0 {
-		if effective.GetIdempotent() {
+		if policy.GetIdempotent() {
 			return fmt.Errorf("%s: cache and idempotency cannot apply to the same RPC", md.FullName())
 		}
 		for _, name := range cache.GetKeyFields() {
@@ -320,17 +127,17 @@ func ValidateMethodPolicy(md protoreflect.MethodDescriptor) error {
 			}
 		}
 	}
-	if (md.IsStreamingServer() || md.IsStreamingClient()) && (cache.GetTtlSeconds() > 0 || effective.GetIdempotent()) {
+	if (md.IsStreamingServer() || md.IsStreamingClient()) && (cache.GetTtlSeconds() > 0 || policy.GetIdempotent()) {
 		return fmt.Errorf("%s: response caching and idempotency require a unary RPC", md.FullName())
 	}
-	if limit := effective.GetRateLimit(); limit.GetRequestsPerMinute() > 0 {
+	if limit := policy.GetRateLimit(); limit.GetRequestsPerMinute() > 0 {
 		switch limit.GetScope() {
 		case "", "global", "user", "ip":
 		default:
 			return fmt.Errorf("%s: unknown rate limit scope %q", md.FullName(), limit.GetScope())
 		}
 	}
-	auth := effective.GetAuth()
+	auth := policy.GetAuth()
 	if auth == nil {
 		return nil
 	}
@@ -363,9 +170,6 @@ func ValidateMethodPolicy(md protoreflect.MethodDescriptor) error {
 			}
 			msg = f.Message()
 		}
-	}
-	if old, ok := GetMethodOptions(md); ok && old.Auth != nil && !proto.Equal(old.Auth, auth) {
-		return fmt.Errorf("%s: conflicting sf.v1.method and sf.arch.v2.port auth policies", md.FullName())
 	}
 	if auth.Public && (len(auth.Permissions) != 0 || len(auth.Roles) != 0 || auth.ScopeField != "") {
 		return fmt.Errorf("%s: public RPC cannot require permissions, roles or a scope", md.FullName())
@@ -428,16 +232,14 @@ func OfficialErrorStatus(enum protoreflect.EnumDescriptor, ev protoreflect.EnumV
 	return 0, false
 }
 
-// EffectiveErrorStatus prefers the official Kratos annotation and falls back to
-// the deprecated (sf.v1.error).http_status for existing schemas.
+// EffectiveErrorStatus gives Kratos precedence over an explicit contract status.
 func EffectiveErrorStatus(enum protoreflect.EnumDescriptor, ev protoreflect.EnumValueDescriptor) (uint32, bool) {
 	if code, ok := OfficialErrorStatus(enum, ev); ok {
 		return code, true
 	}
-	if eo, ok := EffectiveErrorOptions(ev); ok && eo.HttpStatus > 0 {
-		return eo.HttpStatus, true
-	}
-	return 0, false
+	contract, _ := GetErrorContractOptions(ev)
+	status := contract.GetStatusCode()
+	return status, status != 0
 }
 
 func GetHTTPRule(mtd protoreflect.MethodDescriptor) (*HTTPRule, bool) {

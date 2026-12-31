@@ -60,12 +60,16 @@ func TestTypedChannelValidation(t *testing.T) {
 		change     func(*channelModel)
 	}{
 		{"", "matching declared types", func(*channelModel) {}},
-		{"", "legacy logical source", func(m *channelModel) { m.sender.Ports = nil; m.channel.Src.Port = "audit_call" }},
+		{"", "logical source without declared outputs", func(m *channelModel) { m.sender.Ports = nil; m.channel.Src.Port = "audit_call" }},
 		{"", "RPC emits event", func(m *channelModel) {
 			m.channel.Src.Port = "Run"
 			m.channel.Interaction = v2.InteractionKind_INTERACTION_KIND_PUBSUB
 		}},
 		{"DUPLICATE_CELL_ID", "cell id", func(m *channelModel) { m.sender.CellId = m.receiver.CellId }},
+		{"DUPLICATE_CELL_ID", "explicit ID shadows default", func(m *channelModel) {
+			m.sender.CellId = "demo.Receiver"
+			m.receiver.CellId = ""
+		}},
 		{"INVALID_CHANNEL_ID", "missing channel id", func(m *channelModel) { m.channel.Id = "" }},
 		{"DUPLICATE_CHANNEL_ID", "channel id", func(m *channelModel) { m.extra = []*v2.ChannelSpec{m.channel} }},
 		{"DUPLICATE_PORT", "port name", func(m *channelModel) { m.sender.Ports = append(m.sender.Ports, m.sender.Ports[0]) }},

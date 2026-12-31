@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	v1 "schema-first-demo/gen/go/sf/v1"
+	v2 "schema-first-demo/gen/go/sf/arch/v2"
 
 	"google.golang.org/protobuf/compiler/protogen"
 	"google.golang.org/protobuf/proto"
@@ -15,22 +15,22 @@ import (
 
 func TestSDKErrorAndClientHelpers(t *testing.T) {
 	conflictOpts := &descriptorpb.EnumValueOptions{}
-	proto.SetExtension(conflictOpts, v1.E_Error, &v1.ErrorOptions{
-		HttpStatus: 409,
+	proto.SetExtension(conflictOpts, v2.E_ErrorContract, &v2.ErrorContractOptions{
+		StatusCode: 409,
 		Message:    "version mismatch",
 		I18NKey:    "acme.error.version_conflict",
 		Retryable:  false,
 	})
 	unavailableOpts := &descriptorpb.EnumValueOptions{}
-	proto.SetExtension(unavailableOpts, v1.E_Error, &v1.ErrorOptions{
-		HttpStatus: 503,
+	proto.SetExtension(unavailableOpts, v2.E_ErrorContract, &v2.ErrorContractOptions{
+		StatusCode: 503,
 		Message:    "downstream busy",
 		I18NKey:    "acme.error.downstream_busy",
 		Retryable:  true,
 	})
 	plainOpts := &descriptorpb.EnumValueOptions{}
-	proto.SetExtension(plainOpts, v1.E_Error, &v1.ErrorOptions{
-		HttpStatus: 400,
+	proto.SetExtension(plainOpts, v2.E_ErrorContract, &v2.ErrorContractOptions{
+		StatusCode: 400,
 		Message:    "bad request",
 	})
 
@@ -148,6 +148,8 @@ func TestSDKErrorAndClientHelpers(t *testing.T) {
 		"result: { data: T | undefined; isSuccess: boolean; isPlaceholderData?: boolean }",
 		"export function buildFieldMask(input: object, ...fields: DescField[]): { paths: string[] }",
 		"export async function collectPages<PageSet extends { nextPageToken: string }, Item>(",
+		`if (seen.has(token)) throw new Error("repeated page token");`,
+		"if (seen.size >= maxPages) {",
 	} {
 		if !strings.Contains(sdk, want) {
 			t.Errorf("sdk.ts missing expected snippet: %q", want)

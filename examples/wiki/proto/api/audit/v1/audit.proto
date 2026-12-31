@@ -39,7 +39,13 @@ service AuditService {
     deployment: { unit: "monolith" language: TARGET_LANGUAGE_GO locality_zone: "monolith-local" }
   };
 
-  rpc RecordAudit (RecordAuditRequest) returns (RecordAuditResponse);
+  rpc RecordAudit (RecordAuditRequest) returns (RecordAuditResponse) {
+    option (sf.arch.v2.port) = {
+      interaction: INTERACTION_KIND_ASYNC_MESSAGE
+      policy: { timeout_ms: 5000 }
+      backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_BLOCK capacity: 64 }
+    };
+  }
 }
 
 message RecordAuditRequest {

@@ -28,7 +28,6 @@ export type Model = (typeof models)[number];
 export type Field = Model["fields"][number];
 if (!models[0]) throw new Error("No resource registered");
 export const first = models[0];
-export const fields = first.fields;
 
 export function referenced(field: Field) {
   const target = models.find((model) => model.name === field.reference?.name);
@@ -115,7 +114,7 @@ function parse(field: Field, text: string) {
 
 // Protobuf-ES checks the exact scalar range. Mask paths use proto names even
 // for zero, false or a cleared timestamp whose value is absent on the wire.
-export function readForm(data: FormData, original?: ResourceRecord, model: Model = first) {
+export function readForm(data: FormData, original: ResourceRecord | undefined, model: Model) {
   const value = create(model.schema, { id: original?.id ?? "" });
   const draft = reflect(model.schema, value);
   const paths: string[] = [];

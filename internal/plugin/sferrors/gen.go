@@ -1,7 +1,6 @@
 // Package sferrors is the built-in metadata extension plugin (`sf _plugin errors`).
-// Standard Kratos Error*/Is* constructors come from protoc-gen-go-errors/v3; this
-// plugin adds v1/v2 default-message and metadata helpers, plus a
-// compatibility fallback for schemas that have not migrated to (errors.code).
+// It supplements protoc-gen-go-errors/v3 with default messages and metadata,
+// and emits constructors for errors with only an explicit v2 status code.
 package sferrors
 
 import (
@@ -33,8 +32,7 @@ var errorHelpersTemplate = template.Must(
 
 // Run executes the plugin over stdin/stdout via protogen.
 func Run() error {
-	protogen.Options{}.Run(Generate)
-	return nil
+	return plugin.RunGo(protogen.Options{}, Generate)
 }
 
 // Generate emits <file>_error_helpers.pb.go. It never duplicates constructors

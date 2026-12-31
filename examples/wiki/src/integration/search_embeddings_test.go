@@ -21,11 +21,73 @@ import (
 	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
 )
 
-func embeddingFixture(t *testing.T, endpoint, model string) scenario {
+// Keep deployment settings out of the test process. Native tests explicitly
+// opt in through WIKI_TEST_LITERT_URL.
+func TestMain(m *testing.M) {
+	for _, suffix := range []string{"URL", "MODEL", "THRESHOLD", "QUERY_TIMEOUT", "BATCH_TIMEOUT"} {
+		if err := os.Unsetenv("WIKI_EMBED_" + suffix); err != nil {
+			panic(err)
+		}
+	}
+	m.Run()
+}
+
+const indexModelPrefix = "litert-lm/eg2-v1/"
+
+// Keep the real HTTP adapter in the loop, including task prefixes, grouped
+// image frames and indexed results. A nil vector simulates an omitted row.
+func liteRTStub(model string, encode func(context.Context, string, int) []float64) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Model  string
+			Format string `json:"encoding_format"`
+			Input  [][]struct {
+				Type, Text string
+				Image      struct{ URL string } `json:"image_url"`
+			}
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/embeddings" ||
+			json.NewDecoder(r.Body).Decode(&req) != nil || req.Model != model || req.Format != "float" || len(req.Input) == 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var rows []map[string]any
+		for i, parts := range req.Input {
+			if len(parts) == 0 || parts[0].Type != "text" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			var text string
+			var ok bool
+			for _, prefix := range []string{"title: none | text: ", "task: search result | query: ", "task: sentence similarity | query: "} {
+				if text, ok = strings.CutPrefix(parts[0].Text, prefix); ok {
+					break
+				}
+			}
+			if !ok {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			for _, image := range parts[1:] {
+				if image.Type != "image_url" || !strings.HasPrefix(image.Image.URL, "data:image/png;base64,") {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+			}
+			if v := encode(r.Context(), text, len(parts)-1); v != nil {
+				rows = append(rows, map[string]any{"index": i, "embedding": v})
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"model": model, "data": rows})
+	}
+}
+
+func useLiteRTStub(t *testing.T, model string, encode func(context.Context, string, int) []float64) {
 	t.Helper()
-	t.Setenv("WIKI_EMBED_URL", endpoint)
+	server := httptest.NewServer(liteRTStub(model, encode))
+	t.Cleanup(server.Close)
+	t.Setenv("WIKI_EMBED_URL", server.URL+"/v1/embeddings")
 	t.Setenv("WIKI_EMBED_MODEL", model)
-	return example(t)
 }
 
 // Observe committed vectors from a separate connection before any search
@@ -36,11 +98,12 @@ func waitForEmbeddings(s scenario, count int) {
 	defer cancel()
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
+	model := indexModelPrefix + os.Getenv("WIKI_EMBED_MODEL")
 	for {
 		var observed int
 		err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM search_embeddings e
     JOIN search_chunks c ON c.id=e.chunk_id
-    WHERE c.space_id=? AND e.model=? AND length(e.embedding)>0`, s.space, os.Getenv("WIKI_EMBED_MODEL")).Scan(&observed)
+    WHERE c.space_id=? AND e.model=? AND length(e.embedding)>0`, s.space, model).Scan(&observed)
 		if err == nil && observed == count {
 			return
 		}
@@ -57,25 +120,14 @@ func waitForEmbeddings(s scenario, count int) {
 
 func TestSearchLifecycle(t *testing.T) {
 	var calls atomic.Int32
-	encoder := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req struct{ Inputs []struct{ Text string } }
-		if json.NewDecoder(r.Body).Decode(&req) != nil {
-			w.WriteHeader(400)
-			return
+	useLiteRTStub(t, "test-snapshot-model", func(_ context.Context, text string, _ int) []float64 {
+		calls.Add(1)
+		if strings.Contains(text, "原件 ERR_PARAM_ARRAY_01") || text == "semantic-only" {
+			return []float64{1, 0}
 		}
-		var vectors [][]float64
-		for _, input := range req.Inputs {
-			if strings.Contains(input.Text, "原件 ERR_PARAM_ARRAY_01") || input.Text == "semantic-only" {
-				vectors = append(vectors, []float64{1, 0})
-			} else {
-				vectors = append(vectors, []float64{0, 1})
-			}
-			calls.Add(1)
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"vectors": vectors})
-	}))
-	defer encoder.Close()
-	s := embeddingFixture(t, encoder.URL, "test-snapshot-model")
+		return []float64{0, 1}
+	})
+	s := example(t)
 	doc := s.source("打开报表", "原件 ERR_PARAM_ARRAY_01", nil, nil)
 	_, _, err := s.work.Sync(s.Context(), doc.ID.String(), false)
 	checkCall(t, err)
@@ -129,15 +181,19 @@ func TestOfflineEncoder(t *testing.T) {
 	_, _, err := s.work.Sync(s.Context(), doc.ID.String(), false)
 	checkCall(t, err)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/invalid" {
-			_, _ = w.Write([]byte(`{"vectors":[[0,0]]}`))
-			return
+		if r.URL.Path != "/v1/embeddings" {
+			t.Error("sent query to an invalid endpoint")
 		}
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer server.Close()
+	invalid := httptest.NewServer(liteRTStub("invalid", func(context.Context, string, int) []float64 {
+		return []float64{0, 0}
+	}))
+	defer invalid.Close()
 	for _, config := range []struct{ endpoint, model string }{
-		{"", "unconfigured"}, {server.URL, ""}, {server.URL, "unavailable"}, {server.URL + "/invalid", "invalid"},
+		{"", "unconfigured"}, {server.URL + "/v1/embeddings", ""}, {server.URL + "/unexpected", "wrong-path"},
+		{server.URL + "/v1/embeddings", "unavailable"}, {invalid.URL + "/v1/embeddings", "invalid"},
 	} {
 		t.Setenv("WIKI_EMBED_URL", config.endpoint)
 		t.Setenv("WIKI_EMBED_MODEL", config.model)
@@ -148,21 +204,35 @@ func TestOfflineEncoder(t *testing.T) {
 	}
 }
 
+func nativeEmbeddingConfig(t testing.TB) (string, string) {
+	t.Helper()
+	endpoint := os.Getenv("WIKI_TEST_LITERT_URL")
+	if endpoint == "" {
+		t.Skip("set WIKI_TEST_LITERT_URL to a local LiteRT-LM /v1/embeddings endpoint")
+	}
+	model := os.Getenv("WIKI_TEST_LITERT_MODEL")
+	if model == "" {
+		model = "eg2-tv-440m-92dcbea1-v1"
+	}
+	return endpoint, model
+}
+
+func TestNativeEmbeddingGemma2(t *testing.T) {
+	endpoint, model := nativeEmbeddingConfig(t)
+	t.Setenv("WIKI_EMBED_URL", endpoint)
+	t.Setenv("WIKI_EMBED_MODEL", model)
+	t.Setenv("WIKI_EMBED_QUERY_TIMEOUT", "90s")
+	t.Setenv("WIKI_EMBED_BATCH_TIMEOUT", "4m")
+	t.Run("search", nativeImageSearch)
+	t.Run("attachments", nativeMultiAttachment)
+	t.Run("classification", nativeSemanticRouting)
+	t.Run("sections", nativeSectionPlacement)
+}
+
 // Distinguish the two documents only by visuals. The query text and the
 // snippets have no terms in common. No query bytes become a source or row.
-func TestNativeCLIP(t *testing.T) {
-	endpoint := os.Getenv("WIKI_TEST_CLIP_URL")
-	if endpoint == "" {
-		t.Skip("set WIKI_TEST_CLIP_URL to the reference encoder")
-	}
-	model := os.Getenv("WIKI_TEST_CLIP_MODEL")
-	if model == "" {
-		model = "cn-clip-b16-v1-1e714f39979de72da95299fb"
-	}
-	// A CPU reference model can be much slower on a shared integration host.
-	t.Setenv("WIKI_EMBED_QUERY_TIMEOUT", "90s")
-	t.Setenv("WIKI_EMBED_BATCH_TIMEOUT", "3m")
-	s := embeddingFixture(t, endpoint, model)
+func nativeImageSearch(t *testing.T) {
+	s := example(t)
 	var ids []string
 	for _, asset := range []string{shapeData(t, false), movingSquare(t)} {
 		doc := s.source("示例", "图案", nil, map[string]string{"asset": asset})
@@ -240,27 +310,19 @@ func TestWithdrawalDuringEncoding(t *testing.T) {
 	defer cancel()
 	received, release := make(chan struct{}), make(chan struct{})
 	var pause, resume sync.Once
-	encoder := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var data struct{ Inputs []struct{ Text string } }
-		if json.NewDecoder(r.Body).Decode(&data) != nil || len(data.Inputs) != 1 {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		if strings.Contains(data.Inputs[0].Text, "即将撤回的原件") {
+	useLiteRTStub(t, "withdrawal-test", func(ctx context.Context, text string, _ int) []float64 {
+		if strings.Contains(text, "即将撤回的原件") {
 			pause.Do(func() { close(received) })
 			select {
 			case <-release:
-			case <-r.Context().Done():
-				return
+			case <-ctx.Done():
+				return nil
 			}
 		}
-		_, _ = w.Write([]byte(`{"vectors":[[1,0]]}`))
-	}))
-	defer encoder.Close()
+		return []float64{1, 0}
+	})
 	unblock := func() { resume.Do(func() { close(release) }) }
 	defer unblock()
-	t.Setenv("WIKI_EMBED_URL", encoder.URL)
-	t.Setenv("WIKI_EMBED_MODEL", "withdrawal-test")
 	type outcome struct {
 		response *retrieve.SearchKnowledgeResponse
 		err      error
@@ -289,7 +351,7 @@ func TestWithdrawalDuringEncoding(t *testing.T) {
 		}
 	}
 	var count int
-	checkCall(t, s.db.QueryRowContext(ctx, `SELECT count(*) FROM search_embeddings WHERE model='withdrawal-test'`).Scan(&count))
+	checkCall(t, s.db.QueryRowContext(ctx, `SELECT count(*) FROM search_embeddings WHERE model=?`, indexModelPrefix+"withdrawal-test").Scan(&count))
 	if count != 0 {
 		t.Fatal("late embedding survived withdrawal")
 	}
@@ -306,13 +368,10 @@ func TestWithdrawalOfQueryAsset(t *testing.T) {
 	// any retrieval score can be used. No SQLite transaction spans this call.
 	revoked := make(chan error, 1)
 	var once sync.Once
-	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		once.Do(func() { revoked <- s.deleteSource(r.Context(), doc.ID) })
-		_, _ = w.Write([]byte(`{"vectors":[[1,0]]}`))
-	}))
-	defer endpoint.Close()
-	t.Setenv("WIKI_EMBED_URL", endpoint.URL)
-	t.Setenv("WIKI_EMBED_MODEL", "asset-withdrawal")
+	useLiteRTStub(t, "asset-withdrawal", func(ctx context.Context, _ string, _ int) []float64 {
+		once.Do(func() { revoked <- s.deleteSource(ctx, doc.ID) })
+		return []float64{1, 0}
+	})
 	_, err = s.work.SearchKnowledge(t.Context(), &retrieve.SearchKnowledgeRequest{
 		SpaceId: s.space, ImageAssetId: doc.ID.String(),
 	})

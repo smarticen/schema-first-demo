@@ -3,78 +3,52 @@ package biz
 import (
 	"context"
 	"errors"
+
+	gen "example.com/wiki/internal/biz"
 )
 
-// Batch at most eight mounts. Each input combines the same step with
-// exactly one image or one animation's representative frames. The entry
-// also gets a pooled vector for ordinary vector retrieval.
+// Each mount has its own vector. Keys and evidence references stay local.
 type embeddingWindow struct {
-	provider     *encoder
-	batch        []pendingSample
-	space, token string
-	inputs       []sample
-	positions    []int
-	vectors      [][]float64
+	vectors [][]float64
 }
 
-func (w *embeddingWindow) collect(ctx context.Context, work *Workspace, pos int) error {
-	row := &w.batch[pos]
-	text := row.Title + "\n" + row.Entry.Text
-	refs := row.Entry.MediaRefs
-	if len(refs) == 0 {
-		return w.add(ctx, work, pos, sample{Text: text})
+func (w *embeddingWindow) encode(ctx context.Context, work *Workspace, space, token string, e *encoder, batch []pendingSample) error {
+	type mount struct {
+		row int
+		ref string
 	}
-	if len(refs) > 1 {
-		row.mounts = make(map[string][]float64, len(refs))
-	}
-	for _, ref := range refs {
-		input, err := work.evidenceFrames(ctx, w.space, ref, text)
-		if err != nil {
-			return err
+	var jobs []mount
+	for i := range batch {
+		refs := batch[i].Entry.MediaRefs
+		if len(refs) == 0 {
+			jobs = append(jobs, mount{row: i})
+		} else if len(refs) > 1 {
+			batch[i].mounts = make(map[string][]float64, len(refs))
 		}
-		if len(refs) > 1 {
-			input.mount = ref
-		}
-		if err = w.add(ctx, work, pos, input); err != nil {
-			return err
+		for _, ref := range refs {
+			jobs = append(jobs, mount{i, ref})
 		}
 	}
-	return nil
-}
-
-func (w *embeddingWindow) add(ctx context.Context, work *Workspace, pos int, input sample) error {
-	w.inputs = append(w.inputs, input)
-	w.positions = append(w.positions, pos)
-	if len(w.inputs) == 8 {
-		return w.flush(ctx, work)
-	}
-	return nil
-}
-
-func (w *embeddingWindow) flush(ctx context.Context, work *Workspace) error {
-	if len(w.inputs) == 0 {
-		return nil
-	}
-	if err := work.unchanged(ctx, w.space, w.token); err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, w.provider.batchTimeout)
-	defer cancel()
-	vectors, err := w.provider.encode(ctx, w.inputs)
-	if err != nil {
-		return err
-	}
-	for i, v := range vectors {
-		if err = w.pool(w.positions[i], v, len(w.inputs[i].Images)); err != nil {
-			return err
+	return gen.BatchEmbeddings(ctx, jobs, func(m mount) (sample, error) {
+		row := &batch[m.row]
+		text := row.Title + "\n" + row.Entry.Text
+		if len(row.Entry.MediaRefs) == 0 {
+			return sample{Text: text}, nil
 		}
-		if ref := w.inputs[i].mount; ref != "" {
-			w.batch[w.positions[i]].mounts[ref] = v
+		return work.evidenceFrames(ctx, space, m.ref, text)
+	}, func(inputs []sample) ([][]float64, error) {
+		if err := work.unchanged(ctx, space, token); err != nil {
+			return nil, err
 		}
-	}
-	w.positions = nil
-	w.inputs = nil
-	return nil
+		child, cancel := context.WithTimeout(ctx, e.batchTimeout)
+		defer cancel()
+		return e.Embed(child, gen.EmbeddingDocument, inputs)
+	}, func(m mount, v []float64, frames int) error {
+		if saved := batch[m.row].mounts; saved != nil {
+			saved[m.ref] = v
+		}
+		return w.pool(m.row, v, frames)
+	})
 }
 
 func (w *embeddingWindow) pool(row int, v []float64, frames int) error {

@@ -98,7 +98,7 @@ func TestScopedEvidenceRejectsInvalidInputs(t *testing.T) {
 		`{"*":[{"subject":"owner-a","values":{"tier":"金卡"}}],"p1":[{"unrestricted":["tier"]}]}`,
 	} {
 		attrs := map[string]string{"item": "owner-a", "@scopes": raw}
-		if _, err := q.rawConditions(r.schema, attrs, indexRow{item: "p1"}, &entry{}); err == nil {
+		if _, err := q.rawConditions(r.schema, attrs, indexRow{Item: "p1"}, &entry{}); err == nil {
 			t.Errorf("invalid original accepted: %s", raw)
 		}
 	}
@@ -109,7 +109,7 @@ func TestScopedEvidenceInheritsExactlyEveryTuple(t *testing.T) {
 	const rows = `{"*":[{"subject":"owner-a","values":{"day":"2024-01-01","tier":"金卡"}},{"subject":"owner-a","values":{"day":"2024-01-02","tier":"银卡"}}],"p1":[{"values":{"region":"华东"}}],"p2":[{"unknown":["tier"]}]}`
 	attrs := map[string]string{"item": "owner-a", "@scopes": rows}
 	item := &entry{}
-	if _, err := q.rawConditions(r.schema, attrs, indexRow{item: "p1"}, item); err != nil || len(item.Scopes) != 2 {
+	if _, err := q.rawConditions(r.schema, attrs, indexRow{Item: "p1"}, item); err != nil || len(item.Scopes) != 2 {
 		t.Fatal("lost a matching parent", err, item.Scopes)
 	}
 	for _, test := range []struct {
@@ -124,7 +124,7 @@ func TestScopedEvidenceInheritsExactlyEveryTuple(t *testing.T) {
 			t.Errorf("inherited %+v: %s", test, got.String())
 		}
 	}
-	if _, err := q.rawConditions(r.schema, attrs, indexRow{item: "p2"}, item); err != nil || len(item.Scopes) != 2 {
+	if _, err := q.rawConditions(r.schema, attrs, indexRow{Item: "p2"}, item); err != nil || len(item.Scopes) != 2 {
 		t.Fatal(err, item.Scopes)
 	}
 	if _, set := item.Scopes[0].Values["tier"]; set || !slices.Contains(item.Scopes[0].Unknown, "tier") {

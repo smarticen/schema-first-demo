@@ -3,6 +3,8 @@ package criteria
 import (
 	"fmt"
 
+	"github.com/samber/lo"
+
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 )
 
@@ -17,7 +19,7 @@ func (c *Catalog) segment(owner string, r *meta.OrderedRange) (extent, error) {
 	if r == nil || owner != r.OwnerId {
 		return extent{}, fmt.Errorf("区间缺失或所属对象不符")
 	}
-	branch, ok := c.branches[series{scope{owner, r.SetId}, r.BranchId}]
+	branch, ok := c.branches[series{owner, r.SetId, r.BranchId}]
 	if !ok || branch.definition.Revision != r.Revision {
 		return extent{}, fmt.Errorf("区间所属分支或清单修订已变化，请重新选择")
 	}
@@ -72,6 +74,21 @@ func (c *Catalog) Expand(ownerID string, ranges []*meta.OrderedRange) ([]*meta.P
 	if len(ranges) == 0 {
 		return nil, fmt.Errorf("至少选择一个有依据的区间")
 	}
+	return c.expand(ownerID, ranges, true)
+}
+
+// PreviewPoints reports membership across a validated type. Points lack an
+// owner field, so a preview spanning multiple owners must remain empty.
+func (c *Catalog) PreviewPoints(t *meta.MetaSchema) []*meta.Point {
+	ranges := lo.FlatMap(t.Properties, func(f *meta.PropertyDef, _ int) []*meta.OrderedRange { return f.Ranges })
+	if len(ranges) == 0 || ranges[0] == nil {
+		return nil
+	}
+	points, _ := c.expand(ranges[0].OwnerId, ranges, false)
+	return points
+}
+
+func (c *Catalog) expand(ownerID string, ranges []*meta.OrderedRange, singleSet bool) ([]*meta.Point, error) {
 	seen := map[meta.Point]bool{}
 	var result []*meta.Point
 	for _, r := range ranges {
@@ -79,7 +96,7 @@ func (c *Catalog) Expand(ownerID string, ranges []*meta.OrderedRange) ([]*meta.P
 		if err != nil {
 			return nil, err
 		}
-		if r.SetId != ranges[0].SetId {
+		if singleSet && r.SetId != ranges[0].SetId {
 			return nil, fmt.Errorf("同一组区间不能跨清单")
 		}
 		members := interval.branch.definition.Members[interval.start:interval.end]

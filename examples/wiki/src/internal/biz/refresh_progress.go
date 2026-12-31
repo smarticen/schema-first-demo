@@ -2,8 +2,6 @@ package biz
 
 import (
 	"context"
-	"database/sql"
-	"sync"
 	"time"
 
 	ops "example.com/wiki/gen/operations"
@@ -26,18 +24,11 @@ type SourceProgress struct {
 
 // A stale completion never replaces an already settled history row. When
 // advancing a checkpoint a mismatch must also roll back the publication.
-func updateOneRun(result sql.Result, err error) error {
-	if err != nil {
-		return err
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n != 1 {
+func updateOneRun(n int64, err error) error {
+	if err == nil && n != 1 {
 		return invalid("本次更新的状态已改变，请重新加载更新记录")
 	}
-	return nil
+	return err
 }
 
 func (work *Workspace) settleReceipt(parent context.Context, write func(context.Context) error) error {
@@ -62,13 +53,9 @@ func (work *Workspace) recoverRuns() error {
 }
 
 func (work *Workspace) checkpoint(ctx context.Context, run *Run) error {
-	err := updateOneRun(work.store.Q(ctx).CheckpointRun(ctx, queries.CheckpointRunParams{
-		ChangedCount:     int64(run.Changed),
-		WithdrawnCount:   int64(run.Withdrawn),
-		ID:               run.ID,
-		SpaceID:          run.Space,
-		PublicationCount: int64(run.Publications),
-	}))
+	err := updateOneRun(ops.SpaceID(run.Space).ID(run.ID).
+		ChangedCount(int64(run.Changed)).PublicationCount(int64(run.Publications)).
+		WithdrawnCount(int64(run.Withdrawn)).CheckpointRun(ctx, work.store.Q(ctx)))
 	if err == nil {
 		run.Publications++
 	}
@@ -83,39 +70,34 @@ func (work *Workspace) setPhase(ctx context.Context, run *Run, phase string) err
 	return nil
 }
 
-// Only IDs are stored here. Historical titles and paths can become private.
-type progressWriter struct {
-	mu  sync.Mutex
-	run *Run
-	db  gen.Statements
+func newRefreshRun(id, space, phase string) (Run, error) {
+	state, err := gen.RefreshStep(gen.RefreshInitialState, gen.RefreshEventTriggerRefresh)
+	return Run{ID: id, Space: space, Started: time.Now(), Phase: phase, State: state}, err
 }
 
-func (w *progressWriter) save(ctx context.Context) error {
-	return updateOneRun(ops.SpaceID(w.run.Space).ID(w.run.ID).SetSourceProgress(ctx, w.db.Q(ctx), string(definitionJSON(w.run.Sources))))
-}
-
-func (w *progressWriter) complete(ctx context.Context, i int, err error) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	state := "succeeded"
-	if err != nil {
-		state = "failed"
+// Persist only the receipt, never the issuer's credentials. Promotion
+// rechecks the current grant without consuming the initial event twice.
+func (work *Workspace) admitRun(ctx context.Context, run Run, phase string) (Run, error) {
+	promote := run.Phase == "queued"
+	if promote {
+		run.Phase = phase
+	} else {
+		var err error
+		if run, err = newRefreshRun(run.ID, run.Space, phase); err != nil {
+			return Run{}, err
+		}
 	}
-	w.run.Sources[i].State = state
-	return w.save(ctx)
-}
-
-func (work *Workspace) startRun(ctx context.Context, run Run) error {
-	return work.withSpaceGrant(ctx, run.Space, func(ctx context.Context) error {
-		if run.Phase == "queued" {
+	err := work.withSpaceGrant(ctx, run.Space, func(ctx context.Context) error {
+		if promote {
 			if err := updateOneRun(ops.SpaceID(run.Space).PromoteQueuedRun(ctx, work.store.Q(ctx), run.ID)); err != nil {
 				return err
 			}
-		} else if err := work.store.Record(ctx, run, nil); err != nil {
+		} else if err := work.store.Record(ctx, run, nil); err != nil || phase == "queued" {
 			return err
 		}
 		return updateOneRun(ops.SpaceID(run.Space).BeginPublication(ctx, work.store.Q(ctx), run.ID))
 	})
+	return discardOnError(run, err)
 }
 
 func (work *Workspace) closeRun(ctx context.Context, run Run, failed []string) error {

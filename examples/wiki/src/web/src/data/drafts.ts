@@ -1,5 +1,6 @@
 import { createStore, update, get, clear, type UseStore } from "idb-keyval";
 import * as Y from "yjs";
+import { equalFlat } from "lib0/array";
 
 // Never cache a published page or a peer's document. Keep only this
 // account's unacknowledged changes. The durable snapshot includes deletes.
@@ -13,19 +14,11 @@ export function outstanding(saved: Uint8Array, update?: Uint8Array) {
   const snapshot = Y.decodeSnapshot(saved);
   return Y.snapshotContainsUpdate(snapshot, update) ? undefined : update;
 }
-function merge(prior: Uint8Array | undefined, bytes: Uint8Array) {
-  return prior ? Y.mergeUpdates([prior, bytes]) : bytes;
-}
 
 // The key is shared between tabs. A user may discard this page's local
 // edits, but must not clear a newer or different update from a second tab.
 export function mayDiscard(prior?: Uint8Array, expected?: Uint8Array) {
-  if (!prior?.length) return true;
-  return (
-    !!expected &&
-    prior.length === expected.length &&
-    prior.every((byte, i) => byte === expected[i])
-  );
+  return !prior?.length || (!!expected && equalFlat(prior, expected));
 }
 
 // Earlier builds stored only V1 bytes. Preserve those deltas, but require
@@ -46,7 +39,7 @@ export function mergeDraft(prior: LocalDraft | undefined, next: LocalDraft) {
   const grant = prior.grant === next.grant ? prior.grant : "";
   const bytes = mayDiscard(prior.bytes, next.bytes)
     ? next.bytes
-    : merge(prior.bytes, next.bytes);
+    : Y.mergeUpdates([prior.bytes, next.bytes]);
   return { grant, bytes };
 }
 function remaining(saved: Uint8Array, value?: LocalDraft) {

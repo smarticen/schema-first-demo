@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,19 +16,13 @@ const (
 	crudContracts   = ".sf/crud-contracts.json"
 )
 
-// syncSchemaAPI tracks only the .proto files copied from the source model. Reusing
-// --out must not keep a removed service registered or erase local additions.
-func syncSchemaAPI(src, out string) error {
-	return syncProtoTree(src, out, protoPaths(out).api, schemaAPIInputs)
-}
-
 // Application imports resolve shared types without generating handlers for
-// dependency services. The three built-in option schemas are managed by sf.
+// dependency services. The built-in option schemas are managed by sf.
 func syncModelInputs(model, out string) error {
 	in := sourceProtoPaths(model)
 	const imports = ".sf/schema-imports.json"
 	deps := filepath.Join(model, in.deps)
-	for _, file := range []string{"errors/errors.proto", "sf/v1/options.proto", "sf/arch/v2/arch.proto"} {
+	for _, file := range []string{errorsProto, archProto} {
 		if fileExists(filepath.Join(deps, file)) {
 			return fmt.Errorf("duplicate built-in schema %s in model imports", file)
 		}
@@ -39,16 +34,16 @@ func syncModelInputs(model, out string) error {
 	}
 	src := filepath.Join(model, in.api)
 	var skip func(string) bool
-	if in == rawModule || in == protoModule {
+	if in != standardProto {
 		skip = func(name string) bool { return skipSourceDir(src, name, out) }
 	}
-	if err := syncProtoFiles(src, out, protoPaths(out).api, schemaAPIInputs, skip); err != nil {
+	if err := syncProtoFiles(src, out, standardProto.api, schemaAPIInputs, skip); err != nil {
 		return err
 	}
 	if _, err := os.Stat(deps); os.IsNotExist(err) && !fileExists(filepath.Join(out, imports)) {
 		return nil
 	}
-	return syncProtoTree(deps, out, protoPaths(out).deps, imports)
+	return syncProtoTree(deps, out, standardProto.deps, imports)
 }
 
 func syncProtoTree(src, out, rel, manifest string) error {
@@ -92,7 +87,7 @@ func syncProtoFiles(src, out, rel, manifest string, skip func(string) bool) erro
 		}
 	} else if !os.IsNotExist(statErr) {
 		return statErr
-	} else if rel == protoPaths(out).api && (manifest != schemaAPIInputs || !hasCRUDModels(out)) {
+	} else if rel == standardProto.api && (manifest != schemaAPIInputs || !hasCRUDModels(out)) {
 		return fmt.Errorf("missing API source directory %s", src)
 	}
 	// An API path has one owner. Otherwise either source can delete it
@@ -124,6 +119,12 @@ func syncProtoFiles(src, out, rel, manifest string, skip func(string) bool) erro
 	if err != nil {
 		return err
 	}
+	return syncOwnedInputs(root, dest, os.DirFS(src), src, manifest, previous, current, next)
+}
+
+// Remove only files previously staged by this input set and unchanged since
+// that generation. Check every collision before publishing any changes.
+func syncOwnedInputs(root, dest *os.Root, src fs.FS, source, manifest string, previous, current, next map[string]string) error {
 	var stale []string
 	for path, sum := range current {
 		old, owned := previous[path]
@@ -133,21 +134,24 @@ func syncProtoFiles(src, out, rel, manifest string, skip func(string) bool) erro
 		}
 		if !owned || sum != old {
 			if manifest == crudContracts {
-				return fmt.Errorf("local edits in %s, reconcile with the source in %s", filepath.Join(out, rel, path), crudModels)
+				return fmt.Errorf("local edits in %s, reconcile with the source in %s", filepath.Join(dest.Name(), path), crudModels)
 			}
-			return fmt.Errorf("local edits in %s, reconcile them with %s before regenerating", filepath.Join(out, rel, path), src)
+			return fmt.Errorf("local edits in %s, reconcile them with %s before regenerating", filepath.Join(dest.Name(), path), source)
 		}
 		if !keep {
 			stale = append(stale, path)
 		}
 	}
-	// Only copy contracts. A README or helper in an input module must not
-	// replace a file owned by the generated application.
+	// In a standalone application proto/api can consist entirely of CRUD
+	// output. Losing the last model must not erase the last usable API.
+	if manifest == crudContracts && len(next) == 0 && len(stale) > 0 && len(stale) == len(current) {
+		return fmt.Errorf("empty model in %s: add a .proto file under proto/model/ or proto/api/ before generating", root.Name())
+	}
 	for path, sum := range next {
 		if current[path] == sum {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(src, path))
+		data, err := fs.ReadFile(src, path)
 		if err != nil {
 			return err
 		}
@@ -202,4 +206,95 @@ func protoDigests(tree fs.FS, skip func(string) bool) (map[string]string, error)
 		return err
 	})
 	return files, err
+}
+
+// A materialized app can be regenerated on its own. Keep only the declared
+// template inputs and data, using the same ownership checks as the API.
+func syncTemplateInputs(src, out string, cfg CodegenConfig) error {
+	const manifest = ".sf/template-inputs.json"
+	source, err := os.OpenRoot(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = source.Close() }()
+	dest, err := os.OpenRoot(out)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dest.Close() }()
+	previous, err := inputOwners(dest, manifest)
+	if err != nil {
+		return err
+	}
+	next := map[string]string{}
+	add := func(path string) error {
+		raw, err := source.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		next[path] = fmt.Sprintf("%x", sha256.Sum256(raw))
+		return nil
+	}
+	dirs := map[string]bool{cfg.TemplateDir: false}
+	for _, ct := range cfg.Custom {
+		if ct.TemplateDir != "" {
+			dirs[ct.TemplateDir] = true
+		}
+		for _, file := range []string{ct.Data, ct.DataSchema} {
+			if file != "" {
+				if err := add(file); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	for dir, required := range dirs {
+		if _, err := source.Stat(dir); os.IsNotExist(err) && !required {
+			continue
+		} else if err != nil {
+			return err
+		}
+		err := fs.WalkDir(source.FS(), dir, func(name string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			if !d.Type().IsRegular() || name == dir {
+				return fmt.Errorf("expected a template directory containing regular files, found %s", name)
+			}
+			if strings.HasSuffix(name, ".tmpl") || strings.HasSuffix(name, ".partial") {
+				return add(name)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if required {
+			if err := dest.MkdirAll(dir, 0755); err != nil {
+				return err
+			}
+		}
+	}
+	if len(previous)+len(next) == 0 {
+		return nil
+	}
+	current := maps.Clone(next)
+	maps.Copy(current, previous)
+	for file := range current {
+		raw, err := dest.ReadFile(file)
+		if os.IsNotExist(err) {
+			delete(current, file)
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		current[file] = fmt.Sprintf("%x", sha256.Sum256(raw))
+		// Matching local files can be used without claiming ownership. A
+		// later deletion at the source must leave those files untouched.
+		if _, owned := previous[file]; !owned && current[file] == next[file] {
+			delete(next, file)
+		}
+	}
+	return syncOwnedInputs(dest, dest, source.FS(), src, manifest, previous, current, next)
 }

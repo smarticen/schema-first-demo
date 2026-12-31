@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/samber/lo"
+
 	gen "example.com/wiki/internal/biz"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
 )
@@ -68,19 +70,12 @@ func (work *Workspace) previewIncoming(ctx context.Context, p *publicationPlan, 
 }
 
 func (work *Workspace) previewLinks(ctx context.Context, p *publicationPlan, page *gen.WikiPage, fields []*property, next *blueprint) error {
-	matched, err := work.visitMergeInputs(ctx, p, page, func(doc inputDocument) error {
+	return work.visitMergeInputs(ctx, p, page, lo.Ternary(next != nil, unresolvedPreview, ""), func(doc inputDocument) error {
 		if err := work.previewScopeLayout(ctx, p, doc.snap, next); err != nil {
 			return err
 		}
 		return p.verifyIncomingLinks(doc.snap, fields)
 	})
-	if err != nil {
-		return err
-	}
-	if next != nil && !matched {
-		return invalid(unresolvedPreview)
-	}
-	return nil
 }
 
 func (p *publicationPlan) verifyIncomingLinks(s Snapshot, fields []*property) error {
@@ -130,12 +125,11 @@ func previousSelection(page *gen.WikiPage, s Snapshot, key string) string {
 	if json.Unmarshal(page.AttributeFacts, &facts) != nil {
 		return ""
 	}
-	for _, fact := range facts {
-		if fact != nil && fact.Key == key && slices.Contains(fact.Evidence, fieldReference(s, key, nil)) {
-			return fact.Value
-		}
-	}
-	return ""
+	ref := fieldReference(s, key, nil)
+	fact, _ := lo.Find(facts, func(f *wiki.AttributeFact) bool {
+		return f != nil && f.Key == key && slices.Contains(f.Evidence, ref)
+	})
+	return lo.FromPtr(fact).Value
 }
 
 func (p *publicationPlan) sameSelection(before, after string) bool {

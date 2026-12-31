@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/go-kratos/kratos/v3/errors"
+	"github.com/samber/lo"
 )
 
 // The publication cursor also changes when a document is renamed, tagged
@@ -90,17 +91,9 @@ func effectiveCells(parent map[scopeCell]bool, rows []*scope, key string) map[sc
 	if len(rows) == 0 {
 		return parent
 	}
-	result := map[scopeCell]bool{}
-	inherit := false
-	for _, row := range rows {
-		cell := conditionCell(row, key)
-		if cell.state == "" {
-			inherit = true
-		} else {
-			result[cell] = true
-		}
-	}
-	if inherit {
+	result := lo.SliceToMap(rows, func(row *scope) (scopeCell, bool) { return conditionCell(row, key), true })
+	if result[scopeCell{}] {
+		delete(result, scopeCell{})
 		maps.Copy(result, parent)
 	}
 	return result

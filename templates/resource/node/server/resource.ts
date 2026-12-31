@@ -1,7 +1,7 @@
-import { type DescMessage, isMessage } from "@bufbuild/protobuf";
+import { isMessage } from "@bufbuild/protobuf";
 import { Code, ConnectError, type HandlerContext } from "@connectrpc/connect";
 import { Piscina } from "piscina";
-import { type ResourceRecord, ResourceSchema } from "../src/gen/resource.js";
+import type { ResourceRecord } from "../src/gen/resource.js";
 import { serviceError } from "../src/gen/sdk.js";
 import { driver } from "./gen/resource_sql.js";
 import { deadlineKey } from "./policy.js";
@@ -150,12 +150,9 @@ type StorageOptions = { database: string; resources?: ResourceDatabase };
 
 // A standalone caller owns its handle. The registry opens services in order
 // and closes the shared handle after all application handlers have drained.
-export async function openResource<D extends DescMessage = typeof ResourceSchema>(
-  source: string | StorageOptions,
-  schema?: D,
-) {
+export async function openResource<D extends Table["resource"]["schema"]>(source: string | StorageOptions, schema: D) {
   const options: StorageOptions = typeof source === "string" ? { database: source } : source;
-  const binding = tables.find(({ resource }) => resource.schema === (schema ?? ResourceSchema));
+  const binding = tables.find(({ resource }) => resource.schema === schema);
   if (!binding) throw new Error("Unknown resource schema");
   const table = binding;
   const { resource, columns } = table;

@@ -67,3 +67,9 @@ func validateBehavior(b *v2.BehaviorSpec) error {
 	}
 	return nil
 }
+
+// HasGoBehavior is shared by Go projection and capability reporting. Deployment
+// filtering is performed by the backend before selecting local cells.
+func (c *Cell) HasGoBehavior() bool {
+	return c.Behavior != nil && c.IsInput() && c.CodegenBoundary != v2.CodegenBoundary_CODEGEN_BOUNDARY_FULL_CUSTOM
+}

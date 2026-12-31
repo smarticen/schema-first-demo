@@ -9,7 +9,7 @@ import { callUnaryMethod } from "@connectrpc/connect-query";
 import { create } from "@bufbuild/protobuf";
 import { listSources } from "@gen/source/v1/source-SourceService_connectquery";
 import { listMetaSchemas } from "@gen/metaschema/v1/metaschema-MetaSchemaService_connectquery";
-import { views } from "@gen/views";
+import { readers, views } from "@gen/views";
 import { AccountSchema, SpaceSchema } from "@gen/space/v1/space_pb";
 import { WikiPageSchema } from "@gen/wiki/v1/wiki_pb";
 import { validate } from "@gen/pages/controls";
@@ -34,6 +34,7 @@ import {
   requireCurrentAccount,
 } from "../src/data/api";
 import { initial } from "../src/data/collaboration";
+import { reviewRole } from "../src/data/queryAccess";
 import { createVisit } from "../src/app/useViewDelivery";
 
 // Exercise the real browser transport, generated service bindings and Connect codec.
@@ -149,6 +150,65 @@ test("paged workspace views use the Connect methods and project only their colle
   assert.equal(page.nextPageToken, "more");
 });
 
+test("generated readers follow each page token without changing the caller's filters or signal", async (t) => {
+  const tokens: string[] = [];
+  serve(t, {
+    "metaschema.v1.MetaSchemaService": {
+      listMetaSchemas({ pageToken, pageSize, spaceId, filter }) {
+        assert.deepEqual([pageSize, spaceId, filter], [2, "s", "active"]);
+        tokens.push(pageToken);
+        return pageToken
+          ? { metaSchemas: [{ id: "c" }] }
+          : { metaSchemas: [{ id: "a" }, { id: "b" }], nextPageToken: "more" };
+      },
+    },
+  });
+  const unary = t.mock.method(transport, "unary");
+  const { signal } = new AbortController();
+  const input = Object.freeze(
+    create(listMetaSchemas.input, {
+      spaceId: "s",
+      filter: "active",
+      pageSize: 2,
+    }),
+  );
+  const rows = await readers.schemas(transport, input, { signal });
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ["a", "b", "c"],
+  );
+  assert.deepEqual(tokens, ["", "more"]);
+  assert.equal(input.pageToken, "");
+  for (const call of unary.mock.calls) assert.equal(call.arguments[1], signal);
+});
+
+test("a cycle of page tokens stops before any page is requested twice", async (t) => {
+  const tokens: string[] = [];
+  serve(t, {
+    "space.v1.SpaceService": {
+      listSpaces({ pageToken }) {
+        tokens.push(pageToken);
+        return { nextPageToken: pageToken === "one" ? "two" : "one" };
+      },
+    },
+  });
+  await assert.rejects(readers.spaces(transport, {}), /repeated page token/);
+  assert.deepEqual(tokens, ["", "one", "two"]);
+});
+
+test("disabled readers create isolated empty projections and skip the transport", async (t) => {
+  assert.deepEqual(Object.keys(readers), Object.keys(views));
+  const unary = t.mock.method(transport, "unary");
+  const input = { spaceId: "s" };
+  const disabled = { enabled: false };
+  assert.deepEqual(await readers.sources(transport, input, disabled), []);
+  const empty = await readers.directory(transport, input, disabled);
+  assert.deepEqual(empty, { groups: [], frequentEntities: [], total: 0 });
+  const again = await readers.directory(transport, input, disabled);
+  assert.notEqual(empty.groups, again.groups);
+  assert.equal(unary.mock.callCount(), 0);
+});
+
 test("workspace saves invalidate only committed views in the original visit", async (t) => {
   const visit = createVisit();
   const leave = visit.commit();
@@ -226,12 +286,16 @@ test("roles inherit grants without bypassing explicit RPC restrictions", () => {
 });
 
 test("workspace follows page tokens and does not load restricted sources for viewers", async (t) => {
+  const unary = t.mock.method(transport, "unary");
+  const { signal } = new AbortController();
   serve(t, {
     "space.v1.SpaceService": {
-      listSpaces: ({ pageToken }) =>
-        pageToken === ""
+      listSpaces({ pageToken, pageSize }) {
+        assert.equal(pageSize, 50);
+        return pageToken === ""
           ? { spaces: [{ id: "first" }], nextPageToken: "more" }
-          : { spaces: [{ id: "second" }] },
+          : { spaces: [{ id: "second" }] };
+      },
       listMembers: () => ({
         role: "viewer",
       }),
@@ -273,7 +337,13 @@ test("workspace follows page tokens and does not load restricted sources for vie
       role: "account",
     }),
     "second",
+    signal,
   );
+  assert.deepEqual(
+    unary.mock.calls.slice(0, 3).map((call) => call.arguments[0].name),
+    ["ListSpaces", "ListSpaces", "ListMembers"],
+  );
+  for (const call of unary.mock.calls) assert.equal(call.arguments[1], signal);
   assert.ok(workspace.pages);
   assert.equal(workspace.directory.total, 10000);
   assert.deepEqual(
@@ -291,6 +361,39 @@ test("workspace follows page tokens and does not load restricted sources for vie
     stamp(workspace.runs[0]?.startedAt),
     new Date(1700000000000).toLocaleString("zh-CN", { hour12: false }),
   );
+});
+
+test("a revoked membership blocks scoped reads and a pending invitation cannot restore it", async (t) => {
+  const unary = t.mock.method(transport, "unary");
+  let member = true;
+  serve(t, {
+    "space.v1.SpaceService": {
+      listSpaces: () => ({ spaces: [{ id: "a" }] }),
+      listMembers() {
+        member = false;
+        throw new ConnectError("revoked", Code.PermissionDenied);
+      },
+      mySpaces: () => ({
+        spaces: member ? [{ id: "a", role: "admin" }] : [],
+        invitations: [{ id: "a", role: "owner" }],
+      }),
+    },
+  });
+  const { signal } = new AbortController();
+  const account = create(AccountSchema, {
+    email: "member@example.test",
+    role: "account",
+  });
+  const review = () =>
+    reviewRole("a", () => readers.home(transport, {}, { signal }));
+  assert.equal(await review(), "admin");
+  await assert.rejects(load(account, "a", signal), /revoked/);
+  assert.equal(await review(), null);
+  assert.deepEqual(
+    unary.mock.calls.map((call) => call.arguments[0].name),
+    ["MySpaces", "ListSpaces", "ListMembers", "MySpaces"],
+  );
+  for (const call of unary.mock.calls) assert.equal(call.arguments[1], signal);
 });
 
 test("workspace grants require both the active membership and the RPC policy", async (t) => {

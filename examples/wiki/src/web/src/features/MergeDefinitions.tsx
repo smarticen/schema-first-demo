@@ -1,3 +1,4 @@
+import { ui } from "@gen/pages/actions";
 import { orderedProperty } from "@gen/wiki/rules";
 import type { MetaSchema } from "@gen/metaschema/v1/metaschema_pb";
 import { ArrowDownToLine } from "lucide-react";
@@ -28,13 +29,9 @@ export function MergeDefinitions({ source, current, patch }: Props) {
             可沿用 {plan.questions} 个问题、{plan.sets}{" "}
             份清单和相关条件。加入草稿后仍需预览并保存。
           </p>
-          <button
-            type="button"
-            className="plain-action"
-            onClick={() => plan.patch && patch(plan.patch)}
-          >
-            <ArrowDownToLine size={15} /> 沿用问题与清单
-          </button>
+          {ui.plain("沿用问题与清单", () => plan.patch && patch(plan.patch), {
+            icon: ArrowDownToLine,
+          })}
         </>
       ) : (
         <p>原有问题和清单已在当前蓝图中，请核对合并后的条件。</p>

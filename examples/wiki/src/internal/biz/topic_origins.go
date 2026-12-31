@@ -34,14 +34,12 @@ func recordName(s Snapshot) string {
 // Address slugs may have the same spelling. Only tagged identity keys
 // distinguish an automatically assigned event from a declared business ID.
 func topicSlugLabel(key string) string {
-	switch {
-	case strings.HasPrefix(key, eventOrigin):
-		return "event:" + strings.TrimPrefix(key, eventOrigin)
-	case strings.HasPrefix(key, declaredOrigin):
-		return "event:" + strings.TrimPrefix(key, declaredOrigin)
-	default:
-		return strings.TrimPrefix(key, entityOrigin)
+	for _, prefix := range []string{eventOrigin, declaredOrigin} {
+		if suffix, ok := strings.CutPrefix(key, prefix); ok {
+			return "event:" + suffix
+		}
 	}
+	return strings.TrimPrefix(key, entityOrigin)
 }
 
 // The public key and title can change. An unchanged published observation

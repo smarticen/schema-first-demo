@@ -69,8 +69,8 @@ func TestGoBindingsCurrent(t *testing.T) {
 	actual := os.DirFS("../gen/go")
 	want := bindings(t, expected)
 	got := bindings(t, actual)
-	if len(want) != 3 {
-		t.Fatalf("expected bindings for sf.v1, sf.arch.v2 and errors, got %d", len(want))
+	if len(want) != 2 {
+		t.Fatalf("expected bindings for sf.arch.v2 and errors, got %d", len(want))
 	}
 	for name, data := range want {
 		if !bytes.Equal(data, got[name]) {

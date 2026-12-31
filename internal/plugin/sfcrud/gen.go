@@ -71,7 +71,7 @@ func Generate(gen *protogen.Plugin, override string) error {
 	}
 	var contracts []Contract
 	if len(roles.Roles) != 0 {
-		body, err := codegen.RenderTemplate(override, "roles.proto.tmpl", roles)
+		body, err := codegen.RenderTemplate(override, "proto/roles.proto.tmpl", roles)
 		if err != nil {
 			return err
 		}

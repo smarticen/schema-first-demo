@@ -7,6 +7,10 @@ import {
 import type { Text } from "yjs";
 import { trackSelection } from "../data/blockEditing";
 
+export function composingKey(event: KeyboardEvent) {
+  return event.isComposing || event.keyCode === 229;
+}
+
 // The browser has already changed the control at this point. An unrelated
 // render (for example, peer presence) can restore its old controlled value
 // before React's bubbling onChange reads it. Apply each native input during

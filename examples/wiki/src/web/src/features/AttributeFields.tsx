@@ -11,7 +11,7 @@ import {
   selectedPoint,
   type AttributeRow,
 } from "../data/attributeValues";
-import { reorder, updateAt } from "../data/orderDraft";
+import { bind, editRows, suggestions, topicNames } from "./draftFields";
 import { choiceTitles } from "../data/questionTitle";
 import { OwnerPicker } from "./OrderedSets";
 import { linkedTopic } from "../data/relationKeys";
@@ -25,17 +25,6 @@ type Props = {
   pages: PageListing[];
   set: (key: string, value: string) => void;
 };
-
-function suggestions(field: PropertyDef, types: MetaSchema[]) {
-  if (propertyControl(field.valueType) === "relation") {
-    const target = types.find((t) => t.id === field.targetType);
-    return (target?.instanceList || "")
-      .split("\n")
-      .map((v) => v.split("|")[0] || "")
-      .filter(Boolean);
-  }
-  return field.options.split("\n").filter(Boolean);
-}
 
 function Attribute({
   item,
@@ -56,8 +45,14 @@ function Attribute({
   );
   const sources = relation ? attributeValues(item.values[relation.key]) : [];
   const listId = "choices-" + item.key + field.key;
-  const choices = suggestions(field, types);
-  const store = (next: AttributeRow[]) => set(field.key, packValues(next));
+  const choices =
+    control === "relation"
+      ? topicNames(types.find((t) => t.id === field.targetType))
+      : field.options.split("\n").filter(Boolean);
+  const edits = editRows<AttributeRow>(rows, (next) =>
+    set(field.key, packValues(next)),
+  );
+  const picker = { space: schema.spaceId, pages, types };
   return (
     <section className="attribute-input" aria-label={title}>
       <span>
@@ -70,43 +65,34 @@ function Attribute({
           control === "relation"
             ? linkedTopic(row.value, field.targetType, pages)
             : "";
-        const edit = (next: AttributeRow) => store(updateAt(rows, i, next));
+        const { replace: edit, remove, patch } = edits.at(i);
         const paired = relation && (sources.length > 1 || !!row.owner);
         const label = title + (rows.length > 1 ? " " + (i + 1) : "");
         return (
           <div className="attribute-pair" key={i}>
             {paired && (
               <OwnerPicker
-                space={schema.spaceId}
+                {...picker}
                 id={row.owner || ""}
-                pages={pages}
-                pick={(owner) => edit({ ...row, owner })}
-                locked={false}
-                types={types}
+                pick={(owner) => patch({ owner })}
                 targetType={relation.targetType}
               />
             )}
             {control === "relation" && (
               <OwnerPicker
-                space={schema.spaceId}
+                {...picker}
                 label={label + " · 从目录选择"}
                 placeholder="从目录选择"
                 id={linked}
-                pages={pages}
-                types={types}
                 targetType={field.targetType}
                 pick={(value) => edit({ value })}
-                locked={false}
-                identify={true}
+                identify
               />
             )}
             {ordered ? (
               <MemberField
-                field={field}
+                {...{ field, types, pages, label }}
                 model={schema}
-                types={types}
-                pages={pages}
-                label={label}
                 value={selected}
                 placeholder="选择对象、分支和成员"
                 original={row.value}
@@ -119,7 +105,6 @@ function Attribute({
                   className="input grow"
                   type={control === "date" ? "date" : "text"}
                   list={choices.length ? listId : undefined}
-                  value={row.value}
                   placeholder={
                     control === "relation"
                       ? "页面名称或别名"
@@ -127,33 +112,22 @@ function Attribute({
                         ? "每项单独填写"
                         : "填写原值"
                   }
-                  onChange={(e) => edit({ ...row, value: e.target.value })}
+                  {...bind(row.value, (value) => patch({ value }))}
                 />
               )
             )}
             {(rows.length > 1 || row.owner || row.point || linked) && (
-              <RemoveRow
-                icon={X}
-
-                label={"移除" + label}
-                onClick={() => store(reorder(rows, i))}
-              />
+              <RemoveRow icon={X} label={"移除" + label} onClick={remove} />
             )}
           </div>
         );
       })}
-      {!!choices.length && (
-        <datalist id={listId}>
-          {choices.map((v) => (
-            <option key={v} value={v} />
-          ))}
-        </datalist>
-      )}
+      {!!choices.length && suggestions(listId, choices)}
       {field.multiple && (
         <AddRow
           size={14}
           disabled={rows.some((row) => !row.value.trim())}
-          onClick={() => store([...rows, { value: "" }])}
+          onClick={() => edits.insert({ value: "" })}
         >
           添加一项
         </AddRow>

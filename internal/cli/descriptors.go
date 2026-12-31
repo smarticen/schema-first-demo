@@ -9,6 +9,10 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
+// A command may reserve stdout for a machine-readable result. Keep tool
+// diagnostics separate without redirecting process-wide file descriptors.
+type modelRunner func(dir string, env []string, name string, args ...string) error
+
 const apiDescriptorFile = ".sf/api.binpb"
 
 func buildAPIDescriptors(root string, env []string) (*descriptorpb.FileDescriptorSet, error) {
@@ -32,7 +36,11 @@ type descriptorSnapshot struct {
 }
 
 func compileSnapshot(root string, env []string, path string) (descriptorSnapshot, error) {
-	if err := runCmd(root, env, "buf", "build", protoPaths(root).api, "--as-file-descriptor-set", "-o", path); err != nil {
+	return modelRunner(runCmd).compileSnapshot(root, env, path)
+}
+
+func (run modelRunner) compileSnapshot(root string, env []string, path string) (descriptorSnapshot, error) {
+	if err := run(root, env, "buf", "build", standardProto.api, "--as-file-descriptor-set", "-o", path); err != nil {
 		return descriptorSnapshot{}, err
 	}
 	return readSnapshot(path)
@@ -63,6 +71,10 @@ func prepareAPIWorkspace(root, module string) error {
 
 // The lint, inference, and generation paths compile the same Buf workspace.
 func prepareModelWorkspace(root string, cfg *ProjectConfig, env []string) error {
+	return modelRunner(runCmd).prepareModelWorkspace(root, cfg, env)
+}
+
+func (run modelRunner) prepareModelWorkspace(root string, cfg *ProjectConfig, env []string) error {
 	if cfg.plan().NodeServer() {
 		if err := prepareAPIWorkspace(root, "generated.local"); err != nil {
 			return err
@@ -72,15 +84,10 @@ func prepareModelWorkspace(root string, cfg *ProjectConfig, env []string) error 
 			return err
 		}
 	}
-	if fileExists(filepath.Join(root, "buf.yaml")) {
-		if _, err := EnsureBufProtovalidateDep(root); err != nil {
+	if fileExists(filepath.Join(root, "buf.yaml")) && bufLockNeedsUpdate(root) {
+		if err := run(root, env, "buf", "dep", "update"); err != nil {
 			return err
 		}
 	}
-	if bufLockNeedsUpdate(root) {
-		if err := runCmd(root, env, "buf", "dep", "update"); err != nil {
-			return err
-		}
-	}
-	return expandCRUDModels(root, cfg, env)
+	return run.expandCRUDModels(root, cfg, env)
 }

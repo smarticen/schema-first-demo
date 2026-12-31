@@ -395,3 +395,16 @@ func TestDirectorySummarizesCurrentEntities(t *testing.T) {
 	hold(target.PageKey)
 	brief(0)
 }
+
+func TestDeliveryRequiresReadablePermissionEpoch(t *testing.T) {
+	s := example(t)
+	ctx, token, _ := s.editorSession()
+	request := &pb.BrowseDirectoryRequest{SpaceId: s.space}
+	grant := s.accountRequest(token, request)
+	checkCall(t, checkDelivery(s.work, grant, request.ProtoReflect()))
+	_, err := s.db.ExecContext(ctx, "DELETE FROM publication_fences WHERE space_id=?", s.space)
+	checkCall(t, err)
+	if err := checkDelivery(s.work, grant, request.ProtoReflect()); kerrors.Code(err) != 403 {
+		t.Fatalf("missing permission snapshot yielded %v", err)
+	}
+}

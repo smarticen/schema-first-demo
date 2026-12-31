@@ -13,6 +13,7 @@ coverage.*
 !formal/lean/SfCore/Coverage.lean
 
 # Tooling & runtime caches
+.sf-build-*/
 .sf/
 .cache/
 tmp/

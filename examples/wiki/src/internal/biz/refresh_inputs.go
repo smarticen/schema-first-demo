@@ -60,7 +60,6 @@ func (work *Workspace) mustRetry(ctx context.Context, run *Run) (bool, error) {
 			return true, nil
 		}
 	}
-	missing := false
-	err = readRows(work.store.Q(ctx).UnindexedCurrent(ctx, run.Space)).each(func(string) error { missing = true; return nil })
-	return missing, err
+	missing, err := work.store.Q(ctx).UnindexedCurrent(ctx, run.Space)
+	return len(missing) != 0, err
 }

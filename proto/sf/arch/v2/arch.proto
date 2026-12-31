@@ -7,7 +7,6 @@ import "google/protobuf/descriptor.proto";
 // Compile-time universal architecture metamodel options (SF-Core / sf.arch.v2).
 // Language-agnostic and runtime-lock-in-free: generated apps only depend on
 // standard open-source libraries for their chosen target language.
-// Extension numbers 51001..51006 intentionally avoid collision with sf.v1 (50001..50004).
 option go_package = "schema-first-demo/gen/go/sf/arch/v2;sfarchv2";
 option java_multiple_files = true;
 option java_package = "dev.sf.arch.v2";
@@ -295,8 +294,22 @@ message BehaviorSpec {
   repeated TransitionSpec transitions = 4;
 }
 
+// Capabilities the cell can request from its host. The contract does not
+// prescribe call order, credentials, transport URLs or a retry program.
+message EffectRequirements {
+  // Fully qualified unary methods, e.g. audit.v1.Log.Append. Local providers
+  // must be internal. Imported public services require explicit gRPC channels.
+  // A local append-only writer returns an acknowledgement, not an RPC response.
+  repeated string rpc = 1;
+  // Text/image batches in, one numeric vector per item out. Providers are
+  // selected at deployment, without changing the consumer's signature.
+  bool embeddings = 2;
+}
+
 // Component / Cell specification extending google.protobuf.ServiceOptions.
 message CellOptions {
+  // Unique across the architecture. Defaults to the fully qualified protobuf
+  // service name. Service references use their own naming rules.
   string cell_id = 1;
   string domain = 2;
   string owner = 3;
@@ -312,6 +325,8 @@ message CellOptions {
   repeated string consumes_events = 13;
   map<string, string> meta = 14;
   BehaviorSpec behavior = 15;
+  PipelineDispatchSpec pipeline_dispatch = 16;
+  EffectRequirements needs = 17;
 }
 
 // ============================================================================
@@ -354,6 +369,23 @@ message PolicySpec {
   string compensation_method = 9; // Short or fully qualified RPC in this service
 }
 
+// A unary read can reuse existing RPC implementations. Choose exactly one
+// shape. Every referenced method must declare NO_SIDE_EFFECTS.
+message QueryComposition {
+  message Branch {
+    string field = 1; // Singular message field on the result.
+    string rpc = 2; // Fully qualified provider method.
+  }
+
+  // A single method forwards the request. Adjacent methods must agree on
+  // the exact Protobuf message type. No intermediate transport or queue.
+  repeated string chain = 1;
+  // Independent reads share the input type and fill disjoint result fields.
+  repeated Branch join = 2;
+  // Maximum concurrent calls per join. Omitted or one executes inline.
+  uint32 parallelism = 3;
+}
+
 // Logical behavior of a public unary RPC. Scope comes from policy.auth.scope_field.
 message OperationSpec {
   enum Kind {
@@ -371,6 +403,8 @@ message OperationSpec {
   repeated string invalidates = 4;
   // Top-level response field names projected by the view.
   repeated string projection = 5;
+  // Optional executable query. Providers are included in the cell's needs.
+  QueryComposition compose = 6;
 }
 
 // Method-level port & interaction metadata extending google.protobuf.MethodOptions.
@@ -478,8 +512,20 @@ message FieldBackfill {
   }
 }
 
+// Bind one single-writer instance to an existing local, typed pipeline.
+// Its input triggers event. The result triggers on_success or on_failure.
+// Allowing event again while running explicitly supersedes the previous
+// result. This in-process adapter provides neither persistence nor replay.
+message PipelineDispatchSpec {
+  string pipeline = 1;   // Fully qualified entry service of the pipeline
+  string event = 2;
+  string on_success = 3;
+  string on_failure = 4;
+  uint32 timeout_ms = 5;
+}
+
 // ============================================================================
-// Protobuf Extensions (51001..51006, disjoint from sf.v1 50001..50004)
+// Protobuf Extensions (51001..51006)
 // ============================================================================
 
 extend google.protobuf.ServiceOptions {

@@ -22,6 +22,8 @@ func TestOperationDelivery(t *testing.T) {
 		method := &pb.MethodDescriptorProto{Name: proto.String(name), InputType: proto.String(".article.v1.PingRequest"), OutputType: proto.String(".article.v1.PingResponse"), Options: &pb.MethodOptions{}}
 		if name != "Public" {
 			proto.SetExtension(method.Options, v2.E_Port, &v2.PortOptions{Operation: &v2.OperationSpec{Kind: v2.OperationSpec_KIND_QUERY, DeliveryGuard: "CheckRead"}})
+		} else {
+			proto.SetExtension(method.Options, v2.E_Port, &v2.PortOptions{Policy: &v2.PolicySpec{Auth: &v2.AuthPolicySpec{Public: true}}})
 		}
 		svc.Method = append(svc.Method, method)
 	}

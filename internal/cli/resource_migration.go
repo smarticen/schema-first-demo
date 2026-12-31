@@ -47,7 +47,7 @@ func resourceMigration(project string, cfg *ProjectConfig, table string, fields 
 	}
 
 	override := modelTemplateDir(project, cfg)
-	body, err := codegen.RenderTemplate(override, "resource_migration.sql.tmpl", resourceSpec{Table: table, Fields: fields, SoftDelete: softDelete})
+	body, err := codegen.RenderTemplate(override, "sql/resource_migration.sql.tmpl", resourceSpec{Table: table, Fields: fields, SoftDelete: softDelete})
 	if err != nil {
 		return resourceFile{}, err
 	}
@@ -138,14 +138,6 @@ func createResourceFiles(project string, files []resourceFile) (err error) {
 		if err := errors.Join(writeErr, f.Close()); err != nil {
 			return err
 		}
-	}
-	if info, err := root.Lstat("buf.yaml"); err == nil && !info.Mode().IsRegular() {
-		return fmt.Errorf("buf.yaml must be a regular file")
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if _, err := EnsureBufProtovalidateDep(project); err != nil {
-		return err
 	}
 	for _, file := range files {
 		fmt.Printf("[ADD] created %s\n", file.path)

@@ -112,3 +112,33 @@ func TestOperationProviders(t *testing.T) {
 	arch.Operations = arch.Operations[1:]
 	check(Go, false)
 }
+
+func TestCommandFormsRequireLocalFullStackCommand(t *testing.T) {
+	for _, target := range []string{Go, TypeScript, FullStack} {
+		p := Lookup(target)
+		local := &archir.Cell{FullName: "fleet.Sensor", Deployment: archir.DeploymentSpec{Language: p.Language}}
+		remote := &archir.Cell{FullName: "fleet.Remote", Deployment: archir.DeploymentSpec{Language: v2.TargetLanguage_TARGET_LANGUAGE_JAVA}}
+		arch := &archir.Architecture{
+			Cells:          []*archir.Cell{local, remote},
+			CellByFullName: map[string]*archir.Cell{local.FullName: local, remote.FullName: remote},
+			Operations: []archir.Operation{
+				{Service: local.FullName, Method: "Read", Kind: "query"},
+				{Service: local.FullName, Method: "Reset", Kind: "command"},
+				{Service: remote.FullName, Method: "Remove", Kind: "command"},
+			},
+		}
+		forms := map[string]Support{}
+		for _, c := range p.Capabilities(arch) {
+			if c.Feature == "command-form" {
+				forms[c.Subject] = c.Support
+			}
+		}
+		want := map[string]Support{}
+		if target == FullStack {
+			want["/fleet.Sensor/Reset"] = Generated
+		}
+		if !maps.Equal(forms, want) {
+			t.Fatalf("%s command forms: got %v, want %v", target, forms, want)
+		}
+	}
+}

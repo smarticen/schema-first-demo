@@ -83,7 +83,7 @@ func readGoBufPlan(root, target string) (goBufPlan, error) {
 
 // Only the standard generators inherit the application's Go mappings.
 // Explicit per-plugin options and unrelated generators are left intact.
-func (plan goBufPlan) render(root, exe, module string, fds *descriptorpb.FileDescriptorSet) ([]byte, error) {
+func (plan goBufPlan) render(root, exe, module, templateDir string, fds *descriptorpb.FileDescriptorSet) ([]byte, error) {
 	if plan.config == nil {
 		var err error
 		if plan, err = readGoBufPlan(root, targetGo); err != nil {
@@ -98,14 +98,22 @@ func (plan goBufPlan) render(root, exe, module string, fds *descriptorpb.FileDes
 	for _, item := range plan.config["plugins"].([]any) {
 		plugin := item.(map[string]any)
 		name := goPluginName(plugin)
-		if cmd, ok := plugin["local"].([]any); ok && len(cmd) >= 2 && cmd[0] == "sf" && cmd[1] == "_plugin" {
+		policy := name == "protoc-gen-sf-policy"
+		if cmd, ok := plugin["local"].([]any); ok && len(cmd) >= 3 && cmd[0] == "sf" && cmd[1] == "_plugin" {
+			policy = cmd[2] == "policy"
 			cmd[0] = exe
+		}
+		if policy && templateDir != "" {
+			opts := pluginOptions(plugin["opt"])
+			if !hasPluginOption(opts, "dir") {
+				plugin["opt"] = append(opts, "dir="+templateDir)
+			}
 		}
 		if len(mappings) == 0 {
 			continue
 		}
 		switch name {
-		case "sf", "protoc-gen-go", "protoc-gen-go-grpc", "protoc-gen-go-http", "protoc-gen-go-errors", "protoc-gen-openapi", "protoc-gen-connect-go":
+		case "sf", "protoc-gen-sf-policy", "protoc-gen-go", "protoc-gen-go-grpc", "protoc-gen-go-http", "protoc-gen-go-errors", "protoc-gen-openapi", "protoc-gen-connect-go":
 			opts := pluginOptions(plugin["opt"])
 			explicit := opts
 			for _, mapping := range mappings {

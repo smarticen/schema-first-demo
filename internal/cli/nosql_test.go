@@ -57,10 +57,10 @@ func TestSchemaWithoutSQL(t *testing.T) {
 	project, output := t.TempDir(), t.TempDir()
 	cfg := echoConfig + "codegen:\n  business_dir: application\n"
 	writeEchoFile(t, project, "sf.yaml", cfg)
-	writeEchoFile(t, project, "schema/api/echo/v1/echo.proto", echoProto)
+	writeEchoFile(t, project, "proto/api/echo/v1/echo.proto", echoProto)
 	// Imported modules can include unrelated, non-Go contracts. They must
 	// not be inputs to app plugins (or overwrite the OpenAPI document).
-	writeEchoFile(t, project, "third_party/remote/v1/remote.proto", `syntax = "proto3";
+	writeEchoFile(t, project, "proto/third_party/remote/v1/remote.proto", `syntax = "proto3";
 package remote.v1;
 message Extra {}
 service UnusedService { rpc Get(Extra) returns (Extra); }
@@ -107,7 +107,7 @@ func main(){bootstrap.Run(biz.Build,nil)}
 			}
 		}
 	}
-	for _, rel := range []string{"sf.yaml", "proto", "schema", "integration", "api/sf/v1/options.pb.go", "application", "internal/biz/application.go"} {
+	for _, rel := range []string{"sf.yaml", "proto", "schema", "integration", "application", "internal/biz/application.go"} {
 		if _, err := os.Lstat(filepath.Join(output, rel)); !os.IsNotExist(err) {
 			t.Errorf("unexpected application input in output: %s", rel)
 		}
@@ -135,18 +135,19 @@ message Entries { repeated Entry entries = 1; }`
 		{"state", strings.Replace(echoProto, `cell_id: "echo"`, `cell_id: "echo" state: {durability: {storage_ref: "db:items"}}`, 1), "", "db:items"},
 		{"transaction", strings.Replace(echoProto, "policy: {", `policy: { transaction: "tx"`, 1), "", "transaction"},
 		{"crud", echoProto + crud, "", "CRUD"},
-		{"queries", echoProto, "application: Application\nqueries: {All: 'SELECT 1'}\n", "queries"},
-		{"scopes", echoProto, "application: Application\nscopes: {Echo: Tenant}\n", "scopes"},
+		{"sqlc", echoProto, "application: Application\nsqlc: true\n", "sqlc bindings require an application source with a database"},
+		{"scopes", echoProto, "application: Application\nscopes: {Echo: Tenant}\n", "bindings.scopes requires sqlc: true"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			project := t.TempDir()
 			writeEchoFile(t, project, "sf.yaml", echoConfig+"db: none\n")
-			writeEchoFile(t, project, "schema/api/echo/v1/echo.proto", tc.proto)
+			writeEchoFile(t, project, "proto/api/echo/v1/echo.proto", tc.proto)
 			if tc.binding != "" {
 				writeEchoFile(t, project, "schema/bindings/app.yaml", tc.binding)
 			}
 			err := cli.Lint(project, false)
-			if err == nil || !strings.Contains(err.Error(), tc.expected) || !strings.Contains(err.Error(), "db: none") {
+			// Bindings are checked while staging SQL, before linting service contracts.
+			if err == nil || !strings.Contains(err.Error(), tc.expected) || (tc.binding == "" && !strings.Contains(err.Error(), "db: none")) {
 				t.Fatalf("expected db: none to reject %s: %v", tc.name, err)
 			}
 		})
@@ -155,10 +156,10 @@ message Entries { repeated Entry entries = 1; }`
 
 func TestStorageInferenceKeepsExistingSQL(t *testing.T) {
 	project := t.TempDir()
-	writeEchoFile(t, project, "schema/api/echo/v1/echo.proto", echoProto)
+	writeEchoFile(t, project, "proto/api/echo/v1/echo.proto", echoProto)
 	// Imported modules can include unrelated, non-Go contracts. They must
 	// not be inputs to app plugins (or overwrite the OpenAPI document).
-	writeEchoFile(t, project, "third_party/remote/v1/remote.proto", `syntax = "proto3";
+	writeEchoFile(t, project, "proto/third_party/remote/v1/remote.proto", `syntax = "proto3";
 package remote.v1;
 message Extra {}
 service UnusedService { rpc Get(Extra) returns (Extra); }

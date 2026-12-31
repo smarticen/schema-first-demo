@@ -1,9 +1,12 @@
 package biz
 
 import (
-	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
 	"maps"
 	"slices"
+
+	"github.com/samber/lo"
+
+	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
 )
 
 // Query text ranks references. Extra structured selectors are hard
@@ -27,15 +30,8 @@ func (q *searchSet) matchesFact(c *factCatalog, k factKey) bool {
 // A member is a typed point. A label alone has neither its identity nor
 // its order revision. Only literal conditions can match a raw quotation.
 func (c *factCatalog) literalConditions(k factKey) map[string]string {
-	literal := map[string]string{}
-	for _, d := range k.Axes {
-		literal[d.Id] = d.Value
-	}
-	if k.Primary.Kind == "text" {
-		def, _ := c.Question(k.Question)
-		literal[def.PrimaryField] = k.Primary.Text
-	}
-	return literal
+	def, _ := c.Question(k.Question)
+	return maps.Collect(k.literalTerms(def))
 }
 
 func (q *searchSet) factOwner(c *factCatalog, k factKey, want string) bool {
@@ -105,11 +101,6 @@ func (q *searchSet) restrictToDecision(d *retrieve.FactDecision) {
 		if d.Status != "certain" || h.Coverage != "covered" || isDeclaration(h.Snippet) {
 			return true
 		}
-		for _, ref := range h.CitationIds {
-			if !slices.Contains(d.Evidence, ref) {
-				return true
-			}
-		}
-		return len(h.CitationIds) == 0
+		return len(h.CitationIds) == 0 || !lo.Every(d.Evidence, h.CitationIds)
 	})
 }

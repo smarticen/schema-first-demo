@@ -3,7 +3,7 @@ name: {{.Name}}
 {{end}}go_module: {{.GoModule}}
 db: {{.DB}}
 codegen:
-  # Override any built-in codegen template by placing a file with the same name here
+  # Preserve target paths for built-in overrides, e.g. .sf/templates/go/biz.go.tmpl
   # (run `sf template export` to copy defaults into .sf/templates).
   template_dir: .sf/templates
   # Optional custom template directories rendered during `sf generate` (supports __service__ expansion).

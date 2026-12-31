@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"math"
@@ -9,7 +10,9 @@ import (
 	"strconv"
 	"strings"
 
+	gen "example.com/wiki/internal/biz"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
+	"github.com/samber/lo"
 )
 
 // Classification is opt-in even on installations using a retrieval encoder.
@@ -38,11 +41,12 @@ func configuredSelector(threshold string) *typeSelector {
 	if value == "" {
 		return nil
 	}
-	gap := strings.TrimSpace(os.Getenv("WIKI_CLASSIFY_GAP"))
-	if gap == "" {
-		gap = "0.08"
-	}
+	gap := cmp.Or(strings.TrimSpace(os.Getenv("WIKI_CLASSIFY_GAP")), "0.08")
 	return &typeSelector{model: deploymentEncoder(), minimum: positiveScore(value), gap: positiveScore(gap)}
+}
+
+func (r *typeSelector) configured() bool {
+	return r.model != nil && r.minimum > 0 && r.gap > 0
 }
 
 func positiveScore(value string) int {
@@ -62,16 +66,12 @@ func (p *publicationPlan) queueSelection(s Snapshot, previous Publication, skip 
 	if !p.inventory.ordinaryText(s) {
 		return false
 	}
-	u := unclassified{snap: s, skip: skip}
-	for _, id := range slices.Sorted(maps.Keys(p.schema.queued)) {
-		if p.mayClassify(s, previous, p.schema.queued[id]) {
-			u.candidates = append(u.candidates, id)
-		}
-	}
-	if len(u.candidates) == 0 {
+	ids := lo.FilterKeys(p.schema.queued, func(_ string, t *blueprint) bool { return p.mayClassify(s, previous, t) })
+	if len(ids) == 0 {
 		return false
 	}
-	p.selector.pending = append(p.selector.pending, u)
+	slices.Sort(ids)
+	p.selector.pending = append(p.selector.pending, unclassified{s, ids, skip})
 	return true
 }
 
@@ -105,55 +105,40 @@ func (p *publicationPlan) checkSelection(ctx context.Context, work *Workspace) e
 	if err := work.check(ctx, p.space); err != nil {
 		return err
 	}
-	var generation, inputs, permissions int64
-	cutEpochsRow, err := work.store.Q(ctx).CutEpochs(ctx, p.space)
+	cut, err := work.cut(ctx, p.space)
 	if err != nil {
 		return err
 	}
-	generation = cutEpochsRow.Generation
-	inputs = cutEpochsRow.InputGeneration
-	permissions = cutEpochsRow.PermissionEpoch
-	if generation != p.generation || inputs != p.inputs || permissions != p.access {
+	if cut.Generation != p.generation || cut.Inputs != p.inputs || cut.Permission != p.access {
 		return invalid("归类期间原稿、发布或权限已改变，请重试")
 	}
 	return nil
 }
 
-func (p *publicationPlan) encodeChoices(ctx context.Context, work *Workspace, model *encoder, inputs []sample) ([][]float64, error) {
-	if err := p.checkSelection(ctx, work); err != nil {
-		return nil, err
-	}
-	child, cancel := context.WithTimeout(ctx, model.batchTimeout)
-	defer cancel()
-	vectors, err := model.encode(child, inputs)
-	if err != nil {
-		return nil, invalid("自动归类暂不可用，原件已保留。请核对模型并重试")
-	}
-	return vectors, p.checkSelection(ctx, work)
-}
-
-func (p *publicationPlan) typeVectors(ctx context.Context, work *Workspace) (map[string][]float64, error) {
-	profiles := map[string][]float64{}
-	for _, request := range p.selector.pending {
-		for _, id := range request.candidates {
-			profiles[id] = nil
-		}
-	}
-	for batch := range slices.Chunk(slices.Sorted(maps.Keys(profiles)), 8) {
-		var inputs []sample
-		for _, id := range batch {
-			t := p.schema.queued[id]
-			inputs = append(inputs, sample{Text: t.Title + "\n" + t.Hint})
-		}
-		vectors, err := p.encodeChoices(ctx, work, p.selector.model, inputs)
-		if err != nil {
+func (p *publicationPlan) choices(ctx context.Context, work *Workspace, model *encoder) func([]sample) ([][]float64, error) {
+	return func(inputs []sample) ([][]float64, error) {
+		if err := p.checkSelection(ctx, work); err != nil {
 			return nil, err
 		}
-		for i, id := range batch {
-			profiles[id] = vectors[i]
+		child, cancel := context.WithTimeout(ctx, model.batchTimeout)
+		defer cancel()
+		vectors, err := model.Embed(child, gen.EmbeddingSimilarity, inputs)
+		if err != nil {
+			return nil, invalid("自动归类暂不可用，原件已保留。请核对模型并重试")
 		}
+		return vectors, p.checkSelection(ctx, work)
 	}
-	return profiles, nil
+}
+
+func encodeProfiles[T any](ctx context.Context, work *Workspace, p *publicationPlan, model *encoder, candidates map[string]T, text func(T) string) (map[string][]float64, error) {
+	profiles := make(map[string][]float64, len(candidates))
+	err := gen.BatchEmbeddings(ctx, slices.Sorted(maps.Keys(candidates)), func(key string) (sample, error) {
+		return sample{Text: text(candidates[key])}, nil
+	}, p.choices(ctx, work, model), func(key string, v []float64, _ int) error {
+		profiles[key] = v
+		return nil
+	})
+	return profiles, err
 }
 
 func (p *publicationPlan) applySelections(ctx context.Context, work *Workspace) error {
@@ -161,41 +146,30 @@ func (p *publicationPlan) applySelections(ctx context.Context, work *Workspace) 
 	if r == nil || len(r.pending) == 0 {
 		return nil
 	}
-	if r.model == nil || r.minimum == 0 || r.gap == 0 {
+	if !r.configured() {
 		return invalid("请配置归类模型、最低分和正数分差，或清空 WIKI_CLASSIFY_MIN 停用自动归类")
 	}
-	profiles, err := p.typeVectors(ctx, work)
-	if err != nil {
-		return err
-	}
-	for batch := range slices.Chunk(r.pending, 8) {
-		if err := p.selectBatch(ctx, work, profiles, batch); err != nil {
-			return err
+	candidates := definitions{}
+	for _, request := range r.pending {
+		for _, id := range request.candidates {
+			candidates[id] = p.schema.queued[id]
 		}
 	}
-	return nil
-}
-
-func (p *publicationPlan) selectBatch(ctx context.Context, work *Workspace, profiles map[string][]float64, batch []unclassified) error {
-	var inputs []sample
-	for _, u := range batch {
-		s := u.snap
-		inputs = append(inputs, sample{Text: s.Name + "\n" + routingExcerpt(s.Content)})
-	}
-	vectors, err := p.encodeChoices(ctx, work, p.selector.model, inputs)
+	profiles, err := encodeProfiles(ctx, work, p, r.model, candidates, func(t *blueprint) string {
+		return t.Title + "\n" + t.Hint
+	})
 	if err != nil {
 		return err
 	}
-	for i, u := range batch {
-		id, err := p.selector.choose(u.candidates, profiles, vectors[i])
+	return gen.BatchEmbeddings(ctx, r.pending, func(u unclassified) (sample, error) {
+		return sample{Text: u.snap.Name + "\n" + routingExcerpt(u.snap.Content)}, nil
+	}, p.choices(ctx, work, r.model), func(u unclassified, v []float64, _ int) error {
+		id, err := r.choose(u.candidates, profiles, v)
 		if err != nil {
 			return err
 		}
-		if err = p.placeSelection(u, id); err != nil {
-			return err
-		}
-	}
-	return nil
+		return p.placeSelection(u, id)
+	})
 }
 
 func routingExcerpt(text string) string {
@@ -222,12 +196,8 @@ func (p *publicationPlan) placeSelection(u unclassified, id string) error {
 }
 
 func (inv *inventory) ordinaryText(s Snapshot) bool {
-	for _, key := range []string{"@targets", "schema_id", "event_id", "topic", "@values", "@rules", "scopes", "@scopes"} {
-		if s.Attributes[key] != "" {
-			return false
-		}
-	}
-	return inv.originalWithoutClaims(s)
+	keys := []string{"@targets", "schema_id", "event_id", "topic", "@values", "@rules", "scopes", "@scopes"}
+	return lo.EveryBy(keys, func(key string) bool { return s.Attributes[key] == "" }) && inv.originalWithoutClaims(s)
 }
 
 func (inv *inventory) originalWithoutClaims(s Snapshot) bool {

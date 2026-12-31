@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { callUnaryMethod } from "@connectrpc/connect-query";
 import type { Account } from "@gen/space/v1/space_pb";
 import { can } from "@gen/sdk";
-import { mySpaces } from "@gen/space/v1/space-SpaceService_connectquery";
-import { listLibrary } from "@gen/wiki/v1/wiki-WikiService_connectquery";
+import { readers, views } from "@gen/views";
 import { load, transport } from "../data/api";
 import {
   activeRead,
@@ -44,14 +42,14 @@ export function useWorkspaceAccess(user: Account, id: string, section: string) {
   const revision = workspace.data?.revision;
   const member = !!snapshot?.id;
   const library =
-    member && section === "library" && can(listLibrary, snapshot.principal, id);
+    member &&
+    section === "library" &&
+    can(views.library.method, snapshot.principal, id);
   const role = useQuery({
     ...monitor,
     queryKey: ["current-space-role", ...visit, revision],
     queryFn: ({ signal }) =>
-      reviewRole(id, () =>
-        callUnaryMethod(transport, mySpaces, {}, { signal }),
-      ),
+      reviewRole(id, () => readers.home(transport, {}, { signal })),
     enabled: member,
     initialData: snapshot?.role ?? null,
   });
@@ -59,14 +57,7 @@ export function useWorkspaceAccess(user: Account, id: string, section: string) {
     ...monitor,
     queryKey: ["library-inventory", ...visit, revision],
     queryFn: async ({ signal }) =>
-      (
-        await callUnaryMethod(
-          transport,
-          listLibrary,
-          { spaceId: id },
-          { signal },
-        )
-      ).items,
+      (await readers.library(transport, { spaceId: id }, { signal })).items,
     enabled: library,
     initialData: library ? snapshot.libraryDocs : undefined,
   });
@@ -77,7 +68,7 @@ export function useWorkspaceAccess(user: Account, id: string, section: string) {
       : undefined;
   // Keep an editor mounted through a downgrade to reader. Its socket
   // checks the personal grant, not just the role, before replaying edits.
-  const readable = principal && can(listLibrary, principal, id);
+  const readable = principal && can(views.library.method, principal, id);
   const review =
     (changed && !readable) || (library && lostAccess(inventory.error));
   const denied = review || lostAccess(workspace.error);

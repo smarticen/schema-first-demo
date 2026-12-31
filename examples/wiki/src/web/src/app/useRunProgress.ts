@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { callUnaryMethod } from "@connectrpc/connect-query";
-import { listRefreshRuns } from "@gen/refresh/v1/refresh-RefreshService_connectquery";
+import { readers, views } from "@gen/views";
 import { can } from "@gen/sdk";
 import { transport, load } from "../data/api";
 import { visibleData, type workspaceKey } from "../data/queryAccess";
@@ -23,17 +22,12 @@ export function useRunProgress(
   const watching =
     !!data?.id &&
     data.id === id &&
-    can(listRefreshRuns, data.principal, id) &&
+    can(views.history.method, data.principal, id) &&
     (live || viewing);
   const tracker = useQuery({
     queryKey: ["run-progress", ...visit, first?.id, first?.state, watching],
-    queryFn: ({ signal }) =>
-      callUnaryMethod(
-        transport,
-        listRefreshRuns,
-        { spaceId: id },
-        { signal },
-      ).then((response) => response.runs),
+    queryFn: async ({ signal }) =>
+      (await readers.history(transport, { spaceId: id }, { signal })).runs,
     enabled: watching,
     initialData: initial,
     refetchInterval: live ? 1800 : 20000,

@@ -24,6 +24,8 @@ message FactAlternative {
 // Filled at delivery only. Only status "certain" carries a single answer.
 message FactDecision {
   FactSelector key = 1;
+  // certain requires joint evidence. conflict means the sources disagree. incomplete needs a complete selector.
+  // pending awaits review or publication. unknown has no matching claim. unavailable lacks a deliverable evidence set.
   string status = 2;
   string value = 3;
   repeated string evidence = 4;

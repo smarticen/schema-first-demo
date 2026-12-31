@@ -4,10 +4,14 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"schema-first-demo/templates"
+
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
@@ -93,27 +97,28 @@ func TestCRUDHooksGeneration(t *testing.T) {
 			},
 			wantOrder: []string{
 				"in := convertArticle(",
-				"err := inResourceTx(ctx, s.uc, func(ctx context.Context) error {",
+				"err := s.uc.InTx(ctx, func(ctx context.Context) error {",
 				"if err := s.app.BeforeCreateArticle(ctx, in); err != nil",
 				"item, err = s.uc.CreateArticle(ctx, in)",
 				"if err := s.app.AfterCreateArticle(ctx, item); err != nil",
 				"return convertArticleReply(item), nil",
-				"err = inResourceTx(ctx, s.uc, func(ctx context.Context) error {",
+				"err = s.uc.InTx(ctx, func(ctx context.Context) error {",
 				"ctx, err = s.app.BeforeGetArticle(ctx, id)",
 				"item, err = s.uc.GetArticle(ctx, id)",
 				"if err := s.app.AfterGetArticle(ctx, item); err != nil",
-				"err = inResourceTx(ctx, s.uc, func(ctx context.Context) error {",
+				"err = s.uc.InTx(ctx, func(ctx context.Context) error {",
 				"listOpts := biz.ListOptions{Limit: defaultArticlePageSize}",
 				"ctx, err = s.app.BeforeListArticles(ctx, &listOpts)",
 				"items, err = s.uc.ListArticles(ctx, callOpts...)",
 				"if err := s.app.AfterListArticles(ctx, items); err != nil",
-				"apply := func(ctx context.Context) error {",
+				"err = s.uc.InTx(ctx, func(ctx context.Context) error {",
+				"stored, err := s.uc.GetArticle(ctx, id)",
+				"fieldmask.Update(mask, current, in)",
 				"next := convertArticle(current)",
 				"if err := s.app.BeforeUpdateArticle(ctx, next); err != nil",
 				"item, err = s.uc.UpdateArticle(ctx, next)",
 				"if err := s.app.AfterUpdateArticle(ctx, item); err != nil",
-				"tx.WithArticleUpdate(ctx, apply)",
-				"err = inResourceTx(ctx, s.uc, func(ctx context.Context) error {",
+				"err = s.uc.InTx(ctx, func(ctx context.Context) error {",
 				"ctx, err = s.app.BeforeDeleteArticle(ctx, id)",
 				"if err := s.uc.DeleteArticle(ctx, id); err != nil",
 				"if err := s.app.AfterDeleteArticle(ctx, id); err != nil",
@@ -140,21 +145,21 @@ func TestCRUDHooksGeneration(t *testing.T) {
 			},
 			wantOrder: []string{
 				"in := convertArticle(",
-				"err := inResourceTx(ctx, s.uc, func(ctx context.Context) error {",
+				"err := s.uc.InTx(ctx, func(ctx context.Context) error {",
 				"if err := s.app.BeforeCreateArticle(ctx, in); err != nil",
 				"item, err = s.uc.CreateArticle(ctx, in)",
 				"if err := s.app.AfterCreateArticle(ctx, item); err != nil",
 				"in := convertArticle(",
-				"err := inResourceTx(ctx, s.uc, func(ctx context.Context) error {",
+				"err := s.uc.InTx(ctx, func(ctx context.Context) error {",
 				"if err := s.app.BeforeUpdateArticle(ctx, in); err != nil",
 				"item, err = s.uc.UpdateArticle(ctx, in)",
 				"if err := s.app.AfterUpdateArticle(ctx, item); err != nil",
-				"err = inResourceTx(ctx, s.uc, func(ctx context.Context) error {",
+				"err = s.uc.InTx(ctx, func(ctx context.Context) error {",
 				"ctx, err = s.app.BeforeDeleteArticle(ctx, id)",
 				"if err := s.uc.DeleteArticle(ctx, id); err != nil",
 				"if err := s.app.AfterDeleteArticle(ctx, id); err != nil",
 			},
-			forbid: []string{"apply := func"},
+			forbid: []string{"fieldmask.Update"},
 		},
 		{
 			name:   "partial hooks masked update",
@@ -204,6 +209,11 @@ func TestCRUDHooksGeneration(t *testing.T) {
 			},
 			forbid: []string{"AfterCreateArticle", "BeforeUpdateArticle", "AfterDeleteArticle"},
 		},
+		{
+			name:      "unmasked update without hooks",
+			wantOrder: []string{"item, err := s.uc.UpdateArticle(ctx, convertArticle("},
+			forbid:    []string{"s.uc.InTx(", "fieldmask.Update"},
+		},
 	}
 
 	for _, tc := range cases {
@@ -231,14 +241,15 @@ func TestCRUDHooksGeneration(t *testing.T) {
 				}
 			}
 			bizSrc := assertValidGo(t, filepath.Join(root, "internal/biz/article.go"))
-			if !strings.Contains(bizSrc, "func (uc *ArticleUsecase) InTx(ctx context.Context, fn func(context.Context) error) error") {
-				t.Errorf("internal/biz/article.go missing InTx method\n%s", bizSrc)
-			}
-			adapterSrc := assertValidGo(t, filepath.Join(root, "internal/service/adapter_gen.go"))
-			if !strings.Contains(adapterSrc, "func inResourceTx(ctx context.Context, uc any, fn func(context.Context) error) error") {
-				t.Errorf("internal/service/adapter_gen.go missing inResourceTx helper\n%s", adapterSrc)
-			}
+			assertOrder(t, port, "actions", "type ArticleActions interface {", "Transaction", "CreateArticle(")
+			assertOrder(t, bizSrc, "usecase", "type ArticleRepo interface {", "Transaction", "FindByID(",
+				"func (uc *ArticleUsecase) InTx(", "return uc.repo.InTx(ctx, fn)")
+			data := assertValidGo(t, filepath.Join(root, "internal/data/article.go"))
+			assertOrder(t, data, "repository", "func (r *articleRepo) InTx(", "return r.data.InTx(ctx, fn)")
 			svc := assertValidGo(t, filepath.Join(root, "internal/service/article.go"))
+			if strings.Contains(svc, "any(s.uc)") || strings.Contains(bizSrc, "return fn(ctx)") || strings.Contains(bizSrc, "uc.repo.(") {
+				t.Fatal("CRUD transactions must use the declared repository method")
+			}
 			assertOrder(t, svc, "service/article.go", tc.wantOrder...)
 			for _, bad := range tc.forbid {
 				if strings.Contains(svc, bad) || strings.Contains(port, bad) {
@@ -272,6 +283,11 @@ func TestCRUDHooksEmptyLeavesServiceClean(t *testing.T) {
 	empty := render("application: Catalog\nhooks: []\n")
 	if omitted != empty {
 		t.Fatalf("empty hooks changed generated service output")
+	}
+	assertOrder(t, empty, "masked update", "s.uc.InTx(ctx,", "stored, err := s.uc.GetArticle(ctx, id)",
+		"fieldmask.Update(mask, current, in)", "item, err = s.uc.UpdateArticle(ctx,")
+	if strings.Count(empty, "s.uc.InTx(ctx,") != 1 {
+		t.Fatal("only masked updates require a transaction without hooks")
 	}
 	for _, bad := range []string{"BeforeCreate", "AfterCreate", "BeforeUpdate", "AfterUpdate", "BeforeDelete", "AfterDelete", "s.app != nil"} {
 		if strings.Contains(empty, bad) {
@@ -338,7 +354,7 @@ func TestRenderCustomPresets(t *testing.T) {
 		}},
 	}
 	root := t.TempDir()
-	err := model.RenderCustom(root, []CustomTemplate{
+	err := model.RenderCustom(root, "", []CustomTemplate{
 		{Name: "mcp", Preset: "mcp", Out: "internal/server"},
 		{Name: "skill", Preset: "agent-skill", Out: "gen/agent"},
 	})
@@ -359,7 +375,70 @@ func TestRenderCustomPresets(t *testing.T) {
 	if !strings.Contains(string(skillBytes), "`catalog_get_item`") {
 		t.Fatalf("unexpected agent-skill preset output:\n%s", skillBytes)
 	}
-	if err := model.RenderCustom(root, []CustomTemplate{{Name: "both", TemplateDir: "x", Preset: "mcp", Out: "y"}}); err == nil || !strings.Contains(err.Error(), "not both") {
+	if err := model.RenderCustom(root, "", []CustomTemplate{{Name: "both", TemplateDir: "x", Preset: "mcp", Out: "y"}}); err == nil || !strings.Contains(err.Error(), "not both") {
 		t.Fatalf("expected conflict error, got %v", err)
+	}
+}
+
+func TestCRUDTransactionContract(t *testing.T) {
+	root := t.TempDir()
+	put := func(name string, body []byte) {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, body, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const module = "example.com/demo"
+	fds := syntheticArticleFDS()
+	raw, err := proto.Marshal(fds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put("api.pb", raw)
+	put("go.mod", testModule(t, module, "go", "sqlite"))
+	put("schema/bindings/app.yaml", []byte("application: Catalog\nhooks: [AfterUpdateArticle]\n"))
+	if err := Generate(root, Options{GoModule: module, DB: "sqlite"}, fds); err != nil {
+		t.Fatal(err)
+	}
+	biz, err := templates.FS.ReadFile("kratos-layout/internal/biz/biz.go.tmpl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	put("internal/biz/biz.go", biz)
+	fixture, err := os.ReadFile("testdata/bindings/transaction_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	put("internal/service/transaction_test.go", fixture)
+	run := func(name string, args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(t.Context(), name, args...)
+		cmd.Dir, cmd.Env = root, append(os.Environ(), "GOWORK=off")
+		return cmd.CombinedOutput()
+	}
+	if out, err := run("protoc", "--descriptor_set_in=api.pb", "--go_out=module="+module+":.", "--go-grpc_out=module="+module+":.", "article/v1/article.proto"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	check := func() ([]byte, error) {
+		return run("go", "test", "-mod=mod", "./internal/service")
+	}
+	if out, err := check(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	// Hide the fake's transaction method while retaining every CRUD method.
+	put("internal/service/missing_tx_test.go", []byte(`package service
+import "example.com/demo/internal/biz"
+type customRepo struct {
+	*fakeArticleRepo
+	InTx struct{}
+}
+var _ biz.ArticleRepo = customRepo{}
+`))
+	if out, err := check(); err == nil || !strings.Contains(string(out), "InTx") {
+		t.Fatalf("expected a compile error for missing InTx, got %v\n%s", err, out)
 	}
 }

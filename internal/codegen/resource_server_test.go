@@ -129,7 +129,10 @@ func TestServerSchemaNamesAndOverride(t *testing.T) {
 		t.Fatalf("bad constraint names: %s %s", a, b)
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "resource_server.sql.tmpl"), []byte("{{.Dialect}} {{len .Tables}}"), 0600); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, "sql"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sql/resource_server.sql.tmpl"), []byte("{{.Dialect}} {{len .Tables}}"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	sql, err := ServerSchema("mysql", dir, serverSchemaExample(t))

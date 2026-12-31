@@ -1,6 +1,8 @@
+import { item } from "@gen/pages/actions";
+import { cellLabel, PipeGrid } from "./PipeGrid";
 import { editorPopup } from "./BlockTools";
-import { capturedInput, useTextSelection } from "./capturedInput";
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { capturedInput, composingKey, useTextSelection } from "./capturedInput";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -10,14 +12,8 @@ import {
   Minus,
 } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { type Editing, type Focus } from "../data/blockEditing";
-import {
-  commentAnchor,
-  position,
-  type CommentAnchor,
-  type LivePeer,
-  type connect,
-} from "../data/collaboration";
+import { commentAnchor } from "../data/collaboration";
+import type { LiveEditor } from "./Collaborative";
 import {
   canResize,
   insertTableParagraph,
@@ -29,14 +25,7 @@ import {
 import { ambiguous } from "../data/pipeTable";
 import "../styles/liveTable.css";
 
-type Props = Editing & {
-  table: LiveTableData;
-  paragraphFocus: RefObject<Focus | null>;
-  writable: boolean;
-  peer: Parameters<typeof connect>[3];
-  peers?: LivePeer[];
-  annotate?: (anchor: CommentAnchor) => void;
-};
+type Props = LiveEditor & { table: LiveTableData };
 type Point = [row: number, column: number];
 const actions = [
   ["addRow", "添加行", Rows2],
@@ -46,7 +35,7 @@ const actions = [
 ] as const;
 
 export default function LiveTable(props: Props) {
-  const { table, writable, blocks, peers, peer } = props;
+  const { table, writable, blocks, carets } = props;
   const root = useRef<HTMLTableElement>(null);
   const after = useRef<Point | null>(null);
   const [message, report] = useState("");
@@ -66,7 +55,7 @@ export default function LiveTable(props: Props) {
     }
     report("");
     inserted.current = true;
-    props.paragraphFocus.current = { id, position: 0 };
+    props.focus.current = { id, position: 0 };
   }
   function focus(row: number, column: number) {
     const input = root.current?.querySelector<HTMLTextAreaElement>(
@@ -87,66 +76,23 @@ export default function LiveTable(props: Props) {
     if (action === "addRow") after.current = [table.length, column];
     if (action === "addColumn") after.current = [0, table.columns];
   }
-  function rowAt(index: number) {
-    const row = table.rows[index]!;
-    const remote = (peers ?? []).flatMap((visitor) => {
-      if (
-        visitor.client === peer.client ||
-        visitor.focus !== row.id ||
-        !visitor.cursor
-      )
-        return [];
-      const offset = position(blocks.doc!, row.text, visitor.cursor);
-      return offset == null ? [] : [{ offset, name: visitor.author }];
-    });
-    const Tag = index ? "td" : "th";
-    return (
-      <tr key={row.id}>
-        {row.cells.map((cell, column) => {
-          const names = remote
-            .filter(({ offset }) => offset >= cell.start && offset <= cell.end)
-            .map(({ name }) => name)
-            .join("、");
-          return (
-            <Tag
-              key={column}
-              scope={index ? undefined : "col"}
-              data-peer={names || undefined}
-            >
-              <Cell
-                editor={props}
-                index={index}
-                column={column}
-                report={report}
-                move={(target) => {
-                  if (target === table.length && writable)
-                    resize("addRow", column);
-                  else focus(target, column);
-                }}
-              />
-              {names && (
-                <small className="cell-peer" title={names}>
-                  {names}
-                </small>
-              )}
-            </Tag>
-          );
-        })}
-      </tr>
-    );
-  }
   return (
     <section className="live-table">
-      <div className="live-table-scroll">
-        <table
-          ref={root}
-          aria-label="协作表格"
-          style={{ minWidth: table.columns * 102 }}
-        >
-          <thead>{rowAt(0)}</thead>
-          <tbody>{table.rows.slice(2).map((_, i) => rowAt(i + 2))}</tbody>
-        </table>
-      </div>
+      <PipeGrid
+        {...{ table, carets }}
+        ref={root}
+        label="协作表格"
+        render={(_, index, column) => (
+          <Cell
+            editor={props}
+            {...{ index, column, report }}
+            move={(target) => {
+              if (target === table.length && writable) resize("addRow", column);
+              else focus(target, column);
+            }}
+          />
+        )}
+      />
       {writable && (
         <div className="live-table-tools">
           {actions.map(([action, label, Icon]) => (
@@ -177,14 +123,12 @@ export default function LiveTable(props: Props) {
                 className="popup"
                 {...editorPopup(inserted)}
               >
-                <DropdownMenu.Item onSelect={() => insert("before")}>
-                  <ArrowUp size={15} aria-hidden="true" />
-                  上方插入段落
-                </DropdownMenu.Item>
-                <DropdownMenu.Item onSelect={() => insert("after")}>
-                  <ArrowDown size={15} aria-hidden="true" />
-                  下方插入段落
-                </DropdownMenu.Item>
+                {item("上方插入段落", () => insert("before"), {
+                  icon: ArrowUp,
+                })}
+                {item("下方插入段落", () => insert("after"), {
+                  icon: ArrowDown,
+                })}
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
@@ -214,11 +158,9 @@ function Cell({
   const composing = useRef<LiveTableData | null>(null);
   const input = useTextSelection(text, composing);
   const [draft, setDraft] = useState<string>();
-  const label =
-    (index ? "第 " + (index - 1) + " 行" : "表头") +
-    "第 " +
-    (column + 1) +
-    " 列";
+  function point({ currentTarget }: React.SyntheticEvent<HTMLTextAreaElement>) {
+    peer.point?.(id, text, cell.start + currentTarget.selectionStart);
+  }
 
   useLayoutEffect(() => {
     if (!writable) {
@@ -244,19 +186,17 @@ function Cell({
       {...input}
       id={column ? undefined : "block-" + id}
       rows={1}
-      aria-label={label}
+      aria-label={cellLabel(index, column)}
+      data-row-index={table.index + index}
+      data-row-id={"block-" + id}
       data-cell={index + "-" + column}
       data-cell-start={cell.start}
       data-cell-end={cell.end}
       readOnly={!writable}
       value={writable ? (draft ?? cell.value) : cell.value}
       placeholder={index ? undefined : "列 " + (column + 1)}
-      onFocus={({ currentTarget: box }) => {
-        peer.point?.(id, text, cell.start + box.selectionStart);
-      }}
-      onSelect={({ currentTarget: box }) =>
-        peer.point?.(id, text, cell.start + box.selectionStart)
-      }
+      onFocus={point}
+      onSelect={point}
       onBlur={() => {
         undo.stopCapturing();
         peer.point?.("");
@@ -276,30 +216,19 @@ function Cell({
         else commit(box.value);
       })}
       onKeyDown={(event) => {
-        if (
-          event.nativeEvent.isComposing ||
-          event.nativeEvent.keyCode === 229 ||
-          composing.current
-        )
-          return;
+        if (composingKey(event.nativeEvent) || composing.current) return;
         const command = event.metaKey || event.ctrlKey;
         if (event.key === "Enter" && !command && !event.altKey) {
           event.preventDefault();
-          move(
-            event.shiftKey
-              ? index === 2
-                ? 0
-                : index - 1
-              : index === 0
-                ? 2
-                : index + 1,
-          );
+          // Source row 1 is the hidden Markdown delimiter.
+          const step = event.shiftKey ? -1 : 1;
+          const next = index + step;
+          move(next === 1 ? next + step : next);
         } else if (
           command &&
           event.altKey &&
           event.code === "KeyM" &&
-          writable &&
-          annotate
+          writable
         ) {
           event.preventDefault();
           const box = event.currentTarget;

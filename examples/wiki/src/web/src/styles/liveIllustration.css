@@ -1,37 +1,28 @@
 @reference "./theme.css";
 
 .live-illustration {
-  width: 100%;
-  min-width: 0;
+  @apply w-full min-w-zero;
   margin: 8px 4px 3px;
 }
 .live-illustration label,
 .live-illustration img {
-  display: block;
-  width: 100%;
-  border-radius: 6px;
+  @apply block w-full rounded-control;
 }
 .live-illustration label {
   cursor: text;
 }
 .live-illustration .missing-illustration {
-  @apply control-row justify-center gap-control text-control text-quiet;
+  @apply control-row justify-center gap-control text-control text-quiet surface-subtle;
   padding: 24px 12px;
-  background: var(--bg-subtle);
   border-radius: inherit;
 }
 .live-illustration input {
-  @apply block w-full min-w-zero text-quiet text-detail;
+  @apply block w-full min-w-zero text-center reset-border rounded-tag surface-clear quiet-detail;
   padding: 5px 2px;
-  text-align: center;
   line-height: 1.55;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
 }
 .live-illustration input:is(:focus, :hover):not(:read-only) {
-  color: var(--fg);
-  background: var(--bg-subtle);
+  @apply text-ink surface-subtle;
 }
 .live-illustration input:focus-visible {
   outline: 2px solid var(--accent);

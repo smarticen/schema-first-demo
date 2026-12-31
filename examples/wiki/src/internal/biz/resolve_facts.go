@@ -1,15 +1,15 @@
 package biz
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
 
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
-	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	"github.com/samber/lo"
 )
 
 type factWorld struct {
@@ -38,11 +38,8 @@ func (work *Workspace) fullWorld(ctx context.Context, space string, types defini
 	if err = catalog.read(ctx, work.store, space); err != nil {
 		return nil, err
 	}
-	inv, err := work.loadInventory(ctx, space)
+	inv, err := work.checkedInventory(ctx, space)
 	if err != nil {
-		return nil, err
-	}
-	if err = inv.checkEvidence(ctx, work.store); err != nil {
 		return nil, err
 	}
 	catalog.dropSuperseded(inv)
@@ -53,18 +50,13 @@ func (work *Workspace) fullWorld(ctx context.Context, space string, types defini
 }
 
 func selector(k factKey) *retrieve.FactSelector {
-	out := &retrieve.FactSelector{TopicId: k.Topic, QuestionId: k.Question, OwnerId: k.Owner, Primary: (*retrieve.Point)(k.Primary)}
-	for _, d := range k.Axes {
-		out.Axes = append(out.Axes, (*retrieve.Dimension)(d))
-	}
-	return out
+	// Normalization owns a fresh slice of copied dimensions. Detach the
+	// remaining point from the source record before delivering the key.
+	primary := *k.Primary
+	return &retrieve.FactSelector{TopicId: k.Topic, QuestionId: k.Question, OwnerId: k.Owner, Primary: &primary, Axes: k.Axes}
 }
 func requestedFact(f *retrieve.FactSelector) factKey {
-	k := factKey{Topic: f.TopicId, Question: f.QuestionId, Owner: f.OwnerId, Primary: (*meta.Point)(f.Primary)}
-	for _, d := range f.Axes {
-		k.Axes = append(k.Axes, (*meta.Dimension)(d))
-	}
-	return k
+	return factKey{Topic: f.TopicId, Question: f.QuestionId, Owner: f.OwnerId, Primary: f.Primary, Axes: slices.Clone(f.Axes)}
 }
 
 type factView struct {
@@ -78,45 +70,23 @@ func (v factView) fits(group []string) bool {
 
 func (c *factCatalog) describe(k factKey) *retrieve.FactDecision {
 	q, _ := c.Question(k.Question)
-	out := &retrieve.FactDecision{Key: selector(k), TopicTitle: c.topics[k.Topic].title, OwnerTitle: c.topics[k.Owner].title, QuestionLabel: q.Label, QuestionMeaning: q.Meaning}
-	if out.QuestionMeaning == "" {
-		out.QuestionMeaning = q.Label
-	}
-	if k.Primary.Kind != "member" {
-		return out
-	}
-	set, ok := c.OwnedSet(k.Owner, k.Primary.SetId)
-	if !ok {
-		return out
-	}
-	for _, b := range set.Branches {
-		if b.Id != k.Primary.BranchId {
-			continue
-		}
-		out.BranchLabel = b.Label
-		for _, m := range b.Members {
-			if m.Id == k.Primary.MemberId {
-				out.MemberLabel = m.Label
-			}
+	out := &retrieve.FactDecision{Key: selector(k), TopicTitle: c.topics[k.Topic].title, OwnerTitle: c.topics[k.Owner].title, QuestionLabel: q.Label, QuestionMeaning: cmp.Or(q.Meaning, q.Label)}
+	if k.Primary.Kind == "member" {
+		if set, ok := c.OwnedSet(k.Owner, k.Primary.SetId); ok {
+			branch, _ := lo.Find(set.Branches, func(b *meta.OrderedBranch) bool { return b.Id == k.Primary.BranchId })
+			out.BranchLabel = lo.FromPtr(branch).Label
+			out.MemberLabel, _ = c.MemberLabel(k.Owner, k.Primary)
 		}
 	}
 	return out
 }
 
 func factBlocked(f *evidenceSnapshot, k factKey) bool {
-	_, all := f.Pending[""]
-	_, specific := f.Pending[k.Topic]
-	_, owner := f.Pending[k.Owner]
-	return all || specific || owner
+	return lo.HasKey(f.Pending, "") || lo.HasKey(f.Pending, k.Topic) || lo.HasKey(f.Pending, k.Owner)
 }
 
 func disagreement(rows []factRecord) bool {
-	for _, r := range rows {
-		if r.Value != rows[0].Value {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(rows, func(r factRecord) bool { return r.Value != rows[0].Value })
 }
 
 func alternatives(rows []factRecord, v factView) []*retrieve.FactAlternative {
@@ -138,10 +108,7 @@ func alternatives(rows []factRecord, v factView) []*retrieve.FactAlternative {
 // published set and in the complete current set. Budget and display filters
 // are applied here, never to the preceding universal disagreement check.
 func witness(published, current []factRecord, v factView) *factRecord {
-	known := make(map[string]factRecord, len(published))
-	for _, r := range published {
-		known[r.Occurrence] = r
-	}
+	known := lo.KeyBy(published, func(r factRecord) string { return r.Occurrence })
 	for _, r := range current {
 		prior, ok := known[r.Occurrence]
 		if ok && r.Value != "" && prior.Value == r.Value && prior.Key.identity() == r.Key.identity() &&
@@ -207,10 +174,7 @@ func (work *Workspace) searchFact(ctx context.Context, q *searchSet) (*retrieve.
 	if err != nil {
 		return nil, err
 	}
-	view := factView{budget: int(req.EvidenceBudget)}
-	if view.budget == 0 {
-		view.budget = 64
-	}
+	view := factView{budget: cmp.Or(int(req.EvidenceBudget), 64)}
 	key, err := world.catalog.normalize(requestedFact(req.Fact))
 	if err != nil {
 		return incompleteFact(), nil
@@ -222,7 +186,7 @@ func (work *Workspace) searchFact(ctx context.Context, q *searchSet) (*retrieve.
 		return nil, err
 	}
 	view.visible = func(refs []string) bool {
-		return !slices.ContainsFunc(refs, func(ref string) bool { return !q.allowed(ref) })
+		return lo.EveryBy(refs, q.allowed)
 	}
 	decision := world.decideNormalized(key, view)
 	if err = q.collectReferences(ctx, work, world, decision, view.budget); err != nil {
@@ -273,13 +237,14 @@ func (work *Workspace) factSources(ctx context.Context, rows []factRecord, q *se
 
 // Decorate only the delivered representation. These are never serialized
 // back into page storage or the index, even on a feedback operation.
-func (w *factWorld) pageFacts(page *wiki.WikiPage) error {
-	if page.Archived || page.TopicId == "" || len(page.Entries) == 0 {
-		return nil
+func (w *factWorld) pageFacts(c *candidate) {
+	page := c.page
+	if page.Archived || page.TopicId == "" || len(c.entries) == 0 {
+		return
 	}
 	keys := w.keysForTopic(page.TopicId)
 	byRef := map[string]*entry{}
-	for _, e := range page.Entries {
+	for _, e := range c.entries {
 		e.Facts = nil
 		for _, ref := range e.Evidence {
 			byRef[ref] = e
@@ -287,20 +252,12 @@ func (w *factWorld) pageFacts(page *wiki.WikiPage) error {
 	}
 	for _, id := range slices.Sorted(maps.Keys(keys)) {
 		d := w.decide(keys[id], factView{budget: 64})
-		var result wiki.FactDecision
-		if err := json.Unmarshal(definitionJSON(d), &result); err != nil {
-			return err
+		target := c.entries[0]
+		if ref, ok := lo.Find(decisionEvidence(d), func(ref string) bool { return byRef[ref] != nil }); ok {
+			target = byRef[ref]
 		}
-		target := page.Entries[0]
-		for _, ref := range decisionEvidence(d) {
-			if byRef[ref] != nil {
-				target = byRef[ref]
-				break
-			}
-		}
-		target.Facts = append(target.Facts, &result)
+		target.Facts = append(target.Facts, d)
 	}
-	return nil
 }
 
 func (w *factWorld) keysForTopic(topic string) map[string]factKey {

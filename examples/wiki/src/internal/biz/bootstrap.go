@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
+	"github.com/samber/lo"
 )
 
 // A document route may be ready while a different route in the same
@@ -114,9 +115,8 @@ func (p *publicationPlan) holdDependents() {
 		}
 	}
 	queue := slices.Sorted(maps.Keys(p.starting.errors))
-	for len(queue) > 0 {
-		missing := queue[0]
-		queue = queue[1:]
+	for i := 0; i < len(queue); i++ {
+		missing := queue[i]
 		for _, key := range parents[missing] {
 			if p.current[key] == nil {
 				continue
@@ -136,8 +136,9 @@ func (p *publicationPlan) checkRemainder() {
 		}
 	}
 	if len(p.current) <= len(p.old) || len(p.starting.waiting) == 0 {
+		problem := invalid(p.starting.message())
 		for _, id := range slices.Sorted(maps.Keys(p.starting.sources)) {
-			p.fail(id, invalid(p.starting.message()))
+			p.fail(id, problem)
 		}
 		if p.first == nil {
 			p.fail("", invalid("没有就绪的新页面"))
@@ -153,8 +154,8 @@ func (p *publicationPlan) checkRemainder() {
 }
 
 func (b *initialImport) message() string {
-	names := slices.Sorted(maps.Keys(b.errors))
-	return fmt.Sprintf("首次导入仍有 %d 个页面待处理。%s · %s", len(names), names[0], problemMessage(b.errors[names[0]]))
+	first := lo.Min(lo.Keys(b.errors))
+	return fmt.Sprintf("首次导入仍有 %d 个页面待处理。%s · %s", len(b.errors), first, problemMessage(b.errors[first]))
 }
 
 func (p *publicationPlan) reportDeferred(run *Run, failed []string) []string {
@@ -162,8 +163,5 @@ func (p *publicationPlan) reportDeferred(run *Run, failed []string) []string {
 		return failed
 	}
 	run.Reason = strings.TrimSpace(run.Reason + " " + p.starting.message())
-	for _, id := range slices.Sorted(maps.Keys(p.starting.sources)) {
-		failed = uniqueAppend(failed, id)
-	}
-	return failed
+	return lo.Union(failed, slices.Sorted(maps.Keys(p.starting.sources)))
 }

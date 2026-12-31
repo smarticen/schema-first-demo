@@ -40,7 +40,7 @@ func syncMissingMethods(root, overrideDir string, model *ProjectModel, svc *Serv
 		}
 		ctx := methodRenderCtx{Project: model, Service: svc, Method: m}
 		stubPath := filepath.Join(svcDir, svc.Slug+"_"+toSnake(m.GoName)+".go")
-		src, err := RenderTemplate(overrideDir, "stub_service.go.tmpl", ctx)
+		src, err := RenderTemplate(overrideDir, "go/stub_service.go.tmpl", ctx)
 		if err != nil {
 			return err
 		}
@@ -49,7 +49,7 @@ func syncMissingMethods(root, overrideDir string, model *ProjectModel, svc *Serv
 		}
 		if m.CRUDRole == "" && !bizMethods[m.GoName] {
 			bizStubPath := filepath.Join(bizDir, svc.Slug+"_"+toSnake(m.GoName)+".go")
-			bsrc, err := RenderTemplate(overrideDir, "stub_biz.go.tmpl", ctx)
+			bsrc, err := RenderTemplate(overrideDir, "go/stub_biz.go.tmpl", ctx)
 			if err != nil {
 				return err
 			}
@@ -127,7 +127,7 @@ func refreshStubs(path, root, overrideDir string, model *ProjectModel, svc *Serv
 			delete(state, key)
 			continue
 		}
-		source, err := RenderTemplate(overrideDir, "stub_"+layer+".go.tmpl", methodRenderCtx{Project: model, Service: svc, Method: method})
+		source, err := RenderTemplate(overrideDir, "go/stub_"+layer+".go.tmpl", methodRenderCtx{Project: model, Service: svc, Method: method})
 		if err != nil {
 			return nil, err
 		}

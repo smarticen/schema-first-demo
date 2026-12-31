@@ -5,6 +5,8 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/samber/lo"
+
 	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	queries "example.com/wiki/internal/queries"
@@ -20,14 +22,13 @@ type topicRow struct {
 type topicRegistry map[string]topicRow
 
 func loadTopics(ctx context.Context, db gen.Statements, space string) (topicRegistry, error) {
-	rows := topicRegistry{}
-	err := readRows(db.Q(ctx).TopicRegistry(ctx, space)).each(func(record queries.TopicRegistryRow) error {
-		var t topicRow
-		t.ID, t.Schema, t.Name, t.Key, t.Retired = record.TopicID, record.SchemaID, record.IdentityKey, record.PageKey, record.Retired != 0
-		rows[t.ID] = t
-		return nil
-	})
-	return rows, err
+	rows, err := db.Q(ctx).TopicRegistry(ctx, space)
+	if err != nil {
+		return topicRegistry{}, err
+	}
+	return lo.SliceToMap(rows, func(r queries.TopicRegistryRow) (string, topicRow) {
+		return r.TopicID, topicRow{r.TopicID, r.SchemaID, r.IdentityKey, r.PageKey, r.Retired != 0}
+	}), nil
 }
 
 func (p *publicationPlan) loadRegistry(ctx context.Context, work *Workspace) error {
@@ -50,10 +51,7 @@ func (p *publicationPlan) reserveAddresses() {
 }
 
 func (p *publicationPlan) planTopics() error {
-	p.nextRegistry = maps.Clone(p.registry)
-	if p.nextRegistry == nil {
-		p.nextRegistry = topicRegistry{}
-	}
+	p.nextRegistry = lo.Assign(p.registry)
 	lookup, err := p.registerNames()
 	if err != nil {
 		return err
@@ -108,10 +106,7 @@ func (p *publicationPlan) inheritTopic(c *candidate, lookup map[identity]string)
 func (p *publicationPlan) mergedTopic(c *candidate, id string) (string, error) {
 	for _, doc := range c.documents {
 		old := p.byID[doc.previous.ID]
-		if old == nil || old.TopicId == "" || old.SchemaId == c.page.SchemaId {
-			continue
-		}
-		if !p.mergedInto(old.SchemaId, c.page.SchemaId) {
+		if old == nil || old.TopicId == "" || old.SchemaId == c.page.SchemaId || !p.mergedInto(old.SchemaId, c.page.SchemaId) {
 			continue
 		}
 		if id != "" && id != old.TopicId {
@@ -154,10 +149,7 @@ func (p *publicationPlan) completeTopics() error {
 			p.nextRegistry[id] = prior
 		case "merge":
 			next := p.nextRegistry[id]
-			if next.Schema == exit.target {
-				continue
-			}
-			if p.old[prior.Key] != nil {
+			if next.Schema != exit.target && p.old[prior.Key] != nil {
 				return invalid("合并遗漏已登记主题，请核对所有原稿")
 			}
 			// A hidden theme has no readable body to rebuild. Retain its
@@ -191,13 +183,22 @@ func (p *publicationPlan) missingPrior(r topicRow) bool {
 	return len(old.SourceRefs) == 0
 }
 
+func (r topicRegistry) types() map[string]string {
+	result := make(map[string]string, len(r))
+	for id, t := range r {
+		if !t.Retired {
+			result[id] = t.Schema
+		}
+	}
+	return result
+}
+
 func (p *publicationPlan) validateTopics() error {
 	if err := p.matchRegistry(); err != nil {
 		return err
 	}
 	names := map[identity]bool{}
-	types := map[string]string{}
-	for id, t := range p.nextRegistry {
+	for _, t := range p.nextRegistry {
 		if t.Retired {
 			continue
 		}
@@ -206,9 +207,8 @@ func (p *publicationPlan) validateTopics() error {
 			return invalid("跨类型合并的主题存在同名歧义")
 		}
 		names[name] = true
-		types[id] = t.Schema
 	}
-	return p.schema.verifyOwners(types)
+	return p.schema.verifyOwners(p.nextRegistry.types())
 }
 
 func (p *publicationPlan) matchRegistry() error {
@@ -234,26 +234,15 @@ func (p *publicationPlan) persistTopics(ctx context.Context, db gen.Statements) 
 		if t == before {
 			continue
 		}
+		topic := ops.SpaceID(p.space).PageKey(t.Key).IdentityKey(t.Name).SchemaID(t.Schema).TopicID(id)
 		var err error
 		switch {
 		case t.Retired:
 			err = ops.SpaceID(p.space).RetireTopic(ctx, db.Q(ctx), id)
 		case !ok:
-			err = db.Q(ctx).NewTopic(ctx, queries.NewTopicParams{
-				SpaceID:     p.space,
-				TopicID:     id,
-				SchemaID:    t.Schema,
-				IdentityKey: t.Name,
-				PageKey:     t.Key,
-			})
+			err = topic.NewTopic(ctx, db.Q(ctx))
 		default:
-			err = db.Q(ctx).RenameTopic(ctx, queries.RenameTopicParams{
-				SchemaID:    t.Schema,
-				IdentityKey: t.Name,
-				PageKey:     t.Key,
-				SpaceID:     p.space,
-				TopicID:     id,
-			})
+			err = topic.RenameTopic(ctx, db.Q(ctx))
 		}
 		if err != nil {
 			return err

@@ -59,11 +59,8 @@ func validateErrorStatuses(enums protoreflect.EnumDescriptors, children protoref
 		e := enums.Get(i)
 		for j := range e.Values().Len() {
 			v := e.Values().Get(j)
-			opts, _ := EffectiveErrorOptions(v)
-			if status := opts.GetHttpStatus(); status != 0 && (status < 400 || status >= 600) {
-				if _, official := OfficialErrorStatus(e, v); !official {
-					return fmt.Errorf("%s: invalid error status %d, expected 400..599", v.FullName(), status)
-				}
+			if err := ValidateErrorStatus(e, v); err != nil {
+				return err
 			}
 		}
 	}
@@ -72,6 +69,14 @@ func validateErrorStatuses(enums protoreflect.EnumDescriptors, children protoref
 		if err := validateErrorStatuses(m.Enums(), m.Messages()); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// ValidateErrorStatus checks the status that the generator will use.
+func ValidateErrorStatus(e protoreflect.EnumDescriptor, v protoreflect.EnumValueDescriptor) error {
+	if status, ok := EffectiveErrorStatus(e, v); ok && (status < 400 || status >= 600) {
+		return fmt.Errorf("%s: invalid error status %d, expected 400..599", v.FullName(), status)
 	}
 	return nil
 }

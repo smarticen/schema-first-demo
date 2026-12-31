@@ -1,11 +1,15 @@
-import {
-  AddRow,
-  NamedOptions,
-  PageTurns,
-  RemoveRow,
-  RowTools,
-} from "../components/controls";
+import { groupByKey } from "../data/groupBy";
+import { ui } from "@gen/pages/actions";
+import { AddRow, PageTurns, RemoveRow, RowTools } from "../components/controls";
 import { useState } from "react";
+import {
+  bind,
+  editRows,
+  fields,
+  select,
+  type Blueprint,
+  type Row,
+} from "./draftFields";
 import "../styles/blueprint.css";
 import type { pointOptions } from "../data/attributeValues";
 import { useQuery } from "@connectrpc/connect-query";
@@ -29,43 +33,30 @@ import {
   draftSet,
   duplicateLabels,
   ownerCaption,
-  reorder,
   revise,
-  updateAt,
 } from "../data/orderDraft";
 
 type OwnerProps = { space: string; id: string; pages: PageListing[] };
-function lookup(spaceId: string, query: string) {
-  return { spaceId, nodeType: "*", query, limit: 1 };
-}
-
-export function useOwner({ space, id, pages }: OwnerProps) {
-  const recent = pages.find((p) => id && p.topicId === id && !p.archived);
-  const result = useQuery(browseDirectory, lookup(space, id), {
-    ...activeRead,
-    enabled: !!space && !!id && !recent,
-  });
-  const data = visibleData(result);
-  return recent || data?.items.find((p) => p.topicId === id && !p.archived);
-}
-
-// Resolve just the actual owners referenced by the collections. An arbitrary
-// page of directory results cannot stand in for every object of a type.
-export function useSetOwners(
-  space: string,
+// Only resolve selected identities. Poll active readers, while the
+// paginated range editor refreshes on focus.
+function useOwners(
+  spaceId: string,
   pages: PageListing[],
-  sets: OrderedSet[],
+  ids: string[],
+  poll = true,
 ) {
   const owners = new Map(
     pages.filter((p) => p.topicId && !p.archived).map((p) => [p.topicId, p]),
   );
-  const missing = [...new Set(sets.map((s) => s.ownerId))].filter(
-    (id) => id && !owners.has(id),
-  );
+  const missing = [...new Set(ids)].filter((id) => id && !owners.has(id));
   const responses = useLookups(
     browseDirectory,
-    missing.map((id) => lookup(space, id)),
-    { enabled: !!space, refetchOnWindowFocus: "always" },
+    missing.map((query) => ({ spaceId, nodeType: "*", query, limit: 1 })),
+    {
+      enabled: !!spaceId,
+      refetchOnWindowFocus: "always",
+      ...(poll ? activeRead : {}),
+    },
   );
   for (const [i, response] of responses.entries()) {
     const page = visibleData(response)?.items.find(
@@ -80,53 +71,47 @@ export function useSetOwners(
   };
 }
 
+export function useOwner({ space, id, pages }: OwnerProps) {
+  return useOwners(space, pages, [id]).owners.get(id);
+}
+export function useSetOwners(
+  space: string,
+  pages: PageListing[],
+  sets: OrderedSet[],
+) {
+  return useOwners(
+    space,
+    pages,
+    sets.map((s) => s.ownerId),
+    false,
+  );
+}
 export function OwnerLabel(props: OwnerProps) {
   const current = useOwner(props);
   return (
     <>{props.id ? ownerCaption(current, props.pages) : "请选择所属对象"}</>
   );
 }
-type Choices = ReturnType<typeof pointOptions>;
-
-// Resolve each owner once, irrespective of the number of members.
-type ChoicesProps = { items: Choices; targetType: string; value: string };
-function OwnerMembers(props: OwnerProps & ChoicesProps) {
-  const page = useOwner(props);
-  if (!page || page.schemaId !== props.targetType) {
-    if (!props.items.some((i) => i.key === props.value)) return null;
-    return (
-      <option disabled value={props.value}>
-        请核对所属对象与成员
-      </option>
-    );
+export function useMemberTitles(
+  space: string,
+  pages: PageListing[],
+  items: ReturnType<typeof pointOptions>,
+  targetType: string,
+) {
+  const groups = groupByKey(items, (i) => i.row.owner || "");
+  const { owners } = useOwners(space, pages, [...groups.keys()]);
+  const titles = new Map<string, string>();
+  for (const [id, group] of groups) {
+    const page = owners.get(id);
+    if (!page || page.schemaId !== targetType) continue;
+    const title = ownerCaption(page, pages);
+    for (const item of group) titles.set(item.key, title + " · " + item.label);
   }
-  const title = ownerCaption(page, props.pages);
-  return props.items.map((item) => (
-    <option key={item.key} value={item.key}>
-      {title + " · " + item.label}
-    </option>
-  ));
+  return titles;
 }
-
-export function MemberOptions({
-  items,
-  ...rest
-}: Omit<OwnerProps, "id"> & ChoicesProps) {
-  const groups = new Map<string, Choices>();
-  for (const item of items) {
-    if (!item.row.owner) continue;
-    const group = groups.get(item.row.owner) || [];
-    group.push(item);
-    groups.set(item.row.owner, group);
-  }
-  return Array.from(groups, ([id, group]) => (
-    <OwnerMembers key={id} {...rest} id={id} items={group} />
-  ));
-}
-
 type PickerProps = OwnerProps & {
   pick: (id: string) => void;
-  locked: boolean;
+  locked?: boolean;
   types: MetaSchema[];
   targetType?: string;
   label?: string;
@@ -137,6 +122,12 @@ type PickerProps = OwnerProps & {
   moves?: Moves;
 };
 
+function effectiveType({ moves }: PickerProps, { schemaId }: PageListing) {
+  return moves?.get(schemaId) || schemaId;
+}
+function typeName(props: PickerProps, page: PageListing) {
+  return props.types.find((t) => t.id === effectiveType(props, page))?.title;
+}
 function OwnerResults(props: PickerProps) {
   const [term, setTerm] = useState("");
   const [kind, setKind] = useState("*");
@@ -163,11 +154,14 @@ function OwnerResults(props: PickerProps) {
       p.topicId &&
       !!p.schemaId &&
       !p.archived &&
-      (target === "*" ||
-        target === (props.moves?.get(p.schemaId) || p.schemaId)),
+      (target === "*" || target === effectiveType(props, p)),
   );
   const next = data?.nextCursor;
   const available = props.types.filter((t) => t.id);
+  const filter = (change: (next: string) => void) => (next: string) => {
+    change(next);
+    setHistory([]);
+  };
   function status() {
     if (typing || result.isPending) return "查找中…";
     if (result.isError) return cursor ? "目录可能已更新" : "暂时无法读取页面";
@@ -187,26 +181,17 @@ function OwnerResults(props: PickerProps) {
           className="input"
           aria-label={"搜索" + (props.label || "所属对象")}
           placeholder="按页面名称查找"
-          value={term}
-          onChange={(e) => {
-            setTerm(e.target.value);
-            setHistory([]);
-          }}
+          {...bind(term, filter(setTerm))}
         />
-        {!props.targetType && available.length > 1 && (
-          <select
-            className="input"
-            aria-label="筛选对象类型"
-            value={kind}
-            onChange={(e) => {
-              setKind(e.target.value);
-              setHistory([]);
-            }}
-          >
-            <option value="*">全部类型</option>
-            <NamedOptions items={available} />
-          </select>
-        )}
+        {!props.targetType &&
+          available.length > 1 &&
+          select(
+            "筛选对象类型",
+            kind,
+            filter(setKind),
+            [{ id: "*", title: "全部类型" }, ...available],
+            { inline: true },
+          )}
       </div>
       <div className="owner-list" key={cursor}>
         {rows.map((p) => {
@@ -218,11 +203,9 @@ function OwnerResults(props: PickerProps) {
           const assigned =
             p.topicId !== props.id && props.assigned?.has(p.topicId);
           const unavailable = props.allowed && !props.allowed.has(p.topicId);
-          const type = props.types.find(
-            (t) => t.id === (props.moves?.get(p.schemaId) || p.schemaId),
-          )?.title;
+          const type = typeName(props, p);
           return (
-            <button
+            <Popover.Close
               key={p.topicId}
               type="button"
               className="nav-btn"
@@ -235,17 +218,15 @@ function OwnerResults(props: PickerProps) {
                 {assigned ? "已有清单" : unavailable ? "没有清单" : type}
               </small>
               {props.id === p.topicId && <Check size={14} />}
-            </button>
+            </Popover.Close>
           );
         })}
         {!rows.length && (
           <small role="status">
             {status()}
-            {result.isError && !typing && (
-              <button type="button" className="plain-action" onClick={retry}>
-                {cursor ? "从首页重试" : "重试"}
-              </button>
-            )}
+            {result.isError &&
+              !typing &&
+              ui.plain(cursor ? "从首页重试" : "重试", retry)}
           </small>
         )}
       </div>
@@ -269,34 +250,24 @@ function OwnerResults(props: PickerProps) {
 
 export function OwnerPicker(props: PickerProps) {
   const label = props.label || "所属对象";
-  const [open, setOpen] = useState(false);
   const current = useOwner(props);
   const name = props.id
     ? ownerCaption(current, props.pages, props.identify)
     : props.placeholder || "请选择" + label;
-  const type =
-    current && !props.targetType
-      ? props.types.find(
-          (t) =>
-            t.id === (props.moves?.get(current.schemaId) || current.schemaId),
-        )?.title
-      : undefined;
+  const type = current && !props.targetType && typeName(props, current);
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger asChild>
-        <button
-          type="button"
-          className="input owner-picker"
-          aria-label={label}
-          title={name}
-          disabled={props.locked}
-        >
-          <span className="truncate">
-            {name}
-            {type ? " · " + type : ""}
-          </span>
-          {!props.locked && <ChevronDown size={13} />}
-        </button>
+    <Popover.Root>
+      <Popover.Trigger
+        className="input owner-picker"
+        aria-label={label}
+        title={name}
+        disabled={props.locked}
+      >
+        <span className="truncate">
+          {name}
+          {type ? " · " + type : ""}
+        </span>
+        {!props.locked && <ChevronDown size={13} />}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
@@ -308,28 +279,28 @@ export function OwnerPicker(props: PickerProps) {
           <OwnerResults
             key={JSON.stringify([props.space, props.targetType])}
             {...props}
-            pick={(id) => {
-              props.pick(id);
-              setOpen(false);
-            }}
           />
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
   );
 }
-type BranchProps = {
-  branch: OrderedBranch;
+type BranchProps = Row<OrderedBranch> & {
   duplicate: boolean;
   live?: OrderedBranch;
-  set: (branch: OrderedBranch) => void;
-  remove: () => void;
 };
-function Branch({ branch, live, set, remove, duplicate }: BranchProps) {
+function Branch({
+  item: branch,
+  live,
+  replace,
+  remove,
+  duplicate,
+}: BranchProps) {
   function edit(patch: Partial<OrderedBranch>) {
-    set(revise({ ...branch, ...patch }, live));
+    replace(revise({ ...branch, ...patch }, live));
   }
   const members = branch.members;
+  const rows = editRows(members, (members) => edit({ members }));
   const repeated = duplicateLabels(members);
   const changed = live && branch.revision !== live.revision;
   return (
@@ -341,8 +312,7 @@ function Branch({ branch, live, set, remove, duplicate }: BranchProps) {
           aria-label="分支名称"
           aria-invalid={duplicate}
           placeholder="分支名称"
-          value={branch.label}
-          onChange={(e) => edit({ label: e.target.value })}
+          {...bind(branch.label, (label) => edit({ label }))}
         />
         <small className={changed ? "revision-change" : "muted"}>
           {changed ? "待复核 · " : ""}顺序修订 {branch.revision}
@@ -350,76 +320,50 @@ function Branch({ branch, live, set, remove, duplicate }: BranchProps) {
         <RemoveRow label="删除分支" onClick={remove} />
       </div>
       {duplicate && <small role="alert">同一清单里的分支名称不能重复。</small>}
-      {live && revise(branch, live).revision !== branch.revision && (
-        <button type="button" className="plain-action" onClick={() => edit({})}>
-          按线上顺序重新计算修订
-        </button>
-      )}
+      {live &&
+        revise(branch, live).revision !== branch.revision &&
+        ui.plain("按线上顺序重新计算修订", () => edit({}))}
       {changed && (
         <div className="order-previous">
           已生效　{live.members.map((m) => m.label).join(" → ")}
         </div>
       )}
       <ol className="order-members">
-        {members.map((m, i) => (
-          <li key={m.id}>
-            <span className="position">{i + 1}</span>
-            <input
-              className="input"
-              aria-label={"成员名称 " + (i + 1)}
-              aria-invalid={repeated.has(m.label.trim())}
-              placeholder="输入成员名称"
-              value={m.label}
-              onChange={(e) =>
-                edit({
-                  members: updateAt(members, i, {
-                    ...m,
-                    label: e.target.value,
-                  }),
-                })
-              }
-            />
-            <RowTools
-              member
-              index={i}
-              size={members.length}
-              move={(delta) => edit({ members: reorder(members, i, delta) })}
-            />
-          </li>
-        ))}
+        {members.map((m, i) => {
+          const row = rows.at(i);
+          return (
+            <li key={m.id}>
+              <span className="position">{i + 1}</span>
+              <input
+                className="input"
+                aria-label={"成员名称 " + (i + 1)}
+                aria-invalid={repeated.has(m.label.trim())}
+                placeholder="输入成员名称"
+                {...bind(m.label, (label) => row.patch({ label }))}
+              />
+              <RowTools member {...row} />
+            </li>
+          );
+        })}
       </ol>
       {!!repeated.size && (
         <small role="alert">
           本分支有重名成员，请修改「{[...repeated].join("」「")}」。
         </small>
       )}
-      <AddRow
-        size={14}
-        onClick={() => edit({ members: [...members, draftMember()] })}
-      >
+      <AddRow size={14} onClick={() => rows.insert(draftMember())}>
         添加成员
       </AddRow>
     </section>
   );
 }
-type SetProps = {
-  moves?: Moves;
-  item: MetaSchema;
-  types: MetaSchema[];
-  pages: PageListing[];
-  published: MetaSchema[];
-  patch: (v: Partial<MetaSchema>) => void;
-};
-export function OrderedSets({
-  moves,
-  item,
-  types,
-  pages,
-  published,
-  patch,
-}: SetProps) {
+export function OrderedSets(props: Blueprint) {
+  const { moves, item, types, pages, published } = props;
   const sets = item.orderedSets;
   const page = useOrderPage(sets, "清单");
+  const picker = { space: item.spaceId, pages, types, moves };
+  const field = fields(props);
+  const rows = editRows(...field("orderedSets"), page.reveal);
   const liveSets = new Map(
     published
       .flatMap((t) => t.orderedSets)
@@ -430,16 +374,7 @@ export function OrderedSets({
     if (set.ownerId && !positions.has(set.ownerId))
       positions.set(set.ownerId, index);
   }
-  const assigned = new Map<string, Set<string>>();
-  for (const { id, ownerId } of collections(item, types)) {
-    const family = assigned.get(id) || new Set<string>();
-    family.add(ownerId);
-    assigned.set(id, family);
-  }
-  function add(shared?: OrderedSet) {
-    page.reveal(sets.length);
-    patch({ orderedSets: [...sets, draftSet(shared)] });
-  }
+  const assigned = groupByKey(collections(item, types), (s) => s.id);
   return (
     <>
       <h3 className="field-title">有序清单</h3>
@@ -448,13 +383,9 @@ export function OrderedSets({
       </p>
       {page.controls && (
         <OwnerPicker
-          moves={moves}
+          {...picker}
           label="定位已有清单"
-          space={item.spaceId}
           id=""
-          pages={pages}
-          types={types}
-          locked={false}
           allowed={new Set(positions.keys())}
           pick={(id) => page.reveal(positions.get(id) ?? 0)}
         />
@@ -463,9 +394,10 @@ export function OrderedSets({
       {page.entries.map(({ value: set, index: i }) => {
         const duplicateBranches = duplicateLabels(set.branches);
         const live = liveSets.get(JSON.stringify([set.ownerId, set.id]));
-        function change(v: Partial<OrderedSet>) {
-          patch({ orderedSets: updateAt(sets, i, { ...set, ...v }) });
-        }
+        const { patch: change, remove } = rows.at(i);
+        const branches = editRows(set.branches, (branches) =>
+          change({ branches }),
+        );
         return (
           <section className="ordered-set" key={set.id + ":" + i}>
             <div className="bar">
@@ -473,60 +405,48 @@ export function OrderedSets({
                 className="input grow"
                 aria-label="清单名称"
                 placeholder="清单名称，如会员等级"
-                value={set.label}
-                onChange={(e) => change({ label: e.target.value })}
+                {...bind(set.label, (label) => change({ label }))}
               />
-              <RemoveRow
-                size={15}
-                label="删除清单"
-                onClick={() => patch({ orderedSets: reorder(sets, i) })}
-              />
+              <RemoveRow size={15} label="删除清单" onClick={remove} />
             </div>
             <div className="set-owner">
               <span>所属对象</span>
               <OwnerPicker
-                moves={moves}
-                space={item.spaceId}
+                {...picker}
                 id={set.ownerId}
-                pages={pages}
-                types={types}
                 locked={!!live}
-                assigned={assigned.get(set.id)}
+                assigned={new Set(assigned.get(set.id)?.map((s) => s.ownerId))}
                 pick={(ownerId) => change({ ownerId })}
               />
             </div>
             {set.branches.map((b, index) => (
               <Branch
                 key={b.id}
-                branch={b}
+                {...branches.at(index)}
                 duplicate={duplicateBranches.has(b.label.trim())}
                 live={live?.branches.find((v) => v.id === b.id)}
-                set={(next) =>
-                  change({ branches: updateAt(set.branches, index, next) })
-                }
-                remove={() =>
-                  change({ branches: reorder(set.branches, index) })
-                }
               />
             ))}
-            <div className="row order-actions">
+            <div className="row ml-tight">
               <AddRow
                 icon={GitBranch}
                 size={14}
-                onClick={() =>
-                  change({ branches: [...set.branches, draftBranch()] })
-                }
+                onClick={() => branches.insert(draftBranch())}
               >
                 添加分支
               </AddRow>
-              <AddRow icon={CopyPlus} size={14} onClick={() => add(set)}>
+              <AddRow
+                icon={CopyPlus}
+                size={14}
+                onClick={() => rows.insert(draftSet(set))}
+              >
                 为另一对象单独排序
               </AddRow>
             </div>
           </section>
         );
       })}
-      <AddRow onClick={() => add()}>新建有序清单</AddRow>
+      <AddRow onClick={() => rows.insert(draftSet())}>新建有序清单</AddRow>
     </>
   );
 }

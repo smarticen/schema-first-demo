@@ -1,0 +1,73 @@
+# Ordered by precedence. The caller still provides the authorized keys.
+scopes:
+  primary: [SpaceID, ItemID, Email, Digest, ParentID, SourceID, PageID, TokenID, SchemaID, ID]
+  secondary: [ID, Email, Digest, Mutation, ExternalID, Model, OldKey, Origin, PageKey, SchemaID, SourceID,
+              ActiveRun, Actor, BeforeID, Channel, Client, Cursor, FromKey, PageIds, PageKeys, SearchLex, Slug, SourceSchema, Name]
+  named: [
+    AbandonRun, AddCaseEvent, AddChange, AddIssue, CancelInvitation, CaseAccess, CaseEvent,
+    CaseProposal, CheckpointRun, CloseObligation, CommitGeneration, CopyFile, CreateInvitation,
+    CreatePersonalSpace, DecideCase, DirectoryFacetValues, DirectoryTopic, DirectoryWindow,
+    DirectoryWindowType, FinishRefreshRun, InitializePage, InsertLibraryItem,
+    InsertLibrarySource, InsertStarterSchema, IssueAgentToken, Listing, MarkRetiredKey,
+    NewCase, NewEmbedding, NewEvidence, NewFragment, NewLink,
+    NewMediaEmbedding, NewPropertyName, NewSectionName, NewTopic, NoteParse, NoteRemote,
+    OpenObligation, PublishRoute, RecordAuditEvent, RecordStatements, RegisterMirror,
+    RemoteDigest, RenameTopic, RestrictedLinks, Retire, ReviewCaseGrant, RevokeMedia,
+    SaveDocumentCursor, SaveMetadata, SaveReceipt, SaveSourceVersion, SetSourceMetadata,
+    ShareMedia, StartRefreshRun, StoreFile, TrackInboundEdit, UpdateLibraryItem, UpsertPresence,
+    UpsertPublication, VerifyMedia, WriteReview
+  ]
+
+projections:
+  # RPC field -> sqlc column. Only these fields may be copied without domain logic.
+  SpaceSummaries:
+    rpc: MySpaces
+    field: spaces
+    fields:
+      id: ID
+      name: Name
+      role: Role
+      members: {from: Count, cast: int32}
+      updated: Latest
+      personal: Personal
+      description: Description
+  InvitationsFor:
+    rpc: MySpaces
+    field: invitations
+    fields: {id: ID, name: Name, invited_by: Name_2, role: Role, expires: Expires}
+  ListSpaceRoster:
+    rpc: ListMembers
+    field: members
+    fields: {email: Email, name: Name, role: Role, invitation_id: InvitationID}
+  AgentTokens:
+    rpc: ListAgentTokens
+    field: tokens
+    fields: {id: ID, label: Label, expires: Expires, folder_id: FolderID}
+
+  Issues:
+    rpc: InspectGovernance
+    field: issues
+    fields: {kind: Kind, page_key: PageKey, source_id: SourceID, schema_id: SchemaID, detail: Detail}
+  Changes:
+    rpc: InspectGovernance
+    field: recent_changes
+    fields: {run_id: RunID, page_key: PageKey, entry_id: EntryID, operation: Operation, reason: Reason}
+
+  ConnectorItems: &connector
+    rpc: DescribeConnector
+    field: items
+    fields: {external_id: ExternalID, source_id: SourceID, version: RemoteCursor, container: Container, kind: Kind, state: State}
+  VisibleConnectorItems: *connector
+  VisibleConnectorIssues:
+    rpc: DescribeConnector
+    field: issues
+    fields: {external_id: ExternalID, updated: UpdatedAt}
+
+  ListPresence:
+    rpc: SyncDocument
+    field: peers
+    fields: {client: Client, author: Author, focus: Focus}
+  FrequentEntities:
+    rpc: BrowseDirectory
+    field: frequent_entities
+    fields: {topic_id: TopicID, title: Title, page_key: PageKey, referring_pages: {from: N, cast: int32}}

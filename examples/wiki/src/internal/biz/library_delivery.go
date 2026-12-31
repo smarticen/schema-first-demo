@@ -2,9 +2,9 @@ package biz
 
 import (
 	"context"
-	"maps"
 	"slices"
 
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -33,15 +33,12 @@ func (work *Workspace) visibleLibrary(ctx context.Context, space string) ([]Libr
 		visible, err = work.readableItems(ctx, space)
 		return err
 	})
-	if err != nil {
-		return nil, err
-	}
-	if g, _ := ctx.Value(grantKey{}).(grant); g.library != nil {
+	if g, _ := ctx.Value(grantKey{}).(grant); err == nil && g.library != nil {
 		for _, item := range visible {
 			g.library[item.ID] = true
 		}
 	}
-	return visible, nil
+	return discardOnError(visible, err)
 }
 
 // Check the original reply's IDs in one fresh snapshot alongside its grant.
@@ -67,14 +64,8 @@ func (work *Workspace) CheckLibraryDelivery(ctx context.Context, request, _ prot
 		if err != nil {
 			return err
 		}
-		missing := maps.Clone(g.library)
-		for _, item := range current {
-			delete(missing, item.ID)
-		}
-		if len(missing) != 0 {
-			return Denied()
-		}
-		return nil
+		visible := lo.Associate(current, func(item LibraryItem) (string, bool) { return item.ID, true })
+		return requireAccess(containsEntries(visible, g.library))
 	})
 }
 

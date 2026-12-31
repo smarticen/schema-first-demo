@@ -11,7 +11,6 @@ import (
 )
 
 // The application implements only the hooks and RPCs selected by its schema.
-// The port and each transport adapter use the same domain contract packages.
 func (model *ProjectModel) applicationPort(b *Bindings) ([]byte, error) {
 	g := new(protogen.Plugin).NewGeneratedFile("application_gen.go", protogen.GoImportPath(model.GoModule+"/internal/biz"))
 	g.P(generatedHeader, "package biz")
@@ -28,8 +27,15 @@ func (model *ProjectModel) applicationPort(b *Bindings) ([]byte, error) {
 		return nil
 	}
 	for _, svc := range model.PublicServices() {
+		if svc.Cell != nil && len(svc.Cell.Queries) != 0 {
+			name := "Provide" + svc.Resource + "Effects"
+			if err := declare(name); err != nil {
+				return nil, err
+			}
+			g.P(name, "() ", svc.Resource, "Effects")
+		}
 		for _, method := range svc.Methods {
-			if svc.IsCRUD && method.CRUDRole != "" {
+			if method.Composition != nil || svc.IsCRUD && method.CRUDRole != "" {
 				continue
 			}
 			rpcPortMethod(g, model.contractPackage(svc), method)
@@ -138,6 +144,9 @@ func (model *ProjectModel) applicationPort(b *Bindings) ([]byte, error) {
 		g.P(name, "() ", protogen.GoImportPath("net/http").Ident("Handler"))
 	}
 	g.P("}")
+	if b.Middleware != "" {
+		model.requestOperations(g)
+	}
 	if len(guards) != 0 {
 		g.P("func OperationDeliveryGuard(app ", b.Application, ", operation string) func(", ctx, ", ", msg, ", ", msg, ") error {")
 		g.P("switch operation {")
@@ -156,13 +165,13 @@ func (model *ProjectModel) applicationPort(b *Bindings) ([]byte, error) {
 	if b.Cookie != "" && len(handlers) > 0 {
 		g.P("const SessionCookieName = ", strconv.Quote(b.Cookie))
 	}
-	// Expose the default operations as injectable ports as well. A business
-	// override can delegate to the default implementation without recursion.
 	for _, svc := range model.Services {
+		// CRUD overrides can delegate to the default implementation without recursion.
 		if !svc.IsCRUD {
 			continue
 		}
 		g.P("type ", svc.Resource, "Actions interface {")
+		g.P("Transaction")
 		for _, method := range svc.Methods {
 			if method.CRUDRole != "" {
 				crudPortMethod(g, svc, method)
@@ -177,6 +186,39 @@ func (model *ProjectModel) applicationPort(b *Bindings) ([]byte, error) {
 		g.P("func Session(ctx ", ctx, ") *SessionState { state, _ := ctx.Value(sessionKey{}).(*SessionState); return state }")
 	}
 	return g.Content()
+}
+
+// A transport identifies an RPC by its complete operation, never by its input type.
+func (model *ProjectModel) requestOperations(g *protogen.GeneratedFile) {
+	ctx := protogen.GoImportPath("context")
+	name := protogen.GoImportPath("google.golang.org/protobuf/reflect/protoreflect").Ident("FullName")
+	g.P("// RPCInfo describes the declared endpoint. Resource and CRUDRole are empty outside generated CRUD services.")
+	g.P("type RPCInfo struct { Method, Resource, CRUDRole, ScopeField string; Input ", name, "; Public bool }")
+	g.P("type rpcOperationKey struct{}")
+	g.P("func WithRPCOperation(ctx ", ctx.Ident("Context"), ", path string) ", ctx.Ident("Context"), " { return ", ctx.Ident("WithValue"), "(ctx, rpcOperationKey{}, path) }")
+	g.P("var rpcByPath = map[string]RPCInfo{")
+	for _, svc := range model.PublicServices() {
+		for _, method := range svc.Methods {
+			path := "/" + svc.FullName + "/" + method.ProtoName
+			g.P(strconv.Quote(path), ": {Method: ", strconv.Quote(method.GoName), ", Input: ", strconv.Quote(string(method.Input.Desc.FullName())), ",")
+			if svc.IsCRUD {
+				g.P("Resource: ", strconv.Quote(svc.Slug), ", CRUDRole: ", strconv.Quote(method.CRUDRole), ",")
+			}
+			if auth := method.Auth; auth != nil {
+				g.P("ScopeField: ", strconv.Quote(auth.ScopeField), ", Public: ", auth.Public, ",")
+			}
+			g.P("},")
+		}
+	}
+	g.P("}")
+	g.P("// LookupRPC rejects missing, mismatched and unknown transport operations.")
+	g.P("// Direct calls with no transport may only use an unambiguous input type.")
+	g.P("func LookupRPC(ctx ", ctx.Ident("Context"), ", input ", name, ") (RPCInfo, bool) {")
+	g.P("if path, bound := ctx.Value(rpcOperationKey{}).(string); bound {")
+	g.P("op, ok := rpcByPath[path]; if !ok || op.Input != input { return RPCInfo{}, false }; return op, true }")
+	g.P("var result RPCInfo")
+	g.P("for _, op := range rpcByPath { if op.Input == input { if result.Method != \"\" { return RPCInfo{}, false }; result = op } }")
+	g.P("return result, result.Method != \"\" }")
 }
 
 func crudPortMethod(g *protogen.GeneratedFile, svc *ServiceModel, m *MethodModel) {

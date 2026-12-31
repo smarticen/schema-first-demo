@@ -23,8 +23,7 @@ download_auth: CheckDocument
 download_guard: CheckPart
 http_handlers: {Events: /events/}
 hooks: [BeforeCreateArticle, AfterGetArticle, BeforeListArticles, BeforeUpdateArticle, BeforeDeleteArticle]
-queries:
-  Count: SELECT count(*) FROM articles
+sqlc: true
 `
 	if err := os.WriteFile(filepath.Join(dir, "app.yaml"), []byte(configuration), 0644); err != nil {
 		test.Fatal(err)
@@ -50,10 +49,10 @@ queries:
 		return string(raw)
 	}
 	check("internal/service/article_rpc_gen.go", "s.app.Preview")
-	check("internal/data/statements_gen.go", "SELECT count(*) FROM articles")
+	check("internal/biz/statements_gen.go", "Q(context.Context) db.Querier")
 	check("internal/biz/contracts/article/types_gen.go", "type GetArticleRequest struct")
 	check("cmd/server/wire.go", "biz.ProvideApplication")
-	check("internal/biz/application_gen.go", "type ArticleActions interface")
+	check("internal/biz/application_gen.go", "type ArticleActions interface {\n\tTransaction")
 	check("internal/biz/provider_gen.go", "wire.Bind(new(ArticleActions), new(*ArticleUsecase))")
 	const port = "internal/biz/application_gen.go"
 	check(port, "type Catalog interface", "Events() http.Handler", `const EventsPrefix = "/events/"`,
@@ -66,7 +65,7 @@ queries:
 		"CheckDocument(context.Context, url.Values, string, string) (context.Context, error)",
 		"Preview(context.Context, *article.GetArticleRequest) (*article.Article, error)",
 		"Principal(context.Context) (string, []string, []string, []string, error)")
-	handlers := check("internal/service/article.go", "app biz.Catalog", "inResourceTx", "s.app.BeforeCreateArticle", "s.app.AfterGetArticle", "s.app.BeforeListArticles", "s.app.BeforeUpdateArticle", "s.app.BeforeDeleteArticle", "tx.WithArticleUpdate(ctx, apply)")
+	handlers := check("internal/service/article.go", "app biz.Catalog", "s.uc.InTx(ctx,", "s.app.BeforeCreateArticle", "s.app.AfterGetArticle", "s.app.BeforeListArticles", "s.app.BeforeUpdateArticle", "s.app.BeforeDeleteArticle")
 	if strings.Contains(handlers, "*biz.Catalog") || strings.Contains(handlers, "selectAction") || strings.Contains(handlers, "selectDelete") {
 		test.Fatal("service must depend on the application interface and use hooks instead of overrides")
 	}
@@ -148,6 +147,9 @@ func TestResponseGuard(t *testing.T) {
 
 func TestInvalidApplicationBindings(t *testing.T) {
 	for config, want := range map[string]string{
+		"application: Catalog\nqueries: {Count: SELECT 1}":                                      "field queries not found",
+		"application: Catalog\nsqlc: true\nqueries: {Count: SELECT 1}":                          "field queries not found",
+		"application: Catalog\nscopes: {Article: VisibleArticles}":                              "bindings.scopes requires sqlc: true",
 		"application: Catalog\nproviders: [NewIndex]":                                           "field providers not found",
 		"application: private":                                                                  "invalid application type",
 		"application: Catalog\ncookie: sid":                                                     "requires bindings.middleware",
@@ -231,7 +233,7 @@ func TestSQLCBindings(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, invalid := range []string{"sqlc_alternative: mysql", "queries: {Count: SELECT 1}", "scopes: {Article: bad-name}", "scopes: {Article: private}"} {
+	for _, invalid := range []string{"sqlc_alternative: mysql", "scopes: {Article: bad-name}", "scopes: {Article: private}"} {
 		write(invalid)
 		if _, err := ReadBindings(root); err == nil {
 			t.Errorf("accepted %q", invalid)
@@ -247,13 +249,6 @@ func TestSQLCBindings(t *testing.T) {
 	}
 	if err := (&ProjectModel{DB: "none", Bindings: b}).checkBindings(); err == nil {
 		t.Fatal("sqlc without a database")
-	}
-	legacy := filepath.Join(root, "internal/data/statements_gen.go")
-	if err := os.MkdirAll(filepath.Dir(legacy), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(legacy, []byte(generatedHeader+"package data\n"), 0644); err != nil {
-		t.Fatal(err)
 	}
 	if err := Generate(root, Options{GoModule: "example.com/demo", DB: "sqlite"}, syntheticArticleFDS()); err != nil {
 		t.Fatal(err)
@@ -274,8 +269,23 @@ func TestSQLCBindings(t *testing.T) {
 			}
 		}
 	}
-	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
-		t.Fatalf("legacy statements adapter remains: %v", err)
+	write("sqlc_alternative: postgres\nscopes: {Article: VisibleArticles}\n")
+	if err := Generate(root, Options{GoModule: "example.com/demo", DB: "sqlite"}, syntheticArticleFDS()); err != nil {
+		t.Fatal(err)
+	}
+	portPath := filepath.Join(root, "internal/biz/statements_gen.go")
+	port, err := os.ReadFile(portPath)
+	if err != nil || !strings.Contains(string(port), "Conn(context.Context) (db.Querier, func() error, error)") {
+		t.Fatalf("missing dialect-specific connection: %s %v", port, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "app.yaml"), []byte("application: Catalog\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Generate(root, Options{GoModule: "example.com/demo", DB: "sqlite"}, syntheticArticleFDS()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(portPath); !os.IsNotExist(err) {
+		t.Fatalf("statement port retained after disabling sqlc: %v", err)
 	}
 }
 
@@ -287,7 +297,7 @@ func TestSQLCScopeWithoutSoftDelete(t *testing.T) {
 		Resource: "Article", ResourcePlural: "Articles", TableName: "articles",
 		ScopeField: "tenant_id", ResourceMsg: &MessageModel{},
 	}
-	repo, err := RenderTemplate("", "data.go.tmpl", serviceRenderCtx{project, service, project.DB})
+	repo, err := RenderTemplate("", "go/data.go.tmpl", serviceRenderCtx{project, service, project.DB})
 	if err != nil {
 		t.Fatal(err)
 	}

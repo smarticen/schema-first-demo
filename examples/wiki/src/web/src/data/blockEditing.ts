@@ -60,51 +60,36 @@ export function trackSelection(
   read: () => Selection | undefined,
 ) {
   const doc = text.doc!;
-  type Relative = {
-    start: Y.RelativePosition;
-    end: Y.RelativePosition;
-    direction: Selection["direction"];
-  };
-  let candidate: Relative | undefined;
-  let changed: Relative | undefined;
-  function before(transaction: Y.Transaction) {
-    candidate = undefined;
-    const selection = transaction.local ? undefined : read();
-    if (!selection) {
-      changed = undefined;
-      return;
-    }
-    // React can batch multiple incoming transactions into one paint.
-    if (changed) return;
-    const { start, end, direction } = selection;
-    const a = Y.createRelativePositionFromTypeIndex(text, start);
-    candidate = {
-      start: a,
-      end:
-        start === end
-          ? a
-          : Y.createRelativePositionFromTypeIndex(text, end, -1),
-      direction,
+  function capture({ start, end, direction }: Selection) {
+    const left = Y.createRelativePositionFromTypeIndex(text, start);
+    const right =
+      start === end
+        ? left
+        : Y.createRelativePositionFromTypeIndex(text, end, -1);
+    return () => {
+      const a = Y.createAbsolutePositionFromRelativePosition(left, doc);
+      const b = Y.createAbsolutePositionFromRelativePosition(right, doc);
+      if (a?.type === text && b?.type === text && a.index <= b.index)
+        return { start: a.index, end: b.index, direction };
     };
   }
+  let candidate: ReturnType<typeof capture> | undefined,
+    changed: typeof candidate;
+  const before = doc.on("beforeTransaction", (tr) => {
+    const selection = tr.local ? undefined : read();
+    if (!selection) changed = undefined;
+    // React can batch several remote transactions into the next paint.
+    candidate = selection && !changed ? capture(selection) : undefined;
+  });
   function updated() {
-    if (candidate) changed = candidate;
+    changed ??= candidate;
   }
-  doc.on("beforeTransaction", before);
   text.observe(updated);
   return {
     consume(): Selection | undefined {
       const range = changed;
       changed = undefined;
-      if (!range) return;
-      const start = Y.createAbsolutePositionFromRelativePosition(
-        range.start,
-        doc,
-      );
-      const end = Y.createAbsolutePositionFromRelativePosition(range.end, doc);
-      if (start?.type !== text || end?.type !== text || start.index > end.index)
-        return;
-      return { start: start.index, end: end.index, direction: range.direction };
+      return range?.();
     },
     destroy() {
       doc.off("beforeTransaction", before);

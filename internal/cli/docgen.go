@@ -76,6 +76,10 @@ func mdTable(headers []string, rows [][]string) string {
 
 func fieldMetadata(f richField) string {
 	var parts []string
+	if f.Required {
+		parts = append(parts, "必填")
+	}
+	parts = append(parts, f.Constraints...)
 	if f.PII {
 		parts = append(parts, "PII")
 	}
@@ -205,20 +209,23 @@ func behaviorDiagram(model *v2.BehaviorSpec) string {
 	return b.String() + "```\n\n"
 }
 
+// Contract labels can contain Markdown delimiters and line breaks.
+func contractLabel(s string) string {
+	s = strings.NewReplacer("\r", `\r`, "\n", `\n`).Replace(s)
+	fence := "`"
+	for strings.Contains(s, fence) {
+		fence += "`"
+	}
+	if len(fence) > 1 {
+		return fence + " " + s + " " + fence
+	}
+	return fence + s + fence
+}
+
 // Keep the text export usable without JavaScript. State and event names
 // are arbitrary labels, not identifiers or Markdown fragments.
 func behaviorMarkdown(model *v2.BehaviorSpec) string {
-	label := func(s string) string {
-		s = strings.NewReplacer("\r", `\r`, "\n", `\n`).Replace(s)
-		fence := "`"
-		for strings.Contains(s, fence) {
-			fence += "`"
-		}
-		if len(fence) > 1 {
-			return fence + " " + s + " " + fence
-		}
-		return fence + s + fence
-	}
+	label := contractLabel
 	var b strings.Builder
 	fmt.Fprintf(&b, "初态 %s", label(model.Initial))
 	if len(model.Terminal) > 0 {
@@ -287,12 +294,14 @@ func serviceMarkdown(s *richService) string {
 		Service         *richService
 		OverviewHeaders []string
 		OverviewRows    [][]string
+		Execution       string
 		Behavior        *v2.BehaviorSpec
 		Methods         []methodView
 	}{
 		Service:         s,
 		OverviewHeaders: []string{"属性", "值"},
 		OverviewRows:    rows,
+		Execution:       executionMarkdown(s),
 		Behavior:        behavior,
 		Methods:         methods,
 	})
@@ -411,6 +420,9 @@ func (ref *reference) apiMarkdown() string {
 		b.WriteString("_未定义 HTTP 接口。_\n")
 		return b.String()
 	}
+	if ref.GoHTTP {
+		b.WriteString("使用 OpenAPI 中的 ProtoJSON 字段名发送消息时，请将 `Content-Type` 和 `Accept` 均设为 `application/protojson`。默认的 `application/json` 按 Go 结构体标签读写，字段名见数据模型。\n\n")
+	}
 	methods := []string{"get", "post", "put", "patch", "delete", "head", "options", "trace"}
 	for _, p := range sortedKeys(paths) {
 		item := anyMap(paths[p])
@@ -468,6 +480,9 @@ func (ref *reference) modelsMarkdown() string {
 	var b strings.Builder
 	b.WriteString("# 数据模型\n\n")
 	schemas := anyMap(anyMap(ref.API["components"])["schemas"])
+	if ref.GoHTTP && len(schemas) > 0 {
+		b.WriteString("HTTP 消息体使用 `application/protojson` 时按 OpenAPI 字段名读写，使用默认 `application/json` 时按 Proto 源字段名读写。前者按 Protobuf 规范处理枚举和 64 位整数。两种编码的路径与查询参数均遵循各接口定义。\n\n")
+	}
 	if ref.Docs != nil && !ref.Public {
 		for _, name := range sortedKeys(ref.Docs.Models) {
 			if _, httpModel := schemas[name]; httpModel {
@@ -502,30 +517,53 @@ func (ref *reference) modelsMarkdown() string {
 		for _, r := range anySlice(s["required"]) {
 			required[anyString(r)] = true
 		}
+		// Standard OpenAPI generation does not include Protovalidate.
+		// OpenAPI keys are ProtoJSON names (including json_name overrides).
+		fields := map[string]richField{}
+		if ref.Docs != nil {
+			for _, f := range ref.Docs.Models[name] {
+				fields[f.JSONName] = f
+			}
+		}
 		rows := make([][]string, 0, len(props))
 		for _, p := range sortedKeys(props) {
 			pv := anyMap(props[p])
 			req := "否"
-			if required[p] {
+			field := fields[p]
+			if required[p] || field.Required {
 				req = "是"
 			}
-			rows = append(rows, []string{"`" + p + "`", schemaLabel(pv), req, anyString(pv["description"])})
+			label := "`" + p + "`"
+			if ref.GoHTTP && field.Name != "" && field.Name != p {
+				label += "（Proto 源字段 `" + field.Name + "`）"
+			}
+			rows = append(rows, []string{label, schemaLabel(pv), req, anyString(pv["description"]), codeList(field.Constraints)})
 		}
-		b.WriteString(mdTable([]string{"字段", "类型", "必填", "说明"}, rows))
+		b.WriteString(mdTable([]string{"字段", "类型", "必填", "说明", "长度与集合约束"}, rows))
 		b.WriteString("\n")
 	}
 	return b.String()
 }
 
-func (ref *reference) pipelineTables(heading string, table func([]string, [][]string) string) string {
+func (ref *reference) routingMarkdown() string {
+	if ref.Public || ref.Graph == nil {
+		return ""
+	}
 	var b strings.Builder
+	b.WriteString(ref.channelMarkdown())
 	for _, plan := range ref.Graph.Pipelines {
-		fmt.Fprintf(&b, "\n%s 本地流水线 `%s`\n\n", heading, plan.Entry)
+		fmt.Fprintf(&b, "\n## 本地流水线 `%s`\n\n", plan.Entry)
 		var rows [][]string
 		for i, step := range plan.Stages {
 			rows = append(rows, []string{fmt.Sprint(i + 1), "`" + step.Service + "`", "`" + step.Input + "`", "`" + step.Output + "`", fmt.Sprint(step.Parallelism), fmt.Sprint(step.Capacity)})
 		}
-		b.WriteString(table([]string{"顺序", "阶段", "输入", "输出", "并行度", "输入队列容量"}, rows))
+		b.WriteString(mdTable([]string{"顺序", "阶段", "输入", "输出", "并行度", "输入队列容量"}, rows))
+	}
+	if len(ref.Graph.PipelineWarnings) != 0 {
+		b.WriteString("\n## 需要应用接线的流水线\n\n以下声明未生成完整的本地线性流水线。应用仍可复用独立的计算阶段。\n\n")
+		for _, warning := range ref.Graph.PipelineWarnings {
+			fmt.Fprintf(&b, "- %s\n", contractLabel(strings.TrimPrefix(warning, "[WARN] ")))
+		}
 	}
 	return b.String()
 }
@@ -570,7 +608,7 @@ func (ref *reference) topologyMarkdown() string {
 		for _, e := range g.Edges {
 			edgeRows = append(edgeRows, []string{"`" + e.From + "`", e.Kind + " → " + e.Label, "`" + e.To + "`"})
 		}
-		pipelineTables = ref.pipelineTables("##", mdTable)
+		pipelineTables = ref.routingMarkdown()
 		order = ref.dependencyOrder()
 		events = g.Events
 	}
@@ -610,7 +648,7 @@ func (ref *reference) architectureMarkdown() string {
 		"<div class=\"sf-wide-canvas sf-likec4-frame\">\n" +
 		"  <iframe src=\"/likec4/index.html#/view/index\" title=\"架构拓扑 (LikeC4)\" style=\"width: 100%; height: 100%; border: 0;\" loading=\"lazy\"></iframe>\n" +
 		"</div>\n\n" +
-		"[在新窗口打开 LikeC4 架构图](/likec4/index.html#/view/index)\n" + ref.behaviorIndex()
+		"[在新窗口打开 LikeC4 架构图](/likec4/index.html#/view/index)\n" + ref.routingMarkdown() + ref.behaviorIndex()
 }
 
 func (ref *reference) behaviorIndex() string {

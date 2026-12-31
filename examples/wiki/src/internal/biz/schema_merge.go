@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/samber/lo"
+
 	"github.com/go-kratos/kratos/v3/errors"
 
 	gen "example.com/wiki/internal/biz"
@@ -37,12 +39,9 @@ func (e *evolution) mergePlan(next *blueprint, r retirement) (*publicationPlan, 
 		return nil, nil
 	}
 	staged := *e
-	staged.retired = map[string]retirement{}
-	for id, move := range e.retired {
-		if move.strategy == "merge" && move.target == target.Id && e.published[id] != nil {
-			staged.retired[id] = move
-		}
-	}
+	staged.retired = lo.PickBy(e.retired, func(id string, move retirement) bool {
+		return move.strategy == "merge" && move.target == target.Id && e.published[id] != nil
+	})
 	if r.strategy == "merge" {
 		staged.retired[next.Id] = r
 	}
@@ -157,12 +156,12 @@ func (work *Workspace) mergeInputs(ctx context.Context, p *publicationPlan, ref 
 
 // Only the original route that actually produced this page can contribute.
 // Another classification in the same document cannot fill a required field.
-func (work *Workspace) visitMergeInputs(ctx context.Context, p *publicationPlan, page *gen.WikiPage, visit func(inputDocument) error) (bool, error) {
+func (work *Workspace) visitMergeInputs(ctx context.Context, p *publicationPlan, page *gen.WikiPage, missing string, visit func(inputDocument) error) error {
 	matched := false
 	for _, ref := range distinctVersions(page.SourceRefs) {
 		parts, err := work.mergeInputs(ctx, p, ref)
 		if err != nil {
-			return false, err
+			return err
 		}
 		for _, part := range parts {
 			pub := p.pointers[part.pointer()]
@@ -170,17 +169,20 @@ func (work *Workspace) visitMergeInputs(ctx context.Context, p *publicationPlan,
 				continue
 			}
 			if err := visit(inputDocument{snap: part, previous: pub}); err != nil {
-				return false, err
+				return err
 			}
 			matched = true
 		}
 	}
-	return matched, nil
+	if !matched && missing != "" {
+		return invalid(missing)
+	}
+	return nil
 }
 
 func (work *Workspace) mergePage(ctx context.Context, p *publicationPlan, target *blueprint, page *gen.WikiPage, choices map[string]*property) error {
 	attrs := map[string]string{}
-	matched, err := work.visitMergeInputs(ctx, p, page, func(doc inputDocument) error {
+	err := work.visitMergeInputs(ctx, p, page, "没有可重编证据 "+page.Title, func(doc inputDocument) error {
 		if err := p.group(target, doc); err != nil {
 			return err
 		}
@@ -193,9 +195,6 @@ func (work *Workspace) mergePage(ctx context.Context, p *publicationPlan, target
 	})
 	if err != nil {
 		return err
-	}
-	if !matched {
-		return invalid("没有可重编证据 " + page.Title)
 	}
 	if err := verifyMergeChoices(page, attrs, choices); err != nil {
 		return err

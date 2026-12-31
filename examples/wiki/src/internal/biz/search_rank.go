@@ -3,8 +3,12 @@ package biz
 import (
 	"cmp"
 	"container/heap"
+	"maps"
 	"slices"
 	"strings"
+
+	"github.com/samber/lo"
+	"github.com/samber/lo/it"
 
 	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
 )
@@ -18,12 +22,7 @@ func (q *searchSet) score() {
 		func(s *scored) float64 { return s.semantic },
 		func(s *scored) float64 { return s.visual },
 	} {
-		active = active[:0]
-		for _, row := range q.results {
-			if value(row) > 0 {
-				active = append(active, row)
-			}
-		}
+		active = slices.AppendSeq(active[:0], it.Filter(maps.Values(q.results), func(r *scored) bool { return value(r) > 0 }))
 		slices.SortFunc(active, func(a, b *scored) int {
 			if order := cmp.Compare(value(b), value(a)); order != 0 {
 				return order
@@ -32,10 +31,7 @@ func (q *searchSet) score() {
 		})
 		var ranks [2]int
 		for _, r := range active {
-			channel := 0
-			if r.raw {
-				channel = 1
-			}
+			channel := lo.Ternary(r.raw, 1, 0)
 			ranks[channel]++
 			r.hit.Score += 1.0 / float64(60+ranks[channel])
 		}
@@ -77,9 +73,7 @@ func (q *searchSet) promote() {
 		}
 	}
 	for id, src := range best {
-		if dest := q.results[id]; dest != nil {
-			boost(dest, src)
-		}
+		boost(q.results[id], src)
 	}
 }
 
@@ -104,16 +98,7 @@ func boost(dest, src *scored) {
 	// per source, and only after passing its own applicability guard.
 	dest.hit.Score = max(dest.hit.Score, src.hit.Score*0.9) + src.hit.Score*0.12
 	if src.visual > 0 || src.semantic > 0 {
-		for _, asset := range src.hit.AssetIds {
-			i := slices.Index(dest.hit.AssetIds, asset)
-			if i == 0 {
-				break
-			}
-			if i > 0 {
-				dest.hit.AssetIds[0], dest.hit.AssetIds[i] = asset, dest.hit.AssetIds[0]
-				break
-			}
-		}
+		preferImage(dest.hit.AssetIds, src.hit.AssetIds...)
 	}
 }
 
@@ -127,23 +112,12 @@ func stableHit(a, b *scored) int {
 	if x.PageKey != "" {
 		// Compare the whole procedure key before the step. Mixing step
 		// and source order between procedures would not be transitive.
-		if c := cmp.Compare(x.BlockKey, y.BlockKey); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(x.StepNo, y.StepNo); c != 0 {
+		if c := cmp.Or(cmp.Compare(x.BlockKey, y.BlockKey), cmp.Compare(x.StepNo, y.StepNo)); c != 0 {
 			return c
 		}
 	}
-	if c := cmp.Compare(x.SourceId, y.SourceId); c != 0 {
-		return c
-	}
-	if c := cmp.Compare(x.EntryId, y.EntryId); c != 0 {
-		return c
-	}
-	if c := cmp.Compare(x.Anchor, y.Anchor); c != 0 {
-		return c
-	}
-	return cmp.Compare(x.Version, y.Version)
+	return cmp.Or(cmp.Compare(x.SourceId, y.SourceId), cmp.Compare(x.EntryId, y.EntryId),
+		cmp.Compare(x.Anchor, y.Anchor), cmp.Compare(x.Version, y.Version))
 }
 
 func rankOrder(a, b *scored) int {
@@ -154,13 +128,7 @@ func rankOrder(a, b *scored) int {
 }
 
 func channelHits(rows map[int64]*scored, raw bool) []*scored {
-	var result []*scored
-	for _, row := range rows {
-		if row.raw == raw && row.hit.Score > 0 {
-			result = append(result, row)
-		}
-	}
-	return result
+	return lo.FilterValues(rows, func(_ int64, row *scored) bool { return row.raw == raw && row.hit.Score > 0 })
 }
 
 // RRF and evidence checks have already examined every candidate. Only
@@ -208,33 +176,23 @@ func (q *searchSet) selectHits(limit int) *retrieve.SearchKnowledgeResponse {
 	// Any number of high-ranked originals can be wholly covered. Keep
 	// the complete raw channel until the last quota transfer is settled.
 	raw := channelHits(q.results, true)
-	budget := (limit*6 + 5) / 10
-	if q.precise {
-		// Keep the odd slot for direct error-code or picture evidence.
-		budget = limit / 2
-	}
+	// Keep the odd slot for direct error-code or picture evidence.
+	budget := lo.Ternary(q.precise, limit/2, (limit*6+5)/10)
 	covered := map[string][]*retrieve.SearchHit{}
-	add := func(row *scored) {
-		out.WikiHits = append(out.WikiHits, row.hit)
-		// A contextual catalog can qualify a claim without quoting it.
-		for _, ref := range row.hit.CitationIds[:row.main] {
-			covered[ref] = append(covered[ref], row.hit)
-		}
-	}
-	for _, row := range wiki[:min(budget, len(wiki))] {
-		add(row)
-	}
-	// A borrowed slot can itself cover a raw result. Repeat until no new
-	// evidence is covered or one of the two lists is exhausted.
+	// Borrowed slots may cover more originals. Transfer until the budget
+	// is full or the Wiki channel is exhausted.
 	for {
-		raw = q.supplement(raw, covered)
-		open := limit - len(out.WikiHits) - len(raw)
-		if open <= 0 || len(out.WikiHits) == len(wiki) {
-			break
+		for _, row := range wiki[len(out.WikiHits):min(budget, len(wiki))] {
+			out.WikiHits = append(out.WikiHits, row.hit)
+			// A contextual catalog can qualify a claim without quoting it.
+			for _, ref := range row.hit.CitationIds[:row.main] {
+				covered[ref] = append(covered[ref], row.hit)
+			}
 		}
-		at := len(out.WikiHits)
-		for _, row := range wiki[at:min(at+open, len(wiki))] {
-			add(row)
+		raw = q.supplement(raw, covered)
+		budget = limit - len(raw)
+		if budget <= len(out.WikiHits) || len(out.WikiHits) == len(wiki) {
+			break
 		}
 	}
 	for _, row := range topHits(raw, limit-len(out.WikiHits)) {
@@ -276,29 +234,14 @@ func coversOriginal(summary, raw *retrieve.SearchHit) bool {
 			return false
 		}
 	}
-	for _, ref := range raw.CitationIds {
-		if !slices.Contains(summary.CitationIds, ref) {
-			return false
-		}
-	}
-	for _, ref := range raw.AssetIds {
-		if !slices.Contains(summary.AssetIds, ref) {
-			return false
-		}
-	}
-	return true
+	return lo.Every(summary.CitationIds, raw.CitationIds) && lo.Every(summary.AssetIds, raw.AssetIds)
 }
 
 // A search can quote a single step. To recommend it as an instruction,
 // check the prefix in a private slice, preserving descending API scores.
 func checkProcedurePrefixes(hits []*retrieve.SearchHit) {
-	groups := map[[2]string][]*retrieve.SearchHit{}
-	for _, h := range hits {
-		if h.StepNo > 0 {
-			key := [2]string{h.PageKey, h.BlockKey}
-			groups[key] = append(groups[key], h)
-		}
-	}
+	numbered := it.Filter(slices.Values(hits), func(h *retrieve.SearchHit) bool { return h.StepNo > 0 })
+	groups := it.GroupBy(numbered, func(h *retrieve.SearchHit) [2]string { return [2]string{h.PageKey, h.BlockKey} })
 	for _, steps := range groups {
 		slices.SortStableFunc(steps, func(a, b *retrieve.SearchHit) int { return cmp.Compare(a.StepNo, b.StepNo) })
 		confirmed := true

@@ -6,7 +6,7 @@
 
 | 能力 | 采用的方案 | 脚手架负责的部分 |
 | --- | --- | --- |
-| 契约、兼容性 | [Buf](https://buf.build/docs/configuration/v2/buf-gen-yaml/)、标准 `protoc` 插件、`proto.GetExtension` | 解析 `sf.arch.v2` 和历史 `sf.v1`，建立统一拓扑，选择本地服务 |
+| 契约、兼容性 | [Buf](https://buf.build/docs/configuration/v2/buf-gen-yaml/)、标准 `protoc` 插件、`proto.GetExtension` | 解析 `sf.arch.v2`，建立统一拓扑，选择本地服务 |
 | 资源关联 | [Google 资源类型和引用](https://google.aip.dev/123)、`aipreflect`、[protoprint](https://pkg.go.dev/github.com/jhump/protoreflect/v2/protoprint) | 从消息扩展和描述符生成 CRUD 契约，按完整类型绑定本地 UUID 引用，保留原始字段号与校验 |
 | API | `protoc-gen-go`、`protoc-gen-go-grpc`、Kratos `protoc-gen-go-http`、`protoc-gen-openapi` | 传递 Buf 配置，补全 Go 包映射，组合服务和钩子 |
 | 角色继承 | [Casbin](https://casbin.apache.org/docs/rbac/) | [策略插件](../internal/plugin/sfpolicy/rbac.go)从 `file_arch.roles` 生成 [Casbin 策略](../templates/codegen/go/rbac.go.tmpl)。身份系统提供当前用户的角色和作用域 |
@@ -16,7 +16,11 @@
 | 持久化 | [Atlas](https://atlasgo.io/)、[sqlc](https://sqlc.dev/)、modernc SQLite、pgx、go-sql-driver/mysql | 从目标结构生成[增量迁移](https://atlasgo.io/versioned/diff)、回放历史、提取快照、生成查询和仓储。动态命名 SQL 仅用于应用绑定。AIP 过滤与排序转成参数化查询 |
 | 依赖和生命周期 | Kratos v3、Google Wire、`transport.Server` | 按需生成提供者和 `RegisterArchitecture` 接入点，统一管理启停 |
 | 策略和观测 | Kratos middleware、OpenTelemetry、`golang-lru/v2`、`x/sync/singleflight`、`x/time/rate` | 从方法注解生成授权、作用域、缓存、幂等、限流与审计。进程间状态共享由部署方提供 |
-| 监督与并发 | `suture/v4`、`go-disruptor`、`go-streams` | 按模型生成单写者、分片、环形缓冲与流水线，处理请求关联、取消和排空。CRDT 的合并函数由应用实现 |
+| 行为图 | [stateless](https://github.com/qmuntal/stateless/tree/v1.8.0) | 根据同一份 `behavior` 生成 Go 状态转换、测试、状态图和转移表。分支选择和副作用由应用决定 |
+| [静态查询组合](architecture-composition.md) | Protobuf、[errgroup](https://pkg.go.dev/golang.org/x/sync/errgroup) | 检查一元读方法的类型并生成串行调用或按请求限制并发的汇合 |
+| [Effect](effects.md) | Protobuf RPC、Protovalidate、数据库事务、[LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM) | 按需生成可替换的处理器、回执边界、图文模型适配和契约测试 |
+| [异步计算](pipeline.md#用-protoactor-协调异步计算) | Proto.Actor Go、stateless、go-streams | `pipeline_dispatch` 绑定输入、结果事件和超时。生成原生 Props、Future 回调、过期结果检查与时序图。选型依据见[调研](schema-ecosystem-research.md) |
+| 监督与并发 | [Proto.Actor Go](https://github.com/asynkron/protoactor-go)、`go-disruptor`、`go-streams` | 按模型生成单写者、分片、环形缓冲与流水线，处理请求关联、取消和排空。CRDT 的合并函数由应用实现 |
 | 分层和质量 | golangci-lint、depguard、gitleaks、jscpd、ast-grep | 统一分层规则和工具配置，区分手写与生成文件 |
 
 [Google Wire](https://github.com/google/wire) 上游已于 2025 年 8 月归档。仓库按已有 Kratos 模板约定固定 v0.7.0，将依赖集中在构建期。升级 Go 前需验证 `wire ./cmd/server` 和生成应用构建，定制 Layout 可以替换装配方式。
@@ -42,16 +46,16 @@
 
 | 插件 | 项目特有的输出 |
 | --- | --- |
-| `go` | Go 应用层、依赖提供者、sqlc 查询、测试和本地流水线。独立调用返回标准插件响应，`sf generate` 复用同一实现并处理增量文件 |
+| `go` | Go 应用层、依赖提供者、sqlc 查询、测试和本地流水线。`components=true` 只输出独立 Go 架构包。独立调用返回标准插件响应，`sf generate` 复用同一实现并处理增量文件 |
 | `errors` | `*_error_helpers.pb.go` 的默认消息与附加元数据 |
 | `policy` | 按方法生成 Kratos 中间件及服务级状态 |
 | `topology` | 拓扑 JSON、Mermaid 和 LikeC4 模型，按需输出文档所用的 `reference.json` |
-| `template` | 自定义模板、服务名展开与描述符上下文 |
+| `template` | 自定义模板、服务名展开与描述符上下文。内置预设见 `sf plan --presets`，标为 `project_only` 的项只支持项目生成 |
 | `typescript` | 公开服务索引、策略、Node 注册和应用处理器初稿。消息和查询方法由官方插件生成 |
 
 `sf new` 初始化空模型。[Go 布局](../templates/kratos-layout/)、[TypeScript 布局](../templates/typescript/)和 [CRUD 模板](../templates/resource/)在生成时按目标和协议选用。应用可以在[自有的 Buf 计划](guide.md#应用自己的-protoc-插件)中调用插件。
 
-[模板目录](../templates/codegen/)还包含 `resource.proto.tmpl`、`resource_error.proto.tmpl`、`resource_migration.sql.tmpl`、`cell.proto.tmpl`。它们由 `sf add` 创建可修改的输入。`sf generate` 根据输入生成目标代码。扩展项目布局用 `sf template export --layout`，修改生成规则用 `sf template export`。
+[模板目录](../templates/codegen/)还包含 `proto/resource.proto.tmpl`、`proto/resource_error.proto.tmpl`、`sql/resource_migration.sql.tmpl`、`proto/cell.proto.tmpl` 和 `proto/pipeline.proto.tmpl`。它们由 `sf add` 创建可修改的输入。`sf generate` 根据输入生成目标代码。扩展项目布局用 `sf template export --layout`，修改生成规则用 `sf template export`。
 
 ## 验收与回退
 
@@ -69,7 +73,7 @@
 
 ## Kratos 路径参数
 
-Go 模板固定到 [Kratos 的 BuildPath 修订](https://github.com/go-kratos/kratos/blob/56cfd65deee9/transport/http/path.go)。HTTP 客户端将路径模板中的 Proto 字段名与请求字段匹配，允许 `space_id` 对应默认 JSON 名 `spaceId`。v3.0.0 的旧逻辑会漏填部分路径。Wiki 已移除为绕过此问题添加的 16 处 `json_name` 覆写，维持原有 JSON 协议。既有项目更新方式见[迁移说明](guide.md#目录和迁移)。
+Go 模板固定到 [Kratos 的 BuildPath 修订](https://github.com/go-kratos/kratos/blob/56cfd65deee9/transport/http/path.go)。HTTP 客户端将路径模板中的 Proto 字段名与请求字段匹配，允许 `space_id` 对应默认 JSON 名 `spaceId`。
 
 ## 版本基线
 
@@ -97,7 +101,8 @@ Go 模板固定到 [Kratos 的 BuildPath 修订](https://github.com/go-kratos/kr
 | Go | 1.26.11 |
 | Task | v3.55.0 |
 | `modernc.org/sqlite` | v1.64.0 |
-| `github.com/thejerf/suture/v4` | v4.0.6 |
+| `github.com/asynkron/protoactor-go` | v0.0.0-20261230144113-1abe3223ebd3 |
+| `github.com/qmuntal/stateless` | v1.8.0 |
 | `github.com/smarty/go-disruptor` | v0.5.0 |
 | `github.com/reugn/go-streams` | v0.13.0 |
 | `github.com/jackc/pgx/v5` | v5.14.0 |

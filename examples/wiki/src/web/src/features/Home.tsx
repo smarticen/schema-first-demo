@@ -1,3 +1,4 @@
+import { item as menuItem, Popup, ui } from "@gen/pages/actions";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@connectrpc/connect-query";
 import { DropdownMenu } from "radix-ui";
@@ -18,17 +19,15 @@ import {
 } from "lucide-react";
 import { useNavigate } from "react-router";
 import { pageLink } from "@gen/pages/App";
-import type { Account, SpaceSummary } from "@gen/space/v1/space_pb";
+import type { Account } from "@gen/space/v1/space_pb";
 import {
   mySpaces,
   acceptInvitation,
-  logoutAccount,
 } from "@gen/space/v1/space-SpaceService_connectquery";
 import { roleLabels as roles } from "@gen/wiki/rules";
-import { useQueryClient } from "@tanstack/react-query";
 import { message } from "../app/workspace";
 import { pollingRead, visibleData } from "../data/queryAccess";
-import { clearDrafts } from "../data/drafts";
+import { useLogout } from "./Accounts";
 import NewSpace from "./NewSpace";
 
 export function ThemeButton() {
@@ -38,14 +37,10 @@ export function ThemeButton() {
       ? "dark"
       : "light";
   }, [dark]);
-  return (
-    <button
-      className="icon-btn"
-      aria-label={dark ? "使用浅色模式" : "使用深色模式"}
-      onClick={() => set(!dark)}
-    >
-      {dark ? <Sun size={16} /> : <Moon size={16} />}
-    </button>
+  return ui.icon(
+    dark ? <Sun size={16} /> : <Moon size={16} />,
+    () => set(!dark),
+    { "aria-label": dark ? "使用浅色模式" : "使用深色模式" },
   );
 }
 export function DateLabel({ value }: { value: string }) {
@@ -78,52 +73,53 @@ export function useStars(key: string) {
     localStorage.setItem(key, JSON.stringify(next));
     set(next);
   }
-  return { list, toggle };
+  function button(
+    id: string,
+    { name, archived }: { name?: string; archived?: boolean },
+  ) {
+    const selected = list.includes(id);
+    const label = selected
+      ? "取消收藏" + (name ?? "")
+      : "收藏" + (name ?? "页面");
+    return ui.icon(
+      <Star
+        size={name === undefined ? 17 : 15}
+        className={selected ? "is-starred" : ""}
+      />,
+      () => toggle(id),
+      {
+        "aria-label": label,
+        "aria-pressed": selected,
+        disabled: archived && !selected,
+      },
+    );
+  }
+  return { list, button };
 }
-function SpaceRow({
-  item,
-  open,
-  star,
-  selected,
-}: {
-  item: SpaceSummary;
-  open: (id: string) => void;
-  star: () => void;
-  selected: boolean;
-}) {
+
+export function shelfFind(
+  label: string,
+  value: string,
+  change: (query: string) => void,
+  type = "text",
+  placeholder = label,
+) {
   return (
-    <li className="space-line">
-      <button className="space-entry" onClick={() => open(item.id)}>
-        <span className="space-glyph">
-          {item.personal ? <LockKeyhole size={19} /> : <Users size={19} />}
-        </span>
-        <span className="space-name">
-          {item.name}
-          <small>
-            {(item.personal ? "个人空间 · " : "") + item.members + " 位成员"} ·{" "}
-            {roles[item.role]}
-          </small>
-        </span>
-        <span className="space-date">
-          <DateLabel value={item.updated} />
-        </span>
-        <ArrowRight size={16} />
-      </button>
-      <button
-        className="icon-btn"
-        onClick={star}
-        aria-label={(selected ? "取消收藏" : "收藏") + item.name}
-        aria-pressed={selected}
-      >
-        <Star size={15} className={selected ? "is-starred" : ""} />
-      </button>
-    </li>
+    <label className="shelf-find">
+      <Search size={type === "search" ? 15 : 16} />
+      <input
+        type={type}
+        aria-label={label}
+        placeholder={placeholder}
+        value={value}
+        onChange={(event) => change(event.currentTarget.value)}
+      />
+    </label>
   );
 }
 
 export default function Home({ user }: { user: Account }) {
-  const navigate = useNavigate(),
-    cache = useQueryClient();
+  const navigate = useNavigate();
   const result = useQuery(mySpaces, {}, pollingRead);
   const { error, refetch } = result;
   const data = visibleData(result);
@@ -147,13 +143,7 @@ export default function Home({ user }: { user: Account }) {
       },
     );
   }
-  const logout = useMutation(logoutAccount, {
-    onSuccess: async () => {
-      await clearDrafts().catch(() => undefined);
-      cache.clear();
-      location.replace("/");
-    },
-  });
+  const logout = useLogout();
   const spaces =
     data?.spaces
       .filter((s) => s.name.toLowerCase().includes(query.toLowerCase()))
@@ -163,32 +153,31 @@ export default function Home({ user }: { user: Account }) {
           Number(stars.list.includes(b.id)) - Number(stars.list.includes(a.id)),
       ) || [];
   return (
-    <div className="shelf">
+    <div className="min-h-dvh">
       <header className="shelf-bar">
         <div className="brand">
           <BookOpenText size={19} /> Ares Wiki
         </div>
         <ThemeButton />
-        <DropdownMenu.Root>
-          <DropdownMenu.Trigger className="plain-action">
-            {user.name} <ChevronsUpDown size={14} />
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Portal>
-            <DropdownMenu.Content align="end" className="popup">
-              <DropdownMenu.Label>{user.email}</DropdownMenu.Label>
-              <DropdownMenu.Item onSelect={() => logout.mutate({})}>
-                退出登录
-              </DropdownMenu.Item>
-            </DropdownMenu.Content>
-          </DropdownMenu.Portal>
-        </DropdownMenu.Root>
+        <Popup
+          trigger={{
+            className: "plain-action",
+            children: (
+              <>
+                {user.name} <ChevronsUpDown size={14} />
+              </>
+            ),
+          }}
+          sideOffset={0}
+        >
+          <DropdownMenu.Label>{user.email}</DropdownMenu.Label>
+          {menuItem("退出登录", () => logout.mutate({}))}
+        </Popup>
       </header>
       <main className="shelf-main">
         <div className="bar">
           <h1 className="doc-title">我的空间</h1>
-          <button className="btn btn-primary" onClick={() => create(true)}>
-            <Plus size={15} /> 新建空间
-          </button>
+          {ui.primary("新建空间", () => create(true), { icon: Plus })}
         </div>
         {error && (
           <p role="alert">
@@ -210,34 +199,41 @@ export default function Home({ user }: { user: Account }) {
                 前有效
               </small>
             </span>
-            <button
-              className="btn btn-outline"
-              disabled={accept.isPending}
-              onClick={() => join(inv.id)}
-            >
-              <Check size={16} />
-              接受
-            </button>
+            {ui.outline("接受", () => join(inv.id), {
+              icon: Check,
+              size: 16,
+              disabled: accept.isPending,
+            })}
           </div>
         ))}
-        <label className="shelf-find">
-          <Search size={16} />
-          <input
-            aria-label="查找空间"
-            placeholder="查找空间"
-            value={query}
-            onChange={(e) => search(e.target.value)}
-          />
-        </label>
-        <ul className="space-list">
+        {shelfFind("查找空间", query, search)}
+        <ul className="list-none p-zero">
           {spaces.map((item) => (
-            <SpaceRow
-              key={item.id}
-              item={item}
-              open={open}
-              selected={stars.list.includes(item.id)}
-              star={() => stars.toggle(item.id)}
-            />
+            <li key={item.id} className="space-line">
+              <button className="space-entry" onClick={() => open(item.id)}>
+                <span className="space-glyph">
+                  {item.personal ? (
+                    <LockKeyhole size={19} />
+                  ) : (
+                    <Users size={19} />
+                  )}
+                </span>
+                <span className="space-name">
+                  {item.name}
+                  <small>
+                    {(item.personal ? "个人空间 · " : "") +
+                      item.members +
+                      " 位成员"}{" "}
+                    · {roles[item.role]}
+                  </small>
+                </span>
+                <span className="space-date">
+                  <DateLabel value={item.updated} />
+                </span>
+                <ArrowRight size={16} />
+              </button>
+              {stars.button(item.id, item)}
+            </li>
           ))}
         </ul>
         {!data && !error && <p role="status">正在读取空间…</p>}

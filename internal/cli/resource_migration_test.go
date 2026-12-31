@@ -89,12 +89,15 @@ func TestDraftProtectsHistoryAndRollsBack(t *testing.T) {
 	writeDraftFixture(t, first, "UPDATE missing_table SET value=1;")
 	hash()
 	external := t.TempDir()
-	link := filepath.Join(root, "api")
+	link := apiRoot(root)
+	if err := os.MkdirAll(filepath.Dir(link), 0755); err != nil {
+		t.Fatal(err)
+	}
 	if runtime.GOOS == "windows" {
 		// Directory junctions exercise the same escape without symlink privileges.
 		cmd := exec.CommandContext(t.Context(), "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
 			"New-Item -ItemType Junction -Path api -Target $env:SF_TEST_TARGET -ErrorAction Stop")
-		cmd.Dir = root
+		cmd.Dir = filepath.Dir(link)
 		cmd.Env = append(os.Environ(), "SF_TEST_TARGET="+external)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("create junction: %v\n%s", err, out)

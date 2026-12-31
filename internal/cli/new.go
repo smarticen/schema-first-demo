@@ -35,11 +35,6 @@ type projectTemplateData struct {
 	GoModule  string
 	DB        string
 	Resources []*resourceSpec
-
-	// Older -r templates may still read these keys. Custom layouts have
-	// always been mutually exclusive with --resource, so both stay empty.
-	Resource     string
-	ResourceType string
 }
 
 // New initializes a blank Protobuf project.
@@ -140,7 +135,7 @@ func renderLayout(absTarget string, opts NewOptions) error {
 		if err := initHistory(absTarget); err != nil {
 			return err
 		}
-		if fileExists(filepath.Join(absTarget, "buf.yaml")) || dirExists(filepath.Join(absTarget, protoPaths(absTarget).deps)) {
+		if fileExists(filepath.Join(absTarget, "buf.yaml")) || dirExists(filepath.Join(absTarget, standardProto.deps)) {
 			if err := SyncCompileTimeProtos(absTarget, opts.GoModule); err != nil {
 				return err
 			}
@@ -209,9 +204,6 @@ func bootstrapSkeleton(absTarget string, cfg *ProjectConfig, includeHooks bool) 
 		outPath := filepath.Join(absTarget, filepath.FromSlash(outRel))
 		if fileExists(outPath) {
 			return nil
-		}
-		if strings.HasPrefix(rel, "buf.") && strings.HasSuffix(rel, ".yaml") {
-			raw = stockBufPlan(absTarget, raw)
 		}
 		return writeTemplateFile(outPath, raw, rel != outRel, data, "", outRel)
 	})

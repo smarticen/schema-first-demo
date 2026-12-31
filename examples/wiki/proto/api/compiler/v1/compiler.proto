@@ -14,7 +14,8 @@ service CompilerService {
     domain: "refresh"
     owner: "platform"
     summary: "两阶段统一编排与原子发布内部编译引擎"
-    depends_on: ["db:refresh_runs", "audit.v1.AuditService"]
+    depends_on: ["db:refresh_runs"]
+    needs: { rpc: "audit.v1.AuditService.RecordAudit" }
     consumes_events: [
       "events.v1.SourceSyncedEvent",
       "events.v1.SchemaSavedEvent",
@@ -51,6 +52,8 @@ service CompilerService {
   // CompileSpace runs incremental compilation and atomic publish for a single space.
   rpc CompileSpace (CompileSpaceRequest) returns (CompileSpaceResponse) {
     option (sf.arch.v2.port) = {
+      interaction: INTERACTION_KIND_ASYNC_MESSAGE
+      backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_BLOCK capacity: 64 }
       emits_events: ["events.v1.WikiPublishedEvent"]
     };
   }

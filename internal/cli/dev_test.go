@@ -39,11 +39,11 @@ func TestSchemaDevSQLiteScope(t *testing.T) {
 
 func TestSchemaDevSQLiteProtectsExistingOutput(t *testing.T) {
 	unsetDevDatabase(t)
-	for _, legacy := range []string{"out/demo", "custom"} {
-		t.Run(legacy, func(t *testing.T) {
+	for _, outputDir := range []string{"out/demo", "custom"} {
+		t.Run(outputDir, func(t *testing.T) {
 			source := t.TempDir()
 			out := filepath.Join(source, "custom")
-			old := filepath.Join(source, legacy, "data", "demo.db")
+			old := filepath.Join(source, outputDir, "data", "demo.db")
 			next := filepath.Join(source, "data", "demo.db")
 			writeDraftFixture(t, filepath.Join(source, "sf.yaml"), "name: demo\ngo_module: example.com/demo\ndb: sqlite\ncodegen:\n  business_dir: app\n")
 			writeDraftFixture(t, old, "existing data")

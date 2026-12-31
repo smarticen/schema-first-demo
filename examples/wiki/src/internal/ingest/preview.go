@@ -19,15 +19,14 @@ const (
 	slidesFilter = `pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"},"ExportNotesPages":{"type":"boolean","value":"false"}}`
 )
 
+var previewLocators = map[string]string{
+	pdfType: "page=", slidesType: "slide=", legacySlidesType: "slide=",
+}
+
 // Only a canonical locator emitted for this format may be rendered.
 func PreviewNumber(mime, locator string) int {
-	var prefix string
-	switch mime {
-	case pdfType:
-		prefix = "page="
-	case slidesType, legacySlidesType:
-		prefix = "slide="
-	default:
+	prefix := previewLocators[mime]
+	if prefix == "" {
 		return 0
 	}
 	n, err := strconv.Atoi(strings.TrimPrefix(locator, prefix))
@@ -55,11 +54,10 @@ func Preview(parent context.Context, raw []byte, mime, locator string) ([]byte, 
 		return nil, ctx.Err()
 	}
 	if mime != pdfType {
-		slides, err := previewSlides(ctx, raw, mime)
-		if err != nil {
+		var err error
+		if raw, err = previewSlides(ctx, raw, mime); err != nil {
 			return nil, err
 		}
-		raw = slides
 	}
 	return previewImage(ctx, raw, n)
 }
@@ -78,17 +76,16 @@ func previewImage(ctx context.Context, raw []byte, n int) ([]byte, error) {
 
 func previewSlides(ctx context.Context, raw []byte, mime string) ([]byte, error) {
 	if mime == legacySlidesType {
-		xml, err := convertOffice(ctx, raw, "ppt", "pptx")
-		if err != nil {
+		var err error
+		if raw, err = convertOffice(ctx, raw, "ppt", "pptx"); err != nil {
 			return nil, err
 		}
-		raw = xml
 	}
 	archive, err := openOffice(raw)
 	if err != nil {
 		return nil, err
 	}
-	order, err := archive.slideOrder()
+	order, err := archive.slideOrder(ctx)
 	if err != nil || len(order) == 0 || len(order) > maxParts {
 		return nil, errLimit
 	}

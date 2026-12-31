@@ -200,7 +200,7 @@ func newTestData(test testing.TB) *fixture {
 		SpaceRepo: data.NewSpaceRepo(port), SourceRepo: data.NewSourceRepo(port),
 		WikiPageRepo: data.NewWikiPageRepo(port), MetaSchemaRepo: data.NewMetaSchemaRepo(port),
 	}
-	spaces := gen.NewSpaceUsecase(d.SpaceRepo, port, d.Events, gen.NewAuditUsecase(d.Events))
+	spaces := gen.NewSpaceUsecase(d.SpaceRepo, d.Events, gen.NewAuditUsecase(d.Events))
 	d.Space = spaces
 	d.Source = gen.NewSourceUsecase(d.SourceRepo, d.Events, spaces)
 	d.WikiPage = gen.NewWikiPageUsecase(d.WikiPageRepo, d.Events, spaces)
@@ -287,7 +287,7 @@ func (f *fixture) updateSource(ctx context.Context, item *gen.Source) (*gen.Sour
 
 func (f *fixture) createMetaSchema(ctx context.Context, item *gen.MetaSchema) (*gen.MetaSchema, error) {
 	var saved *gen.MetaSchema
-	err := f.deps.MetaSchema.(gen.Transaction).InTx(ctx, func(ctx context.Context) error {
+	err := f.deps.MetaSchema.InTx(ctx, func(ctx context.Context) error {
 		if err := f.work.BeforeCreateMetaSchema(ctx, item); err != nil {
 			return err
 		}
@@ -300,7 +300,7 @@ func (f *fixture) createMetaSchema(ctx context.Context, item *gen.MetaSchema) (*
 
 func (f *fixture) updateMetaSchema(ctx context.Context, item *gen.MetaSchema) (*gen.MetaSchema, error) {
 	var saved *gen.MetaSchema
-	err := f.deps.MetaSchema.(gen.Transaction).InTx(ctx, func(ctx context.Context) error {
+	err := f.deps.MetaSchema.InTx(ctx, func(ctx context.Context) error {
 		if err := f.work.BeforeUpdateMetaSchema(ctx, item); err != nil {
 			return err
 		}
@@ -318,7 +318,7 @@ func (f *fixture) deleteSource(ctx context.Context, id uuid.UUID) error {
 
 func (f *fixture) getWikiPage(ctx context.Context, id uuid.UUID) (*gen.WikiPage, error) {
 	var item *gen.WikiPage
-	err := f.deps.WikiPage.(gen.Transaction).InTx(ctx, func(ctx context.Context) error {
+	err := f.deps.WikiPage.InTx(ctx, func(ctx context.Context) error {
 		var err error
 		item, err = f.deps.WikiPage.GetWikiPage(ctx, id)
 		if err != nil {
@@ -331,7 +331,7 @@ func (f *fixture) getWikiPage(ctx context.Context, id uuid.UUID) (*gen.WikiPage,
 
 func (f *fixture) listWikiPages(ctx context.Context, opts ...gen.ListOption) ([]*gen.WikiPage, error) {
 	var items []*gen.WikiPage
-	err := f.deps.WikiPage.(gen.Transaction).InTx(ctx, func(ctx context.Context) error {
+	err := f.deps.WikiPage.InTx(ctx, func(ctx context.Context) error {
 		listOpts := gen.ListOptions{Limit: 20}
 		for _, opt := range opts {
 			opt(&listOpts)

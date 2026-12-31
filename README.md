@@ -2,9 +2,15 @@
 
 `sf` 是用 Protobuf 建模、用标准 `protoc` 插件生成代码的开发脚手架。应用定义资源、关系、服务和策略。插件生成 Go 或 TypeScript 服务、类型安全的客户端，以及带导航、路由和权限检查的 [React 资源应用](docs/buf.md#导航路由和权限)。应用维护业务逻辑、专用交互和样式。
 
+先用 `sf plan --dir <项目目录>` 查看公开 RPC、生成能力和应用还要实现的部分。`sf plan --presets` 列出可单独选用或随项目生成的模板。[履约样例](docs/architecture-composition.md#运行履约样例)演示如何把已有函数组合成配送查询，[独立生成 Go 组件](docs/architecture-composition.md#独立生成-go-组件)，或生成完整服务。
+
 在 Proto 中[声明角色和继承](docs/buf.md#角色授权)后，插件同时生成 Go 的 Casbin 策略和 TypeScript 的 CASL 规则。应用只需绑定当前用户、角色和作用域。
 
-还可以为 Cell [声明状态与事件](docs/architecture-v2-design.md#行为契约)，在应用测试中核对真实请求、状态变化和持久化结果。
+在 Go 项目中，`sf add pipeline frames --stages inspect:2,compute:3 --capacity 8 --coordinator` 可直接生成[带状态机的异步流水线](docs/pipeline.md#用-protoactor-协调异步计算)。Proto.Actor Go 接收消息，stateless 检查状态转换，go-streams 执行并发计算。应用提供两个计算函数。插件从同一份 Protobuf 契约生成接线、测试、状态图和时序图。
+
+[Effect 声明](docs/effects.md)可以把组件需要的操作绑定到现有函数、[跨语言 gRPC 客户端](docs/effects.md#跨语言-grpc-调用)、Proto.Actor 单写者或本地模型服务。Wiki 用它处理发布审计、完整事务和 [LiteRT-LM + EmbeddingGemma2 图文检索](examples/wiki/docs/retrieval.md)。
+
+[架构扩展](docs/architecture-v2-design.md)使用 `sf.arch.v2`。标准 Protobuf 模块也可独立生成[客户端和参考文档](docs/schema-ecosystem-research.md#跨语言复用的边界)。[Wiki 复核](examples/wiki/docs/generation-study.md)记录了应用端还需维护多少代码和声明。
 
 ## 快速体验
 
@@ -48,5 +54,6 @@ task --dir examples/wiki generate
 - 在 `proto/api/` 中定义服务和消息。需要自动生成 CRUD 时，在 `proto/model/` 中声明资源和关联。
 - 用 [Buf 和独立插件](docs/buf.md) 生成代码。应用可以在同一份 Buf 计划中添加自己的插件。
 - 也可以用 [CLI](docs/guide.md) 管理空白项目、生成、迁移和本地开发。目标可选 `go`、`fullstack` 或 `typescript`。
+- 在应用根目录运行 `sf template export`，按[模板目录结构](docs/guide.md#自定义布局与模板)修改生成规则。例如，Go 业务层模板位于 `.sf/templates/go/biz.go.tmpl`。
 
-[框架边界](docs/architecture.md) · [建模协议](proto/sf/arch/v2/arch.proto) · [插件实现](internal/plugin/) · [维护说明](docs/HANDOFF.md) · [贡献指南](CONTRIBUTING.md)
+[架构选择与组合](docs/architecture-composition.md) · [框架边界](docs/architecture.md) · [建模协议](proto/sf/arch/v2/arch.proto) · [插件实现](internal/plugin/) · [维护说明](docs/HANDOFF.md) · [贡献指南](CONTRIBUTING.md)

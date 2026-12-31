@@ -1,6 +1,8 @@
 package ingest
 
 import (
+	"cmp"
+	"image"
 	"net/url"
 	"strconv"
 	"strings"
@@ -19,34 +21,22 @@ func Locate(text, locator, query string) string {
 		return ""
 	}
 	want, err := url.ParseQuery(query)
-	if err != nil || len(want) == 0 {
+	if err != nil || !sheetQuery(want) {
 		return ""
 	}
 	loc, err := url.ParseQuery(locator)
-	if err != nil || want.Get("sheet") != loc.Get("sheet") {
+	if err != nil || want.Get("sheet") != loc.Get("sheet") || !matchesRow(want, loc) {
 		return ""
 	}
-	if !validLocator(want, loc) {
-		return ""
-	}
-	return locateSheetRow(text, want, loc)
-}
-
-func locateSheetRow(text string, want, loc url.Values) string {
-	area := want.Get("range")
+	area := cmp.Or(want.Get("range"), want.Get("cell"))
 	if area == "" {
-		area = want.Get("cell")
-	}
-	if area == "" && (want.Get("sheet") != "" || want.Get("row") != "") {
 		return text
 	}
 	return cellRange(text, area, loc["merge"])
 }
-func validLocator(want, loc url.Values) bool {
-	if !matchesRow(want, loc) {
-		return false
-	}
-	if want.Has("cell") && want.Has("range") {
+
+func sheetQuery(want url.Values) bool {
+	if len(want) == 0 || want.Has("cell") && want.Has("range") {
 		return false
 	}
 	for key, values := range want {
@@ -62,39 +52,32 @@ func validLocator(want, loc url.Values) bool {
 	return true
 }
 
-type cellArea struct{ x1, y1, x2, y2 int }
-
-func parseArea(area string) (cellArea, bool) {
+// Excel ranges include the last cell. Rectangle.Max is exclusive.
+// A reversed range stays empty (image.Rect would swap its corners).
+func parseArea(area string) image.Rectangle {
 	left, right, pair := strings.Cut(area, ":")
 	if !pair {
 		right = left
 	}
-	x1, y1, err := excelize.CellNameToCoordinates(left)
-	if err != nil {
-		return cellArea{}, false
+	x1, y1, e1 := excelize.CellNameToCoordinates(left)
+	x2, y2, e2 := excelize.CellNameToCoordinates(right)
+	if e1 != nil || e2 != nil {
+		return image.Rectangle{}
 	}
-	x2, y2, err := excelize.CellNameToCoordinates(right)
-	if err != nil || x1 > x2 || y1 > y2 {
-		return cellArea{}, false
-	}
-	return cellArea{x1, y1, x2, y2}, true
-}
-
-func (a cellArea) overlaps(b cellArea) bool {
-	return a.x1 <= b.x2 && a.x2 >= b.x1 && a.y1 <= b.y2 && a.y2 >= b.y1
+	return image.Rectangle{Min: image.Pt(x1, y1), Max: image.Pt(x2+1, y2+1)}
 }
 
 // A merged region has one actual value at the top-left cell. A query
 // intersecting any covered cell returns that coordinate, never invented
 // copies of the value at every covered cell.
 func cellRange(text, area string, merges []string) string {
-	want, ok := parseArea(area)
-	if !ok {
+	want := parseArea(area)
+	if want.Empty() {
 		return ""
 	}
 	owners := map[string]bool{}
 	for _, raw := range merges {
-		if box, valid := parseArea(raw); valid && want.overlaps(box) {
+		if want.Overlaps(parseArea(raw)) {
 			top, _, _ := strings.Cut(raw, ":")
 			owners[top] = true
 		}
@@ -105,8 +88,7 @@ func cellRange(text, area string, merges []string) string {
 		if !ok || (len(merges) > 0 && val == "") {
 			continue
 		}
-		one, valid := parseArea(cell)
-		if valid && (want.overlaps(one) || owners[cell]) {
+		if want.Overlaps(parseArea(cell)) || owners[cell] {
 			keep = append(keep, v)
 		}
 	}

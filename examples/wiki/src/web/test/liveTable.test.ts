@@ -192,6 +192,12 @@ test("排序后按可见位置插入，拒绝旧表覆盖协作者刚插入的�
   const old = a.table();
   assert(moveBlock(a.editor, a.blocks.get(4), a.blocks.get(0), false));
   assert.equal(updateCell(a.editor, old, 2, 1, "过期"), false);
+  const shifted = setup();
+  const previous = shifted.table();
+  shifted.blocks.delete(0, 1);
+  const moved = liveTables(shifted.entries()).get(0)!;
+  const view = { ...shifted.editor, readTable: () => moved };
+  assert.equal(updateCell(view, previous, 2, 1, "重叠的旧位置"), false);
   const table = liveTables(a.entries()).get(2)!;
   assert(resizeTable(a.editor, table, "addRow"));
   assert.equal(a.values().at(-1), "|||");
@@ -248,6 +254,8 @@ test("表格菜单打开后变更位置、增行、置于代码围栏或撤权�
   }
   a.entries()[0]!.text.insert(0, "~~~");
   assert.equal(insertTableParagraph(a.editor, observed, "before"), undefined);
+  assert.equal(updateCell(a.editor, observed, 2, 0, "旧视图"), false);
+  assert.equal(resizeTable(a.editor, observed, "addColumn"), false);
   assert.equal(a.blocks.length, initial.length);
 });
 

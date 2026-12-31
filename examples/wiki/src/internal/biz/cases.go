@@ -12,7 +12,6 @@ import (
 	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
-	queries "example.com/wiki/internal/queries"
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 )
 
@@ -30,7 +29,7 @@ func (data *State) UpdateBlocks(ctx context.Context, change Mutation, body strin
 }
 
 func (a caseAccess) caseText(req *wiki.WriteCaseRequest) (string, error) {
-	if !a.review && !req.Confirmed {
+	if !a.CanReview && !req.Confirmed {
 		return "", invalid("仅受托业务系统可提交已核实的方案")
 	}
 	if strings.TrimSpace(req.Solution) == "" || len(req.Evidence) == 0 ||
@@ -48,46 +47,70 @@ func (a caseAccess) caseText(req *wiki.WriteCaseRequest) (string, error) {
 	return strings.Join(text, "\n\n"), nil
 }
 
-// Replay checks the current folder before acknowledging an earlier event.
-// An append also requires the current revision, so an agent can never assume
-// that a human correction it has not seen is compatible with its addition.
+// Keep the writer, canonical request digest and draft baseline together.
+type caseWrite struct {
+	req               *wiki.WriteCaseRequest
+	grant             caseAccess
+	sum, body, folder string
+	out               wiki.WriteCaseResponse
+}
+
 func (work *Workspace) WriteCase(ctx context.Context, req *wiki.WriteCaseRequest) (*wiki.WriteCaseResponse, error) {
-	out := &wiki.WriteCaseResponse{}
-	sum := digest(string(definitionJSON(req)))
+	g, _ := ctx.Value(grantKey{}).(grant)
+	c := caseWrite{req: req, sum: digestJSON(req)}
 	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		access, err := work.caseAccess(ctx, req.SpaceId, req.FolderId, req.Action)
+		var err error
+		c.grant, err = work.caseAccess(ctx, g.caseTokenDigest, req.SpaceId, req.FolderId, req.Action)
 		if err != nil {
 			return err
 		}
-		body, err := access.caseText(req)
-		if err != nil {
+		if err := work.prepareWrite(ctx, &c, false); err != nil || c.out.Replayed || c.out.Conflict {
 			return err
 		}
-		if err := work.checkCase(ctx, req, sum, out); err != nil || out.Replayed {
-			return err
+		if c.grant.CanReview {
+			return work.proposeCase(ctx, &c)
 		}
-		seen, err := work.proposedEvent(ctx, req, access, sum, out)
-		if err != nil || seen {
-			return err
-		}
-		if err := work.checkCaseBase(ctx, req, out); err != nil || out.Conflict {
-			return err
-		}
-		if access.review {
-			return work.proposeCase(ctx, req, access, sum, out)
-		}
-		return work.commitCase(ctx, req, access, body, sum, out)
+		return work.commitCase(ctx, &c)
 	})
-	if err == nil {
-		work.completeCaseRequest(ctx, req, out, sum)
+	if err != nil {
+		return &c.out, err
 	}
-	return out, err
+	if g.receipt != nil {
+		*g.receipt = caseReceipt{WriteCaseResponse: c.out, sum: c.sum,
+			origin: req.System, key: req.CaseId, event: req.EventId, folder: req.FolderId, action: req.Action}
+	}
+	if !c.out.Replayed && !c.out.Conflict && c.out.ReviewId == "" {
+		work.live.Notify(ctx, realtime.Key{Space: req.SpaceId, ID: c.out.Id})
+	}
+	return &c.out, nil
+}
+
+// A submission may replay a committed event or an earlier proposal.
+// An approval must still be a new write against a clean, matching draft.
+func (work *Workspace) prepareWrite(ctx context.Context, c *caseWrite, approving bool) error {
+	var err error
+	if c.body, err = c.grant.caseText(c.req); err != nil {
+		return err
+	}
+	if err = work.checkCase(ctx, c); err != nil {
+		return err
+	}
+	if !approving {
+		if c.out.Replayed {
+			return nil
+		}
+		if err = work.proposedEvent(ctx, c); err != nil || c.out.Replayed {
+			return err
+		}
+	}
+	return work.checkCaseBase(ctx, c.req, &c.out)
 }
 
 // Both paths have checked the current grant, event and baseline in this
 // transaction. The proposal itself never creates a library revision.
-func (work *Workspace) commitCase(ctx context.Context, req *wiki.WriteCaseRequest, access caseAccess, body, sum string, out *wiki.WriteCaseResponse) error {
-	if err := work.applyCase(ctx, req, access, body, out); err != nil {
+func (work *Workspace) commitCase(ctx context.Context, c *caseWrite) error {
+	req, out := c.req, &c.out
+	if err := work.applyCase(ctx, c); err != nil {
 		return err
 	}
 	snap, err := work.Read(ctx, req.SpaceId, out.Id, "")
@@ -95,32 +118,13 @@ func (work *Workspace) commitCase(ctx context.Context, req *wiki.WriteCaseReques
 		return err
 	}
 	out.Version = snap.Cursor
-	err = work.store.Q(ctx).AddCaseEvent(ctx, queries.AddCaseEventParams{
-		SpaceID:       req.SpaceId,
-		Origin:        req.System,
-		CaseID:        req.CaseId,
-		EventID:       req.EventId,
-		PayloadDigest: sum,
-		Cursor:        out.Version,
-		TokenID:       access.id,
-	})
+	err = ops.SpaceID(req.SpaceId).Origin(req.System).
+		CaseID(req.CaseId).Cursor(out.Version).EventID(req.EventId).
+		PayloadDigest(c.sum).TokenID(c.grant.ID).AddCaseEvent(ctx, work.store.Q(ctx))
 	if err != nil {
 		return err
 	}
-	return work.store.Log(ctx, req.SpaceId, "agent/"+access.id, "case."+req.Action, out.Id+"@"+out.Version)
-}
-
-func (work *Workspace) completeCaseRequest(ctx context.Context, req *wiki.WriteCaseRequest, out *wiki.WriteCaseResponse, sum string) {
-	if receipt, ok := ctx.Value(caseReceiptKey{}).(*caseReceipt); ok {
-		*receipt = caseReceipt{
-			id: out.Id, version: out.Version, sum: sum, conflict: out.Conflict,
-			review: out.ReviewId, declined: out.Declined,
-			origin: req.System, key: req.CaseId, event: req.EventId, folder: req.FolderId, action: req.Action,
-		}
-	}
-	if !out.Replayed && !out.Conflict && out.ReviewId == "" {
-		work.live.Notify(ctx, realtime.Key{Space: req.SpaceId, ID: out.Id})
-	}
+	return work.store.Log(ctx, req.SpaceId, "agent/"+c.grant.ID, "case."+req.Action, out.Id+"@"+out.Version)
 }
 
 // Check the current folder and source before looking up any earlier event.
@@ -144,7 +148,8 @@ func (work *Workspace) caseTarget(ctx context.Context, space, origin, key, folde
 
 // Subsequent human edits only affect the baseline for a new mutation.
 // Replaying a recorded event cannot overwrite the draft.
-func (work *Workspace) checkCase(ctx context.Context, req *wiki.WriteCaseRequest, sum string, out *wiki.WriteCaseResponse) error {
+func (work *Workspace) checkCase(ctx context.Context, c *caseWrite) error {
+	req, out := c.req, &c.out
 	id, version, err := work.caseTarget(ctx, req.SpaceId, req.System, req.CaseId, req.FolderId, req.Action)
 	if err != nil {
 		return err
@@ -153,12 +158,8 @@ func (work *Workspace) checkCase(ctx context.Context, req *wiki.WriteCaseRequest
 	if id == "" {
 		return nil
 	}
-	event, err := work.store.Q(ctx).CaseEvent(ctx, queries.CaseEventParams{
-		SpaceID: req.SpaceId,
-		Origin:  req.System,
-		CaseID:  req.CaseId,
-		EventID: req.EventId,
-	})
+	event, err := ops.SpaceID(req.SpaceId).Origin(req.System).
+		CaseID(req.CaseId).EventID(req.EventId).CaseEvent(ctx, work.store.Q(ctx))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -166,7 +167,7 @@ func (work *Workspace) checkCase(ctx context.Context, req *wiki.WriteCaseRequest
 		return err
 	}
 	out.Version = event.Cursor
-	if event.PayloadDigest != sum {
+	if event.PayloadDigest != c.sum {
 		return kerrors.Conflict("CASE_EVENT", "事件标识已用于另一份提交")
 	}
 	out.Replayed = true
@@ -194,25 +195,22 @@ func (work *Workspace) checkCaseBase(ctx context.Context, req *wiki.WriteCaseReq
 	return nil
 }
 
-func (work *Workspace) applyCase(ctx context.Context, req *wiki.WriteCaseRequest, a caseAccess, text string, out *wiki.WriteCaseResponse) error {
+func (work *Workspace) applyCase(ctx context.Context, c *caseWrite) error {
+	req, out := c.req, &c.out
 	basis, err := work.caseEvidence(ctx, req, out.Id)
 	if err != nil {
 		return err
 	}
 	if req.Action != "create" {
 		change := Mutation{Space: req.SpaceId, ID: out.Id, Key: "case/" + digest(req.EventId), basis: basis}
-		return work.store.UpdateBlocks(ctx, change, text, req.Action == "update")
+		return work.store.UpdateBlocks(ctx, change, c.body, req.Action == "update")
 	}
-	item := LibraryItem{Title: req.Title, Author: "Agent · " + a.label, creator: a.principalID(), Kind: "doc", Parent: req.FolderId, basis: basis}
-	id, err := work.SaveItem(ctx, req.SpaceId, item, false, document.New().Append(text))
+	item := LibraryItem{Title: req.Title, Author: "Agent · " + c.grant.Label, creator: c.grant.principalID(), Kind: "doc", Parent: req.FolderId, basis: basis}
+	id, err := work.SaveItem(ctx, req.SpaceId, item, false, document.New().Append(c.body))
 	if err != nil {
 		return err
 	}
 	out.Id = id
-	return work.store.Q(ctx).NewCase(ctx, queries.NewCaseParams{
-		SpaceID: req.SpaceId,
-		Origin:  req.System,
-		CaseID:  req.CaseId,
-		ItemID:  id,
-	})
+	return ops.SpaceID(req.SpaceId).Origin(req.System).
+		CaseID(req.CaseId).ItemID(id).NewCase(ctx, work.store.Q(ctx))
 }

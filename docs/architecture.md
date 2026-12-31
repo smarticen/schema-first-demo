@@ -34,7 +34,7 @@ flowchart LR
 
 ## 后端计划与能力
 
-CLI 和独立应用插件从[同一目标表](../internal/backend/plan.go)选择部署的默认语言、服务端运行时、Web 产物、生成顺序及探针顺序。保留现有配置写法。
+CLI 和独立应用插件从[同一目标表](../internal/backend/plan.go)选择部署的默认语言、服务端运行时、Web 产物、生成顺序及探针顺序。用 [`sf plan`](architecture-composition.md#运行履约样例) 查看当前目标下的公开处理器、事务包装与能力。
 
 | 目标 | 省略部署语言时 | 运行时 | Web |
 | --- | --- | --- | --- |
@@ -44,12 +44,14 @@ CLI 和独立应用插件从[同一目标表](../internal/backend/plan.go)选择
 
 两条入口各自注册产物适配器。CLI 在生成 Web 后、生成 Go 前执行一次应用自定义 Buf 计划，单独生成一种产物时也只执行一次。标准 protoc 插件可独立运行。第三方插件可通过 Buf 接入，添加新的内置目标仍需在框架内注册。
 
-针对模型中使用的能力，`sf lint` 会列出[当前后端的支持情况](../internal/backend/capabilities.go)。`generated` 指有生成实现，例如本地流水线调度。`application-required` 表示需要实现处理器、持久化或其他接线。`model-only` 表示保留声明，例如行为图。`unsupported` 表示当前运行时没有对应实现。能力提示不改变原有 lint 退出状态。
+针对模型中使用的能力，`sf lint` 会列出[当前后端的支持情况](../internal/backend/capabilities.go)。`generated` 指有生成实现，例如本地流水线调度。`application-required` 表示需要实现处理器、持久化或其他接线。`model-only` 表示保留声明，例如完全自定义 Cell 的行为图。`unsupported` 表示当前运行时没有对应实现。能力提示不改变原有 lint 退出状态。
+
+模型分别描述所有权、状态转换和计算阶段。需要让单写者协调异步计算时可以添加 [`pipeline_dispatch`](pipeline.md#用-protoactor-协调异步计算)。Go 模板据此生成 Proto.Actor 的 Props、stateless 的状态转换和 go-streams 的处理链。[Kratos 自动注册公开服务](effects.md#kratos-自动注册公开服务)，应用实现普通 RPC 的业务逻辑。只需组件时，使用[独立 Go 预设或组件插件](architecture-composition.md#独立生成-go-组件)。跨语言复用的边界见[调研](schema-ecosystem-research.md)。
 
 ## CLI 构建过程
 
-1. `sf new` 默认创建空模型。[生成命令](../internal/cli/generate.go)识别 `proto/model/`、Proto 导入根或 `proto/api/`，读取可选的 `sf.yaml`。裸契约的模块和存储从 [Buf 描述符](../internal/cli/proto_source.go) 推导。纯模型在独立输出目录生成，未指定 `--out` 时 `sf verify` 使用临时目录。参见[目录和迁移规则](guide.md#目录和迁移)。
-2. [archir](../internal/archir/) 合并旧版 `sf.v1` 与 `sf.arch.v2`。[Go 和 TypeScript 插件](../internal/plugin/architecture.go)从同一模型选择资源与存储。同一模型驱动语言选择、策略、分层、文档和拓扑。`sf lint` 检查端点、类型、依赖、分区、局部性和并发约束。同步依赖环会被拒绝，异步环仍需设计限流和背压。
+1. `sf new` 默认创建空模型。[生成命令](../internal/cli/generate.go)识别 `proto/model/`、Proto 导入根或 `proto/api/`，读取可选的 `sf.yaml`。裸契约的模块和存储从 [Buf 描述符](../internal/cli/proto_source.go) 推导。纯模型在独立输出目录生成，未指定 `--out` 时 `sf verify` 使用临时目录。参见[项目布局](guide.md#项目布局)。
+2. [archir](../internal/archir/) 从 Protobuf 描述符解析 `sf.arch.v2`。[Go 和 TypeScript 插件](../internal/plugin/architecture.go)从同一模型选择资源与存储。同一模型驱动语言选择、策略、分层、文档和拓扑。`sf lint` 检查端点、类型、依赖、分区、局部性和并发约束。同步依赖环会被拒绝，异步环仍需设计限流和背压。
 3. [Buf](https://buf.build/docs/configuration/v2/buf-gen-yaml/) 调用官方插件和 [sf 的插件](../internal/plugin/)。Go 针对本地输入补足 `M` 映射。TypeScript 插件通过 [protogen 适配](../internal/plugin/protocol.go) 读取同一契约，无需填写 Go 包名。浏览器描述符和 SDK 排除内部服务。内部消息类型仍可用于进程内通信，不能把生成客户端当作访问控制。
 4. [Go 插件](../internal/plugin/sfgo/) 和 CLI 复用 [生成器](../internal/codegen/)。独立调用时返回 `CodeGeneratorResponse`，在已有工程中生成时检查增量方法和文件归属。两种入口都根据服务与绑定生成适配代码、业务接口、Wire 依赖和测试。有 SQL 时，Atlas 在隔离库中回放版本，sqlc 从快照和查询生成静态方法。`db: none` 跳过整个数据层。
 5. [TypeScript 生成器](../internal/plugin/sftypescript/) 将服务描述符组合为 SDK 和策略表。Node 目标还生成注册表、校验入口和本地队列。[服务选择](../internal/plugin/sftypescript/services.go)决定浏览器 SDK 的可见服务和本地 RPC。公开的一元及服务端流接口可以使用 [React 工作台](../templates/typescript/console/)。应用自定义模板在首次 TypeScript 构建前执行。Go 全栈把 Vite 静态文件嵌入二进制，Node 用 `sirv` 提供静态资源。
@@ -83,7 +85,7 @@ Wiki 的[协作入口](../examples/wiki/src/internal/biz/stream.go)校验会话�
 | Node 业务 | `web/server/handlers/` 与 `web/server/cells/` | 首次生成后由应用维护。新增 RPC 需补充实现 |
 | 页面与组件 | `web/src/` | 避开 `src/gen/`。覆盖移动端、键盘操作、失败与重试 |
 | 领域插件 | 应用自己的 `proto/api/`、`tools/`、`buf.gen.custom.yaml` | 插件读取业务标注，测试生成结果和错误输入 |
-| 生成规则 | `.sf/templates/` 或 `schema/templates/`，自定义目录与可选声明数据由 `codegen.custom`（`template_dir`/`data`/`data_schema`）指定 | 首次生成、二次生成、数据 Schema 校验及用户代码保留 |
+| 生成规则 | `codegen.template_dir`（默认 `.sf/templates`）下按目标路径覆盖，如 `go/biz.go.tmpl`，自定义目录与可选声明数据由 `codegen.custom`（`template_dir`/`data`/`data_schema`）指定 | 首次生成、二次生成、数据 Schema 校验及用户代码保留 |
 
 Go 增量同步用 AST 和摘要识别已修改的方法。带 `DO NOT EDIT` 的文件由生成器维护。Node 删除契约后会清理对应的 SDK 和注册表引用，原处理器保留供迁移。复用 `--out` 时，`.sf/schema-inputs.json` 记录已复制的契约摘要，遇到本地编辑会提示合并。切换目标或数据库时使用新目录。
 

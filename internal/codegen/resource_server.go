@@ -49,7 +49,7 @@ func ServerSchema(dialect, override string, resources []*ResourceSpec) ([]byte, 
 		model.Tables = append(model.Tables, table)
 	}
 	slices.SortFunc(model.Tables, func(a, b serverTable) int { return strings.Compare(a.Name, b.Name) })
-	return RenderTemplate(override, "resource_server.sql.tmpl", model)
+	return RenderTemplate(override, "sql/resource_server.sql.tmpl", model)
 }
 
 type serverSchema struct {

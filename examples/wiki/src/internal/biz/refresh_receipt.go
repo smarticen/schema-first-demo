@@ -4,8 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"sync"
-
-	"github.com/google/uuid"
 )
 
 // A caller can leave the HTTP request as soon as the header and the fence
@@ -18,8 +16,8 @@ type runReceipt struct {
 	err   error
 }
 
-func newLease() *refreshLease {
-	return &refreshLease{id: uuid.NewString(), receipt: &runReceipt{ready: make(chan struct{})}}
+func newReceipt() *runReceipt {
+	return &runReceipt{ready: make(chan struct{})}
 }
 
 func (r *runReceipt) signal(run Run, err error) {
@@ -42,7 +40,7 @@ func (work *Workspace) dispatchRefresh(job refreshJob) (Run, error) {
 	result, err := work.compilations.Call(job.ctx, job)
 	if err != nil {
 		job.lease.receipt.signal(Run{}, err)
-		work.abandonLease(job.space, job.lease)
+		work.abandonLease(job.run.Space, job.lease)
 		return Run{}, err
 	}
 	return result.run, result.err
@@ -51,6 +49,6 @@ func (work *Workspace) dispatchRefresh(job refreshJob) (Run, error) {
 func (work *Workspace) runBackground(job refreshJob) {
 	run, err := work.dispatchRefresh(job)
 	if err != nil {
-		slog.Error("refresh worker stopped", "space", job.space, "run", run.ID, "err", err)
+		slog.Error("refresh worker stopped", "space", job.run.Space, "run", run.ID, "err", err)
 	}
 }

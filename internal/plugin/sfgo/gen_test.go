@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	sfv1 "schema-first-demo/gen/go/sf/v1"
 	"schema-first-demo/internal/codegen"
 	sfproto "schema-first-demo/proto"
 
@@ -107,7 +106,7 @@ func TestRequestAndProjectOutputs(t *testing.T) {
 	put(t, dir, "schema/bindings/app.yaml", "invalid: [")
 	put(t, dir, "internal/biz/echo.go", "package biz\n// user file\n")
 	put(t, dir, "internal/server/index.html", "<body/>")
-	put(t, dir, "overrides/biz_noncrud.go.tmpl", "package biz\n// Custom {{.Service.GoName}}\n")
+	put(t, dir, "overrides/go/biz_noncrud.go.tmpl", "package biz\n// Custom {{.Service.GoName}}\n")
 	before := tree(t, dir)
 	req := echoRequest()
 	rsp := run(t, dir, req)
@@ -202,15 +201,13 @@ func TestGoPluginDiagnostics(t *testing.T) {
 
 func TestInvalidOutputNames(t *testing.T) {
 	for _, tc := range []struct{ resource, want string }{
-		{"../Bad", "invalid Go resource"},
+		{"../Bad", "invalid nested name"},
 		{"ProviderGen", "duplicate generated file"},
 		{"Imported", "duplicate generated file"},
 	} {
 		req := echoRequest()
 		req.FileToGenerate = append(req.FileToGenerate, "shared.proto")
-		service := req.ProtoFile[1].Service[0]
-		service.Options = new(descriptorpb.ServiceOptions)
-		proto.SetExtension(service.Options, sfv1.E_Service, &sfv1.ServiceOptions{Resource: &sfv1.ResourceSpec{Name: tc.resource}})
+		req.ProtoFile[1].Service[0].Name = proto.String(tc.resource + "Service")
 		rsp := run(t, t.TempDir(), req)
 		if len(rsp.File) != 0 || !strings.Contains(rsp.GetError(), tc.want) {
 			t.Fatalf("resource %q: got %d files and %q", tc.resource, len(rsp.File), rsp.GetError())

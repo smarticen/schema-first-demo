@@ -15,15 +15,9 @@ import (
 // indexed paths meet at a current visible edge, and both endpoints must
 // remain deliverable before expansion into the following hop.
 func (work *Workspace) graphIncident(ctx context.Context, space string, frontier []string) ([]Edge, error) {
-	return collect(readRows(work.store.Q(ctx).GraphIncident(ctx, queries.GraphIncidentParams{
-		Frontier:  string(definitionJSON(frontier)),
-		SpaceID:   space,
-		SpaceID_2: space,
-		SpaceID_3: space,
-	})), func(record queries.GraphIncidentRow) (Edge, error) {
-		var edge Edge
-		edge.From, edge.To, edge.Kind = record.FromKey, record.ToKey, record.Kind
-		return edge, nil
+	rows := readRows(ops.SpaceID(space).GraphIncident(ctx, work.store.Q(ctx), definitionText(frontier)))
+	return collect(rows, func(record queries.GraphIncidentRow) (Edge, error) {
+		return graphEdge(queries.EdgesRow(record))
 	})
 }
 
@@ -73,21 +67,19 @@ func (work *Workspace) localGraph(ctx context.Context, space, key string, hops i
 func (work *Workspace) wholeGraph(ctx context.Context, space string) (*graphIndex, error) {
 	index := newGraphIndex()
 	included := map[string]bool{}
-	err := readRows(work.store.Q(ctx).GraphVertices(ctx, space)).each(func(record queries.GraphVerticesRow) error {
+	err := readRows(work.store.Q(ctx).GraphVertices(ctx, space)).visit(func(record queries.GraphVerticesRow) {
 		included[record.PageKey] = true
 		index.add(record.ID, record.PageKey, record.SchemaID, record.Title, record.Quality)
-		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	err = readRows(work.store.Q(ctx).Edges(ctx, space)).each(func(record queries.EdgesRow) error {
+	err = readRows(work.store.Q(ctx).Edges(ctx, space)).visit(func(record queries.EdgesRow) {
 		var edge Edge
 		edge.From, edge.To, edge.Kind = record.FromKey, record.ToKey, record.Kind
 		if included[edge.From] && included[edge.To] {
 			index.link(edge)
 		}
-		return nil
 	})
 	return index, err
 }

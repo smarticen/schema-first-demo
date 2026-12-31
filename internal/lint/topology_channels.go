@@ -122,7 +122,7 @@ func checkEndpoint(ch *archir.Channel, c *archir.Cell, ep archir.Endpoint, side 
 		return endpointContract{message, locality}, nil
 	}
 	// A real synchronous callee must resolve an existing method or port.
-	// Logical source labels such as audit_call are still valid on legacy cells.
+	// Cells without declared outputs can use logical source labels.
 	declared := dir == v2.PortDirection_PORT_DIRECTION_IN && ch.Interaction == v2.InteractionKind_INTERACTION_KIND_SYNC_RPC && len(c.RPCInputs) != 0
 	rpc := endpointContract{message: c.RPCInputs[name]}
 	for _, p := range c.Ports {

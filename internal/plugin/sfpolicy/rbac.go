@@ -13,7 +13,7 @@ import (
 
 // Emit a single independent package so policies in other services can import
 // it without creating cycles between their Protobuf packages.
-func generateRBAC(gen *protogen.Plugin, files []*protogen.File) (protogen.GoImportPath, error) {
+func generateRBAC(gen *protogen.Plugin, files []*protogen.File, overrideDir string) (protogen.GoImportPath, error) {
 	roots := make([]protoreflect.FileDescriptor, len(files))
 	for i, f := range files {
 		roots[i] = f.Desc
@@ -30,7 +30,7 @@ func generateRBAC(gen *protogen.Plugin, files []*protogen.File) (protogen.GoImpo
 			return "", fmt.Errorf("%s: generated RBAC package %s conflicts with %s", set.File, pkg, f.Desc.Path())
 		}
 	}
-	source, err := codegen.RenderTemplate("", "rbac.go.tmpl", set)
+	source, err := codegen.RenderTemplate(overrideDir, "go/rbac.go.tmpl", set)
 	if err != nil {
 		return "", err
 	}

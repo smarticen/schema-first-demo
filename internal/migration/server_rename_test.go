@@ -55,8 +55,8 @@ func testRenameReferenceReplay(t *testing.T, driver string) {
 	// Include both forms of self-reference (with and without an active
 	// generated key), a regular foreign key and a composite unique index.
 	model := func(suffix string) []*codegen.ResourceSpec {
-		node := &codegen.ResourceSpec{Table: "nodes", SoftDelete: true}
-		owner := &codegen.ResourceSpec{Table: "owners", SoftDelete: true}
+		node := &codegen.ResourceSpec{Table: "nodes", ResourceType: "api.example.com/Node", SoftDelete: true}
+		owner := &codegen.ResourceSpec{Table: "owners", ResourceType: "api.example.com/Owner", SoftDelete: true}
 		for i, name := range []string{"parent", "peer", "manager", "owner"} {
 			f, _ := codegen.NewResourceField(name+suffix, "string")
 			f.Number = int32(i + 1)

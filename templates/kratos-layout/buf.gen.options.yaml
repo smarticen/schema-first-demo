@@ -2,7 +2,6 @@ version: v2
 inputs:
   - directory: proto/third_party
     paths:
-      - proto/third_party/sf/v1/options.proto
       - proto/third_party/sf/arch/v2/arch.proto
 plugins:
   - local: protoc-gen-go

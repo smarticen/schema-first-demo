@@ -2,7 +2,6 @@ package integration
 
 import (
 	"encoding/json"
-	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -93,18 +92,7 @@ func TestSectionPlacementNoPartialPublication(t *testing.T) {
 	}
 }
 
-func TestSectionPlacementNativeCLIP(t *testing.T) {
-	endpoint := os.Getenv("WIKI_TEST_CLIP_URL")
-	if endpoint == "" {
-		t.Skip("set WIKI_TEST_CLIP_URL to the reference encoder")
-	}
-	model := os.Getenv("WIKI_TEST_CLIP_MODEL")
-	if model == "" {
-		model = "cn-clip-b16-v1-1e714f39979de72da95299fb"
-	}
-	t.Setenv("WIKI_EMBED_URL", endpoint)
-	t.Setenv("WIKI_EMBED_MODEL", model)
-	t.Setenv("WIKI_EMBED_BATCH_TIMEOUT", "4m")
+func nativeSectionPlacement(t *testing.T) {
 	t.Setenv("WIKI_SECTION_MIN", "0.5")
 	t.Setenv("WIKI_CLASSIFY_GAP", "0.05")
 	s := example(t)

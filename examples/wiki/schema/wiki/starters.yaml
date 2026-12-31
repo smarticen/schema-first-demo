@@ -1,0 +1,99 @@
+# pages 的每一项都是 metaschema.v1.MetaSchema。关联使用已声明页面的本地 schemaKey。
+templates:
+  - { title: 空白空间, icon: File, pages: [] }
+
+  - title: 产品与客户支持
+    icon: Headphones
+    pages:
+      - title: 产品
+        schemaKey: type_0
+        properties:
+          - { key: catalog, label: 适用标签清单, valueType: text, multiple: true }
+        blocks:
+          - { key: profile, title: 产品介绍, rule: summary }
+          - { key: notes, title: 适用范围说明, rule: items }
+      - &guide
+        title: 功能指南
+        schemaKey: type_1
+        properties:
+          - &product { key: product, label: 相关产品, valueType: relation, targetType: type_0, required: true, applicability: true }
+          - &edition { key: edition, label: 适用标签, valueType: text, refRelationProp: product.catalog, valuePolicy: strict, applicability: true }
+        blocks:
+          - &summary { key: summary, title: 功能简介, rule: summary }
+          - &steps { key: steps, title: 操作步骤, rule: procedure }
+          - &notes { key: notes, title: 常见问题, rule: items }
+      - title: 排障方案
+        schemaKey: type_2
+        properties: &products
+          - { <<: *product, multiple: true }
+          - *edition
+        blocks:
+          - { <<: *summary, title: 问题现象 }
+          - { <<: *steps, title: 排查步骤 }
+          - { <<: *notes, title: 解决方案 }
+      - title: 发版说明
+        schemaKey: type_3
+        kind: record
+        properties:
+          - *product
+          - *edition
+          - { key: issued, label: 发布日期, valueType: date }
+        blocks:
+          - { <<: *summary, title: 变更概述 }
+          - { <<: *steps, title: 升级步骤 }
+          - &cautions { <<: *notes, title: 注意事项 }
+      - { <<: *guide, title: 跨产品集成, schemaKey: type_4, properties: *products }
+
+  - title: 研发与运维团队
+    icon: CodeXml
+    pages:
+      - title: 服务
+        schemaKey: type_0
+        properties: &owner
+          - { key: owner, label: 负责人, valueType: text }
+        blocks:
+          - { <<: *summary, title: 服务介绍 }
+          - { <<: *steps, title: 部署流程 }
+          - *cautions
+      - title: 操作手册
+        schemaKey: type_1
+        properties:
+          - &service { key: service, label: 关联服务, valueType: relation, targetType: type_0, multiple: true }
+        blocks:
+          - { <<: *summary, title: 适用场景 }
+          - *steps
+          - { <<: *notes, title: 验证与回退 }
+      - title: 故障复盘
+        schemaKey: type_2
+        kind: record
+        properties:
+          - *service
+          - { key: happened, label: 发生日期, valueType: date }
+        blocks:
+          - { <<: *summary, title: 影响与原因 }
+          - { <<: *steps, title: 恢复过程 }
+          - { <<: *notes, title: 改进项 }
+
+  - title: 自然观察
+    icon: Trees
+    pages:
+      - &note
+        title: 天空观察
+        schemaKey: type_0
+        properties: *owner
+        blocks:
+          - { <<: *summary, title: 概览 }
+          - *steps
+          - { <<: *notes, title: 笔记 }
+      - { <<: *note, title: 植物物候, schemaKey: type_1 }
+      - { <<: *note, title: 鸟类观察, schemaKey: type_2 }
+      - { <<: *note, title: 溪流与湿地, schemaKey: type_3 }
+      - { <<: *note, title: 野外笔记, schemaKey: type_4 }
+
+  - title: 读书笔记
+    icon: BookOpen
+    pages:
+      - { <<: *note, title: 阅读计划, schemaKey: type_0 }
+      - { <<: *note, title: 章节摘记, schemaKey: type_1 }
+      - { <<: *note, title: 主题讨论, schemaKey: type_2 }
+      - { <<: *note, title: 阅读心得, schemaKey: type_3 }

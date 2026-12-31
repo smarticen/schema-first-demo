@@ -13,6 +13,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/samber/lo"
 )
 
 type officeArchive map[string]*zip.File
@@ -37,12 +39,16 @@ func openOffice(raw []byte) (officeArchive, error) {
 	return files, nil
 }
 
-func (z officeArchive) read(name string) ([]byte, error) {
+func (z officeArchive) open(name string) (io.ReadCloser, error) {
 	f := z[name]
 	if f == nil {
 		return nil, errors.New("文档内部引用缺失")
 	}
-	r, err := f.Open()
+	return f.Open()
+}
+
+func (z officeArchive) read(name string) ([]byte, error) {
+	r, err := z.open(name)
 	if err != nil {
 		return nil, err
 	}
@@ -94,101 +100,76 @@ func (z officeArchive) links(name string) (officeReferences, error) {
 	return index, nil
 }
 
-type paragraph struct {
-	text   string
-	images []string
-}
-
-type wordSection struct {
-	file, label string
-}
-
-type officeText struct {
-	chunks   []paragraph
-	refs     officeReferences
-	sections []wordSection
+// Decode directly from the bounded ZIP member. Relationship IDs and slide
+// numbers are namespace-sensitive, so match the XML tokens before projection.
+func (z officeArchive) scan(ctx context.Context, name string, visit func(*xml.Decoder, xml.Token) error) error {
+	r, err := z.open(name)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	decoder := xml.NewDecoder(io.LimitReader(r, maxExpanded+1))
+	for ctx.Err() == nil {
+		token, err := decoder.Token()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err = visit(decoder, token); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
 }
 
 type richText struct {
-	officeText
-	text     strings.Builder
-	images   []string
-	url, end string
-	length   int
+	officeReferences
+	text             strings.Builder
+	images, sections []string
+	url, end         string
+	count, length    int
+	emit             func(int, string, []string) error
 }
 
-func (r *richText) overflow() bool {
-	return r.length+r.text.Len() > MaxFile || len(r.chunks) > maxParts || len(r.sections) > maxParts
+func (r *richText) flush() error {
+	r.length += r.text.Len()
+	r.count++
+	if r.length > MaxFile || r.count > maxParts {
+		return errLimit
+	}
+	err := r.emit(r.count, strings.TrimSpace(r.text.String()), r.images)
+	r.text.Reset()
+	r.images = nil
+	r.url, r.end = "", ""
+	return err
 }
 
-func (z officeArchive) paragraphs(name string) (officeText, error) {
-	var r richText
-	raw, err := z.read(name)
-	if err != nil {
-		return r.officeText, err
+func (r *richText) token(decoder *xml.Decoder, token xml.Token) error {
+	if r.length+r.text.Len() > MaxFile || len(r.sections) > maxParts {
+		return errLimit
 	}
-	r.refs, err = z.links(name)
-	if err != nil {
-		return r.officeText, err
-	}
-	decoder := xml.NewDecoder(bytes.NewReader(raw))
-	for {
-		if r.overflow() {
-			return r.officeText, errLimit
-		}
-		token, err := decoder.Token()
-		if errors.Is(err, io.EOF) {
-			if len(r.images) > 0 || r.text.Len() > 0 {
-				r.finish("p")
+	switch tag := token.(type) {
+	case xml.StartElement:
+		return r.start(decoder, tag)
+	case xml.EndElement:
+		if r.end == tag.Name.Local {
+			if r.url != "" {
+				r.text.WriteString(" (" + r.url + ")")
 			}
-			return r.officeText, nil
+			r.url, r.end = "", ""
 		}
-		if err != nil {
-			return r.officeText, err
-		}
-		switch tag := token.(type) {
-		case xml.StartElement:
-			if err = r.start(decoder, tag); err != nil {
-				return r.officeText, err
-			}
-		case xml.EndElement:
-			r.finish(tag.Name.Local)
+		if tag.Name.Local == "p" {
+			return r.flush()
 		}
 	}
-}
-
-func relationID(tag xml.StartElement) string {
-	for _, a := range tag.Attr {
-		if a.Name.Local == "id" {
-			return a.Value
-		}
-	}
-	return ""
+	return nil
 }
 
 func (r *richText) start(decoder *xml.Decoder, tag xml.StartElement) error {
-	switch tag.Name.Local {
-	case "fld":
-		for _, attr := range tag.Attr {
-			if attr.Name.Local == "type" && strings.EqualFold(attr.Value, "slidenum") {
-				return decoder.Skip()
-			}
-		}
-	case "hyperlink":
-		r.url, r.end = r.refs.urls[relationID(tag)], "hyperlink"
-	case "hlinkClick":
-		// In DrawingML the hyperlink property comes before a run's text.
-		r.url, r.end = r.refs.urls[relationID(tag)], "r"
-	case "headerReference", "footerReference":
-		target := r.refs.files[relationID(tag)]
-		part := strings.TrimSuffix(tag.Name.Local, "Reference")
-		if strings.HasPrefix(target, "word/"+part) && strings.HasSuffix(target, ".xml") {
-			label := "页眉"
-			if part == "footer" {
-				label = "页脚"
-			}
-			r.sections = append(r.sections, wordSection{target, label})
-		}
+	name := tag.Name.Local
+	switch name {
 	case "t":
 		var value string
 		if err := decoder.DecodeElement(&value, &tag); err != nil {
@@ -196,32 +177,53 @@ func (r *richText) start(decoder *xml.Decoder, tag xml.StartElement) error {
 		}
 		r.text.WriteString(value)
 	case "tab", "br":
-		r.text.WriteString(" ")
+		r.text.WriteByte(' ')
+	case "hyperlink", "hlinkClick", "headerReference", "footerReference":
+
+		r.reference(tag)
+	case "fld":
+		if slices.ContainsFunc(tag.Attr, func(a xml.Attr) bool { return a.Name.Local == "type" && strings.EqualFold(a.Value, "slidenum") }) {
+			return decoder.Skip()
+		}
 	case "blip", "imagedata":
+		ref := lo.Ternary(name == "blip", "embed", "id")
 		for _, a := range tag.Attr {
-			if tag.Name.Local == "blip" && a.Name.Local == "embed" ||
-				tag.Name.Local == "imagedata" && a.Name.Local == "id" {
-				r.images = append(r.images, r.refs.files[a.Value])
+			if a.Name.Local == ref {
+				r.images = append(r.images, r.files[a.Value])
 			}
 		}
 	}
 	return nil
 }
 
-func (r *richText) finish(tag string) {
-	if r.end == tag {
-		if r.url != "" {
-			r.text.WriteString(" (" + r.url + ")")
+func (r *richText) reference(tag xml.StartElement) {
+	a, _ := lo.Find(tag.Attr, func(a xml.Attr) bool { return a.Name.Local == "id" })
+	switch name := tag.Name.Local; name {
+	case "hyperlink":
+		r.url, r.end = r.urls[a.Value], "hyperlink"
+	case "hlinkClick":
+		// In DrawingML the hyperlink property comes before a run's text.
+		r.url, r.end = r.urls[a.Value], "r"
+	default:
+		target := r.files[a.Value]
+		if strings.HasPrefix(target, "word/"+strings.TrimSuffix(name, "Reference")) && strings.HasSuffix(target, ".xml") {
+			r.sections = append(r.sections, target)
 		}
-		r.url, r.end = "", ""
 	}
-	if tag == "p" {
-		r.length += r.text.Len()
-		r.chunks = append(r.chunks, paragraph{strings.TrimSpace(r.text.String()), r.images})
-		r.text.Reset()
-		r.images = nil
-		r.url, r.end = "", ""
+}
+
+// Each XML part owns its relationship table, including speaker notes.
+func (z officeArchive) paragraphs(ctx context.Context, name string, emit func(int, string, []string) error) (*richText, error) {
+	refs, err := z.links(name)
+	if err != nil {
+		return nil, err
 	}
+	r := &richText{officeReferences: refs, emit: emit}
+	err = z.scan(ctx, name, r.token)
+	if err == nil && (len(r.images) > 0 || r.text.Len() > 0) {
+		err = r.flush()
+	}
+	return r, err
 }
 
 func (z officeArchive) embed(d *Document, at int, images []string) error {
@@ -247,7 +249,7 @@ func office(ctx context.Context, _ string, raw []byte, d *Document) error {
 		return err
 	}
 	if z["word/document.xml"] != nil {
-		return z.word(d)
+		return z.word(ctx, d)
 	}
 	if z["ppt/presentation.xml"] == nil {
 		return errors.New("缺少正文或幻灯片目录")
@@ -257,128 +259,97 @@ func office(ctx context.Context, _ string, raw []byte, d *Document) error {
 	if err != nil {
 		return err
 	}
-	order, err := z.slideOrder()
+	order, err := z.slideOrder(ctx)
 	if err != nil {
 		return err
 	}
 	for i, id := range order {
-		if err = ctx.Err(); err != nil {
-			return err
-		}
-		if err = z.slide(d, i+1, links.files[id]); err != nil {
+		if err = z.slide(ctx, d, i+1, links.files[id]); err != nil {
 			return err
 		}
 	}
 	return nil
 }
-func (z officeArchive) word(d *Document) error {
+func (z officeArchive) word(ctx context.Context, d *Document) error {
 	d.MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-	main, err := z.paragraphs("word/document.xml")
-	if err != nil {
-		return err
-	}
-	if err = z.wordPart(d, main, wordSection{}); err != nil {
-		return err
-	}
-	// Reference order is stable. Do not enumerate orphaned header/footer
-	// files left behind by an editor, and don't renumber body paragraphs.
+	// Keep reference order and paragraph numbering, excluding orphaned sections.
+	files := []string{"word/document.xml"}
 	seen := map[string]bool{}
-	for _, section := range main.sections {
-		if seen[section.file] {
+	for i := 0; i < len(files); i++ {
+		file := files[i]
+		if seen[file] {
 			continue
 		}
-		seen[section.file] = true
-		part, err := z.paragraphs(section.file)
-		if err != nil {
-			return err
-		}
-		if err = z.wordPart(d, part, section); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (z officeArchive) wordPart(d *Document, part officeText, section wordSection) error {
-	for i, p := range part.chunks {
-		if p.text == "" && len(p.images) > 0 {
-			p.text = "插图"
-		}
-		if p.text == "" {
-			continue
-		}
-		loc := fmt.Sprintf("paragraph=%d", i+1)
-		if section.file != "" {
-			name := strings.TrimSuffix(path.Base(section.file), ".xml")
-			loc = "section=" + url.QueryEscape(name) + "&" + loc
-			p.text = section.label + " · " + p.text
-		}
-		at := d.add(p.text, loc)
-		if err := z.embed(d, at, p.images); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (z officeArchive) slideOrder() ([]string, error) {
-	raw, err := z.read("ppt/presentation.xml")
-	if err != nil {
-		return nil, err
-	}
-	decoder := xml.NewDecoder(bytes.NewReader(raw))
-	var out []string
-	for {
-		token, err := decoder.Token()
-		if errors.Is(err, io.EOF) {
-			return out, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		tag, ok := token.(xml.StartElement)
-		if !ok || tag.Name.Local != "sldId" {
-			continue
-		}
-		for _, a := range tag.Attr {
-			if a.Name.Local == "id" && a.Name.Space != "" {
-				out = append(out, a.Value)
+		seen[file] = true
+		prefix, locator := "", ""
+		if i > 0 {
+			name := strings.TrimSuffix(path.Base(file), ".xml")
+			locator = "section=" + url.QueryEscape(name) + "&"
+			prefix = "页眉 · "
+			if strings.HasPrefix(file, "word/footer") {
+				prefix = "页脚 · "
 			}
 		}
+		part, err := z.paragraphs(ctx, file, func(n int, text string, images []string) error {
+			if text == "" && len(images) > 0 {
+				text = "插图"
+			}
+			if text == "" {
+				return nil
+			}
+			at := d.add(prefix+text, locator+fmt.Sprintf("paragraph=%d", n))
+			return z.embed(d, at, images)
+		})
+		if err != nil {
+			return err
+		}
+		if i == 0 {
+			files = append(files, part.sections...)
+		}
 	}
+	return nil
 }
 
-// Resolve image references while reading each part. The same relationship
-// ID can name different files on the slide and in its speaker notes.
-func (z officeArchive) slide(d *Document, n int, file string) error {
-	slide, err := z.paragraphs(file)
+func (z officeArchive) slideOrder(ctx context.Context) ([]string, error) {
+	var out []string
+	err := z.scan(ctx, "ppt/presentation.xml", func(_ *xml.Decoder, token xml.Token) error {
+		if tag, ok := token.(xml.StartElement); ok && tag.Name.Local == "sldId" {
+			for _, a := range tag.Attr {
+				if a.Name.Local == "id" && a.Name.Space != "" {
+					out = append(out, a.Value)
+				}
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+func (z officeArchive) slide(ctx context.Context, d *Document, n int, file string) error {
+	var text, images []string
+	prefix := ""
+	collect := func(_ int, body string, media []string) error {
+		if prefix == "" || body != "" {
+			text = append(text, prefix+body)
+		}
+		images = append(images, media...)
+		return nil
+	}
+	slide, err := z.paragraphs(ctx, file, collect)
 	if err != nil {
 		return err
 	}
-	var text, images []string
-	collect := func(part officeText, prefix string) {
-		for _, p := range part.chunks {
-			if prefix == "" || p.text != "" {
-				text = append(text, prefix+p.text)
+	prefix = "演讲者备注 · "
+	for _, key := range slices.Compact(slices.Sorted(maps.Values(slide.files))) {
+		if strings.HasPrefix(key, "ppt/notesSlides/") {
+			if _, err = z.paragraphs(ctx, key, collect); err != nil {
+				return err
 			}
-			images = append(images, p.images...)
 		}
-	}
-	collect(slide, "")
-	for _, key := range slices.Compact(slices.Sorted(maps.Values(slide.refs.files))) {
-		if !strings.HasPrefix(key, "ppt/notesSlides/") {
-			continue
-		}
-		notes, err := z.paragraphs(key)
-		if err != nil {
-			return err
-		}
-		collect(notes, "演讲者备注 · ")
 	}
 	content := strings.TrimSpace(strings.Join(text, "\n"))
 	if content == "" && len(images) > 0 {
 		content = "幻灯片插图"
 	}
-	at := d.add(content, fmt.Sprintf("slide=%d", n))
-	return z.embed(d, at, images)
+	return z.embed(d, d.add(content, fmt.Sprintf("slide=%d", n)), images)
 }

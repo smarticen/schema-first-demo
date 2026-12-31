@@ -156,25 +156,32 @@ func validateHistory(work string) error {
 }
 
 func updateHistory(root string, cfg Config, resources []*codegen.ResourceSpec, previous fs.FS) error {
-	sum, err := stageHistory(root, previous)
+	raw, err := fs.ReadFile(previous, sqlRoot+"/crud-model.json")
 	if err != nil {
-		return err
+		return fmt.Errorf("restore the reviewed crud-model.json: %w", err)
 	}
-	before, err := fs.ReadFile(previous, sqlRoot+"/snapshot/schema.sql")
-	if err != nil {
-		return fmt.Errorf("restore the previous schema snapshot: %w", err)
-	}
-	old, err := priorStorageModel(previous, cfg, resources, sum, before)
-	if err != nil {
-		return err
+	var old storageModel
+	if err := json.Unmarshal(raw, &old); err != nil || old.Tables == nil || old.Driver == "" || old.Checksum == "" {
+		return fmt.Errorf("invalid crud-model.json, restore the reviewed model")
 	}
 	if cfg.DB == "none" && len(resources) == 0 {
 		cfg.DB = old.Driver
 	}
 	current := migration.Project(cfg.DB, resources)
-	evolution, err := migration.Evolve(old, &current, resources)
+	evolution, err := migration.Evolve(old.Model, &current, resources)
+	if err != nil {
+		return fmt.Errorf("compare with crud-model.json: %w", err)
+	}
+	sum, err := stageHistory(root, previous)
 	if err != nil {
 		return err
+	}
+	if old.Checksum != checksum(sum) {
+		return fmt.Errorf("atlas.sum no longer matches crud-model.json, restore the reviewed history")
+	}
+	before, err := fs.ReadFile(previous, sqlRoot+"/snapshot/schema.sql")
+	if err != nil {
+		return fmt.Errorf("restore the previous schema snapshot: %w", err)
 	}
 	desired, err := desiredSchema(cfg.DB, cfg.TemplateDir, resources)
 	if err != nil {
@@ -218,43 +225,4 @@ func updateHistory(root string, cfg Config, resources []*codegen.ResourceSpec, p
 		}
 	}
 	return saveStorageModel(root, current)
-}
-
-// Older one-shot builds had no model sidecar. Adopt them only with the
-// original inputs and matching baseline. The project reconciler separately
-// checks the model-derived service, SDK and binding files before publication.
-func priorStorageModel(previous fs.FS, cfg Config, resources []*codegen.ResourceSpec, sum, before []byte) (migration.Model, error) {
-	var prior storageModel
-	raw, err := fs.ReadFile(previous, sqlRoot+"/crud-model.json")
-	if os.IsNotExist(err) {
-		entries, err := fs.ReadDir(previous, sqlRoot+"/migrations")
-		if err != nil {
-			return migration.Model{}, err
-		}
-		baseline, err := fs.ReadFile(previous, historyPrefix+firstMigration)
-		if err != nil {
-			return migration.Model{}, fmt.Errorf("cannot adopt history without %s: %w", firstMigration, err)
-		}
-		want, err := desiredSchema(cfg.DB, cfg.TemplateDir, resources)
-		if err != nil {
-			return migration.Model{}, err
-		}
-		if len(entries) != 2 || !bytes.Equal(before, baseline) || !bytes.Equal(before, want) {
-			return migration.Model{}, fmt.Errorf("regenerate the original model before adopting a one-shot project")
-		}
-		return migration.Project(cfg.DB, resources), nil
-	}
-	if err != nil {
-		return migration.Model{}, err
-	}
-	if err := json.Unmarshal(raw, &prior); err != nil || prior.Tables == nil || prior.Driver == "" || prior.Checksum == "" {
-		return migration.Model{}, fmt.Errorf("invalid crud-model.json, restore the reviewed model")
-	}
-	if prior.Checksum != checksum(sum) {
-		return migration.Model{}, fmt.Errorf("atlas.sum no longer matches crud-model.json, restore the reviewed history")
-	}
-	if err := restoreFieldNumbers(previous, &prior.Model, resources); err != nil {
-		return migration.Model{}, err
-	}
-	return prior.Model, nil
 }

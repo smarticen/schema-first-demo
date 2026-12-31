@@ -34,14 +34,23 @@ func TestIncrementalPublication(t *testing.T) {
 }
 
 func TestRefreshDecisionAfterCommit(t *testing.T) {
+	for _, state := range []string{"pending", "failed", "partial", "succeeded", "unknown"} {
+		if got, err := refreshStatus(state, false, true, false); err == nil || got != state {
+			t.Errorf("unexpected late completion from %s: %s, %v", state, got, err)
+		}
+	}
+	run, err := newRefreshRun("id", "space", "queued")
+	if err != nil || run.State != "running" {
+		t.Fatalf("initial receipt: %+v, %v", run, err)
+	}
 	for _, published := range []bool{false, true} {
 		for _, pending := range []bool{false, true} {
 			want := map[bool]string{true: "partial", false: "failed"}[published]
-			if got := refreshStatus(true, published, pending); got != want {
+			if got, err := refreshStatus(run.State, true, published, pending); err != nil || got != want {
 				t.Errorf("interrupted published=%t pending=%t: got %s, want %s", published, pending, got, want)
 			}
 			want = map[bool]string{true: "partial", false: "succeeded"}[pending]
-			if got := refreshStatus(false, published, pending); got != want {
+			if got, err := refreshStatus(run.State, false, published, pending); err != nil || got != want {
 				t.Errorf("finished published=%t pending=%t: got %s, want %s", published, pending, got, want)
 			}
 		}

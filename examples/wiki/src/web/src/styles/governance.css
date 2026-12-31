@@ -28,33 +28,25 @@
   line-height: 1.7;
 }
 .impact p {
-  @apply text-detail;
-  margin-top: 5px;
+  @apply text-detail mt-chip;
 }
 .impact ul {
-  @apply text-detail;
-  padding-left: 18px;
+  @apply text-detail pl-paper;
 }
 .impact svg {
   margin-right: 5px;
 }
-.source-list {
-  list-style: none;
-  padding: 0;
-}
 .source-row,
 .source-title {
-  @apply control-row min-w-zero;
+  @apply text-left row-fit;
   gap: 13px;
-  text-align: left;
 }
 .source-row {
   border-bottom: 1px solid var(--border);
   padding: 6px 4px;
 }
 .source-title {
-  flex: 1;
-  font-weight: 500;
+  @apply flex-1 weight-medium;
   padding: 5px 0;
 }
 .source-title > svg,
@@ -62,17 +54,14 @@
   color: var(--fg-muted);
 }
 .source-title small {
-  display: block;
-  margin-top: 3px;
-  font-weight: 400;
+  @apply block mt-inset weight-regular;
 }
 .source-items,
 .anchor-list {
   padding: 8px 12px;
   margin-block: 9px;
   max-height: 260px;
-  overflow: auto;
-  @apply control-stack inset-panel gap-compact;
+  @apply overflow-auto control-stack inset-panel gap-compact;
 }
 .source-items button {
   overflow-wrap: anywhere;
@@ -103,21 +92,15 @@
   @apply min-w-zero wrap-anywhere;
 }
 .target-evidence summary {
-  padding: 5px;
-  @apply text-subtitle text-detail;
-  border-radius: 4px;
-  cursor: pointer;
+  @apply p-chip text-subtitle text-detail rounded-tag cursor-pointer;
 }
 .target-excerpts {
-  @apply grid gap-compact text-ink text-control;
-  padding-left: 12px;
-  margin-top: 8px;
+  @apply grid gap-compact text-ink text-control pl-group mt-control;
   border-left: 3px solid var(--border-strong);
   line-height: 1.65;
 }
 .target-excerpts small {
-  margin-right: 8px;
-  color: var(--fg-muted);
+  @apply mr-control text-quiet;
 }
 .target-evidence[open] .target-excerpts {
   display: none;
@@ -126,9 +109,8 @@
   color: var(--accent);
 }
 .condition-row {
-  @apply control-stack min-w-zero;
+  @apply control-stack min-w-zero surface-subtle;
   gap: 11px;
-  background: var(--bg-subtle);
 }
 .condition-row .bar .control {
   flex: 1;
@@ -148,11 +130,9 @@
   align-items: start;
 }
 .blueprints > aside {
-  min-width: 0;
-  position: sticky;
+  @apply min-w-zero sticky overflow-auto;
   top: 68px;
   max-height: calc(100dvh - 90px);
-  overflow: auto;
 }
 .blueprints > aside h3 {
   margin-top: 0;
@@ -161,10 +141,7 @@
   min-height: 35px;
 }
 .change-dot {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  margin-left: auto;
+  @apply w-row h-row flex-none ml-auto;
   border-radius: 50%;
   background: #d7902d;
 }
@@ -176,20 +153,16 @@
 .draft > .queued {
   border-left: 3px solid var(--ok);
   padding: 5px 15px;
-  background: var(--ok-soft);
-  margin-bottom: 9px;
-  border-radius: 4px;
+  @apply surface-ok-soft mb-item rounded-tag;
 }
 .draft > .queued {
-  border-color: var(--warn);
-  background: var(--warn-soft);
+  @apply border-warn surface-warn-soft;
 }
 .draft-bar {
   margin-top: 14px;
 }
 .draft .blueprint-form {
-  width: 100%;
-  min-width: 0;
+  @apply w-full min-w-zero;
   margin-top: 15px;
 }
 .draft .blueprint-form:disabled {
@@ -197,12 +170,10 @@
 }
 .draft .title-field {
   border: none;
-  background: transparent;
+  @apply surface-clear w-full reset-outline;
   font-size: 28px;
   font-weight: 650;
   padding: 3px 0;
-  width: 100%;
-  outline: none;
   border-bottom: 1px solid transparent;
 }
 .title-field:focus {
@@ -220,10 +191,9 @@
 }
 .ordered-field {
   padding: 15px 0;
-  @apply grid gap-control;
+  @apply grid gap-control rule-top;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
-  border-top: 1px solid var(--border);
 }
 .ordered-field .row > .input:first-child {
   min-width: min(120px, 100%);
@@ -235,9 +205,8 @@
   flex: 1 1 135px;
 }
 .ordered-field .field-tools {
-  display: flex;
+  @apply flex mt-inset;
   opacity: 0.48;
-  margin-top: 3px;
 }
 .ordered-field:is(:hover, :focus-within) .field-tools {
   opacity: 1;
@@ -251,26 +220,19 @@
   @apply grid gap-compact flex-1 min-w-zero;
 }
 .block-preview i {
-  display: block;
-  height: 4px;
-  border-radius: 5px;
-  background: var(--border-strong);
+  @apply block h-tight rounded-chip surface-rule-strong;
 }
 .block-preview i:last-child {
   width: 56%;
 }
 .block-preview span {
-  @apply grid place-items-center text-caption;
+  @apply text-caption rounded-tag grid-center;
   min-height: 48px;
   flex: 0 0 100px;
   border: 1px dashed var(--border-strong);
-  border-radius: 4px;
 }
 .blueprint-sample {
-  background: var(--bg);
-  border-radius: 5px;
-  padding: 16px;
-  margin-bottom: 10px;
+  @apply surface-base rounded-chip p-gutter mb-field;
 }
 .blueprint-sample > strong {
   font-size: 19px;
@@ -281,19 +243,9 @@
 .blueprint-sample section h4 {
   margin-bottom: 7px;
 }
-.retire {
-  margin: 12px 0;
-  @apply grid gap-group;
-}
 .save-bar {
-  position: sticky;
-  bottom: 0;
-  background: var(--bg);
-  border-top: 1px solid var(--border);
+  @apply sticky bottom-zero surface-base rule-top flex gap-field justify-end mt-shelf;
   padding: 14px 0;
-  @apply flex gap-field;
-  justify-content: flex-end;
-  margin-top: 20px;
 }
 @media (max-width: 1000px) {
   .blueprints {
@@ -302,19 +254,14 @@
   }
   .blueprints > aside {
     position: static;
-    display: flex;
-    gap: 2px;
-    overflow: auto;
+    @apply flex gap-xs overflow-auto rule-bottom pb-row;
     scrollbar-width: thin;
-    border-bottom: 1px solid var(--border);
-    padding-bottom: 7px;
   }
   .blueprints > aside h3 {
     display: none;
   }
   .blueprints > aside .nav-btn {
-    flex: none;
-    width: auto;
+    @apply flex-none w-auto;
     max-width: 220px;
   }
 }
@@ -323,8 +270,7 @@
     gap: 5px;
   }
   .ordered-field .field-tools {
-    flex-direction: column;
-    opacity: 1;
+    @apply flex-col opacity-100;
   }
   .settings .bar > .shelf-find {
     flex: 1 0 150px;
@@ -347,18 +293,15 @@
   @apply control-row flex-wrap gap-compact;
 }
 .health-tools {
-  justify-content: space-between;
-  gap: 14px;
+  @apply justify-between gap-section-sm;
 }
 .health-filters button {
-  @apply text-control text-subtitle;
+  @apply text-control text-subtitle rounded-chip;
   padding: 5px 8px;
-  border-radius: 5px;
 }
 .health-filters button span {
-  color: var(--fg-muted);
+  @apply text-quiet ml-inset;
   font-variant-numeric: tabular-nums;
-  margin-left: 3px;
 }
 .health-filters button:hover {
   background: var(--bg-hover);
@@ -371,37 +314,28 @@
   @apply text-subtitle justify-center;
 }
 .health-item {
-  @apply grid gap-control;
+  @apply grid gap-control rule-top;
   grid-template-columns: 7.5em minmax(0, 1fr);
-  border-top: 1px solid var(--border);
   padding: 16px 2px;
   align-items: start;
 }
 .health-tag {
-  border-radius: 4px;
+  @apply rounded-tag w-fit text-detail weight-medium;
   padding: 3px 7px;
-  width: fit-content;
-  @apply text-detail;
-  font-weight: 500;
   line-height: 1.3;
 }
 .health-tag.danger {
-  background: var(--danger-soft);
-  color: var(--danger);
+  @apply emphasis-danger;
 }
 .health-tag.warn {
-  background: var(--warn-soft);
-  color: var(--warn);
+  @apply emphasis-warn;
 }
 .health-tag.accent {
-  background: var(--accent-soft);
-  color: var(--accent);
+  @apply emphasis-accent;
 }
 .health-body,
 .health-body button {
-  @apply min-w-zero wrap-anywhere;
-  white-space: normal;
-  text-align: left;
+  @apply min-w-zero wrap-anywhere whitespace-normal text-left;
 }
 .health-body strong {
   font-weight: 550;
@@ -413,12 +347,6 @@
 }
 .health-body summary {
   cursor: pointer;
-}
-.graph-empty {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  @apply grid place-items-center text-quiet;
 }
 @media (max-width: 640px) {
   .health-item {
@@ -433,9 +361,7 @@
   overflow-wrap: anywhere;
 }
 .case-proposal > summary {
-  @apply control-row flex-wrap;
-  gap: 7px;
-  cursor: pointer;
+  @apply gap-row cursor-pointer row-wrap;
   list-style: none;
 }
 .case-proposal[open] > summary svg {
@@ -447,8 +373,7 @@
 }
 .case-proposal p {
   margin: 4px 0;
-  white-space: pre-wrap;
-  line-height: 1.6;
+  @apply whitespace-pre-wrap body-relaxed;
 }
 .case-inbox .muted {
   @apply text-detail;

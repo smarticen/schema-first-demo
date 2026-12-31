@@ -334,15 +334,16 @@ export async function collectPages<PageSet extends { nextPageToken: string }, It
 ): Promise<Item[]> {
   const rows: Item[] = [];
   let token = "";
-  let pages = 0;
+  const seen = new Set<string>();
   do {
-    if (pages >= maxPages) {
+    if (seen.has(token)) throw new Error("repeated page token");
+    if (seen.size >= maxPages) {
       throw new Error("pagination limit exceeded");
     }
+    seen.add(token);
     const page = await fetchPage(token);
     rows.push(...items(page));
     token = page.nextPageToken;
-    pages += 1;
   } while (token);
   return rows;
 }

@@ -84,7 +84,7 @@ func TestAddResourceSQLiteMigration(t *testing.T) {
 
 	t.Run("schemaOnlyHardDelete", func(t *testing.T) {
 		dir := t.TempDir()
-		if err := os.MkdirAll(filepath.Join(dir, "schema/api"), 0755); err != nil {
+		if err := os.MkdirAll(filepath.Join(dir, "proto/api"), 0755); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(dir, "sf.yaml"), []byte("name: catalog\ngo_module: example.com/catalog\ndb: sqlite\n"), 0644); err != nil {
@@ -92,7 +92,7 @@ func TestAddResourceSQLiteMigration(t *testing.T) {
 		}
 		mustRunSF(t, dir, sf, "add", "resource", "category", "--fields", "group:string,select:int32,order:int64", "--with-migration", "--no-soft-delete")
 		drafts, err := filepath.Glob(filepath.Join(dir, "schema/sql/migrations/*_create_categories.sql"))
-		if err != nil || len(drafts) != 1 || bytes.Contains(read(t, drafts[0]), []byte("status")) || bytes.Contains(read(t, filepath.Join(dir, "schema/api/category/v1/category.proto")), []byte("CategoryStatus")) {
+		if err != nil || len(drafts) != 1 || bytes.Contains(read(t, drafts[0]), []byte("status")) || bytes.Contains(read(t, filepath.Join(dir, "proto/api/category/v1/category.proto")), []byte("CategoryStatus")) {
 			t.Fatalf("unexpected hard-delete migration: %v %v", drafts, err)
 		}
 		mustRunSF(t, dir, sf, "migrate", "hash")

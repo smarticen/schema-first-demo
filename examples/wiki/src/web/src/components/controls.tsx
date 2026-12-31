@@ -1,4 +1,5 @@
-import type { ComponentProps, ReactNode } from "react";
+import { ui } from "@gen/pages/actions";
+import type { ComponentProps, ReactNode, SubmitEvent } from "react";
 import { AlertDialog, Dialog } from "radix-ui";
 import {
   X,
@@ -31,53 +32,58 @@ export function Options({ items }: { items: Record<string, string> }) {
   ));
 }
 
-function Confirmation({
-  title,
-  name,
-  action,
-  tone = "danger",
-  onConfirm,
-}: {
-  title: string;
-  name: ReactNode;
-  action: string;
-  tone?: "danger" | "primary";
-  onConfirm: () => void;
-}) {
+type DialogState = { open: boolean; onClose: () => void };
+function dialogProps({ open, onClose }: Partial<DialogState>) {
+  return {
+    open,
+    onOpenChange(next: boolean) {
+      if (!next) onClose?.();
+    },
+  };
+}
+
+export function ConfirmModal(
+  props: Partial<DialogState> & {
+    trigger?: ReactNode;
+    title: string;
+    name: ReactNode;
+    action: string;
+    tone?: "danger" | "primary";
+    onConfirm: () => void;
+  },
+) {
+  const { title, name, action, tone = "danger", onConfirm } = props;
   return (
-    <AlertDialog.Portal>
-      <AlertDialog.Overlay className="fixed inset-0 z-90 bg-black/40 backdrop-blur-xs" />
-      <AlertDialog.Content className="fixed top-1/2 left-1/2 z-100 w-[min(24rem,90vw)] -translate-1/2 rounded-xl bg-(--bg-card) p-6 shadow-xl">
-        <AlertDialog.Title className="text-lg font-semibold">
-          {title}
-        </AlertDialog.Title>
-        <AlertDialog.Description className="mt-2 text-(--fg-secondary) wrap-anywhere">
-          {name}
-        </AlertDialog.Description>
-        <div className="mt-6 flex justify-end gap-3">
-          <AlertDialog.Cancel className="btn btn-outline">
-            取消
-          </AlertDialog.Cancel>
-          <AlertDialog.Action
-            className={
-              tone === "primary" ? "btn btn-primary" : "btn btn-danger"
-            }
-            onClick={onConfirm}
-          >
-            {action}
-          </AlertDialog.Action>
-        </div>
-      </AlertDialog.Content>
-    </AlertDialog.Portal>
+    <AlertDialog.Root {...dialogProps(props)}>
+      {props.trigger}
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className="fixed inset-0 z-90 bg-black/40 backdrop-blur-xs" />
+        <AlertDialog.Content className="fixed top-1/2 left-1/2 z-100 w-[min(24rem,90vw)] -translate-1/2 rounded-xl bg-(--bg-card) p-6 shadow-xl">
+          <AlertDialog.Title className="text-lg font-semibold">
+            {title}
+          </AlertDialog.Title>
+          <AlertDialog.Description className="mt-2 text-(--fg-secondary) wrap-anywhere">
+            {name}
+          </AlertDialog.Description>
+          <div className="mt-6 flex justify-end gap-3">
+            <AlertDialog.Cancel className="btn btn-outline">
+              取消
+            </AlertDialog.Cancel>
+            <AlertDialog.Action asChild>
+              {ui[tone](action, onConfirm)}
+            </AlertDialog.Action>
+          </div>
+        </AlertDialog.Content>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
   );
 }
 
 export function ConfirmDelete({
   name,
   onDelete,
-  disabled,
   label = "删除",
-  className,
+  ...props
 }: {
   name: string;
   onDelete: () => void;
@@ -86,79 +92,47 @@ export function ConfirmDelete({
   className?: string;
 }) {
   return (
-    <AlertDialog.Root>
-      <AlertDialog.Trigger className={className} disabled={disabled}>
-        {label}
-      </AlertDialog.Trigger>
-      <Confirmation
-        title="确认删除？"
-        name={name}
-        action="删除"
-        onConfirm={onDelete}
-      />
-    </AlertDialog.Root>
+    <ConfirmModal
+      trigger={
+        <AlertDialog.Trigger className="btn btn-danger" {...props}>
+          {label}
+        </AlertDialog.Trigger>
+      }
+      title="确认删除？"
+      name={name}
+      action="删除"
+      onConfirm={onDelete}
+    />
   );
 }
 
-export function ConfirmModal({
-  open,
-  onClose,
-  ...confirmation
-}: Parameters<typeof Confirmation>[0] & {
-  open: boolean;
-  onClose: () => void;
-}) {
+export function PaperDialog(
+  props: DialogState & {
+    title: ReactNode;
+    contentClassName?: string;
+    headerClassName?: string;
+    titleClassName?: string;
+    closeSize?: number;
+    children: ReactNode;
+  },
+) {
   return (
-    <AlertDialog.Root
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) onClose();
-      }}
-    >
-      <Confirmation {...confirmation} />
-    </AlertDialog.Root>
-  );
-}
-
-export function PaperDialog({
-  open,
-  onClose,
-  title,
-  contentClassName = "paper-dialog",
-  headerClassName = "bar",
-  titleClassName,
-  closeSize = 16,
-  children,
-}: {
-  open: boolean;
-  onClose: () => void;
-  title: ReactNode;
-  contentClassName?: string;
-  headerClassName?: string;
-  titleClassName?: string;
-  closeSize?: number;
-  children: ReactNode;
-}) {
-  return (
-    <Dialog.Root
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) onClose();
-      }}
-    >
+    <Dialog.Root {...dialogProps(props)}>
       <Dialog.Portal>
         <Dialog.Overlay className="scrim" />
         <Dialog.Content
           aria-describedby={undefined}
-          className={contentClassName}
+          className={props.contentClassName ?? "paper-dialog"}
         >
-          <div className={headerClassName}>
-            <Dialog.Title className={titleClassName}>{title}</Dialog.Title>
+          <div className={props.headerClassName ?? "bar"}>
+            <Dialog.Title className={props.titleClassName}>
+              {props.title}
+            </Dialog.Title>
             <Dialog.Close aria-label="关闭" className="icon-btn">
-              <X size={closeSize} />
+              <X size={props.closeSize ?? 16} />
             </Dialog.Close>
           </div>
-          {children}
+          {props.children}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -178,35 +152,26 @@ export function useLeaveGuard(dirty: boolean) {
 
 type Click = () => void;
 
-type RowAction = ComponentProps<"button"> & {
-  icon?: LucideIcon;
-  size?: number;
-};
+type RowAction = Parameters<typeof ui.icon>[2] & { onClick: Click };
 export function AddRow({
   children,
-  icon: Icon = Plus,
-  size = 15,
+  onClick,
   ...props
-}: RowAction) {
-  return (
-    <button type="button" className="plain-action secondary" {...props}>
-      <Icon size={size} />
-      {children}
-    </button>
-  );
+}: RowAction & { children: ReactNode }) {
+  return ui.secondary(children, onClick, { icon: Plus, ...props });
 }
 
 export function RemoveRow({
   label,
-  size = 14,
-  icon: Icon = Trash2,
+  onClick,
   ...props
 }: RowAction & { label: string }) {
-  return (
-    <button type="button" className="icon-btn" aria-label={label} {...props}>
-      <Icon size={size} />
-    </button>
-  );
+  return ui.icon(null, onClick, {
+    icon: Trash2,
+    size: 14,
+    "aria-label": label,
+    ...props,
+  });
 }
 
 export function RowTools({
@@ -221,21 +186,15 @@ export function RowTools({
   member?: boolean;
 }) {
   const suffix = member ? "成员 " + (index + 1) : "";
-  function action(Icon: LucideIcon, label: string, delta?: number) {
-    return (
-      <button
-        type="button"
-        className="icon-btn"
-        aria-label={label + suffix}
-        title={member ? undefined : label}
-        disabled={
-          delta !== undefined && (index + delta < 0 || index + delta >= size)
-        }
-        onClick={() => move(delta)}
-      >
-        <Icon size={member || !delta ? 14 : 15} />
-      </button>
-    );
+  function action(icon: LucideIcon, label: string, delta?: number) {
+    return ui.icon(null, () => move(delta), {
+      icon,
+      size: member || !delta ? 14 : 15,
+      "aria-label": label + suffix,
+      title: member ? undefined : label,
+      disabled:
+        delta !== undefined && (index + delta < 0 || index + delta >= size),
+    });
   }
   return (
     <div className={member ? "member-tools" : "field-tools"}>
@@ -260,29 +219,24 @@ export function PageTurns({
   children?: ReactNode;
 }) {
   const text = mode === "text";
-  function turn(direction: string, action?: Click) {
+  const suffix = mode === "rows" ? "一组行" : "一页" + label;
+  const button = text ? ui.outline : mode === "icon" ? ui.icon : ui.plain;
+  function turn(direction: "上" | "下", action?: Click) {
     const left = direction === "上";
     const Icon = left ? ChevronLeft : ChevronRight;
-    const name = direction + (mode === "rows" ? "一组行" : "一页" + label);
-    return (
-      <button
-        type="button"
-        className={
-          text
-            ? "btn btn-outline"
-            : mode === "icon"
-              ? "icon-btn"
-              : "plain-action"
-        }
-        aria-label={text ? undefined : name}
-        disabled={!action}
-        onClick={action}
-      >
+    const name = direction + suffix;
+    const arrow = <Icon size={mode === "rows" ? 14 : 16} />;
+    const content = (
+      <>
         {text && !left && name}
-        <Icon size={mode === "rows" ? 14 : 16} />
+        {arrow}
         {text && left && name}
-      </button>
+      </>
     );
+    return button(content, action, {
+      "aria-label": text ? undefined : name,
+      disabled: !action,
+    });
   }
   return (
     <>
@@ -329,4 +283,13 @@ export function CheckField({
       {children}
     </label>
   );
+}
+
+// Keep field values on failed writes. A React form action would reset
+// uncontrolled inputs when the callback hands off to mutate().
+export function submitForm(save: (data: FormData) => void) {
+  return (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    save(new FormData(event.currentTarget));
+  };
 }

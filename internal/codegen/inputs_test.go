@@ -50,7 +50,7 @@ func TestImportedManifestCannotChangeDeployment(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if arch.ID != "" || len(arch.Cells) != 1 || arch.Cells[0].ID != "reader" || arch.Cells[0].Deployment.Language != lang || !arch.AllMessages["shared.Row"] {
+		if arch.ID != "" || len(arch.Cells) != 1 || arch.Cells[0].ID != "app.Reader" || arch.Cells[0].Deployment.Language != lang || !arch.AllMessages["shared.Row"] {
 			t.Fatalf("import changed local identity or deployment: %+v", arch)
 		}
 		opts := Options{IncludeFile: include, DefaultLanguage: lang, GoOnly: lang == v2.TargetLanguage_TARGET_LANGUAGE_GO}

@@ -3,9 +3,13 @@ package biz
 import (
 	"context"
 	"encoding/json"
+	"iter"
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/samber/lo"
+	"github.com/samber/lo/it"
 
 	"example.com/wiki/app/internal/criteria"
 	"example.com/wiki/app/internal/vocabulary"
@@ -32,7 +36,7 @@ type scored struct {
 type searchSet struct {
 	referenceBudget int
 	filterCatalog   *criteria.Catalog
-	input           *assetInput
+	validateImage   func(context.Context) error
 	req             *retrieve.SearchKnowledgeRequest
 	db              gen.Statements
 	typed           definitions
@@ -90,14 +94,19 @@ func validateQuery(req *retrieve.SearchKnowledgeRequest) error {
 }
 
 func (q *searchSet) get(id int64) *signals {
-	if q.signals[id] == nil {
-		q.signals[id] = &signals{}
+	if signal := q.signals[id]; signal != nil {
+		return signal
 	}
-	return q.signals[id]
+	signal := &signals{}
+	q.signals[id] = signal
+	return signal
 }
 
 func (q *searchSet) retrieve(ctx context.Context, work *Workspace) error {
-	for _, step := range []func(context.Context) error{q.sourceSelection, q.unavailableVersions, q.text, q.vectors, q.mediaVectors} {
+	for _, step := range []func(context.Context) error{q.sourceSelection, q.validateImage, q.text, q.vectors, q.mediaVectors} {
+		if step == nil { // Only queries referencing a stored image require revalidation.
+			continue
+		}
 		if err := step(ctx); err != nil {
 			return err
 		}
@@ -122,115 +131,69 @@ func (q *searchSet) retrieve(ctx context.Context, work *Workspace) error {
 	return q.guardStepMounts(ctx, work)
 }
 func (q *searchSet) text(ctx context.Context) error {
-	if err := q.input.validate(ctx); err != nil {
-		return err
-	}
 	match := terms(q.req.Query, true)
-	if match == "" && len(q.queryImage) == 0 && q.req.Fact == nil {
-		return gen.ErrWikiPageInvalidArgument
-	}
 	if match == "" {
+		if len(q.queryImage) == 0 && q.req.Fact == nil {
+			return gen.ErrWikiPageInvalidArgument
+		}
 		return nil
 	}
 	words := rankTerms(q.req.Query)
 	db := q.db.Q(ctx)
+	score := func(row queries.MatchTermsRow) { q.get(row.ID).text = words.rank(row.Title, row.Fragment) }
 	if code := identifierTerms(q.req.Query); code != "" {
-		return readRows(db.MatchIdentifier(ctx, queries.MatchIdentifierParams{
-			SearchLex:    identifierMatch(code),
-			SpaceID:      q.req.SpaceId,
-			TitleCode:    code,
-			FragmentCode: code,
-		})).each(func(row queries.MatchIdentifierRow) error {
-			q.get(row.ID).text = words.rank(row.Title, row.Fragment)
-			return nil
-		})
+		query := ops.SpaceID(q.req.SpaceId).SearchLex(identifierMatch(code))
+		return readRows(query.MatchIdentifier(ctx, db, code)).visit(func(row queries.MatchIdentifierRow) { score(queries.MatchTermsRow(row)) })
 	}
-	return readRows(ops.SpaceID(q.req.SpaceId).MatchTerms(ctx, db, match)).each(func(row queries.MatchTermsRow) error {
-		q.get(row.ID).text = words.rank(row.Title, row.Fragment)
-		return nil
-	})
+	return readRows(ops.SpaceID(q.req.SpaceId).MatchTerms(ctx, db, match)).visit(score)
 }
 
 func (q *searchSet) vectors(ctx context.Context) error {
 	if len(q.queryImage) > 0 {
 		q.mode += "+image-similarity"
-		err := readRows(q.db.Q(ctx).MatchImages(ctx, q.req.SpaceId)).each(func(row queries.MatchImagesRow) error {
-			id, v := row.ID, decodeVector(row.Visual)
-
-			if score := Similarity(q.queryImage, v); score >= 0.82 {
-				q.get(id).visual = score
-			}
-			return nil
-		})
-		if err != nil {
+		db, space := q.db.Q(ctx), q.req.SpaceId
+		if err := readRows(db.MatchImages(ctx, space)).visit(func(r queries.MatchImagesRow) {
+			q.visual(r.ID, "", r.Visual)
+		}); err != nil {
 			return err
 		}
-	}
-	if len(q.queryImage) > 0 {
-		if err := q.moreImages(ctx); err != nil {
+		if err := readRows(db.MoreVisuals(ctx, space)).visit(func(r queries.MoreVisualsRow) {
+			q.visual(r.ID, r.AssetRef, r.Visual)
+		}); err != nil {
 			return err
 		}
 	}
 	if len(q.semantic) == 0 {
 		return nil
 	}
-	return readRows(ops.SpaceID(q.req.SpaceId).MatchEmbeddings(ctx, q.db.Q(ctx), q.model)).each(func(row queries.MatchEmbeddingsRow) error {
-		id, v := row.ID, decodeVector(row.Embedding)
-
-		if score := cosine(q.semantic, v); score >= q.threshold {
-			q.get(id).semantic = score
+	return readRows(ops.SpaceID(q.req.SpaceId).MatchEmbeddings(ctx, q.db.Q(ctx), q.model)).visit(func(row queries.MatchEmbeddingsRow) {
+		if score := cosine(q.semantic, decodeVector(row.Embedding)); score >= q.threshold {
+			q.get(row.ID).semantic = score
 		}
-		return nil
 	})
 }
-func (q *searchSet) moreImages(ctx context.Context) error {
-	return readRows(q.db.Q(ctx).MoreVisuals(ctx, q.req.SpaceId)).each(func(record queries.MoreVisualsRow) error {
-		var id int64
-		var key string
-		var blob []byte
-		id, key, blob = record.ID, record.AssetRef, record.Visual
-		if score := Similarity(q.queryImage, decodeVector(blob)); score >= 0.82 && score > q.get(id).visual {
-			q.get(id).visual = score
-			q.get(id).closest = key
+
+func (q *searchSet) visual(id int64, ref string, blob []byte) {
+	if score := Similarity(q.queryImage, decodeVector(blob)); score >= 0.82 {
+		if hit := q.get(id); score > hit.visual {
+			hit.visual, hit.closest = score, ref
 		}
-		return nil
-	})
+	}
 }
 
 func (q *searchSet) reverse(ctx context.Context) error {
-	return readRows(ops.SpaceID(q.req.SpaceId).LiftWiki(ctx, q.db.Q(ctx), string(definitionJSON(slices.Collect(maps.Keys(q.signals)))))).each(func(record queries.LiftWikiRow) error {
+	return readRows(ops.SpaceID(q.req.SpaceId).LiftWiki(ctx, q.db.Q(ctx), definitionText(lo.Keys(q.signals)))).visit(func(record queries.LiftWikiRow) {
 		q.lifts[record.ID] = append(q.lifts[record.ID], record.ID_2)
 		q.get(record.ID_2)
-		return nil
 	})
 }
 
-type indexRow struct {
-	id                                                                                                   int64
-	pageTitle                                                                                            string
-	channel, subject, item, cursor, payload, pageID, schema, pageAttrs, quality, sourceType, sourceAttrs string
-	fresh                                                                                                bool
-}
+type indexRow = queries.SearchRowsRow
 
 func (q *searchSet) rows(ctx context.Context) error {
 	lookups := subjectLookups{types: q.subjectTypes(), owners: map[string]bool{}}
-	err := readRows(ops.SpaceID(q.req.SpaceId).SearchRows(ctx, q.db.Q(ctx), string(definitionJSON(slices.Collect(maps.Keys(q.signals)))))).each(func(record queries.SearchRowsRow) error {
-		var r indexRow
-		r.id = record.ID
-		r.channel = record.Channel
-		r.subject = record.Subject
-		r.item = record.Item
-		r.cursor = record.Cursor
-		r.payload = record.Payload
-		r.pageID = record.ID_2
-		r.schema = record.SchemaID
-		r.pageAttrs = record.Attributes
-		r.quality = record.Quality
-		r.sourceType = record.SourceType
-		r.sourceAttrs = record.Attributes_2
-		r.pageTitle = record.Title
-		r.fresh = record.Unpublished
-		return q.evaluate(r, &lookups)
+	err := readRows(ops.SpaceID(q.req.SpaceId).SearchRows(ctx, q.db.Q(ctx), definitionText(lo.Keys(q.signals)))).each(func(record queries.SearchRowsRow) error {
+		return q.evaluate(record, &lookups)
 	})
 	if err != nil || len(lookups.pending) == 0 {
 		return err
@@ -239,29 +202,24 @@ func (q *searchSet) rows(ctx context.Context) error {
 		return err
 	}
 	for _, candidate := range lookups.pending {
-		if err = q.routeOriginal(candidate.row, candidate.unit, candidate.routes); err != nil {
-			return err
-		}
+		q.routeOriginal(candidate.row, candidate.unit, candidate.routes)
 	}
 	return nil
 }
 
 func (q *searchSet) evaluate(r indexRow, lookups *subjectLookups) error {
-	raw := r.channel == "raw"
-	if raw && !q.matchesSource(r.subject, r.sourceType) {
+	raw := r.Channel == "raw"
+	if raw && !q.matchesSource(r.Subject, r.SourceType) {
 		return nil
 	}
-	if !raw && !matchesKind(q.req.NodeType, q.typed[r.schema], r.schema) {
+	if !raw && !matchesKind(q.req.NodeType, q.typed[r.SchemaID], r.SchemaID) {
 		return nil
 	}
 	var unit fragment
-	if err := json.Unmarshal([]byte(r.payload), &unit); err != nil {
+	if err := json.Unmarshal([]byte(r.Payload), &unit); err != nil {
 		return err
 	}
-	attributes := r.pageAttrs
-	if raw {
-		attributes = r.sourceAttrs
-	}
+	attributes := lo.Ternary(raw, r.SourceAttributes, r.PageAttributes)
 	fields := map[string]string{}
 	if attributes != "[]" {
 		if err := json.Unmarshal([]byte(attributes), &fields); err != nil {
@@ -269,36 +227,35 @@ func (q *searchSet) evaluate(r indexRow, lookups *subjectLookups) error {
 		}
 	}
 	if raw {
-		return q.rawHit(r, unit, fields, lookups)
+		q.rawHit(r, unit, fields, lookups)
+	} else if r.Quality != "pending" || q.recheckFragment(r, &unit) {
+		q.stripInaccessibleLinks(r, unit, fields)
+		q.propose(r, unit, fields, q.typed[r.SchemaID])
 	}
-	if r.quality == "pending" && !q.recheckFragment(r, &unit) {
-		return nil
-	}
-	q.stripInaccessibleLinks(r, unit, fields)
-	return q.propose(r, unit, fields, q.typed[r.schema])
+	return nil
 }
 
-func (q *searchSet) rawHit(r indexRow, unit fragment, attrs map[string]string, lookups *subjectLookups) error {
+func (q *searchSet) rawHit(r indexRow, unit fragment, attrs map[string]string, lookups *subjectLookups) {
 	if attrs["@recheck"] == "true" {
-		return q.propose(r, unit, map[string]string{}, nil)
+		q.propose(r, unit, map[string]string{}, nil)
+		return
 	}
 	routes, err := (Snapshot{Attributes: attrs}).routes()
-	if err != nil || lookups.deferOriginal(r, unit, routes) {
-		return nil
+	if err == nil && !lookups.deferOriginal(r, unit, routes) {
+		q.routeOriginal(r, unit, routes)
 	}
-	return q.routeOriginal(r, unit, routes)
 }
 
-func (q *searchSet) routeOriginal(r indexRow, unit fragment, routes []Snapshot) error {
+func (q *searchSet) routeOriginal(r indexRow, unit fragment, routes []Snapshot) {
 	matched := false
 	for _, route := range routes {
-		if !route.selected(r.item) {
+		if !route.selected(r.Item) {
 			continue
 		}
 		matched = true
-		r.schema = route.Attributes["schema_id"]
-		t := q.typed[r.schema]
-		if !matchesKind(q.req.NodeType, t, r.schema) {
+		r.SchemaID = route.Attributes["schema_id"]
+		t := q.typed[r.SchemaID]
+		if !matchesKind(q.req.NodeType, t, r.SchemaID) {
 			continue
 		}
 		copy := *unit.Entry
@@ -312,38 +269,33 @@ func (q *searchSet) routeOriginal(r indexRow, unit fragment, routes []Snapshot) 
 			// Keep the citation untyped and remove any proposed scopes.
 			t, fields, copy.Scopes = nil, nil, nil
 		}
-		if err = q.propose(r, next, fields, t); err != nil {
-			return err
-		}
-		if hit := q.results[r.id]; hit != nil && hit.hit.Coverage == "covered" {
+		q.propose(r, next, fields, t)
+		if hit := q.results[r.ID]; hit != nil && hit.hit.Coverage == "covered" {
 			break
 		}
 	}
 	if !matched {
-		return q.propose(r, unit, map[string]string{}, nil)
+		q.propose(r, unit, map[string]string{}, nil)
 	}
-	return nil
 }
-func (q *searchSet) propose(r indexRow, unit fragment, fields map[string]string, t *blueprint) error {
-	raw := r.channel == "raw"
+func (q *searchSet) propose(r indexRow, unit fragment, fields map[string]string, t *blueprint) {
+	raw := r.Channel == "raw"
 	item := unit.Entry
-	if !q.accepts(t, r.schema, fields) {
-		return nil
+	if !q.accepts(t, r.SchemaID, fields) {
+		return
 	}
 	best, coverage := q.applicable(t, item.Scopes)
 	if best == nil {
-		return nil
+		return
 	}
-	weight := 1.0
-	if coverage == vocabulary.Covered && len(best.Values) > 0 {
-		weight = 1.4
-	}
-	values := visibleValues(best)
-	hit := &retrieve.SearchHit{Title: unit.Title, Snippet: item.Text, EntryId: item.Id, PageId: r.pageID,
-		Subject: best.Subject, Conditions: values, Coverage: coverage.String(),
-		Quality: item.Quality, Fresh: r.fresh, StepNo: item.StepNo, BlockKey: item.BlockKey,
+	weight := lo.Ternary(coverage == vocabulary.Covered && len(best.Values) > 0, 1.4, 1.0)
+	signal := q.get(r.ID)
+	quality := lo.Ternary(r.Quality == "" || r.Quality == "current", item.Quality, r.Quality)
+	hit := &retrieve.SearchHit{Title: unit.Title, Snippet: item.Text, EntryId: item.Id, PageId: r.PageID,
+		PageKey: lo.Ternary(raw, "", r.Subject), Subject: best.Subject, Conditions: visibleValues(best), Coverage: coverage.String(),
+		Quality: quality, Fresh: r.Unpublished, StepNo: item.StepNo, BlockKey: item.BlockKey,
 		CitationIds: slices.Concat(item.Evidence, best.ContextEvidence), AssetIds: slices.Clone(item.MediaRefs)}
-	preferImage(hit.AssetIds, q.get(r.id).closest)
+	preferImage(hit.AssetIds, signal.closest)
 	for _, group := range item.Support {
 		hit.Support = append(hit.Support, &retrieve.SearchEvidenceGroup{Required: slices.Concat(group.Required, best.ContextEvidence)})
 	}
@@ -352,21 +304,19 @@ func (q *searchSet) propose(r indexRow, unit fragment, fields map[string]string,
 		// contextual records needed to interpret its selected scope.
 		hit.Support = []*retrieve.SearchEvidenceGroup{{Required: slices.Clone(hit.CitationIds)}}
 	}
-	if !raw {
-		hit.PageKey = r.subject
-	}
-	if r.quality != "" && r.quality != "current" {
-		hit.Quality = r.quality
-	}
-	q.results[r.id] = &scored{id: r.id, raw: raw, hit: hit, signals: *q.get(r.id), weight: weight, main: len(item.Evidence),
+	q.results[r.ID] = &scored{id: r.ID, raw: raw, hit: hit, signals: *signal, weight: weight, main: len(item.Evidence),
 		descriptive: q.req.Fact != nil && independentSummary(item)}
-	return nil
 }
 
-func preferImage(ids []string, key string) {
-	if key != "" {
-		if i := slices.Index(ids, key); i > 0 {
+// Use the first available image in the caller's preference order.
+func preferImage(ids []string, keys ...string) {
+	for _, key := range keys {
+		if key == "" {
+			continue
+		}
+		if i := slices.Index(ids, key); i >= 0 {
 			ids[i], ids[0] = ids[0], key
+			return
 		}
 	}
 }
@@ -383,30 +333,16 @@ func (q *searchSet) resolve(ctx context.Context) error {
 	if len(q.results) == 0 {
 		return nil
 	}
-	var ids [][2]string
-	seen := map[string]bool{}
-	for _, row := range q.results {
-		for _, ref := range row.hit.CitationIds {
-			key, _, _ := strings.Cut(ref, "#")
-			if !seen[key] {
-				id, cursor, _ := splitRef(ref)
-				ids = append(ids, [2]string{id, cursor})
-				seen[key] = true
-			}
+	refs := it.FlatMap(maps.Values(q.results), func(r *scored) iter.Seq[string] { return slices.Values(r.hit.CitationIds) })
+	ids := it.UniqMap(refs, func(ref string) [2]string {
+		id, cursor, _ := splitRef(ref)
+		return [2]string{id, cursor}
+	})
+	return readRows(ops.SpaceID(q.req.SpaceId).ReadEvidence(ctx, q.db.Q(ctx), definitionText(slices.Collect(ids)))).visit(func(r queries.ReadEvidenceRow) {
+		q.sources[r.SourceID+"@"+r.Cursor] = &retrieve.ResolvedSource{
+			SourceId: r.SourceID, Version: r.Cursor, Title: r.Name, SourceType: r.SourceType, OriginUrl: r.Origin,
 		}
-	}
-	return readRows(ops.SpaceID(q.req.SpaceId).ReadEvidence(ctx, q.db.Q(ctx), string(definitionJSON(ids)))).each(func(record queries.ReadEvidenceRow) error {
-		s := &retrieve.ResolvedSource{}
-		var latest string
-		s.SourceId = record.SourceID
-		s.Version = record.Cursor
-		s.Title = record.Name
-		s.SourceType = record.SourceType
-		s.OriginUrl = record.Origin
-		latest = record.SyncCursor
-		q.sources[s.SourceId+"@"+s.Version] = s
-		q.latest[s.SourceId] = latest
-		return nil
+		q.latest[r.SourceID] = r.SyncCursor
 	})
 }
 func uniqueAppend(input []string, value string) []string {

@@ -1,6 +1,11 @@
 package ingest
 
 import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -15,5 +20,22 @@ func TestParserTimeout(t *testing.T) {
 		if got := parserTimeout("WIKI_OFFICE_TIMEOUT", fallback); got != want {
 			t.Fatalf("%q timeout %v, want %v", value, got, want)
 		}
+	}
+}
+
+func TestParserFilesReleasedOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "pdftotext")
+	err := withParserDir(ctx, cmd, func(dir string) error {
+		require(t, os.WriteFile(filepath.Join(dir, "partial"), []byte("pending"), 0600))
+		cancel()
+		return ctx.Err()
+	})
+	if !errors.Is(err, context.Canceled) || cmd.Dir == "" {
+		t.Fatal(cmd.Dir, err)
+	}
+	if _, err := os.Stat(cmd.Dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("parser directory survived cancellation", err)
 	}
 }

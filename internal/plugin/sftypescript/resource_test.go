@@ -52,8 +52,8 @@ func TestSplitResourceBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := resourceSet{model, []*resourceModel{model}}
-	out, err := codegen.RenderTemplate("", "resource.ts.tmpl", data)
+	data := resourceSet{Resources: []*resourceModel{model}}
+	out, err := codegen.RenderTemplate("", "web/resource.ts.tmpl", data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,9 +90,9 @@ func TestResourceDriverSelection(t *testing.T) {
 		t.Fatalf("unsupported driver accepted: %v", err)
 	}
 	for _, dialect := range []string{"sqlite", "postgres", "mysql"} {
-		model := &resourceModel{Dialect: dialect, ResourceSpec: codegen.ResourceSpec{Name: "item", Table: "items"}}
-		data := resourceSet{model, []*resourceModel{model}}
-		sql, err := codegen.RenderTemplate("", "node_resource_sql.ts.tmpl", data)
+		model := &resourceModel{ResourceSpec: codegen.ResourceSpec{Name: "item", Table: "items"}}
+		data := resourceSet{Resources: []*resourceModel{model}, Dialect: dialect}
+		sql, err := codegen.RenderTemplate("", "node/node_resource_sql.ts.tmpl", data)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -102,7 +102,7 @@ func TestResourceDriverSelection(t *testing.T) {
 		if dialect == "sqlite" {
 			continue
 		}
-		driver, err := codegen.RenderTemplate("", "node_resource_driver.ts.tmpl", data)
+		driver, err := codegen.RenderTemplate("", "node/node_resource_driver.ts.tmpl", data)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -110,6 +110,35 @@ func TestResourceDriverSelection(t *testing.T) {
 			if strings.Contains(string(driver), `from "`+module+`"`) != (dialect == db) {
 				t.Errorf("unexpected %s import in %s driver", module, dialect)
 			}
+		}
+	}
+}
+
+func TestResourceCollectionBindings(t *testing.T) {
+	data := resourceSet{Resources: []*resourceModel{
+		{ResourceSpec: codegen.ResourceSpec{Name: "book", Type: "Book", Table: "books"}},
+		{ResourceSpec: codegen.ResourceSpec{Name: "author", Type: "Author", Table: "authors"}},
+	}}
+	out, err := codegen.RenderTemplate("", "web/resource.ts.tmpl", data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fragment := range []string{
+		"BookSchema as schema0",
+		"AuthorSchema as schema1",
+		"ResourceClient<MessageInitShape<typeof schema0>, MessageShape<typeof schema0>>",
+		"ResourceClient<MessageInitShape<typeof schema1>, MessageShape<typeof schema1>>",
+		"export const resources = [",
+		"entry0, entry1,",
+		"] as const satisfies readonly ResourceDefinition[]",
+	} {
+		if !strings.Contains(string(out), fragment) {
+			t.Errorf("missing resource binding %q", fragment)
+		}
+	}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if strings.HasPrefix(line, "export ") && !strings.HasPrefix(line, "export type ") && !strings.HasPrefix(line, "export const resources = ") {
+			t.Errorf("unexpected runtime export %q", line)
 		}
 	}
 }

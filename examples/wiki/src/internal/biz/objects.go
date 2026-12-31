@@ -14,6 +14,7 @@ import (
 	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	retrieval "example.com/wiki/internal/biz/contracts/retrieval"
+	"github.com/samber/lo"
 )
 
 type mediaObject struct {
@@ -74,21 +75,18 @@ func (s Snapshot) imageAt(ctx context.Context, db gen.Statements, id string) (Sn
 	if s.Asset != "" && s.ID == id {
 		return s, nil
 	}
-	for _, item := range s.Media {
-		if item.ID != id {
-			continue
-		}
-		raw, err := readObject(ctx, db, s.Space, item.Digest)
-		if err != nil {
-			return Snapshot{}, err
-		}
-		s.ID = id
-		s.Asset = dataURL(item.MIME, raw)
-		s.Attributes = maps.Clone(s.Attributes)
-		s.Attributes["asset_anchor"] = item.Anchor
-		return s, nil
+	item, ok := lo.Find(s.Media, func(img mediaObject) bool { return img.ID == id })
+	if !ok {
+		return Snapshot{}, gen.ErrSourceNotFound
 	}
-	return Snapshot{}, gen.ErrSourceNotFound
+	raw, err := readObject(ctx, db, s.Space, item.Digest)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	s.ID, s.Asset = id, dataURL(item.MIME, raw)
+	s.Attributes = maps.Clone(s.Attributes)
+	s.Attributes["asset_anchor"] = item.Anchor
+	return s, nil
 }
 func dataURL(mime string, b []byte) string {
 	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(b)
@@ -96,23 +94,16 @@ func dataURL(mime string, b []byte) string {
 
 func readObject(ctx context.Context, db gen.Statements, space, key string) ([]byte, error) {
 	raw, err := ops.SpaceID(space).ObjectBytes(ctx, db.Q(ctx), key)
-	if err != nil {
-		return nil, err
+	if err == nil && digest(string(raw)) != key {
+		err = invalid("原件完整性校验失败")
 	}
-	if digest(string(raw)) != key {
-		return nil, invalid("原件完整性校验失败")
-	}
-	return raw, nil
+	return discardOnError(raw, err)
 }
 
 func (work *Workspace) file(ctx context.Context, s Snapshot) (fileMetadata, error) {
-	var f fileMetadata
-	fileDetailsRow, err := ops.SpaceID(s.Space).SourceID(s.ID).FileDetails(ctx, work.store.Q(ctx), s.Cursor)
-	if err == nil {
-		f.name, f.mime, f.digest, f.size = fileDetailsRow.Filename, fileDetailsRow.MimeType, fileDetailsRow.Digest, fileDetailsRow.Length.Int64
-	}
+	row, err := ops.SpaceID(s.Space).SourceID(s.ID).FileDetails(ctx, work.store.Q(ctx), s.Cursor)
 	if !errors.Is(err, sql.ErrNoRows) {
-		return f, err
+		return discardOnError(fileMetadata{name: row.Filename, mime: row.MimeType, digest: row.Digest, size: row.Length.Int64}, err)
 	}
 	if s.requiresOriginal() {
 		return fileMetadata{}, gen.ErrSourceNotFound
@@ -123,10 +114,8 @@ func (work *Workspace) file(ctx context.Context, s Snapshot) (fileMetadata, erro
 // Connector mirrors retain the provider's type, including on historical
 // revisions. Their parsed text cannot replace a missing original object.
 func (s Snapshot) requiresOriginal() bool {
-	_, file := s.Attributes["@file_hash"]
-	_, parent := s.Attributes["@parent"]
-	_, external := s.Attributes["@external"]
-	return s.SourceType == "file" || file || parent || external
+	return s.SourceType == "file" || lo.HasKey(s.Attributes, "@file_hash") ||
+		lo.HasKey(s.Attributes, "@parent") || lo.HasKey(s.Attributes, "@external")
 }
 
 func (work *Workspace) original(ctx context.Context, s Snapshot) ([]byte, string, string, error) {
@@ -150,12 +139,10 @@ func fileLocations(s Snapshot, mime string) []*retrieval.FileLocation {
 	if strings.TrimSpace(s.Content) == "" {
 		return nil
 	}
-	var out []*retrieval.FileLocation
-	for i, part := range paragraphs(s.Content) {
+	return lo.Map(paragraphs(s.Content), func(part string, i int) *retrieval.FileLocation {
 		key := "p" + strconv.Itoa(i+1)
-		out = append(out, &retrieval.FileLocation{Anchor: key, Locator: s.location(key), Preview: firstLine(part), MediaIds: s.mediaRefs(key), PreviewUrl: s.previewURL(mime, key)})
-	}
-	return out
+		return &retrieval.FileLocation{Anchor: key, Locator: s.location(key), Preview: firstLine(part), MediaIds: s.mediaRefs(key), PreviewUrl: s.previewURL(mime, key)}
+	})
 }
 
 func (s Snapshot) supportsMedia(ref string) bool {

@@ -1,0 +1,18 @@
+
+Proto.Actor 通过 `ReenterAfter` 将结果交回发起任务的 Actor。若状态机允许新任务取代旧任务，旧结果不会改变当前状态。
+
+```mermaid
+sequenceDiagram
+    participant A as {{.Actor}}
+    participant P as {{.Pipeline}}
+    A->>A: {{.Trigger}}
+    A->>P: 提交任务
+    P-->>A: ReenterAfter 返回结果或错误
+    alt 旧任务
+        A->>A: 忽略过期结果
+    else 当前任务成功
+        A->>A: {{.Success}}
+    else 当前任务失败
+        A->>A: {{.Failure}}
+    end
+```

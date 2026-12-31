@@ -271,3 +271,49 @@ func (ref *reference) acceptanceMarkdown(site docSite) string {
 		rows,
 	)
 }
+
+// operationMarkdown reads the same validated operations as the Go guards
+// and SDK. It deliberately leaves undeclared side effects unspecified.
+func (d *richDocs) operationMarkdown() string {
+	var rows, calls [][]string
+	code := func(value string) string {
+		if value == "" {
+			return "—"
+		}
+		return codeList([]string{value})
+	}
+	for _, op := range d.Operations {
+		rpc := code(op.Service + "." + op.Method)
+		kind := "查询"
+		if op.Kind == "command" {
+			kind = "命令"
+		}
+		rows = append(rows, []string{
+			rpc, kind, code(op.ScopeField), code(op.View),
+			codeList(op.Projection), codeList(op.Invalidates), code(op.DeliveryGuard),
+		})
+		plan := op.Compose
+		if plan == nil {
+			continue
+		}
+		for i, call := range plan.Calls {
+			target := code(call.Field)
+			if plan.Shape == "chain" {
+				target = fmt.Sprintf("第 %d 步", i+1)
+			}
+			calls = append(calls, []string{
+				rpc, code(plan.Shape), fmt.Sprint(max(1, plan.Parallelism)), target,
+				code(call.RPC), code(call.Input), code(call.Output),
+			})
+		}
+	}
+	md := "# 操作与视图\n\n仅列出声明了 operation 的 RPC。查询投影决定客户端读取哪些响应字段。命令成功后，生成的调用通知应用刷新列出的视图。交付复核由服务端执行。空栏表示契约未声明该项。\n\n" +
+		mdTable([]string{"RPC", "类型", "作用域字段", "视图", "投影字段", "写后失效", "交付复核"}, rows)
+	if len(calls) == 0 {
+		return md
+	}
+	return md + "\n## 查询组合\n\n" +
+		"`chain` 按步骤串行调用，前一步的输出作为下一步的输入。`join` 各分支共享请求，分别填充响应字段。字段排列不代表执行顺序。并行上限为 1 时串行执行。\n\n" +
+		"宿主需为下列提供方 RPC 绑定实现。只读约束依赖提供方的 `NO_SIDE_EFFECTS` 声明，无法保证实现不会写入数据。\n\n" +
+		mdTable([]string{"查询 RPC", "执行模式", "每请求并行上限", "步骤或目标字段", "提供方 RPC", "输入类型", "输出类型"}, calls)
+}

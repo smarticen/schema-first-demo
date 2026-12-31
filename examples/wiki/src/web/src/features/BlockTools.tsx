@@ -15,6 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
+import { composingKey } from "./capturedInput";
 import {
   blockKinds,
   formats,
@@ -86,23 +87,30 @@ function ActionItems({
   const input = useRef<HTMLInputElement>(null);
   const term = query.trim().toLowerCase();
   const types = "转换为".includes(term) ? blockKinds : slashChoices("/" + term);
-  const up = move && "上移此段".includes(term);
-  const down = move && "下移此段".includes(term);
-  const comment = "评论此段".includes(term);
-  const discard = "删除此段".includes(term);
-  const other = comment || discard;
+  const moves = move
+    ? (
+        [
+          ["上移此段", ArrowUp, "⌘ ⇧ ↑", false],
+          ["下移此段", ArrowDown, "⌘ ⇧ ↓", true],
+        ] as const
+      ).filter(([label]) => label.includes(term))
+    : [];
+  const others = (
+    [
+      ["评论此段", MessageSquare, annotate],
+      ["删除此段", Trash2, remove],
+    ] as const
+  ).filter(([label]) => label.includes(term));
+  const matches = moves.length + others.length;
 
   return (
     <DropdownMenu.Group
       onKeyDownCapture={(event) => {
         const { key, target, currentTarget } = event;
-        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
-          return;
+        if (composingKey(event.nativeEvent)) return;
         const fromInput = target === input.current;
         if (
-          key !== "ArrowUp" &&
-          key !== "ArrowDown" &&
-          key !== "Tab" &&
+          !["ArrowUp", "ArrowDown", "Tab"].includes(key) &&
           !(fromInput && key === "Enter")
         )
           return;
@@ -144,78 +152,54 @@ function ActionItems({
           {t === kind ? " ✓" : ""}
         </DropdownMenu.Item>
       ))}
-      {types.length > 0 && (up || down || other) && <DropdownMenu.Separator />}
-      {up && (
+      {types.length > 0 && matches > 0 && <DropdownMenu.Separator />}
+      {moves.map(([label, Icon, shortcut, down]) => (
         <DropdownMenu.Item
-          disabled={index === 0}
-          onSelect={() => take(() => move(index - 1, false))}
+          key={label}
+          disabled={down ? index + 1 === total : index === 0}
+          onSelect={() => take(() => move?.(index + (down ? 1 : -1), down))}
         >
-          <ArrowUp size={16} />
-          上移此段<kbd aria-hidden="true">⌘ ⇧ ↑</kbd>
+          <Icon size={16} />
+          {label}
+          <kbd aria-hidden="true">{shortcut}</kbd>
         </DropdownMenu.Item>
-      )}
-      {down && (
+      ))}
+      {moves.length > 0 && others.length > 0 && <DropdownMenu.Separator />}
+      {others.map(([label, Icon, action]) => (
         <DropdownMenu.Item
-          disabled={index + 1 === total}
-          onSelect={() => take(() => move(index + 1, true))}
+          key={label}
+          className={action === remove ? "danger-text" : undefined}
+          onSelect={() => take(action)}
         >
-          <ArrowDown size={16} />
-          下移此段<kbd aria-hidden="true">⌘ ⇧ ↓</kbd>
+          <Icon size={16} />
+          {label}
         </DropdownMenu.Item>
-      )}
-      {(up || down) && other && <DropdownMenu.Separator />}
-      {comment && (
-        <DropdownMenu.Item onSelect={() => take(annotate)}>
-          <MessageSquare size={16} /> 评论此段
-        </DropdownMenu.Item>
-      )}
-      {discard && (
-        <DropdownMenu.Item
-          className="danger-text"
-          onSelect={() => take(remove)}
-        >
-          <Trash2 size={16} />
-          删除此段
-        </DropdownMenu.Item>
-      )}
-      {!types.length && !up && !down && !other && (
-        <div role="status">未找到匹配的操作</div>
-      )}
+      ))}
+      {!types.length && !matches && <div role="status">未找到匹配的操作</div>}
     </DropdownMenu.Group>
   );
 }
 
+type GripEvent = PointerEvent<HTMLButtonElement>;
 type Drag = {
-  pointer: number;
-  x: number;
-  y: number;
+  start: GripEvent;
   root: HTMLElement;
   source: HTMLElement;
-  started: boolean;
   target?: HTMLElement;
   detach: AbortController;
 };
 
-function clear(drag?: Drag) {
-  if (!drag) return;
-  drag.detach.abort();
-  delete drag.source.dataset.moving;
-  if (drag.target) delete drag.target.dataset.place;
-}
-
-function mark(drag: Drag, pointerX: number, y: number) {
-  if (drag.target) delete drag.target.dataset.place;
-  drag.target = undefined;
-  const bounds = drag.root.getBoundingClientRect();
-  if (pointerX < bounds.left - 60 || pointerX > bounds.right + 8) return;
-  const x = bounds.left + bounds.width / 2;
-  const target = document
-    .elementFromPoint(x, y)
+function destination({ root, source }: Drag, { clientX, clientY }: GripEvent) {
+  const { left, width, right } = root.getBoundingClientRect();
+  if (clientX < left - 60 || clientX > right + 8) return;
+  const row = document
+    .elementFromPoint(left + width / 2, clientY)
     ?.closest<HTMLElement>(".edit-block[data-drop-id]");
-  if (!target || target === drag.source || !drag.root.contains(target)) return;
-  const rect = target.getBoundingClientRect();
-  target.dataset.place = y < rect.top + rect.height / 2 ? "before" : "after";
-  drag.target = target;
+  if (!row || row === source || !root.contains(row)) return;
+  const bounds = row.getBoundingClientRect();
+  row.dataset.place =
+    clientY < bounds.top + bounds.height / 2 ? "before" : "after";
+  return row;
 }
 
 // Keep focus on the new editor when an action replaces the current block.
@@ -239,11 +223,15 @@ export default function BlockTools({ insert, ...actions }: Actions) {
   // The same grip opens the menu on a click. Capture the pointer so a
   // release outside the editor never becomes an unintended block drop.
   function cancel() {
-    clear(current.current);
+    const drag = current.current;
+    if (!drag) return;
+    drag.detach.abort();
+    delete drag.source.dataset.moving;
+    if (drag.target) delete drag.target.dataset.place;
     current.current = undefined;
   }
   useEffect(() => cancel, []);
-  function press(event: PointerEvent<HTMLButtonElement>) {
+  function press(event: GripEvent) {
     if (
       !move ||
       event.pointerType === "touch" ||
@@ -259,15 +247,7 @@ export default function BlockTools({ insert, ...actions }: Actions) {
     if (open) return toggle(false);
     handle.setPointerCapture(event.pointerId);
     const detach = new AbortController();
-    current.current = {
-      pointer: event.pointerId,
-      x: event.clientX,
-      y: event.clientY,
-      root,
-      source,
-      started: false,
-      detach,
-    };
+    current.current = { start: event, root, source, detach };
     window.addEventListener(
       "keydown",
       (key) => {
@@ -279,30 +259,32 @@ export default function BlockTools({ insert, ...actions }: Actions) {
     );
     window.addEventListener("blur", cancel, { signal: detach.signal });
   }
-  function hover(event: PointerEvent<HTMLButtonElement>) {
-    const drag = current.current;
-    if (!drag || drag.pointer !== event.pointerId) return;
-    if (!drag.started) {
-      if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5)
+  function drag(event: GripEvent) {
+    const state = current.current;
+    if (!state || state.start.pointerId !== event.pointerId) return;
+    const { source, start } = state;
+    const releasing = event.type === "pointerup";
+    if (!source.dataset.moving) {
+      if (releasing) {
+        cancel();
+        return toggle(true);
+      }
+      if (
+        Math.hypot(
+          event.clientX - start.clientX,
+          event.clientY - start.clientY,
+        ) < 5
+      )
         return;
-      drag.started = true;
-      drag.source.dataset.moving = "true";
+      source.dataset.moving = "true";
     }
-    mark(drag, event.clientX, event.clientY);
-  }
-  function release(event: PointerEvent<HTMLButtonElement>) {
-    const drag = current.current;
-    if (!drag || drag.pointer !== event.pointerId) return;
-    if (drag.started) mark(drag, event.clientX, event.clientY);
-    // Formatting can replace the editor control while the block remains.
-    const target = drag.target;
-    const after = target?.dataset.place === "after";
+    if (state.target) delete state.target.dataset.place;
+    state.target = destination(state, event);
+    if (!releasing) return;
+    const { dropId, dropIndex, place } = state.target?.dataset ?? {};
     cancel();
-    if (!drag.started) return toggle(true);
-    if (!target?.isConnected || !drag.root.contains(target)) return;
-    const { dropId, dropIndex } = target.dataset;
     if (dropId && dropIndex !== undefined)
-      move?.(Number(dropIndex), after, dropId);
+      move?.(Number(dropIndex), place === "after", dropId);
   }
   function take(action: () => void) {
     targetAfterMenu.current = true;
@@ -348,8 +330,8 @@ export default function BlockTools({ insert, ...actions }: Actions) {
           title={move ? "拖动调整顺序，点击打开段落操作" : "打开段落操作"}
           data-grip={!!move || undefined}
           onPointerDown={press}
-          onPointerMove={hover}
-          onPointerUp={release}
+          onPointerMove={drag}
+          onPointerUp={drag}
           onPointerCancel={cancel}
           onLostPointerCapture={cancel}
         >
@@ -360,8 +342,7 @@ export default function BlockTools({ insert, ...actions }: Actions) {
             className="popup block-actions"
             {...editorPopup(targetAfterMenu)}
             onEscapeKeyDown={(event) => {
-              if (event.isComposing || event.keyCode === 229)
-                event.preventDefault();
+              if (composingKey(event)) event.preventDefault();
             }}
           >
             <ActionItems {...actions} take={take} />

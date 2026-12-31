@@ -1,6 +1,8 @@
 package {{if .Bound}}bootstrap{{else}}main{{end}}
 
 import (
+	"context"
+	"errors"
 	"flag"
 {{- if .Bound}}
 	"io/fs"
@@ -61,6 +63,24 @@ func newApp(logger *slog.Logger, gs *grpc.Server, hs *http.Server, opts *server.
 		kratos.Version(Version),
 		kratos.Metadata(map[string]string{}),
 		kratos.Logger(logger),
+		// Kratos starts transports concurrently. Prepare local workers before
+		// HTTP or gRPC can accept requests with short admission deadlines.
+		kratos.BeforeStart(func(ctx context.Context) error {
+			var prepared []transport.Server
+			for _, srv := range servers {
+				rt, ok := srv.(interface{ PrepareArchitecture(context.Context) error })
+				if !ok { continue }
+				if err := rt.PrepareArchitecture(ctx); err != nil {
+					// Kratos does not call Stop when a before-start hook fails.
+					for i := len(prepared)-1; i >= 0; i-- {
+						err = errors.Join(err, prepared[i].Stop(context.WithoutCancel(ctx)))
+					}
+					return err
+				}
+				prepared = append(prepared, srv)
+			}
+			return nil
+		}),
 		kratos.Server(servers...),
 	)
 }

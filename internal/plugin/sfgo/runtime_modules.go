@@ -15,17 +15,26 @@ import (
 // Optional runtimes can be added well after the first go mod tidy. Seed only
 // their actual imports, so an overridden template can use a different library.
 func RuntimeModuleArgs(dir string) ([]string, error) {
-	source := filepath.Join(dir, "internal", "biz", "arch_runtime_gen.go")
-	file, err := parser.ParseFile(token.NewFileSet(), source, nil, parser.ImportsOnly)
-	if os.IsNotExist(err) {
+	var imports []string
+	for _, name := range []string{"arch_runtime_gen.go", "arch_behavior_gen.go", "arch_effects_gen.go"} {
+		source := filepath.Join(dir, "internal", "biz", name)
+		file, err := parser.ParseFile(token.NewFileSet(), source, nil, parser.ImportsOnly)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, spec := range file.Imports {
+			path, _ := strconv.Unquote(spec.Path.Value)
+			imports = append(imports, path)
+		}
+	}
+	if len(imports) == 0 {
 		return nil, nil
 	}
-	if err != nil {
-		return nil, err
-	}
 	imported := func(path string) bool {
-		for _, spec := range file.Imports {
-			name, _ := strconv.Unquote(spec.Path.Value)
+		for _, name := range imports {
 			if name == path || strings.HasPrefix(name, path+"/") {
 				return true
 			}
@@ -54,9 +63,11 @@ func RuntimeModuleArgs(dir string) ([]string, error) {
 	}
 	args := []string{"mod", "edit"}
 	for _, dep := range []module.Version{
+		{Path: "golang.org/x/sync", Version: "v0.25.0"},
+		{Path: "github.com/qmuntal/stateless", Version: "v1.8.0"},
 		{Path: "github.com/reugn/go-streams", Version: "v0.13.0"},
 		{Path: "github.com/smarty/go-disruptor", Version: "v0.5.0"},
-		{Path: "github.com/thejerf/suture/v4", Version: "v4.0.6"},
+		{Path: "github.com/asynkron/protoactor-go", Version: "v0.0.0-20261230144113-1abe3223ebd3"},
 	} {
 		pin := dep.String()
 		if imported(dep.Path) && !configured[dep.Path] && !configured[pin] {

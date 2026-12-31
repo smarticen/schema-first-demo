@@ -10,19 +10,17 @@ import (
 	ops "example.com/wiki/gen/operations"
 	queries "example.com/wiki/internal/queries"
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"example.com/wiki/gen/wikirules"
 	space "example.com/wiki/internal/biz/contracts/space"
+	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
 )
 
-type caseKey struct{}
-type caseAccess struct {
-	id, label string
-	review    bool
-}
+type caseAccess queries.CaseAccessRow
 
-func (a caseAccess) principalID() string { return "case/" + a.id }
+func (a caseAccess) principalID() string { return "case/" + a.ID }
 
 func (work *Workspace) issueGrant(ctx context.Context, req *space.IssueAgentTokenRequest) (string, string, error) {
 	if req.FolderId == "" {
@@ -34,25 +32,33 @@ func (work *Workspace) issueGrant(ctx context.Context, req *space.IssueAgentToke
 	if !validCaseScopes(req.Scopes) {
 		return "", "", invalid("请选择案例操作，目录写入与只读访问请分别授权")
 	}
+	return work.issueToken(ctx, req.SpaceId, req.Label, req.Scopes, req.FolderId)
+}
+
+// Only a folder grant needs the additional scope binding and audit entry.
+// They must commit with the token, after the same permission recheck.
+func (work *Workspace) issueToken(ctx context.Context, space, label string, scopes []string, folder string) (string, string, error) {
 	id, token := uuid.NewString(), "wiki_"+rand.Text()
 	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.checkRequestPermission(ctx, req.SpaceId, "space:token"); err != nil {
+		if err := work.checkRequestPermission(ctx, space, "space:token"); err != nil {
 			return err
 		}
-		ok, err := ops.SpaceID(req.SpaceId).ValidFolder(ctx, work.store.Q(ctx), req.FolderId)
-		if err != nil {
+		if folder != "" {
+			ok, err := ops.SpaceID(space).ValidFolder(ctx, work.store.Q(ctx), folder)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return invalid("目标须为本空间中已存在的目录")
+			}
+		}
+		if err := work.store.Issue(ctx, id, space, label, strings.Join(scopes, ","), digest(token)); err != nil || folder == "" {
 			return err
 		}
-		if !ok {
-			return invalid("目标须为本空间中已存在的目录")
-		}
-		if err := work.store.Issue(ctx, id, req.SpaceId, req.Label, strings.Join(req.Scopes, ","), digest(token)); err != nil {
+		if err := ops.TokenID(id).GrantCase(ctx, work.store.Q(ctx), folder); err != nil {
 			return err
 		}
-		if err := ops.TokenID(id).GrantCase(ctx, work.store.Q(ctx), req.FolderId); err != nil {
-			return err
-		}
-		return work.store.Log(ctx, req.SpaceId, User(ctx).Email, "agent.grant", req.FolderId+"/"+id)
+		return work.store.Log(ctx, space, User(ctx).Email, "agent.grant", folder+"/"+id)
 	})
 	if err != nil {
 		return "", "", err
@@ -62,36 +68,17 @@ func (work *Workspace) issueGrant(ctx context.Context, req *space.IssueAgentToke
 
 // A restriction alone never authorizes an operation.
 func validCaseScopes(scopes []string) bool {
-	verb := false
-	for _, scope := range scopes {
-		if scope == wikirules.CaseReviewScope {
-			continue
-		}
-		if wikirules.ScopeKind(scope) != "case_verb" {
-			return false
-		}
-		verb = true
-	}
-	return verb
+	verbs := lo.Without(scopes, wikirules.CaseReviewScope)
+	return len(verbs) > 0 && lo.EveryBy(verbs, func(scope string) bool { return wikirules.ScopeKind(scope) == "case_verb" })
 }
 
-func (work *Workspace) caseAccess(ctx context.Context, space, folder, action string) (caseAccess, error) {
-	var a caseAccess
-	key, _ := ctx.Value(caseKey{}).(string)
+func (work *Workspace) caseAccess(ctx context.Context, key, space, folder, action string) (caseAccess, error) {
 	if key == "" || !wikirules.ValidCaseAction(action) {
-		return a, Denied()
+		return caseAccess{}, Denied()
 	}
-	caseAccessRow, err := work.store.Q(ctx).CaseAccess(ctx, queries.CaseAccessParams{
-		Digest:   key,
-		SpaceID:  space,
-		FolderID: folder,
-		Scope:    textParam("case:" + action),
-	})
-	if err != nil {
-		return a, Denied()
-	}
-	a.id, a.label, a.review = caseAccessRow.ID, caseAccessRow.Label, caseAccessRow.CanReview
-	return a, nil
+	row, err := ops.SpaceID(space).Digest(key).
+		FolderID(folder).Scope(textParam("case:"+action)).CaseAccess(ctx, work.store.Q(ctx))
+	return discardOnError(caseAccess(row), requireAccess(err == nil))
 }
 
 func (work *Workspace) authorizeCase(ctx context.Context, header string, request protoreflect.Message) (context.Context, error) {
@@ -100,24 +87,19 @@ func (work *Workspace) authorizeCase(ctx context.Context, header string, request
 		return nil, Denied()
 	}
 	space := field(request, "space_id")
-	ctx = context.WithValue(ctx, caseKey{}, digest(token))
-	ctx = context.WithValue(ctx, caseReceiptKey{}, &caseReceipt{})
-	a, err := work.caseAccess(ctx, space, field(request, "folder_id"), field(request, "action"))
+	key := digest(token)
+	a, err := work.caseAccess(ctx, key, space, field(request, "folder_id"), field(request, "action"))
 	if err != nil {
 		return nil, err
 	}
-	agent := grant{id: a.principalID(), space: space, permissions: []string{"case:write"}}
+	agent := grant{id: a.principalID(), space: space, permissions: []string{"case:write"}, caseTokenDigest: key, receipt: &caseReceipt{}}
 	return context.WithValue(ctx, grantKey{}, agent), nil
 }
 
 // A token's plaintext is delivered once. The issuer must still hold the
 // original administrative grant and the selected folder must still exist.
 func (work *Workspace) CheckTokenDelivery(ctx context.Context, request, _ protoreflect.Message) error {
-	g, _ := ctx.Value(grantKey{}).(grant)
-	if g.space == "" {
-		return nil
-	}
-	return work.store.InTx(ctx, func(ctx context.Context) error {
+	return work.withDeliveryGrant(ctx, func(ctx context.Context, g grant) error {
 		if g.space != field(request, "space_id") {
 			return Denied()
 		}
@@ -125,40 +107,29 @@ func (work *Workspace) CheckTokenDelivery(ctx context.Context, request, _ protor
 			return err
 		}
 		if folder := field(request, "folder_id"); folder != "" {
-			if valid, err := ops.SpaceID(g.space).ValidFolder(ctx, work.store.Q(ctx), folder); err != nil || !valid {
-				return Denied()
-			}
+			valid, err := ops.SpaceID(g.space).ValidFolder(ctx, work.store.Q(ctx), folder)
+			return requireAccess(err == nil && valid)
 		}
 		return nil
 	})
 }
 
-type caseReceiptKey struct{}
 type caseReceipt struct {
-	id, version, sum                   string
-	conflict, declined                 bool
-	review                             string
-	origin, key, event, folder, action string
+	wiki.WriteCaseResponse
+	sum, origin, key, event, folder, action string
 }
 
 func (r *caseReceipt) matches(m protoreflect.Message) bool {
-	return (r.id != "" || r.review != "") && r.origin == field(m, "system") && r.key == field(m, "case_id") &&
+	return (r.Id != "" || r.ReviewId != "") && r.origin == field(m, "system") && r.key == field(m, "case_id") &&
 		r.event == field(m, "event_id") && r.folder == field(m, "folder_id") && r.action == field(m, "action")
 }
 
-func (r *caseReceipt) verifyEvent(current, sum, version string, err error) error {
-	if r.conflict {
-		// A conflicting write has no event yet. It reports the current
-		// head so it too becomes stale if another writer commits first.
-		if !errors.Is(err, sql.ErrNoRows) || current == "" || current != r.version {
-			return Denied()
-		}
-		return nil
+func (r *caseReceipt) verifyEvent(current string, event queries.CaseEventRow, err error) error {
+	if r.Conflict {
+		// A conflicting write has no event yet. Its reported head can go stale.
+		return requireAccess(errors.Is(err, sql.ErrNoRows) && current != "" && current == r.Version)
 	}
-	if err != nil || r.sum != sum || r.version != version {
-		return Denied()
-	}
-	return nil
+	return requireAccess(err == nil && r.sum == event.PayloadDigest && r.Version == event.Cursor)
 }
 
 // Check the recorded event even for a replay. An item may have left the
@@ -168,12 +139,12 @@ func (work *Workspace) CheckCaseDelivery(ctx context.Context, request, _ protore
 	if g.space == "" {
 		return nil
 	}
-	receipt, ok := ctx.Value(caseReceiptKey{}).(*caseReceipt)
-	if !ok || g.space != field(request, "space_id") || !receipt.matches(request) {
+	receipt := g.receipt
+	if receipt == nil || g.space != field(request, "space_id") || !receipt.matches(request) {
 		return Denied()
 	}
 	return work.store.InTx(ctx, func(ctx context.Context) error {
-		a, err := work.caseAccess(ctx, g.space, receipt.folder, receipt.action)
+		a, err := work.caseAccess(ctx, g.caseTokenDigest, g.space, receipt.folder, receipt.action)
 		if err != nil || a.principalID() != g.id {
 			return Denied()
 		}
@@ -181,18 +152,14 @@ func (work *Workspace) CheckCaseDelivery(ctx context.Context, request, _ protore
 		if err != nil {
 			return Denied()
 		}
-		if receipt.review != "" {
+		if receipt.ReviewId != "" {
 			return work.verifyCaseProposal(ctx, g.space, a, receipt)
 		}
-		if id != receipt.id {
+		if id != receipt.Id {
 			return Denied()
 		}
-		event, err := work.store.Q(ctx).CaseEvent(ctx, queries.CaseEventParams{
-			SpaceID: g.space,
-			Origin:  receipt.origin,
-			CaseID:  receipt.key,
-			EventID: receipt.event,
-		})
-		return receipt.verifyEvent(current, event.PayloadDigest, event.Cursor, err)
+		event, err := ops.SpaceID(g.space).Origin(receipt.origin).
+			CaseID(receipt.key).EventID(receipt.event).CaseEvent(ctx, work.store.Q(ctx))
+		return receipt.verifyEvent(current, event, err)
 	})
 }

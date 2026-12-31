@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package retrieval.v1;
+
+import "sf/arch/v2/arch.proto";
+
+option go_package = "example.com/wiki/api/retrieval/v1;retrievalv1";
+
+// The deployment enables background indexing only when an encoder is configured.
+service EmbeddingIndexService {
+  option (sf.arch.v2.cell) = {
+    cell_id: "embedding_index"
+    domain: "retrieval"
+    owner: "search"
+    summary: "按空间并行补齐已提交的向量索引"
+    internal: true
+    state: { access_mode: STATE_ACCESS_MODE_STATELESS }
+    concurrency: { model: CONCURRENCY_MODEL_DATAFLOW_PIPELINE parallelism: 2 }
+    ports: [{
+      port_name: "scan"
+      direction: PORT_DIRECTION_IN
+      message_type: "retrieval.v1.IndexTick"
+      interaction: INTERACTION_KIND_TIMER_TICK
+      timer_interval_ms: 1000
+    }]
+    deployment: { unit: "monolith" language: TARGET_LANGUAGE_GO locality_zone: "monolith-local" }
+  };
+}
+
+message IndexTick {}

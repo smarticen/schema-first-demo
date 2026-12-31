@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -25,10 +26,7 @@ func recognize(ctx context.Context, pdf []byte, n int, mixed bool) (string, erro
 	if n < 1 || n > 500 {
 		return "", errLimit
 	}
-	lang := os.Getenv("WIKI_OCR_LANG")
-	if lang == "" {
-		lang = "eng"
-	}
+	lang := cmp.Or(os.Getenv("WIKI_OCR_LANG"), "eng")
 	if !languages.MatchString(lang) {
 		return "", errors.New("请检查文字识别语言设置")
 	}
@@ -39,20 +37,19 @@ func recognize(ctx context.Context, pdf []byte, n int, mixed bool) (string, erro
 			return "", err
 		}
 	}
-	result, err := layer.readScan(ctx, pdf, n, lang, "1800")
-	if err != nil {
-		return "", err
-	}
-	// Oversized glyphs can be confused with Latin letters on bilingual
-	// pages. Keep a smaller rendering only when confidence improves and
-	// the second pass hasn't silently dropped most of the page.
-	if result.score < 80 {
-		retry, err := layer.readScan(ctx, pdf, n, lang, "900")
+	// Keep a smaller rendering only if confidence improves without
+	// silently dropping most of the page.
+	var result recognition
+	for pass, size := range []string{"1800", "900"} {
+		next, err := layer.readScan(ctx, pdf, n, lang, size)
 		if err != nil {
 			return "", err
 		}
-		if retry.score > result.score && utf8.RuneCountInString(retry.text)*2 >= utf8.RuneCountInString(result.text) {
-			result = retry
+		if pass == 0 || next.score > result.score && utf8.RuneCountInString(next.text)*2 >= utf8.RuneCountInString(result.text) {
+			result = next
+		}
+		if result.score >= 80 {
+			break
 		}
 	}
 	return result.text, nil
@@ -73,27 +70,26 @@ func (layer textLayer) readScan(ctx context.Context, pdf []byte, n int, lang, si
 	if img, err = layer.exclude(img); err != nil {
 		return recognition{}, err
 	}
-	dir, err := os.MkdirTemp("", "wiki-ocr-")
-	if err != nil {
-		return recognition{}, err
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
 	cmd := exec.CommandContext(ctx, "tesseract", "stdin", "page", "-l")
 	cmd.Args = append(cmd.Args, lang, "-c", "tessedit_create_tsv=1", "-c", "tessedit_create_txt=1")
-	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "OMP_THREAD_LIMIT=1")
-	if _, err = runParser(ctx, img, cmd); err != nil {
-		return recognition{}, err
-	}
-	text, err := readLimitedFile(dir, "page.txt")
-	if err != nil {
-		return recognition{}, err
-	}
-	tsv, err := readLimitedFile(dir, "page.tsv")
-	if err != nil {
-		return recognition{}, err
-	}
-	return recognition{strings.TrimSpace(string(text)), wordConfidence(string(tsv))}, nil
+	var result recognition
+	err = withParserDir(ctx, cmd, func(dir string) error {
+		if _, err := runParser(ctx, img, cmd); err != nil {
+			return err
+		}
+		text, err := readLimitedFile(dir, "page.txt")
+		if err != nil {
+			return err
+		}
+		tsv, err := readLimitedFile(dir, "page.tsv")
+		if err != nil {
+			return err
+		}
+		result = recognition{strings.TrimSpace(string(text)), wordConfidence(string(tsv))}
+		return nil
+	})
+	return result, err
 }
 
 func wordConfidence(tsv string) float64 {
@@ -118,12 +114,7 @@ func wordConfidence(tsv string) float64 {
 }
 
 func lineKey(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) {
-			return -1
-		}
-		return unicode.ToLower(r)
-	}, s)
+	return strings.ToLower(strings.Join(strings.Fields(s), ""))
 }
 
 // Keep the original layout and identifiers verbatim. A page with a

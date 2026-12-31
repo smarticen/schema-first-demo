@@ -1,11 +1,14 @@
 package biz
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/samber/lo"
 
 	"example.com/wiki/app/internal/criteria"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
@@ -25,8 +28,7 @@ type evolution struct {
 
 func (e *evolution) plan() []*meta.SchemaChange {
 	e.bindQuestionMeanings()
-	all := maps.Clone(e.published)
-	maps.Copy(all, e.queued)
+	all := lo.Assign(e.published, e.queued)
 	var result []*meta.SchemaChange
 	pending := e.queued.pendingRanges()
 	for _, id := range slices.Sorted(maps.Keys(all)) {
@@ -154,33 +156,12 @@ func tighter(before, after *property) bool {
 // Reordering exact options or offering an additional value cannot invalidate
 // an existing choice. Removing any option must recheck even hidden conflicts.
 func stricterEnum(before, after *property) bool {
-	if after.ValuePolicy != "strict" {
-		return false
-	}
-	if before.ValuePolicy != "strict" {
-		return true
-	}
-	if before.Options == after.Options {
-		return false
-	}
-	kept := map[string]bool{}
-	for _, v := range strings.Split(after.Options, "\n") {
-		kept[v] = true
-	}
-	for _, v := range strings.Split(before.Options, "\n") {
-		if !kept[v] {
-			return true
-		}
-	}
-	return false
+	return after.ValuePolicy == "strict" && (before.ValuePolicy != "strict" ||
+		before.Options != after.Options && !lo.Every(strings.Split(after.Options, "\n"), strings.Split(before.Options, "\n")))
 }
 func diffSections(change *meta.SchemaChange, old, next *blueprint) {
-	blocks := map[string]*section{}
-	positions := map[string]int{}
-	for i, b := range old.Blocks {
-		positions[b.Key] = i + 1
-		blocks[b.Key] = b
-	}
+	blocks := lo.KeyBy(old.Blocks, func(b *section) string { return b.Key })
+	positions := lo.SliceToMapI(old.Blocks, func(b *section, index int) (string, int) { return b.Key, index + 1 })
 	for index, b := range next.Blocks {
 		previous := blocks[b.Key]
 		switch {
@@ -213,20 +194,13 @@ func (e *evolution) preview(next *blueprint, retire retirement) *meta.SchemaChan
 		// The proposed disposition is not saved yet. Use the same owner
 		// mapping as the frozen plan without changing the pending target.
 		proposed := *e
-		proposed.retired = map[string]retirement{}
-		maps.Copy(proposed.retired, e.retired)
-		proposed.retired[id] = retire
+		proposed.retired = lo.Assign(e.retired, map[string]retirement{id: retire})
 		e = &proposed
-	}
-	if retire.strategy == "" {
-		if err := validateDefinition(next); err != nil {
-			return &meta.SchemaChange{SchemaId: id, Title: next.Title, Strategy: "unchanged", BlockedBy: []string{problemMessage(err)}}
-		}
+	} else if err := validateDefinition(next); err != nil {
+		return &meta.SchemaChange{SchemaId: id, Title: next.Title, Strategy: "unchanged", BlockedBy: []string{problemMessage(err)}}
 	}
 	change := e.change(id, types[id], retire)
-	if change.Title == "" {
-		change.Title = next.Title
-	}
+	change.Title = cmp.Or(change.Title, next.Title)
 	e.outline(change, types, types.pendingRanges())
 	change.BlockedBy = append(change.BlockedBy, types.dependencyProblems()...)
 	if retire.strategy == "" {
@@ -258,7 +232,7 @@ func (types definitions) dependencyProblems() []string {
 }
 func (types definitions) problems() []string {
 	issues := types.dependencyProblems()
-	if err := types.checkCriteria(); err != nil {
+	if _, err := criteria.New(types); err != nil {
 		issues = append(issues, problemMessage(err))
 	}
 	return issues

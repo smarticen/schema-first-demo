@@ -11,6 +11,9 @@ import (
 )
 
 func TestLocalTermsUseAllDistinctBits(t *testing.T) {
+	if got := identifierSuffixes("id-02 log.01 id-02 abc_03"); !slices.Equal(got, []string{"02", "01", "03"}) {
+		t.Fatal("identifier probes out of order", got)
+	}
 	var words []string
 	for i := range 65 {
 		words = append(words, fmt.Sprintf("word%02d", i))

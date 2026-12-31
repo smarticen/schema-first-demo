@@ -4,33 +4,27 @@
   width: min(790px, 94vw);
 }
 .new-space {
-  text-align: left;
-  width: 100%;
+  @apply text-left w-full;
 }
 .new-space [data-field="name"] [data-label],
 .template-picker input[type="radio"] {
-  position: absolute;
+  @apply absolute overflow-hidden m-zero;
   width: 1px;
   height: 1px;
   clip-path: inset(50%);
-  overflow: hidden;
-  margin: 0;
 }
 .new-space [data-field="name"] input {
-  @apply paper-heading;
+  @apply paper-heading surface-clear reset-border;
   padding: 5px 6px;
-  background: transparent;
-  border: 0;
 }
 .new-space [data-field="name"] input:focus {
   background: var(--bg-subtle);
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
 .template-picker {
-  display: grid;
+  @apply grid gap-paper;
   grid-template-columns: 185px minmax(0, 1fr);
   align-items: start;
-  gap: 18px;
   padding-block: 15px;
   border-block: 1px solid var(--border);
 }
@@ -39,12 +33,7 @@
   padding: 4px 7px;
 }
 .template-picker label {
-  @apply control-row text-subtitle text-control;
-  position: relative;
-  gap: 9px;
-  padding: 8px;
-  cursor: pointer;
-  border-radius: 5px;
+  @apply control-row text-subtitle text-control relative gap-item p-control cursor-pointer rounded-chip;
 }
 .template-picker label:has(input:focus-visible) {
   outline: 2px solid var(--accent);
@@ -53,21 +42,13 @@
   background: var(--bg-hover);
 }
 .template-picker label:has(input:checked) {
-  @apply item-active;
-  font-weight: 550;
+  @apply item-active weight-label;
 }
 .template-picker small {
-  margin-left: auto;
-  @apply text-quiet text-caption;
-}
-.empty-template {
-  align-self: center;
-  text-align: center;
-  color: var(--fg-muted);
+  @apply ml-auto quiet-caption;
 }
 .template-pages {
-  min-width: 0;
-  padding-left: 18px;
+  @apply min-w-zero pl-paper;
   border-left: 1px solid var(--border);
 }
 .template-pages [role="tablist"] {
@@ -80,8 +61,7 @@
 }
 .template-pages .blueprint-sample {
   padding: 14px 0 4px;
-  background: transparent;
-  margin: 0;
+  @apply surface-clear m-zero;
 }
 .template-pages .blueprint-sample > strong {
   font-size: 22px;

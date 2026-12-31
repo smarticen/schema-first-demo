@@ -1,3 +1,4 @@
+import { PipeGrid } from "./PipeGrid";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { pipeTables } from "../data/pipeTable";
@@ -14,8 +15,13 @@ export function SearchSnippet({ text }: { text: string }) {
     const photo = illustration(text);
     if (photo?.src)
       return (
-        <figure className="snippet-photo">
-          <img loading="lazy" src={photo.src} alt={photo.alt} />
+        <figure className="control-row gap-group text-subtitle text-control wrap-anywhere my-field mx-zero">
+          <img
+            className="shrink-0 object-contain rounded-control w-[min(180px,40%)] max-h-[120px]"
+            loading="lazy"
+            src={photo.src}
+            alt={photo.alt}
+          />
           {photo.alt && <figcaption>{photo.alt}</figcaption>}
         </figure>
       );
@@ -62,28 +68,5 @@ export function SearchSnippet({ text }: { text: string }) {
   const table = pipeTables(lines, label.length).get(0);
   if (!table || table.length !== lines.length)
     return <p className="snippet">{label}</p>;
-  return (
-    <div className="sheet">
-      <table aria-label="匹配片段">
-        <thead>
-          <tr>
-            {table.rows[0]!.cells.map((cell, i) => (
-              <th key={i} scope="col">
-                {cell.value.trim()}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {table.rows.slice(2).map((row, i) => (
-            <tr key={i}>
-              {row.cells.map((cell, j) => (
-                <td key={j}>{cell.value.trim()}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
+  return <PipeGrid table={table} label="匹配片段" />;
 }

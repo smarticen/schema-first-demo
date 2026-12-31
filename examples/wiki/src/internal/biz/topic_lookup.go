@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"github.com/samber/lo"
 	"maps"
 	"slices"
 
@@ -100,12 +101,9 @@ func (p *publicationPlan) checkReusedLinks(c *candidate) error {
 	if c.schema == nil {
 		return nil
 	}
-	var fields []*property
-	for _, f := range c.schema.Properties {
-		if propertyControl(f) == "relation" && p.strategies[f.TargetType] == "rebuild" {
-			fields = append(fields, f)
-		}
-	}
+	fields := lo.Filter(c.schema.Properties, func(f *property, _ int) bool {
+		return propertyControl(f) == "relation" && p.strategies[f.TargetType] == "rebuild"
+	})
 	if len(fields) == 0 {
 		return nil
 	}

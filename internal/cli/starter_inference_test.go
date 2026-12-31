@@ -74,7 +74,7 @@ func TestInferStarterStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec.Starter = true
-	contract, err := codegen.RenderTemplate("", "resource.proto.tmpl", spec)
+	contract, err := codegen.RenderTemplate("", "proto/resource.proto.tmpl", spec)
 	if err != nil {
 		t.Fatal(err)
 	}

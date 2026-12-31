@@ -61,7 +61,7 @@ func TestRoleProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Generate(gen); err != nil {
+	if err := Generate(gen, ""); err != nil {
 		t.Fatal(err)
 	}
 	out := gen.Response()
@@ -169,3 +169,33 @@ func TestRoles(t *testing.T) {
 		if !slices.Equal(roles, wantRoles) || !slices.Equal(perms, wantPermissions) { t.Fatal(name, roles, perms, wantRoles, wantPermissions) }
 	}
 `
+
+func TestRoleTemplateDirectory(t *testing.T) {
+	input := &descriptorpb.FileDescriptorProto{
+		Name: proto.String("roles.proto"), Syntax: proto.String("proto3"), Package: proto.String("access.v1"),
+		Options: &descriptorpb.FileOptions{GoPackage: proto.String("example.org/app/access/v1")},
+	}
+	proto.SetExtension(input.Options, v2.E_FileArch, &v2.FileArchOptions{Roles: []*v2.RoleSpec{{Name: "reader"}}})
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "go"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go/rbac.go.tmpl"), []byte("package rbac\nconst ProjectRoles = {{len .Roles}}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, override := range []string{dir, ""} {
+		gen, err := (protogen.Options{}).New(&pluginpb.CodeGeneratorRequest{
+			FileToGenerate: []string{input.GetName()}, ProtoFile: []*descriptorpb.FileDescriptorProto{input},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Generate(gen, override); err != nil {
+			t.Fatal(err)
+		}
+		resp := gen.Response()
+		if len(resp.File) != 1 || strings.Contains(resp.File[0].GetContent(), "const ProjectRoles = 1") != (override != "") {
+			t.Fatalf("unexpected role template with directory %q: %v", override, resp)
+		}
+	}
+}

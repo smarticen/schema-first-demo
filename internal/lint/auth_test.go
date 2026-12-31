@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
-	v1 "schema-first-demo/gen/go/sf/v1"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
@@ -17,9 +16,6 @@ func TestExplicitAuth(t *testing.T) {
 	m.receiver.Internal = true
 	fds := m.descriptors()
 	file := fds.File[0]
-	legacy := proto.CloneOf(file.Service[1])
-	legacy.Name, legacy.Options = proto.String("InternalV1"), svcOpt(true, nil, nil)
-	file.Service = append(file.Service, legacy)
 	api := file.Service[0]
 	add := func(name string, client, server bool) *descriptorpb.MethodOptions {
 		method := proto.CloneOf(api.Method[0])
@@ -30,14 +26,14 @@ func TestExplicitAuth(t *testing.T) {
 	}
 	audit := &v2.PortOptions{Policy: &v2.PolicySpec{AuditLog: true}}
 	proto.SetExtension(add("Watch", false, true), v2.E_Port, audit)
-	proto.SetExtension(add("Upload", true, false), v1.E_Method, &v1.MethodOptions{AuditLog: true})
+	proto.SetExtension(add("Upload", true, false), v2.E_Port, audit)
 	add("Chat", true, true)
-	proto.SetExtension(add("Authenticated", false, false), v1.E_Method, &v1.MethodOptions{Auth: &v1.AuthPolicy{}})
+	proto.SetExtension(add("Authenticated", false, false), v2.E_Port, &v2.PortOptions{Policy: &v2.PolicySpec{Auth: &v2.AuthPolicySpec{}}})
 	proto.SetExtension(add("Public", true, true), v2.E_Port, &v2.PortOptions{Policy: &v2.PolicySpec{Auth: &v2.AuthPolicySpec{Public: true}}})
 	proto.SetExtension(add("Read", false, true), v2.E_Port, &v2.PortOptions{Policy: &v2.PolicySpec{Auth: &v2.AuthPolicySpec{}}})
-	inherited := add("Write", false, false)
-	proto.SetExtension(inherited, v1.E_Method, &v1.MethodOptions{Auth: &v1.AuthPolicy{Permissions: []string{"item:write"}}})
-	proto.SetExtension(inherited, v2.E_Port, audit)
+	write := add("Write", false, false)
+	auth := &v2.AuthPolicySpec{Permissions: []string{"item:write"}}
+	proto.SetExtension(write, v2.E_Port, &v2.PortOptions{Policy: &v2.PolicySpec{Auth: auth, AuditLog: true}})
 
 	if got, err := CheckTopology(fds, nil); err != nil || len(got) != 0 {
 		t.Fatalf("opt-in rule changed default topology checks: %v, %v", got, err)
@@ -59,8 +55,8 @@ func TestExplicitAuth(t *testing.T) {
 			t.Fatalf("%s: got %v, want %v", target, missing, want)
 		}
 	}
-	proto.SetExtension(inherited, v2.E_Port, &v2.PortOptions{Policy: &v2.PolicySpec{Auth: &v2.AuthPolicySpec{Public: true}}})
-	if _, err := CheckExplicitAuth(fds, 0); err == nil || !strings.Contains(err.Error(), "conflicting") {
+	auth.Public = true
+	if _, err := CheckExplicitAuth(fds, 0); err == nil || !strings.Contains(err.Error(), "public RPC") {
 		t.Fatalf("expected contradictory policy error, got %v", err)
 	}
 }

@@ -7,27 +7,29 @@ import (
 	"testing"
 
 	sfarchv2 "schema-first-demo/gen/go/sf/arch/v2"
-	sfv1 "schema-first-demo/gen/go/sf/v1"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
-func TestBuildPureV1Projection(t *testing.T) {
+func TestBuildCellDependenciesAndEvents(t *testing.T) {
 	auditOpts := &descriptorpb.ServiceOptions{}
-	proto.SetExtension(auditOpts, sfv1.E_Service, &sfv1.ServiceOptions{
+	proto.SetExtension(auditOpts, sfarchv2.E_Cell, &sfarchv2.CellOptions{
 		Domain:         "audit",
 		Internal:       true,
 		ConsumesEvents: []string{"order.v1.OrderCreated"},
 	})
 	orderOpts := &descriptorpb.ServiceOptions{}
-	proto.SetExtension(orderOpts, sfv1.E_Service, &sfv1.ServiceOptions{
+	proto.SetExtension(orderOpts, sfarchv2.E_Cell, &sfarchv2.CellOptions{
 		Domain:    "order",
-		DependsOn: []string{"audit.v1.AuditService", "db:orders"},
-		Resource:  &sfv1.ResourceSpec{Name: "Order", Table: "orders"},
+		DependsOn: []string{"audit.v1.AuditService"},
+		State: &sfarchv2.StateSpec{
+			StateMessage: "order.v1.Order", AccessMode: sfarchv2.StateAccessMode_STATE_ACCESS_MODE_EXTERNAL_STORE,
+			Durability: &sfarchv2.DurabilitySpec{StorageRef: "db:orders"},
+		},
 	})
 	createOpts := &descriptorpb.MethodOptions{}
-	proto.SetExtension(createOpts, sfv1.E_Method, &sfv1.MethodOptions{
+	proto.SetExtension(createOpts, sfarchv2.E_Port, &sfarchv2.PortOptions{
 		EmitsEvents: []string{"order.v1.OrderCreated"},
 	})
 
@@ -54,13 +56,14 @@ func TestBuildPureV1Projection(t *testing.T) {
 				Syntax:  proto.String("proto3"),
 				MessageType: []*descriptorpb.DescriptorProto{
 					{Name: proto.String("OrderCreated")},
+					{Name: proto.String("Order")},
 					{Name: proto.String("M")},
 				},
 				Service: []*descriptorpb.ServiceDescriptorProto{
 					{
 						Name:    proto.String("OrderService"),
 						Options: orderOpts,
-						Method:  []*descriptorpb.MethodDescriptorProto{{Name: proto.String("Create"), InputType: proto.String(".order.v1.M"), OutputType: proto.String(".order.v1.M"), Options: createOpts}},
+						Method:  []*descriptorpb.MethodDescriptorProto{{Name: proto.String("CreateOrder"), InputType: proto.String(".order.v1.M"), OutputType: proto.String(".order.v1.Order"), Options: createOpts}},
 					},
 				},
 			},
@@ -75,7 +78,7 @@ func TestBuildPureV1Projection(t *testing.T) {
 		t.Fatalf("expected 2 cells, got %d", len(arch.Cells))
 	}
 	order := arch.CellByFullName["order.v1.OrderService"]
-	if order == nil || order.State.AccessMode != sfarchv2.StateAccessMode_STATE_ACCESS_MODE_EXTERNAL_STORE || order.Concurrency.Model != sfarchv2.ConcurrencyModel_CONCURRENCY_MODEL_STATELESS_PARALLEL {
+	if order == nil || order.ResourceName != "Order" || order.State.StorageRef != "db:orders" || order.State.AccessMode != sfarchv2.StateAccessMode_STATE_ACCESS_MODE_EXTERNAL_STORE || order.Concurrency.Model != sfarchv2.ConcurrencyModel_CONCURRENCY_MODEL_STATELESS_PARALLEL {
 		t.Fatalf("unexpected projected order cell: %+v", order)
 	}
 	var hasRPC, hasPubSub bool

@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -86,12 +87,7 @@ func (c *lark) blocks(item *Item, blocks []json.RawMessage) ([]larkFile, error) 
 		text := blockText(raw)
 		if remote := c.picture(b); remote != "" {
 			caption := b.Image.caption()
-			if text == "" {
-				text = caption
-			}
-			if text == "" {
-				text = "插图"
-			}
+			text = cmp.Or(text, caption, "插图")
 			images = append(images, ingest.Picture{At: len(parts) + 1, URL: remote, Caption: caption})
 		}
 		if text != "" {
@@ -117,29 +113,10 @@ func (c *lark) picture(b larkBlock) string {
 	}
 	return ""
 }
-func (t traversal) stageFiles(files []larkFile, prefix, parent string) error {
-	if t.emit.ObservePage == nil {
-		return nil
-	}
-	items := make([]Item, 0, len(files))
-	for _, file := range files {
-		if !objectKey.MatchString(file.Token) {
-			return ErrIncomplete
-		}
-		items = append(items, Item{Key: prefix + file.Token, Container: parent, Kind: "attachment"})
-	}
-	return t.emit.ObservePage(items)
-}
-
-func (c *lark) file(ctx context.Context, t traversal, f larkFile, parent Item, prefix string) error {
-	if !objectKey.MatchString(f.Token) {
-		return ErrIncomplete
-	}
-	key := prefix + f.Token
-	if err := t.add(key); err != nil {
+func (c *lark) file(ctx context.Context, t traversal, f larkFile, item Item) error {
+	if err := t.add(item.Key); err != nil {
 		return err
 	}
-	item := Item{Key: key, Container: parent.Key, Kind: "attachment", Title: f.Name, Filename: f.Name, Origin: parent.Origin}
 	if !ingest.Supported(item.Filename) {
 		item.Issue = parseError(errors.New("附件格式暂不支持"))
 		return t.emit.Accept(item)

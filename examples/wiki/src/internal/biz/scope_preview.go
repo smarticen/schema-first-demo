@@ -2,9 +2,11 @@ package biz
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/go-kratos/kratos/v3/errors"
+	"github.com/samber/lo"
 
 	gen "example.com/wiki/internal/biz"
 )
@@ -18,7 +20,7 @@ func (work *Workspace) confirmScopeInputs(ctx context.Context, p *publicationPla
 	if err != nil {
 		return err
 	}
-	hidden := len(p.schema.pages[target]) - len(p.schema.visiblePageKeys(target))
+	hidden := lo.Count(p.schema.pages[target], "")
 	for key, state := range changes {
 		page := p.old[key]
 		if page == nil || page.Archived || page.SchemaId != target {
@@ -45,21 +47,13 @@ func (work *Workspace) confirmScopePage(ctx context.Context, p *publicationPlan,
 	if err != nil {
 		return err
 	}
-	changed := false
-	for _, ref := range c.scopeVersions() {
-		replaced, err := work.confirmScopeVersion(ctx, p, ref)
-		if errors.IsNotFound(err) || errors.IsForbidden(err) {
-			return invalid(unresolvedPreview)
-		}
-		if err != nil {
-			return err
-		}
-		changed = changed || replaced
-	}
-	if !changed {
+	replaced, err := lo.MapErr(c.scopeVersions(), func(ref string, _ int) (bool, error) {
+		return work.confirmScopeVersion(ctx, p, ref)
+	})
+	if errors.IsNotFound(err) || errors.IsForbidden(err) || err == nil && !slices.Contains(replaced, true) {
 		return invalid(unresolvedPreview)
 	}
-	return nil
+	return err
 }
 
 // Match the observations in published_page_references. The field or

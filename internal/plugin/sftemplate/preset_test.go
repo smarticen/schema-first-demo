@@ -3,10 +3,12 @@ package sftemplate
 import (
 	"go/parser"
 	"go/token"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
-	v1 "schema-first-demo/gen/go/sf/v1"
+	v2 "schema-first-demo/gen/go/sf/arch/v2"
 
 	"google.golang.org/genproto/googleapis/api/annotations"
 	"google.golang.org/protobuf/compiler/protogen"
@@ -20,7 +22,7 @@ func syntheticMCPRequest(param string) *pluginpb.CodeGeneratorRequest {
 	proto.SetExtension(methodOpts, annotations.E_Http, &annotations.HttpRule{
 		Pattern: &annotations.HttpRule_Get{Get: "/v1/items/{id}"},
 	})
-	proto.SetExtension(methodOpts, v1.E_Method, &v1.MethodOptions{
+	proto.SetExtension(methodOpts, v2.E_Port, &v2.PortOptions{
 		Meta: map[string]string{"mcp_tool": "catalog_get_item"},
 	})
 
@@ -137,5 +139,25 @@ func TestBuiltInPresets(t *testing.T) {
 				t.Fatalf("expected error containing %q, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+func TestReactActionsPresetWithData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "actions.yaml")
+	const spec = "buttons: {open: link}\nmenu: flyout\nguarded: {inspect: {as: open, label: Read, method: catalog.v1.CatalogService.GetItem}}\n"
+	if err := os.WriteFile(path, []byte(spec), 0600); err != nil {
+		t.Fatal(err)
+	}
+	req := syntheticMCPRequest("preset=react-actions,data=" + path + ",go_module=example.com/catalog,db=none")
+	gen, err := (protogen.Options{}).New(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Generate(gen); err != nil {
+		t.Fatal(err)
+	}
+	out := gen.Response().GetFile()
+	if len(out) != 1 || out[0].GetName() != "actions.tsx" || !strings.Contains(out[0].GetContent(), `access.can(services["catalog.v1.CatalogService"].method.getItem)`) {
+		t.Fatalf("unexpected generated actions: %v", out)
 	}
 }

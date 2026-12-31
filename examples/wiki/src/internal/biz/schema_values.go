@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/samber/lo"
+
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 )
 
@@ -27,15 +29,14 @@ func packChoices(values []string) string {
 			return values[0]
 		}
 	}
-	return string(definitionJSON(values))
+	return definitionText(values)
 }
 func choices(raw string) []string {
-	rows := valueRows(raw)
-	out := make([]string, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, row.Value)
-	}
-	return out
+	return choiceValues(valueRows(raw))
+}
+
+func choiceValues(rows []attributeChoice) []string {
+	return lo.Map(rows, func(row attributeChoice, _ int) string { return row.Value })
 }
 
 // Used after input validation. A malformed legacy list cannot confer a
@@ -49,11 +50,7 @@ func valueRows(raw string) []attributeChoice {
 	}
 	var values []string
 	if json.Unmarshal([]byte(raw), &values) == nil {
-		rows := make([]attributeChoice, len(values))
-		for i, v := range values {
-			rows[i].Value = v
-		}
-		return rows
+		return lo.Map(values, func(value string, _ int) attributeChoice { return attributeChoice{Value: value} })
 	}
 	var rows []attributeChoice
 	if json.Unmarshal([]byte(raw), &rows) != nil {
@@ -62,48 +59,41 @@ func valueRows(raw string) []attributeChoice {
 	return rows
 }
 
+func structuredChoice(row attributeChoice) bool {
+	return row.Owner != "" || row.Point != nil
+}
+
 func packRows(rows []attributeChoice) string {
-	var scalar []string
-	for _, row := range rows {
-		if row.Owner != "" || row.Point != nil {
-			return string(definitionJSON(rows))
-		}
-		scalar = append(scalar, row.Value)
+	if slices.ContainsFunc(rows, structuredChoice) {
+		return definitionText(rows)
 	}
-	return packChoices(scalar)
+	return packChoices(choiceValues(rows))
 }
 
 // Sorting serialized rows, not display strings, preserves complete
 // object/value pairs and identically named members of different branches.
 func mergeChoices(a, b string) string {
-	distinct := map[string]attributeChoice{}
-	for _, row := range append(valueRows(a), valueRows(b)...) {
-		distinct[string(definitionJSON(row))] = row
-	}
-	result := make([]attributeChoice, 0, len(distinct))
-	for _, key := range slices.Sorted(maps.Keys(distinct)) {
-		result = append(result, distinct[key])
-	}
-	return packRows(result)
+	rows := lo.KeyBy(append(valueRows(a), valueRows(b)...), func(row attributeChoice) string { return definitionText(row) })
+	return packRows(lo.Map(slices.Sorted(maps.Keys(rows)), func(key string, _ int) attributeChoice { return rows[key] }))
 }
 func attributeMatches(raw, wanted string) bool {
-	rows := valueRows(raw)
+	return matchesChoices(valueRows(raw), wanted)
+}
+
+func matchesChoices(rows []attributeChoice, wanted string) bool {
 	if len(rows) == 0 || strings.TrimSpace(wanted) == "" {
 		return false
 	}
 	if rows[0].Point == nil {
-		return slices.Contains(choices(raw), wanted)
+		return slices.ContainsFunc(rows, func(row attributeChoice) bool { return row.Value == wanted })
 	}
 	var q attributeChoice
 	if strictSource([]byte(wanted), &q) != nil || q.Point == nil || q.Value != "" {
 		return false
 	}
-	for _, row := range rows {
-		if row.Point != nil && row.Owner == q.Owner && *row.Point == *q.Point {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(rows, func(row attributeChoice) bool {
+		return row.Point != nil && row.Owner == q.Owner && *row.Point == *q.Point
+	})
 }
 
 func parseAttributes(raw string) (map[string]string, error) {
@@ -164,5 +154,5 @@ func classifiedValues(values map[string]string) (string, error) {
 			result[k] = v
 		}
 	}
-	return string(definitionJSON(result)), nil
+	return definitionText(result), nil
 }

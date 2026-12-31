@@ -1,12 +1,13 @@
 // Package sfpolicy is the built-in multicall protoc plugin (`sf _plugin policy`)
 // that emits self-contained Kratos v3 policy middlewares and PII redactors directly
-// from (sf.v1.method) and (sf.v1.field) Protobuf options.
+// from (sf.arch.v2.port) and (sf.arch.v2.field_contract) Protobuf options.
 // Generated code depends ONLY on mature open-source libraries (zero custom runtime lock-in).
 package sfpolicy
 
 import (
 	"bytes"
 	_ "embed"
+	"flag"
 	"fmt"
 	"go/format"
 	"strconv"
@@ -32,18 +33,22 @@ var policyTemplate = template.Must(
 
 // Run executes the plugin over stdin/stdout via protogen.
 func Run() error {
-	protogen.Options{}.Run(Generate)
-	return nil
+	var flags flag.FlagSet
+	var dir string
+	flags.StringVar(&dir, "dir", "", "template override directory")
+	return plugin.RunGo(protogen.Options{ParamFunc: flags.Set}, func(gen *protogen.Plugin) error {
+		return Generate(gen, dir)
+	})
 }
 
-// Generate emits <file>_policy.pb.go for any proto file containing sf.v1.method or sf.v1.field.pii options.
-func Generate(gen *protogen.Plugin) error {
+// Generate emits <file>_policy.pb.go for files with RPC policies or PII fields.
+func Generate(gen *protogen.Plugin, overrideDir string) error {
 	gen.SupportedFeatures = uint64(pluginpb.CodeGeneratorResponse_FEATURE_PROTO3_OPTIONAL)
 	if err := plugin.ValidateSchemas(gen); err != nil {
 		return err
 	}
 	files := plugin.Files(gen)
-	rbac, err := generateRBAC(gen, files)
+	rbac, err := generateRBAC(gen, files, overrideDir)
 	if err != nil {
 		return err
 	}
@@ -98,56 +103,52 @@ func buildPolicyFileView(f *protogen.File, rbac protogen.GoImportPath, names *pl
 		hasCache := sfopts.CachesResponses(svc.Desc)
 		seenAudit := map[protogen.GoIdent]bool{}
 		for _, m := range svc.Methods {
-			mo, ok := sfopts.EffectiveMethodOptions(m.Desc)
-			if !ok {
-				if !hasCache {
-					continue
-				}
-				mo = &sfopts.MethodOptions{}
-			}
 			port, _ := sfopts.GetPortOptions(m.Desc)
-			wf := port.GetPolicy()
+			policy := port.GetPolicy()
+			if policy == nil && !hasCache {
+				continue
+			}
 			mv := methodPolicyView{
 				Op:                 "/" + string(svc.Desc.FullName()) + "/" + string(m.Desc.Name()),
 				Public:             true,
-				Invalidates:        sfopts.InvalidatesCache(hasCache, m.Desc, mo),
+				Invalidates:        sfopts.InvalidatesCache(hasCache, m.Desc, policy),
 				ClientStream:       m.Desc.IsStreamingClient(),
-				Idempotent:         mo.Idempotent,
-				AuditLog:           mo.AuditLog,
-				TimeoutMS:          mo.TimeoutMs,
-				Transaction:        mo.Transaction,
-				CompensationMethod: wf.GetCompensationMethod(),
+				Idempotent:         policy.GetIdempotent(),
+				AuditLog:           policy.GetAuditLog(),
+				TimeoutMS:          policy.GetTimeoutMs(),
+				Transaction:        policy.GetTransaction(),
+				CompensationMethod: policy.GetCompensationMethod(),
 			}
-			if r := wf.GetRetry(); r != nil {
+			if r := policy.GetRetry(); r != nil {
 				mv.HasRetry = true
 				mv.RetryMaxAttempts = r.MaxAttempts
 				mv.RetryInitialBackoffMS = r.InitialBackoffMs
 				mv.RetryMaxBackoffMS = r.MaxBackoffMs
 			}
-			if mo.Auth != nil {
+			if auth := policy.GetAuth(); auth != nil {
 				view.NeedAuth = true
-				mv.Public = mo.Auth.Public
-				mv.Permissions = mo.Auth.Permissions
-				mv.Roles = mo.Auth.Roles
-				mv.ScopeField = mo.Auth.ScopeField
-				if mo.Auth.ScopeField != "" {
+				mv.Public = auth.Public
+				mv.Permissions = auth.Permissions
+				mv.Roles = auth.Roles
+				mv.ScopeField = auth.ScopeField
+				if auth.ScopeField != "" {
 					view.NeedScope = true
 				}
 			}
-			if mo.RateLimit != nil && mo.RateLimit.RequestsPerMinute > 0 {
+			if rate := policy.GetRateLimit(); rate.GetRequestsPerMinute() > 0 {
 				view.NeedRL = true
-				mv.RateLimitPerMinute = int(mo.RateLimit.RequestsPerMinute)
-				mv.RateLimitScope = mo.RateLimit.Scope
+				mv.RateLimitPerMinute = int(rate.RequestsPerMinute)
+				mv.RateLimitScope = rate.Scope
 			}
-			if mo.Cache != nil && mo.Cache.TtlSeconds > 0 {
+			if cache := policy.GetCache(); cache.GetTtlSeconds() > 0 {
 				view.NeedCache = true
-				mv.CacheTTLSeconds = mo.Cache.TtlSeconds
-				mv.CacheKeyFields = mo.Cache.KeyFields
+				mv.CacheTTLSeconds = cache.TtlSeconds
+				mv.CacheKeyFields = cache.KeyFields
 			}
-			if mo.Idempotent {
+			if policy.GetIdempotent() {
 				view.NeedIdem = true
 			}
-			if mo.AuditLog {
+			if policy.GetAuditLog() {
 				view.NeedAudit = true
 				if messageHasPII(m.Input) && !seenAudit[m.Input.GoIdent] {
 					seenAudit[m.Input.GoIdent] = true
@@ -164,7 +165,7 @@ func buildPolicyFileView(f *protogen.File, rbac protogen.GoImportPath, names *pl
 					sv.AuditCases = append(sv.AuditCases, ac)
 				}
 			}
-			if mo.TimeoutMs > 0 {
+			if policy.GetTimeoutMs() > 0 {
 				view.NeedTimeout = true
 			}
 			sv.Methods = append(sv.Methods, mv)

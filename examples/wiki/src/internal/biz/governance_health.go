@@ -97,7 +97,7 @@ func staleDays() int {
 func (r healthReport) stale(ctx context.Context, db gen.Statements, space string) error {
 	days := staleDays()
 	cut := time.Now().UTC().AddDate(0, 0, -days).Format(time.RFC3339Nano)
-	return readRows(ops.SpaceID(space).GovernanceStale(ctx, db.Q(ctx), cut)).each(func(record queries.GovernanceStaleRow) error {
+	return readRows(ops.SpaceID(space).GovernanceStale(ctx, db.Q(ctx), cut)).visit(func(record queries.GovernanceStaleRow) {
 		issue := &meta.GovernanceIssue{Kind: "stale"}
 		var title, updated string
 		issue.PageKey = record.PageKey
@@ -106,7 +106,6 @@ func (r healthReport) stale(ctx context.Context, db gen.Statements, space string
 		updated = record.UpdatedAt
 		issue.Detail = fmt.Sprintf("%s · 超过 %d 天未更新，上次更新于 %s", title, days, strings.SplitN(updated, "T", 2)[0])
 		r.out.Issues = append(r.out.Issues, issue)
-		return nil
 	})
 }
 

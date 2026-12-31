@@ -22,16 +22,15 @@ func configBindings(space, id string, attrs map[string]string) (map[string]sourc
 		}
 		return links, nil
 	}
-	var rows []*source.Classification
-	if strictSource([]byte(raw), &rows) != nil || rows == nil || len(rows) > 64 {
-		return nil, invalid("请检查原稿归类")
+	rows, err := decodeTargets(raw)
+	if err != nil {
+		return nil, err
 	}
 	seen := map[string]bool{}
 	for _, row := range rows {
 		if err := validateTarget(row, seen, len(rows) > 1); err != nil {
 			return nil, err
 		}
-		seen[row.Key] = true
 		links[row.Key] = sourceBinding{space, id, row.Key, row.SchemaId}
 	}
 	return links, nil

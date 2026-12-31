@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/JohannesKaufmann/dom"
 	"github.com/JohannesKaufmann/html-to-markdown/v2/converter"
 	"github.com/JohannesKaufmann/html-to-markdown/v2/marker"
 	"github.com/JohannesKaufmann/html-to-markdown/v2/plugin/base"
@@ -20,12 +22,7 @@ import (
 )
 
 func attr(n *html.Node, key string) string {
-	for _, a := range n.Attr {
-		if a.Key == key {
-			return a.Val
-		}
-	}
-	return ""
+	return dom.GetAttributeOr(n, key, "")
 }
 
 func skipNode(n *html.Node) bool {
@@ -116,41 +113,59 @@ func (r *htmlReader) locateCaptions() {
 	}
 }
 
-func blockElement(tag string) bool {
+func blockLayout(tag string, split bool) (block, container bool) {
 	switch tag {
-	case "div", "article", "main", "section", "p", "blockquote", "ol", "ul", "table", "pre", "h1", "h2", "h3", "h4", "h5", "h6", "figure", "figcaption":
-		return true
+	case "html", "body":
+		return false, split
+	case "div", "article", "main", "section", "figure":
+		return split, split
+	case "p", "blockquote", "ol", "ul", "table", "pre", "h1", "h2", "h3", "h4", "h5", "h6", "figcaption":
+		return split, false
 	}
-	return false
+	return false, false
 }
 
-func (r *htmlReader) walk(n *html.Node) error {
-	if r.ctx.Err() != nil {
-		return r.ctx.Err()
+// Split structural containers into blocks, keeping the subtree of each
+// Markdown element intact. Save the next sibling before detaching a node.
+func (r *htmlReader) walk(parent *html.Node, split bool, grid *tableBudget) error {
+	for n := parent.FirstChild; n != nil; {
+		next := n.NextSibling
+		if err := r.ctx.Err(); err != nil {
+			return err
+		}
+		if n.Type == html.ElementNode && skipNode(n) {
+			parent.RemoveChild(n)
+		} else if n.Type == html.ElementNode {
+			if err := r.element(n, split, grid); err != nil {
+				return err
+			}
+		} else if split && n.Type == html.TextNode {
+			parent.RemoveChild(n)
+			r.block.AppendChild(n)
+		}
+		n = next
 	}
-	if n.Type == html.TextNode {
-		r.block.AppendChild(n)
-		return nil
-	}
-	if n.Type != html.ElementNode || skipNode(n) {
-		return nil
-	}
-	block := blockElement(n.Data)
+	return nil
+}
+
+func (r *htmlReader) element(n *html.Node, split bool, grid *tableBudget) error {
+	block, container := blockLayout(n.Data, split)
 	if block {
 		if err := r.flush(); err != nil {
 			return err
 		}
 	}
-	switch n.Data {
-	case "html", "body", "div", "article", "main", "section", "figure":
-		r.anchor(n)
-		if err := r.walkChildren(n); err != nil {
-			return err
-		}
-	default:
-		if err := r.prepare(n, nil); err != nil {
-			return err
-		}
+	if n.Data == "table" {
+		grid = &tableBudget{}
+	}
+	if err := r.prepare(n, split, grid); err != nil {
+		return err
+	}
+	if err := r.walk(n, container, grid); err != nil {
+		return err
+	}
+	if split && !container {
+		n.Parent.RemoveChild(n)
 		r.block.AppendChild(n)
 	}
 	if block {
@@ -159,34 +174,13 @@ func (r *htmlReader) walk(n *html.Node) error {
 	return nil
 }
 
-func (r *htmlReader) walkChildren(n *html.Node) error {
-	for n.FirstChild != nil {
-		child := n.FirstChild
-		n.RemoveChild(child)
-		if err := r.walk(child); err != nil {
-			return err
+func (r *htmlReader) prepare(n *html.Node, split bool, grid *tableBudget) error {
+	if split || r.locator == "" {
+		if id := attr(n, "id"); id != "" {
+			r.locator = id
+		} else if name := attr(n, "name"); n.Data == "a" && name != "" {
+			r.locator = name
 		}
-	}
-	return nil
-}
-
-func (r *htmlReader) anchor(n *html.Node) {
-	if id := attr(n, "id"); id != "" {
-		r.locator = id
-	} else if name := attr(n, "name"); n.Data == "a" && name != "" {
-		r.locator = name
-	}
-}
-
-func (r *htmlReader) prepare(n *html.Node, grid *tableBudget) error {
-	if n.Type != html.ElementNode {
-		return nil
-	}
-	if r.locator == "" || n.Parent == nil {
-		r.anchor(n)
-	}
-	if n.Data == "table" {
-		grid = &tableBudget{}
 	}
 	if grid != nil {
 		if err := grid.accept(n); err != nil {
@@ -199,38 +193,19 @@ func (r *htmlReader) prepare(n *html.Node, grid *tableBudget) error {
 	case "a":
 		r.link(n)
 	}
-	return r.prepareChildren(n, grid)
-}
-
-func (r *htmlReader) prepareChildren(n *html.Node, grid *tableBudget) error {
-	for child := n.FirstChild; child != nil; {
-		next := child.NextSibling
-		if child.Type == html.ElementNode && skipNode(child) {
-			n.RemoveChild(child)
-		} else if err := r.prepare(child, grid); err != nil {
-			return err
-		}
-		child = next
-	}
 	return nil
 }
 
 func (r *htmlReader) image(n *html.Node) error {
-	alt := strings.TrimSpace(attr(n, "alt"))
-	if alt == "" {
-		alt = strings.TrimSpace(attr(n, "title"))
-	}
+	alt := cmp.Or(strings.TrimSpace(attr(n, "alt")), strings.TrimSpace(attr(n, "title")))
 	if src := imageSource(n); src != "" {
 		if len(r.doc.Images) >= 128 {
 			return errLimit
 		}
 		r.doc.Images = append(r.doc.Images, Picture{At: len(r.doc.Parts) + 1, URL: src, Caption: alt})
 	}
-	if alt == "" {
-		alt = "插图"
-	}
 	n.Type = html.TextNode
-	n.Data = " " + alt + " "
+	n.Data = " " + cmp.Or(alt, "插图") + " "
 	n.DataAtom = 0
 	n.Attr = nil
 	return nil
@@ -326,7 +301,7 @@ func htmlPage(ctx context.Context, origin string, raw []byte, d *Document) error
 	if base, err := url.Parse(permittedLink(origin)); err == nil && (base.Scheme == "https" || base.Scheme == "http") {
 		r.origin = base
 	}
-	if err = r.walkChildren(root); err != nil {
+	if err = r.walk(root, true, nil); err != nil {
 		return err
 	}
 	return r.flush()

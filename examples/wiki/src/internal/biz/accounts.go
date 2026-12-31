@@ -35,7 +35,6 @@ type AccountStore interface {
 	ReplaceSecret(context.Context, string, string, string) error
 	Role(context.Context, string, string) (string, error)
 	Scope(context.Context, string, string) (string, error)
-	Roster(context.Context, string) ([]Member, error)
 	Manage(context.Context, string, string, string, Member) error
 }
 type identityKey struct{}
@@ -105,10 +104,7 @@ func (work *Workspace) Change(ctx context.Context, secret, replacement string) e
 	if err != nil {
 		return err
 	}
-	return work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.activeAccount(ctx); err != nil {
-			return err
-		}
+	return work.withAccount(ctx, func(ctx context.Context) error {
 		return work.store.ReplaceSecret(ctx, user.Email, current, hash)
 	})
 }
@@ -118,18 +114,17 @@ func (work *Workspace) Role(ctx context.Context, space string) (string, error) {
 func (work *Workspace) Scope(ctx context.Context, kind, id string) (string, error) {
 	return work.store.Scope(ctx, kind, id)
 }
-func (work *Workspace) Roster(ctx context.Context, space string) ([]Member, error) {
-	return work.store.Roster(ctx, space)
-}
 func (work *Workspace) Manage(ctx context.Context, space, action string, member Member) error {
+	change := func(ctx context.Context) error {
+		return work.store.Manage(ctx, space, User(ctx).Email, action, member)
+	}
+	if action == "create" {
+		return work.withAccount(ctx, change)
+	}
 	return work.store.InTx(ctx, func(ctx context.Context) error {
-		if action == "create" {
-			if err := work.activeAccount(ctx); err != nil {
-				return err
-			}
-		} else if err := work.recheck(ctx, space); err != nil {
+		if err := work.recheck(ctx, space); err != nil {
 			return err
 		}
-		return work.store.Manage(ctx, space, User(ctx).Email, action, member)
+		return change(ctx)
 	})
 }

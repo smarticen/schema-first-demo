@@ -35,7 +35,7 @@ func csvRows(ctx context.Context, name string, raw []byte, d *Document) error {
 		if err != nil {
 			return errors.New("无法解析表格，请检查分隔符与引号")
 		}
-		if _, err = d.row(ctx, "", n, row); err != nil {
+		if err = d.row(ctx, sheetInfo{}, n, row); err != nil {
 			return err
 		}
 	}
@@ -43,28 +43,35 @@ func csvRows(ctx context.Context, name string, raw []byte, d *Document) error {
 
 var flattenCell = strings.NewReplacer("\r", " ", "\n", " ", "\t", " ")
 
-func (d *Document) row(ctx context.Context, sheet string, n int, values []string) (int, error) {
+func (d *Document) row(ctx context.Context, info sheetInfo, n int, values []string) error {
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return err
+	}
+	if n > maxParts || len(values) > excelize.MaxColumns || d.size > MaxFile {
+		return errLimit
 	}
 	if len(values) == 0 {
-		return 0, nil
+		return nil
 	}
-	if len(values) > 16384 || n > maxParts || d.size > MaxFile {
-		return 0, errLimit
-	}
-	first, _ := excelize.CoordinatesToCellName(1, n)
-	last, _ := excelize.CoordinatesToCellName(len(values), n)
 	loc := fmt.Sprintf("row=%d", n)
-	if sheet != "" {
-		loc = "sheet=" + url.QueryEscape(sheet)
+	if info.name != "" {
+		loc = "sheet=" + url.QueryEscape(info.name)
 	}
-	loc += "&range=" + first + ":" + last
-	for i, v := range values {
-		coord, _ := excelize.CoordinatesToCellName(i+1, n)
-		values[i] = coord + "=" + flattenCell.Replace(v)
+	var merged strings.Builder
+	var coord string
+	for i, s := range values {
+		coord, _ = excelize.CoordinatesToCellName(i+1, n)
+		value, err := info.display(coord, s)
+		if err != nil {
+			return err
+		}
+		if area := info.merged[coord]; area != "" {
+			merged.WriteString("&merge=" + area)
+		}
+		values[i] = coord + "=" + flattenCell.Replace(value)
 	}
-	return d.add(strings.Join(values, "\t"), loc), nil
+	d.add(strings.Join(values, "\t"), fmt.Sprintf("%s&range=A%d:%s%s", loc, n, coord, merged.String()))
+	return nil
 }
 
 func spreadsheet(ctx context.Context, _ string, raw []byte, d *Document) error {
@@ -99,16 +106,8 @@ func sheetRows(ctx context.Context, sheet string, book *excelize.File, d *Docume
 		if err != nil {
 			return err
 		}
-		merges, err := info.details(n, values)
-		if err != nil {
+		if err = d.row(ctx, info, n, values); err != nil {
 			return err
-		}
-		pos, err := d.row(ctx, sheet, n, values)
-		if err != nil {
-			return err
-		}
-		if pos > 0 {
-			d.Parts[pos-1].Locator += merges
 		}
 	}
 	if err = rows.Error(); err != nil {

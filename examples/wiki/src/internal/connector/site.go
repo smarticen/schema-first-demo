@@ -2,6 +2,7 @@ package connector
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/xml"
 	"errors"
@@ -27,13 +28,11 @@ func (c *client) site(root, prefix string) (Connector, error) {
 	if strings.HasSuffix(start.Path, "/") {
 		dir = path.Clean(start.Path)
 	}
-	if prefix == "" {
-		prefix = dir
-	}
-	if dir != "/" && !inside(dir, path.Clean(prefix)) {
+	prefix = path.Clean(cmp.Or(prefix, dir))
+	if dir != "/" && !inside(dir, prefix) {
 		return nil, ErrConfig
 	}
-	return &helpSite{c, start.String(), path.Clean(prefix)}, nil
+	return &helpSite{c, start.String(), prefix}, nil
 }
 func inside(prefix, name string) bool {
 	return prefix == "/" || prefix == name || strings.HasPrefix(name, prefix+"/")
@@ -132,9 +131,7 @@ func (s *helpSite) visit(ctx context.Context, link, parent string, known map[str
 		if err != nil {
 			return nil, err
 		}
-		if title != "" {
-			item.Title = title
-		}
+		item.Title = cmp.Or(title, item.Title)
 		next = links
 	}
 	return next, s.deliver(ctx, item, known, emit)
@@ -160,24 +157,20 @@ func pageLinks(raw []byte) (string, []string, error) {
 	}
 	title := ""
 	var links []string
-	var visit func(*html.Node)
-	visit = func(n *html.Node) {
-		if n.Type == html.ElementNode {
-			if n.Data == "title" && n.FirstChild != nil {
-				title = strings.TrimSpace(n.FirstChild.Data)
-			}
-			if n.Data == "a" {
-				for _, a := range n.Attr {
-					if a.Key == "href" && a.Val != "" && !strings.HasPrefix(a.Val, "#") {
-						links = append(links, a.Val)
-					}
+	for n := range doc.Descendants() {
+		if n.Type != html.ElementNode {
+			continue
+		}
+		if n.Data == "title" && n.FirstChild != nil {
+			title = strings.TrimSpace(n.FirstChild.Data)
+		}
+		if n.Data == "a" {
+			for _, a := range n.Attr {
+				if a.Key == "href" && a.Val != "" && !strings.HasPrefix(a.Val, "#") {
+					links = append(links, a.Val)
 				}
 			}
 		}
-		for child := n.FirstChild; child != nil; child = child.NextSibling {
-			visit(child)
-		}
 	}
-	visit(doc)
 	return title, links, nil
 }

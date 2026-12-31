@@ -12,6 +12,7 @@ option go_package = "example.com/wiki/api/retrieval/v1;retrievalv1";
 service RetrievalService {
   option (sf.arch.v2.cell) = {
     cell_id: "retrieval_service"
+    needs: { embeddings: true }
     domain: "retrieval"
     owner: "search"
     summary: "双通道全文与向量融合检索、原始片段溯源与多媒体资产读取"
@@ -91,7 +92,7 @@ service RetrievalService {
   // A grant identifies exactly one original image and its poster. No file access.
   rpc ShareMedia(ShareMediaRequest) returns (ShareMediaResponse) {
     option (google.api.http) = {post: "/v1/retrieval/assets/{asset_id}/share" body: "*"};
-    option (sf.arch.v2.port) = {policy: {auth: {permissions: ["source:write"] scope_field: "space_id"} audit_log: true}};
+    option (sf.arch.v2.port) = {policy: {transaction: "atomic" auth: {permissions: ["source:write"] scope_field: "space_id"} audit_log: true}};
   }
 }
 message ShareMediaRequest {

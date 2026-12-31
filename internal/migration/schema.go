@@ -28,7 +28,7 @@ type Model struct {
 type Column struct {
 	Composite bool   `json:"composite,omitempty"`
 	Backfill  bool   `json:"backfill,omitempty"`
-	Number    int32  `json:"number,omitempty"`
+	Number    int32  `json:"number"`
 	Column    string `json:"column"`
 	Kind      string `json:"kind"`
 	Reference string `json:"reference,omitempty"`
@@ -53,49 +53,6 @@ func Project(driver string, resources []*codegen.ResourceSpec) Model {
 		s.Tables[r.Table] = fields
 	}
 	return s
-}
-
-// Check rejects changes for which the previous data would take on a new
-// meaning. The standalone planner can stage removals for review because it
-// never applies migrations. The CLI also supports automatic application, so
-// its policy keeps the original restriction on drops and relation changes.
-func (s Model) Check(old Model, reviewRemovals bool) error {
-	if old.Driver != s.Driver {
-		return fmt.Errorf("migration history uses %s, requested %s", old.Driver, s.Driver)
-	}
-	for table, fields := range old.Tables {
-		next, ok := s.Tables[table]
-		if !ok {
-			if reviewRemovals {
-				continue
-			}
-			return fmt.Errorf("cannot drop table %s automatically", table)
-		}
-		for name, c := range fields {
-			n, ok := next[name]
-			if !ok && reviewRemovals {
-				for _, alias := range next {
-					if alias.Column == c.Column {
-						return fmt.Errorf("remapping %s.%s to another field requires a reviewed data migration", table, name)
-					}
-				}
-				continue
-			}
-			retargeted := n.Reference != c.Reference && (!reviewRemovals || n.Reference != "" && c.Reference != "")
-			if !ok || n.Kind != c.Kind || n.Column != c.Column || retargeted {
-				return fmt.Errorf("removal, remapping or type change of %s.%s needs a reviewed data migration", table, name)
-			}
-		}
-		for name, n := range next {
-			prior, exists := fields[name]
-			needsValue := !exists && (n.Required || (n.Unique && n.Reference == ""))
-			tightensReference := n.Reference != "" && n.Required && !prior.Required
-			if needsValue || tightensReference {
-				return fmt.Errorf("required or unique field %s.%s needs a backfill, add it as optional first", table, name)
-			}
-		}
-	}
-	return nil
 }
 
 // Only model-owned histories may be changed unattended. Also reject removal

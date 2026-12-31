@@ -40,6 +40,11 @@ func (a *Architecture) LocalPipelines(lang v2.TargetLanguage) ([]PipelinePlan, [
 	}
 	var roots []string
 	for _, ch := range a.Channels {
+		// A stage's method dependency is invoked inside its kernel. Only
+		// ignore this inferred RPC, never an explicit branch or event.
+		if ch.Synthetic && a.IsSyncEdge(ch) && a.CellByFullName[ch.Src.Cell].EffectOnly(ch.Dst.Cell) {
+			continue
+		}
 		src, dst := graph[ch.Src.Cell], graph[ch.Dst.Cell]
 		if src != nil {
 			src.out = append(src.out, ch)
@@ -194,7 +199,7 @@ func queueCapacity(bp BackpressureSpec) (uint32, error) {
 }
 
 func (b BackpressureSpec) omitted() bool {
-	return b.implicit || b == (BackpressureSpec{})
+	return b.Defaulted || b == (BackpressureSpec{})
 }
 
 func pipelineLink(prev, next *PipelineStep, ch *Channel) (uint32, error) {

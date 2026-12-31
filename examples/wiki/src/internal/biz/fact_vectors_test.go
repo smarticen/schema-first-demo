@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	gen "example.com/wiki/internal/biz"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 )
 
@@ -43,6 +44,18 @@ func TestFactDecisionMatrix(t *testing.T) {
 	d := world.decide(k, view)
 	if d.Status != "conflict" || d.Value != "" || len(d.Evidence) != 0 || len(d.Alternatives) != 1 || d.Alternatives[0].Value != "on" || !slices.Equal(d.Alternatives[0].Evidence, []string{"b"}) {
 		t.Fatalf("hidden counterexample lost or exposed: %+v", d)
+	}
+	// A delivered decision must not expose mutable snapshot data.
+	page := &candidate{page: &gen.WikiPage{TopicId: k.Topic}, entries: []*entry{{Evidence: []string{"b"}}}}
+	world.pageFacts(page)
+	facts := page.entries[0].Facts
+	if len(facts) != 1 || len(facts[0].Alternatives) != 2 {
+		t.Fatalf("missing page conflict: %+v", facts)
+	}
+	facts[0].Key.Primary.Kind = "changed"
+	facts[0].Alternatives[0].Evidence[0] = "changed"
+	if k.Primary.Kind != "none" || records[1].Joint[0] != "b" {
+		t.Fatal("page mutation changed the underlying evidence")
 	}
 	world.inv.prior.Pending[k.Owner] = "on hold"
 	if d := world.decide(k, view); d.Status != "pending" || len(d.Alternatives) != 0 {

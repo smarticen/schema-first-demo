@@ -148,7 +148,7 @@ func TestEmptyModelAndPipeline(t *testing.T) {
 	if err := add("frames", "source,sink", "4"); err == nil || fixtureContent(t, path) != body {
 		t.Fatal("overwrote the existing pipeline")
 	}
-	putFixture(t, dir, "schema/templates/pipeline.proto.tmpl", "{{.Type}} {{range .Stages}}{{.Name}}/{{.Workers}} {{end}}")
+	putFixture(t, dir, ".sf/templates/proto/pipeline.proto.tmpl", "{{.Type}} {{range .Stages}}{{.Name}}/{{.Workers}} {{end}}")
 	if err := add("custom", "inspect,compute:3", "16"); err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestEmptyModelAndPipeline(t *testing.T) {
 		t.Fatal(got)
 	}
 	files, err := os.ReadDir(dir)
-	if err != nil || len(files) != 3 || files[0].Name() != "proto" || files[1].Name() != "schema" || files[2].Name() != "sf.yaml" {
+	if err != nil || len(files) != 3 || files[0].Name() != ".sf" || files[1].Name() != "proto" || files[2].Name() != "sf.yaml" {
 		t.Fatalf("polluted schema-only project: %v %v", files, err)
 	}
 }

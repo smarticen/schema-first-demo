@@ -348,7 +348,8 @@ message GovernanceIssue {
 message SchemaChange {
   string schema_id = 1;
   string title = 2;
-  // add, lazy, migrate, rebuild, archive, merge, delete or unchanged.
+  // add, lazy, migrate, rebuild, archive, merge, delete, unchanged, unresolved or obsolete.
+  // unresolved means a retirement decision is missing. obsolete removes a stale target without changing an earlier decision.
   string strategy = 3;
   repeated string warnings = 4;
   repeated string blocked_by = 5;

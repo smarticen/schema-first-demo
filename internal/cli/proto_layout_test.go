@@ -22,7 +22,7 @@ func TestApplicationSourceLayout(t *testing.T) {
 			if err := AddResource(root, "book", "title:string", true); err != nil {
 				t.Fatal(err)
 			}
-			for _, file := range []string{"api/book/v1/book.proto", "api/item/v1/item.proto", "third_party/errors/errors.proto", "third_party/sf/v1/options.proto", "third_party/sf/arch/v2/arch.proto"} {
+			for _, file := range []string{"api/book/v1/book.proto", "api/item/v1/item.proto", "third_party/errors/errors.proto", "third_party/sf/arch/v2/arch.proto"} {
 				if !fileExists(filepath.Join(root, "proto", file)) {
 					t.Errorf("missing proto/%s", file)
 				}
@@ -42,45 +42,49 @@ func TestApplicationSourceLayout(t *testing.T) {
 			if _, err := LoadConfig(root); err != nil {
 				t.Fatal(err)
 			}
-			path := putFixture(t, root, "api/old/v1/old.proto", "user edit")
-			if _, err := LoadConfig(root); err == nil || !strings.Contains(err.Error(), "mixed protobuf layouts") {
-				t.Fatalf("missed mixed schema: %v", err)
-			}
-			if fixtureContent(t, path) != "user edit" {
-				t.Fatal("changed a conflicting source")
-			}
 		})
 	}
 }
 
-func TestLegacyBufWorkspace(t *testing.T) {
-	if _, err := exec.LookPath("buf"); err != nil {
-		t.Skip("requires Buf")
+func TestEmptyApplicationPreservesOutput(t *testing.T) {
+	source, out := t.TempDir(), t.TempDir()
+	putFixture(t, source, "sf.yaml", "name: inventory\ntarget: typescript\n")
+	const file = "proto/api/echo/v1/echo.proto"
+	input := putFixture(t, source, file, rawService)
+	if err := syncModelInputs(source, out); err != nil {
+		t.Fatal(err)
 	}
-	for _, target := range []string{targetTypeScript, targetGo} {
-		t.Run(target, func(t *testing.T) {
-			dir := t.TempDir()
-			putFixture(t, dir, "api/x/v1/command.proto", "syntax = \"proto3\"; package x.v1; message Input {}")
-			cfg := &ProjectConfig{Name: "demo", GoModule: "example.com/demo", DB: dbNone, Target: target}
-			if target == targetGo {
-				if err := BootstrapSkeleton(dir, cfg); err != nil {
-					t.Fatal(err)
-				}
-				putFixture(t, dir, "internal/conf/conf.proto", "syntax = \"proto3\"; package kratos.api; message Bootstrap {}")
-			}
-			if err := prepareAPIWorkspace(dir, cfg.GoModule); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := compileDescriptors(dir, buildToolEnv(), filepath.Join(dir, "api.binpb")); err != nil {
-				t.Fatal(err)
-			}
-			if dirExists(filepath.Join(dir, "proto")) {
-				t.Fatal("mixed legacy and current sources")
-			}
-			if !fileExists(filepath.Join(dir, "third_party/sf/arch/v2/arch.proto")) {
-				t.Fatal("missing legacy imports")
-			}
-		})
+	if err := os.Remove(input); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"proto/conf", "proto/third_party", "proto/events", "src", "out", "node_modules"} {
+		putFixture(t, source, dir+"/example.proto", rawService)
+	}
+	if err := GenerateTo(source, out); err == nil || !strings.Contains(err.Error(), "empty model") {
+		t.Fatalf("expected empty model error: %v", err)
+	}
+	if fixtureContent(t, filepath.Join(out, file)) != rawService {
+		t.Fatal("removed output for an empty model")
+	}
+}
+
+func TestEmptyCRUDModelPreservesStandaloneAPI(t *testing.T) {
+	stage, app := t.TempDir(), t.TempDir()
+	const file = "echo/v1/echo.proto"
+	putFixture(t, stage, file, rawService)
+	if err := syncProtoTree(stage, app, standardProto.api, crudContracts); err != nil {
+		t.Fatal(err)
+	}
+	if err := expandCRUDModels(app, &ProjectConfig{}, nil); err == nil || !strings.Contains(err.Error(), "empty model") {
+		t.Fatalf("expected empty model error: %v", err)
+	}
+	path := filepath.Join(apiRoot(app), file)
+	if fixtureContent(t, path) != rawService {
+		t.Fatal("deleted the last generated contract")
+	}
+	putFixture(t, app, "proto/api/local/v1/keep.proto", "message Handwritten {}")
+	if err := expandCRUDModels(app, &ProjectConfig{}, nil); err != nil || fileExists(path) {
+		t.Fatalf("did not prune a removed model alongside a handwritten API: %v", err)
 	}
 }
 
@@ -98,8 +102,16 @@ func TestSchemaBreakingAndAccess(t *testing.T) {
 	api = strings.Replace(api, "package stock.v1;", `package stock.v1;
 import "shared/v1/price.proto";`, 1)
 	api = strings.Replace(api, "message Stock {", "message Stock { shared.v1.Price price = 3;", 1)
-	putFixture(t, app, "third_party/shared/v1/price.proto", `syntax = "proto3"; package shared.v1; message Price {}`)
-	putFixture(t, app, "schema/api/"+file, api)
+	putFixture(t, app, "proto/third_party/shared/v1/price.proto", `syntax = "proto3"; package shared.v1; message Price {}`)
+	putFixture(t, app, "proto/api/"+file, api)
+	// A separate plugin owns this input. Neither Buf baseline nor API
+	// generation may follow it as an application contract.
+	if err := os.MkdirAll(filepath.Join(app, "proto/events"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("external", filepath.Join(app, "proto/events/other.proto")); err != nil {
+		t.Fatal(err)
+	}
 	git := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", args...)
@@ -111,14 +123,8 @@ import "shared/v1/price.proto";`, 1)
 	git("init", "-q")
 	git("add", "account")
 	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "baseline")
-	if err := os.Rename(filepath.Join(app, "schema"), filepath.Join(app, "proto")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(filepath.Join(app, "third_party"), filepath.Join(app, "proto/third_party")); err != nil {
-		t.Fatal(err)
-	}
 	if err := lintProject(app, true, false); err != nil {
-		t.Fatalf("source move misdetected as an API break: %v", err)
+		t.Fatalf("unchanged model with a shared import failed: %v", err)
 	}
 	err := lintProject(app, false, true)
 	if err == nil || !strings.Contains(err.Error(), "MISSING_EXPLICIT_AUTH") || !strings.Contains(err.Error(), "WatchStock") || strings.Contains(err.Error(), "Snapshot") {
@@ -133,21 +139,5 @@ import "shared/v1/price.proto";`, 1)
 	}
 	if fileExists(filepath.Join(app, "buf.yaml")) || dirExists(filepath.Join(app, ".sf")) {
 		t.Fatal("altered model while linting")
-	}
-}
-
-func TestPluginOutputWithOnlyConfigurationContract(t *testing.T) {
-	root := t.TempDir()
-	putFixture(t, root, "proto/conf/conf.proto", "syntax = \"proto3\";")
-	putFixture(t, root, "api/book/v1/book.pb.go", "package book")
-	if protoPaths(root) != standardProto {
-		t.Fatal("generated Go bindings are not legacy API inputs")
-	}
-	if err := checkProtoLayout(root); err != nil {
-		t.Fatal(err)
-	}
-	putFixture(t, root, "api/book/v1/book.proto", "syntax = \"proto3\";")
-	if err := checkProtoLayout(root); err == nil {
-		t.Fatal("expected a mixed layout conflict")
 	}
 }

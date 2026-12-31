@@ -3,6 +3,7 @@
 package ingest
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -79,25 +80,24 @@ func (d *Document) validate() error {
 
 type Parser func(context.Context, string, []byte, *Document) error
 
-var supported = map[string]Parser{
-	".txt": plain, ".md": plain, ".markdown": plain,
-	".html": htmlPage, ".htm": htmlPage,
-	".csv": csvRows, ".tsv": csvRows, ".xlsx": spreadsheet,
-	".pdf": pdfDocument, ".pptx": office, ".docx": office,
-	".ppt": legacyOffice, ".doc": legacyOffice,
-	".png": imageFile, ".jpg": imageFile, ".jpeg": imageFile, ".gif": imageFile, ".webp": imageFile,
+// Only self-contained formats permit reuse on a match of the host bytes.
+// A Markdown or HTML reference may have changed independently.
+var formats = map[string]struct {
+	parse         Parser
+	selfContained bool
+}{
+	".txt": {plain, true}, ".md": {plain, false}, ".markdown": {plain, false},
+	".html": {htmlPage, false}, ".htm": {htmlPage, false},
+	".csv": {csvRows, true}, ".tsv": {csvRows, true}, ".xlsx": {spreadsheet, true},
+	".pdf": {pdfDocument, true}, ".pptx": {office, true}, ".docx": {office, true},
+	".ppt": {legacyOffice, true}, ".doc": {legacyOffice, true},
+	".png": {imageFile, true}, ".jpg": {imageFile, true}, ".jpeg": {imageFile, true},
+	".gif": {imageFile, true}, ".webp": {imageFile, true},
 }
 
-func Supported(name string) bool { return supported[strings.ToLower(filepath.Ext(name))] != nil }
-
-// SelfContained is an allowlist. For formats with external pictures the
-// host file alone cannot prove the identity of the rendered projection.
+func Supported(name string) bool { return formats[strings.ToLower(filepath.Ext(name))].parse != nil }
 func SelfContained(name string) bool {
-	switch strings.ToLower(filepath.Ext(name)) {
-	case ".txt", ".pdf", ".csv", ".tsv", ".xlsx", ".doc", ".docx", ".ppt", ".pptx", ".png", ".jpeg", ".jpg", ".gif", ".webp":
-		return true
-	}
-	return false
+	return formats[strings.ToLower(filepath.Ext(name))].selfContained
 }
 
 func Parse(ctx context.Context, name string, raw []byte) (*Document, error) {
@@ -111,7 +111,7 @@ func ParseAt(ctx context.Context, name string, raw []byte, origin string) (*Docu
 		return nil, errLimit
 	}
 	ext := strings.ToLower(filepath.Ext(name))
-	parser := supported[ext]
+	parser := formats[ext].parse
 	if parser == nil {
 		return nil, errors.New("尚不支持该文件格式")
 	}
@@ -162,10 +162,7 @@ func (d *Document) markdownMedia(text string) string {
 		lines[i] = inlineImage.ReplaceAllStringFunc(line, func(markup string) string {
 			parts := inlineImage.FindStringSubmatch(markup)
 			d.Images = append(d.Images, Picture{At: len(d.Parts) + 1, Line: i + 1, Caption: strings.TrimSpace(parts[1]), URL: parts[2]})
-			if parts[1] != "" {
-				return parts[1]
-			}
-			return "插图"
+			return cmp.Or(parts[1], "插图")
 		})
 	}
 	return strings.Join(lines, "\n")

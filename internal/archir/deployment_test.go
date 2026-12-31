@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
-	"schema-first-demo/gen/go/sf/v1"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
@@ -23,6 +22,31 @@ func deploymentFDS(units ...*v2.DeploymentUnitSpec) *descriptorpb.FileDescriptor
 			{Name: proto.String("Writer"), Options: new(descriptorpb.ServiceOptions)},
 		},
 	}}}
+}
+
+func TestCellIdentityAcrossPackages(t *testing.T) {
+	fds := deploymentFDS()
+	proto.SetExtension(fds.File[0].Service[1].Options, v2.E_Cell, &v2.CellOptions{CellId: "writer-id"})
+	want := map[string]string{"demo.Reader": "demo.Reader", "demo.Writer": "writer-id"}
+	check := func() {
+		t.Helper()
+		arch, err := Build(fds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, id := range want {
+			if cell := arch.CellByFullName[name]; cell == nil || cell.ID != id {
+				t.Fatalf("want %s with ID %q, got %+v", name, id, cell)
+			}
+		}
+	}
+	check()
+	fds.File = append(fds.File, &descriptorpb.FileDescriptorProto{
+		Name: proto.String("other.proto"), Package: proto.String("other"), Syntax: proto.String("proto3"),
+		Service: []*descriptorpb.ServiceDescriptorProto{{Name: proto.String("Reader")}},
+	})
+	want["other.Reader"] = "other.Reader"
+	check()
 }
 
 func TestDeploymentNamedRefsAndMembership(t *testing.T) {
@@ -66,29 +90,25 @@ func TestProjectLanguageFallback(t *testing.T) {
 func TestDeploymentConflicts(t *testing.T) {
 	single := &v2.DeploymentUnitSpec{Id: "app", Language: v2.TargetLanguage_TARGET_LANGUAGE_GO, LocalityZone: "az1", Cells: []string{"demo.Reader"}}
 	for _, tc := range []struct {
-		name   string
-		units  []*v2.DeploymentUnitSpec
-		cell   *v2.DeploymentSpec
-		legacy string
-		want   string
+		name  string
+		units []*v2.DeploymentUnitSpec
+		cell  *v2.DeploymentSpec
+		want  string
 	}{
-		{"unit without id", []*v2.DeploymentUnitSpec{{}}, nil, "", "invalid deployment unit id"},
-		{"duplicate unit", []*v2.DeploymentUnitSpec{single, {Id: "app"}}, nil, "", "duplicate deployment unit"},
-		{"unknown member", []*v2.DeploymentUnitSpec{{Id: "app", Cells: []string{"demo.Missing"}}}, nil, "", "unknown cell"},
-		{"duplicate member", []*v2.DeploymentUnitSpec{single, {Id: "web", Cells: []string{"demo.Reader"}}}, nil, "", "duplicate deployment membership"},
-		{"membership mismatch", []*v2.DeploymentUnitSpec{single}, &v2.DeploymentSpec{Unit: "api"}, "", "conflicting deployment units"},
-		{"language mismatch", []*v2.DeploymentUnitSpec{single}, &v2.DeploymentSpec{Language: v2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT}, "", "conflicting deployment languages"},
-		{"locality mismatch", []*v2.DeploymentUnitSpec{single}, &v2.DeploymentSpec{LocalityZone: "az2"}, "", "conflicting deployment zones"},
-		{"v1 mismatch", nil, &v2.DeploymentSpec{Unit: "web"}, "app", "conflicting deployment units"},
+		{"unit without id", []*v2.DeploymentUnitSpec{{}}, nil, "invalid deployment unit id"},
+		{"duplicate unit", []*v2.DeploymentUnitSpec{single, {Id: "app"}}, nil, "duplicate deployment unit"},
+		{"lowercase short name", []*v2.DeploymentUnitSpec{{Id: "app", Cells: []string{"reader"}}}, nil, "unknown cell"},
+		{"unknown member", []*v2.DeploymentUnitSpec{{Id: "app", Cells: []string{"demo.Missing"}}}, nil, "unknown cell"},
+		{"duplicate member", []*v2.DeploymentUnitSpec{single, {Id: "web", Cells: []string{"demo.Reader"}}}, nil, "duplicate deployment membership"},
+		{"membership mismatch", []*v2.DeploymentUnitSpec{single}, &v2.DeploymentSpec{Unit: "api"}, "conflicting deployment units"},
+		{"language mismatch", []*v2.DeploymentUnitSpec{single}, &v2.DeploymentSpec{Language: v2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT}, "conflicting deployment languages"},
+		{"locality mismatch", []*v2.DeploymentUnitSpec{single}, &v2.DeploymentSpec{LocalityZone: "az2"}, "conflicting deployment zones"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fds := deploymentFDS(tc.units...)
 			opts := fds.File[0].Service[0].Options
 			if tc.cell != nil {
 				proto.SetExtension(opts, v2.E_Cell, &v2.CellOptions{Deployment: tc.cell})
-			}
-			if tc.legacy != "" {
-				proto.SetExtension(opts, sfv1.E_Service, &sfv1.ServiceOptions{DeploymentUnit: tc.legacy})
 			}
 			if _, err := Build(fds); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("expected %q, got %v", tc.want, err)

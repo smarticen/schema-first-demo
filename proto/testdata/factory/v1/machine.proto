@@ -1,0 +1,78 @@
+syntax = "proto3";
+
+package factory.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/empty.proto";
+import "sf/arch/v2/arch.proto";
+
+option go_package = "example.org/factory/v1;factoryv1";
+
+message Calibration {
+  string plant_id = 1;
+  string machine_id = 2 [(google.api.field_behavior) = REQUIRED];
+  optional int32 offset = 3 [
+    json_name = "correction",
+    (buf.validate.field).required = true,
+    (buf.validate.field).int32.lte = 25
+  ];
+  string profile = 4 [
+    (buf.validate.field).string.in = "fine",
+    (buf.validate.field).string.in = "coarse"
+  ];
+  optional bool enabled = 5;
+  optional int64 cycles = 6;
+  string operator_email = 7 [(sf.arch.v2.field_contract).pii = true];
+  string serial = 8 [(google.api.field_behavior) = IMMUTABLE];
+  string report = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+  repeated string tags = 10;
+  oneof mode {
+    string protocol = 11;
+    bool automatic = 12;
+  }
+}
+
+message Result {
+  string receipt = 1;
+}
+
+message ResetRequest {
+  Calibration source = 1;
+}
+
+service MachineService {
+  rpc Status(google.protobuf.Empty) returns (Result) {
+    option (sf.arch.v2.port) = {
+      operation: {
+        kind: KIND_QUERY
+        view: "status"
+      }
+    };
+  }
+  rpc Calibrate(Calibration) returns (Result) {
+    option (sf.arch.v2.port) = {
+      policy: {
+        auth: {
+          scope_field: "plant_id"
+          permissions: ["machine:write"]
+        }
+      }
+      operation: {
+        kind: KIND_COMMAND
+        invalidates: ["status"]
+      }
+    };
+  }
+  rpc Reset(ResetRequest) returns (google.protobuf.Empty) {
+    option (sf.arch.v2.port) = {
+      policy: {
+        auth: {
+          scope_field: "source.plant_id"
+          permissions: ["machine:reset"]
+        }
+      }
+      operation: {kind: KIND_COMMAND}
+    };
+  }
+}

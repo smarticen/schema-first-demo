@@ -31,7 +31,7 @@ func {{.Name}}PrincipalFromContext(ctx {{ident "context" "Context"}}) ({{.Name}}
 // {{.Name}}AuthFunc authenticates a Kratos transport request.
 type {{.Name}}AuthFunc func(ctx {{ident "context" "Context"}}, headers {{ident "github.com/go-kratos/kratos/v3/transport" "Header"}}) ({{.Name}}Principal, error)
 
-// {{.Name}}MethodPolicy captures the declarative (sf.v1.method) policies for one RPC operation.
+// {{.Name}}MethodPolicy captures the declarative (sf.arch.v2.port) policies for one RPC operation.
 type {{.Name}}MethodPolicy struct {
 	Public                bool
 	Permissions           []string

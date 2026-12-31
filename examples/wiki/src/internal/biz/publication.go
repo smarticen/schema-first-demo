@@ -11,13 +11,14 @@ import (
 	gen "example.com/wiki/internal/biz"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 	queries "example.com/wiki/internal/queries"
+	"github.com/samber/lo"
 )
 
 func (work *Workspace) commit(ctx context.Context, run *Run, p *publicationPlan) error {
 	if err := p.persistTopics(ctx, work.store); err != nil {
 		return err
 	}
-	if err := ops.SpaceID(p.space).PublishFacts(ctx, work.store.Q(ctx), string(definitionJSON(p.ledger))); err != nil {
+	if err := ops.SpaceID(p.space).PublishFacts(ctx, work.store.Q(ctx), definitionText(p.ledger)); err != nil {
 		return err
 	}
 	if err := p.clearObsoleteRoutes(ctx, work.store); err != nil {
@@ -36,7 +37,10 @@ func (work *Workspace) commit(ctx context.Context, run *Run, p *publicationPlan)
 			return err
 		}
 	}
-	if err := work.commitIssues(ctx, p); err != nil {
+	if err := work.store.Q(ctx).ClearIssues(ctx, p.space); err != nil {
+		return err
+	}
+	if err := p.writeIssues(ctx, work.store, ""); err != nil {
 		return err
 	}
 	return work.publishDefinitions(ctx, p)
@@ -54,7 +58,7 @@ func (work *Workspace) publishDefinitions(ctx context.Context, p *publicationPla
 		return err
 	}
 	for id, t := range p.schema.queued {
-		if err := ops.SpaceID(p.space).SchemaID(id).PublishFrozen(ctx, work.store.Q(ctx), string(definitionJSON(t))); err != nil {
+		if err := ops.SpaceID(p.space).SchemaID(id).PublishFrozen(ctx, work.store.Q(ctx), definitionText(t)); err != nil {
 			return err
 		}
 	}
@@ -73,7 +77,8 @@ func (work *Workspace) retirePages(ctx context.Context, run *Run, p *publication
 		if err := work.logChange(ctx, old, run.ID, "", "retract", "页面退役或证据撤回"); err != nil {
 			return err
 		}
-		if p.redirects[key] == "" {
+		// Reserve even a retired key without a successor.
+		if !lo.HasKey(p.redirects, key) {
 			p.redirects[key] = ""
 		}
 		run.recordPageChange(old, nil)
@@ -109,12 +114,14 @@ func (work *Workspace) removeProjection(ctx context.Context, page *gen.WikiPage)
 	return work.pages.DeleteWikiPage(ctx, page.ID)
 }
 
-func (work *Workspace) commitIssues(ctx context.Context, p *publicationPlan) error {
-	if err := work.store.Q(ctx).ClearIssues(ctx, p.space); err != nil {
-		return err
-	}
+// A withdrawal replaces issues only on the affected page. A publication
+// replaces all issues, including those without an assigned page.
+func (p *publicationPlan) writeIssues(ctx context.Context, db gen.Statements, pageKey string) error {
 	for _, issue := range p.issues {
-		if err := storeIssue(ctx, work.store, p.space, issue); err != nil {
+		if pageKey != "" && issue.PageKey != pageKey {
+			continue
+		}
+		if err := storeIssue(ctx, db, p.space, issue); err != nil {
 			return err
 		}
 	}
@@ -122,15 +129,10 @@ func (work *Workspace) commitIssues(ctx context.Context, p *publicationPlan) err
 }
 
 func storeIssue(ctx context.Context, db gen.Statements, space string, issue *meta.GovernanceIssue) error {
-	return db.Q(ctx).AddIssue(ctx, queries.AddIssueParams{
-		SpaceID:  space,
-		Kind:     issue.Kind,
-		PageKey:  issue.PageKey,
-		SourceID: issue.SourceId,
-		SchemaID: issue.SchemaId,
-		Detail:   issue.Detail,
-		Evidence: string(definitionJSON(issue.Evidence)),
-	})
+	return ops.SpaceID(space).PageKey(issue.PageKey).
+		Detail(issue.Detail).Evidence(definitionText(issue.Evidence)).
+		Kind(issue.Kind).SchemaID(issue.SchemaId).SourceID(issue.SourceId).
+		AddIssue(ctx, db.Q(ctx))
 }
 
 // Routing selects a canonical identity before this decision. An event is an
@@ -140,12 +142,12 @@ func createPageVersion(pageID string) bool { return pageID == "" }
 func (work *Workspace) publishPage(ctx context.Context, run *Run, c *candidate) error {
 	page := c.previous
 	if !matchesPage(c.previous, c.page) {
-		pub := Publication{}
+		var id string
 		if page != nil {
-			pub.ID = page.ID.String()
+			id = page.ID.String()
 		}
 		var err error
-		if createPageVersion(pub.ID) {
+		if createPageVersion(id) {
 			page, err = work.pages.CreateWikiPage(ctx, c.page)
 		} else {
 			c.page.ID, c.page.Version = page.ID, page.Version
@@ -162,11 +164,9 @@ func (work *Workspace) publishPage(ctx context.Context, run *Run, c *candidate) 
 		}
 		run.recordPageChange(c.previous, page)
 	}
+	pub := Publication{ID: page.ID.String(), Version: page.Version, Schema: page.SchemaId, SchemaVersion: lo.FromPtr(c.schema).Version}
 	for _, doc := range c.documents {
-		pub := Publication{ID: page.ID.String(), Cursor: doc.snap.Cursor, Version: page.Version, Schema: page.SchemaId}
-		if c.schema != nil {
-			pub.SchemaVersion = c.schema.Version
-		}
+		pub.Cursor = doc.snap.Cursor
 		if pub != doc.previous {
 			if err := work.publishPointer(ctx, doc.snap, pub); err != nil {
 				return err
@@ -201,25 +201,15 @@ func indexPage(ctx context.Context, db gen.Statements, page *gen.WikiPage, entri
 		}
 		for _, ref := range e.Evidence {
 			id, version, anchor := splitRef(ref)
-			if err := db.Q(ctx).NewEvidence(ctx, queries.NewEvidenceParams{
-				SpaceID:  page.SpaceId,
-				PageKey:  page.PageKey,
-				EntryID:  e.Id,
-				SourceID: id,
-				Cursor:   version,
-				Anchor:   anchor,
-			}); err != nil {
+			if err := ops.SpaceID(page.SpaceId).PageKey(page.PageKey).
+				Anchor(anchor).Cursor(version).EntryID(e.Id).SourceID(id).
+				NewEvidence(ctx, db.Q(ctx)); err != nil {
 				return err
 			}
 		}
 	}
 	for _, link := range pageEdges(page, t) {
-		if err := db.Q(ctx).NewLink(ctx, queries.NewLinkParams{
-			SpaceID: page.SpaceId,
-			FromKey: link.From,
-			ToKey:   link.To,
-			Kind:    link.Kind,
-		}); err != nil {
+		if err := ops.SpaceID(page.SpaceId).FromKey(link.From).Kind(link.Kind).ToKey(link.To).NewLink(ctx, db.Q(ctx)); err != nil {
 			return err
 		}
 	}
@@ -232,10 +222,7 @@ func pageEdges(page *gen.WikiPage, t *blueprint) []Edge {
 		key, _, _ := strings.Cut(parts[1], "#")
 		edges = append(edges, Edge{page.PageKey, key, "inline"})
 	}
-	if t == nil {
-		return edges
-	}
-	for _, f := range t.Properties {
+	for _, f := range lo.FromPtr(t).Properties {
 		if propertyControl(f) != "relation" {
 			continue
 		}
@@ -247,14 +234,9 @@ func pageEdges(page *gen.WikiPage, t *blueprint) []Edge {
 }
 
 func (work *Workspace) logChange(ctx context.Context, page *gen.WikiPage, run, id, operation, reason string) error {
-	return work.store.Q(ctx).AddChange(ctx, queries.AddChangeParams{
-		SpaceID:   page.SpaceId,
-		RunID:     run,
-		PageKey:   page.PageKey,
-		EntryID:   id,
-		Operation: operation,
-		Reason:    reason,
-	})
+	return ops.SpaceID(page.SpaceId).PageKey(page.PageKey).
+		EntryID(id).Operation(operation).Reason(reason).RunID(run).
+		AddChange(ctx, work.store.Q(ctx))
 }
 
 func (work *Workspace) logChanges(ctx context.Context, run string, c *candidate) error {
@@ -268,7 +250,7 @@ func (work *Workspace) logChanges(ctx context.Context, run string, c *candidate)
 }
 
 func (work *Workspace) logEntryChanges(ctx context.Context, c *candidate, write func(string, string, string) error) error {
-	old := indexEntries(c.oldEntries)
+	old := lo.KeyBy(c.oldEntries, func(e *entry) string { return e.Id })
 	logged := false
 	for _, e := range c.entries {
 		prior := old[e.Id]
@@ -301,14 +283,6 @@ func (work *Workspace) logEntryChanges(ctx context.Context, c *candidate, write 
 	return nil
 }
 
-func indexEntries(entries []*entry) map[string]*entry {
-	old := map[string]*entry{}
-	for _, e := range entries {
-		old[e.Id] = e
-	}
-	return old
-}
-
 func changeReason(prior, e *entry) (string, string) {
 	if prior == nil {
 		return "add", "新增原稿证据"
@@ -330,18 +304,16 @@ func (work *Workspace) publishPointer(ctx context.Context, s Snapshot, pub Publi
 	if s.Route == "" {
 		return work.store.Publish(ctx, s.ID, pub)
 	}
-	return work.store.Q(ctx).PublishRoute(ctx, queries.PublishRouteParams{
-		SourceID:      s.ID,
-		RouteKey:      s.Route,
-		PageID:        pub.ID,
-		Cursor:        pub.Cursor,
-		PageVersion:   pub.Version,
-		SchemaID:      pub.Schema,
-		SchemaVersion: pub.SchemaVersion,
-	})
+	return ops.SourceID(s.ID).SchemaID(pub.Schema).
+		Cursor(pub.Cursor).PageID(pub.ID).PageVersion(pub.Version).
+		RouteKey(s.Route).SchemaVersion(pub.SchemaVersion).
+		PublishRoute(ctx, work.store.Q(ctx))
 }
 func (p *publicationPlan) clearObsoleteRoutes(ctx context.Context, db gen.Statements) error {
-	used := map[string]bool{}
+	if len(p.pointers) == 0 {
+		return nil
+	}
+	used := make(map[string]bool, len(p.pointers))
 	for _, c := range p.current {
 		for _, d := range c.documents {
 			used[d.snap.pointer()] = true

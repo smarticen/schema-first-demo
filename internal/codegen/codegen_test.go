@@ -3,24 +3,15 @@ package codegen
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
-	"schema-first-demo/internal/sfopts"
+	v2 "schema-first-demo/gen/go/sf/arch/v2"
 
-	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
-
-func wrapFieldOpt(body []byte) *descriptorpb.FieldOptions {
-	var b []byte
-	b = protowire.AppendTag(b, sfopts.ExtField, protowire.BytesType)
-	b = protowire.AppendBytes(b, body)
-	opts := &descriptorpb.FieldOptions{}
-	_ = proto.Unmarshal(b, opts)
-	return opts
-}
 
 func syntheticArticleFDS() *descriptorpb.FileDescriptorSet {
 	tsFile := &descriptorpb.FileDescriptorProto{
@@ -51,18 +42,10 @@ func syntheticArticleFDS() *descriptorpb.FileDescriptorSet {
 		MessageType: []*descriptorpb.DescriptorProto{{Name: proto.String("FieldMask")}},
 	}
 
-	// slug: unique, immutable, column="article_slug", index=true, filterable=true
-	var slugRaw []byte
-	slugRaw = protowire.AppendTag(slugRaw, 2, protowire.VarintType)
-	slugRaw = protowire.AppendVarint(slugRaw, 1) // filterable
-	slugRaw = protowire.AppendTag(slugRaw, 4, protowire.VarintType)
-	slugRaw = protowire.AppendVarint(slugRaw, 1) // immutable
-	slugRaw = protowire.AppendTag(slugRaw, 5, protowire.BytesType)
-	slugRaw = protowire.AppendString(slugRaw, "article_slug") // column
-	slugRaw = protowire.AppendTag(slugRaw, 7, protowire.VarintType)
-	slugRaw = protowire.AppendVarint(slugRaw, 1) // unique
-	slugRaw = protowire.AppendTag(slugRaw, 8, protowire.VarintType)
-	slugRaw = protowire.AppendVarint(slugRaw, 1) // index
+	slugOpts := new(descriptorpb.FieldOptions)
+	proto.SetExtension(slugOpts, v2.E_FieldContract, &v2.FieldContractOptions{
+		Filterable: true, Immutable: true, Column: "article_slug", Unique: true, Index: true,
+	})
 
 	errFile := &descriptorpb.FileDescriptorProto{
 		Name:    proto.String("article/v1/error_reason.proto"),
@@ -82,15 +65,8 @@ func syntheticArticleFDS() *descriptorpb.FileDescriptorSet {
 			},
 		},
 	}
-	// AuditService (internal: true)
-	var auditSvcRaw []byte
-	auditSvcRaw = protowire.AppendTag(auditSvcRaw, 7, protowire.VarintType)
-	auditSvcRaw = protowire.AppendVarint(auditSvcRaw, 1) // internal = true
-	var auditSvcWrap []byte
-	auditSvcWrap = protowire.AppendTag(auditSvcWrap, sfopts.ExtService, protowire.BytesType)
-	auditSvcWrap = protowire.AppendBytes(auditSvcWrap, auditSvcRaw)
-	auditSvcOpts := &descriptorpb.ServiceOptions{}
-	_ = proto.Unmarshal(auditSvcWrap, auditSvcOpts)
+	auditSvcOpts := new(descriptorpb.ServiceOptions)
+	proto.SetExtension(auditSvcOpts, v2.E_Cell, &v2.CellOptions{Internal: true})
 
 	auditFile := &descriptorpb.FileDescriptorProto{
 		Name:    proto.String("audit/v1/audit.proto"),
@@ -114,17 +90,15 @@ func syntheticArticleFDS() *descriptorpb.FileDescriptorSet {
 		},
 	}
 
-	// ArticleService depends_on: ["audit.v1.AuditService", "db:articles"]
-	var articleSvcRaw []byte
-	articleSvcRaw = protowire.AppendTag(articleSvcRaw, 5, protowire.BytesType)
-	articleSvcRaw = protowire.AppendString(articleSvcRaw, "audit.v1.AuditService")
-	articleSvcRaw = protowire.AppendTag(articleSvcRaw, 5, protowire.BytesType)
-	articleSvcRaw = protowire.AppendString(articleSvcRaw, "db:articles")
-	var articleSvcWrap []byte
-	articleSvcWrap = protowire.AppendTag(articleSvcWrap, sfopts.ExtService, protowire.BytesType)
-	articleSvcWrap = protowire.AppendBytes(articleSvcWrap, articleSvcRaw)
-	articleSvcOpts := &descriptorpb.ServiceOptions{}
-	_ = proto.Unmarshal(articleSvcWrap, articleSvcOpts)
+	articleSvcOpts := new(descriptorpb.ServiceOptions)
+	proto.SetExtension(articleSvcOpts, v2.E_Cell, &v2.CellOptions{
+		DependsOn: []string{"audit.v1.AuditService"},
+		State: &v2.StateSpec{
+			StateMessage: "article.v1.Article",
+			AccessMode:   v2.StateAccessMode_STATE_ACCESS_MODE_EXTERNAL_STORE,
+			Durability:   &v2.DurabilitySpec{StorageRef: "db:articles"},
+		},
+	})
 
 	articleFile := &descriptorpb.FileDescriptorProto{
 		Name:       proto.String("article/v1/article.proto"),
@@ -150,7 +124,7 @@ func syntheticArticleFDS() *descriptorpb.FileDescriptorSet {
 				Field: []*descriptorpb.FieldDescriptorProto{
 					{Name: proto.String("id"), Number: proto.Int32(1), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()},
 					{Name: proto.String("title"), Number: proto.Int32(2), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()},
-					{Name: proto.String("slug"), Number: proto.Int32(8), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Options: wrapFieldOpt(slugRaw)},
+					{Name: proto.String("slug"), Number: proto.Int32(8), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Options: slugOpts},
 					{Name: proto.String("published"), Number: proto.Int32(3), Type: descriptorpb.FieldDescriptorProto_TYPE_BOOL.Enum()},
 					{Name: proto.String("views"), Number: proto.Int32(4), Type: descriptorpb.FieldDescriptorProto_TYPE_INT64.Enum()},
 					{Name: proto.String("created_at"), Number: proto.Int32(5), Type: descriptorpb.FieldDescriptorProto_TYPE_MESSAGE.Enum(), TypeName: proto.String(".google.protobuf.Timestamp")},
@@ -222,16 +196,55 @@ func syntheticArticleFDS() *descriptorpb.FileDescriptorSet {
 	}
 }
 
+func TestValidateGoRejectsInvalidResourceNames(t *testing.T) {
+	for _, service := range []*ServiceModel{
+		{Resource: "Bad-Name", Slug: "valid"},
+		{Resource: "Valid", Slug: "../outside"},
+	} {
+		model := &ProjectModel{Services: []*ServiceModel{service}}
+		if err := model.ValidateGo(); err == nil || !strings.Contains(err.Error(), "invalid Go resource") {
+			t.Fatalf("resource %q, slug %q: %v", service.Resource, service.Slug, err)
+		}
+	}
+}
+
+func TestPortMetadataWithoutPolicy(t *testing.T) {
+	fds := syntheticArticleFDS()
+	article := fds.File[len(fds.File)-1]
+	article.MessageType = append(article.MessageType, &descriptorpb.DescriptorProto{Name: proto.String("Changed")})
+	for _, i := range []int{0, 3} {
+		opts := new(descriptorpb.MethodOptions)
+		proto.SetExtension(opts, v2.E_Port, &v2.PortOptions{
+			EmitsEvents: []string{"article.v1.Changed"},
+			Meta:        map[string]string{"owner": "catalog"},
+		})
+		article.Service[0].Method[i].Options = opts
+	}
+	model, err := ParseDescriptors(Options{}, fds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := model.PublicServices()[0]
+	if svc.HasPolicy || !svc.NeedsEventBus || !slices.Equal(svc.EmitsEvents, []string{"article.v1.Changed"}) {
+		t.Fatalf("policy=%v, event bus=%v, events=%v", svc.HasPolicy, svc.NeedsEventBus, svc.EmitsEvents)
+	}
+	for _, m := range []*MethodModel{svc.CreateMethod, svc.UpdateMethod} {
+		if m.Meta["owner"] != "catalog" || !slices.Equal(m.EmitsEvents, svc.EmitsEvents) {
+			t.Fatalf("missing port metadata for %s", m.GoName)
+		}
+	}
+}
+
 func TestGenerateAllLayersFieldOptionsOverridesAndCustomTemplates(t *testing.T) {
 	root := t.TempDir()
 	fds := syntheticArticleFDS()
 
 	// Template override for biz.go.tmpl
 	overrideDir := filepath.Join(root, ".sf", "templates")
-	if err := os.MkdirAll(overrideDir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(overrideDir, "go"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(overrideDir, "biz.go.tmpl"), []byte("package biz\n// CUSTOM_BIZ_OVERRIDE={{.Service.Resource}}\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(overrideDir, "go/biz.go.tmpl"), []byte("package biz\n// CUSTOM_BIZ_OVERRIDE={{.Service.Resource}}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -309,7 +322,7 @@ func TestGenerateAllLayersFieldOptionsOverridesAndCustomTemplates(t *testing.T) 
 	}
 
 	// Verify default biz.go.tmpl injects depends_on *AuditUsecase into ArticleUsecase
-	defaultBiz, err := RenderTemplate("", "biz.go.tmpl", serviceRenderCtx{
+	defaultBiz, err := RenderTemplate("", "go/biz.go.tmpl", serviceRenderCtx{
 		Project: &ProjectModel{GoModule: "example.com/demo"},
 		Service: func() *ServiceModel {
 			m, _ := ParseDescriptors(Options{GoModule: "example.com/demo", DB: "sqlite"}, fds)
@@ -350,7 +363,7 @@ func TestGenerateAllLayersFieldOptionsOverridesAndCustomTemplates(t *testing.T) 
 			artSvc = s
 		}
 	}
-	pgQ, err := RenderTemplate("", "sql_queries.sql.tmpl", serviceRenderCtx{Project: model, Service: artSvc, Dialect: "postgres"})
+	pgQ, err := RenderTemplate("", "sql/sql_queries.sql.tmpl", serviceRenderCtx{Project: model, Service: artSvc, Dialect: "postgres"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -383,52 +396,22 @@ func TestGenerateAllLayersFieldOptionsOverridesAndCustomTemplates(t *testing.T) 
 	}
 }
 
-func appendMapEntry(fieldNum protowire.Number, key, val string) []byte {
-	var entry []byte
-	entry = protowire.AppendTag(entry, 1, protowire.BytesType)
-	entry = protowire.AppendString(entry, key)
-	entry = protowire.AppendTag(entry, 2, protowire.BytesType)
-	entry = protowire.AppendString(entry, val)
-	var out []byte
-	out = protowire.AppendTag(out, fieldNum, protowire.BytesType)
-	out = protowire.AppendBytes(out, entry)
-	return out
-}
-
 func TestGenerateJSONOptionalScopeVersionTxEventsAndMeta(t *testing.T) {
 	root := t.TempDir()
 
-	// Build service option: resource{scope_field="space_id", version_field="version"}, meta={"tier":"core"}
-	var resRaw []byte
-	resRaw = protowire.AppendTag(resRaw, 5, protowire.BytesType)
-	resRaw = protowire.AppendString(resRaw, "space_id")
-	resRaw = protowire.AppendTag(resRaw, 6, protowire.BytesType)
-	resRaw = protowire.AppendString(resRaw, "version")
-	var svcRaw []byte
-	svcRaw = protowire.AppendTag(svcRaw, 4, protowire.BytesType)
-	svcRaw = protowire.AppendBytes(svcRaw, resRaw)
-	svcRaw = append(svcRaw, appendMapEntry(9, "tier", "core")...)
-	var svcWrap []byte
-	svcWrap = protowire.AppendTag(svcWrap, sfopts.ExtService, protowire.BytesType)
-	svcWrap = protowire.AppendBytes(svcWrap, svcRaw)
-	svcOpts := &descriptorpb.ServiceOptions{}
-	_ = proto.Unmarshal(svcWrap, svcOpts)
-
-	// Build method option: transaction="tx", emits_events=["doc.v1.Saved"], meta={"mcp_tool":"doc_create"}
-	var methRaw []byte
-	methRaw = protowire.AppendTag(methRaw, 7, protowire.BytesType)
-	methRaw = protowire.AppendString(methRaw, "tx")
-	methRaw = protowire.AppendTag(methRaw, 8, protowire.BytesType)
-	methRaw = protowire.AppendString(methRaw, "doc.v1.Saved")
-	methRaw = append(methRaw, appendMapEntry(9, "mcp_tool", "doc_create")...)
-	var methWrap []byte
-	methWrap = protowire.AppendTag(methWrap, sfopts.ExtMethod, protowire.BytesType)
-	methWrap = protowire.AppendBytes(methWrap, methRaw)
-	methOpts := &descriptorpb.MethodOptions{}
-	_ = proto.Unmarshal(methWrap, methOpts)
-
-	// Build field option: meta={"ui":"chips"}
-	fldOpts := wrapFieldOpt(appendMapEntry(10, "ui", "chips"))
+	svcOpts := new(descriptorpb.ServiceOptions)
+	proto.SetExtension(svcOpts, v2.E_Cell, &v2.CellOptions{
+		State: &v2.StateSpec{ScopeField: "space_id", VersionField: "version"},
+		Meta:  map[string]string{"tier": "core"},
+	})
+	methOpts := new(descriptorpb.MethodOptions)
+	proto.SetExtension(methOpts, v2.E_Port, &v2.PortOptions{
+		Policy:      &v2.PolicySpec{Transaction: "tx"},
+		EmitsEvents: []string{"doc.v1.Saved"},
+		Meta:        map[string]string{"mcp_tool": "doc_create"},
+	})
+	fldOpts := new(descriptorpb.FieldOptions)
+	proto.SetExtension(fldOpts, v2.E_FieldContract, &v2.FieldContractOptions{Meta: map[string]string{"ui": "chips"}})
 
 	tsFile := &descriptorpb.FileDescriptorProto{
 		Name:        proto.String("google/protobuf/timestamp.proto"),
@@ -582,12 +565,12 @@ func TestGenerateJSONOptionalScopeVersionTxEventsAndMeta(t *testing.T) {
 	}
 
 	mustContain("internal/data/sql/queries/doc.sql", "version = version + 1", "AND version = ?")
-	mustContain("internal/biz/doc.go", "tx     Transaction", "events *EventBus", "[]string", "map[string]string", "json.RawMessage")
+	mustContain("internal/biz/doc.go", "type DocRepo interface {\n\tTransaction", "func NewDocUsecase(repo DocRepo, events *EventBus)", "return uc.repo.InTx(ctx, fn)", "events *EventBus", "[]string", "map[string]string", "json.RawMessage")
 	mustContain("internal/data/doc.go", "r.data.Q(ctx)", "r.data.QueryContext(", "po.SpaceID", "SpaceID:   item.SpaceId", "decodeJSON(", "encodeJSONText(", "VERSION_CONFLICT", `"space_id = ?"`)
 	mustContain("internal/data/aip_sql_gen.go", "func encodeJSONText(", "func encodeJSONBytes(", "func decodeJSON(")
 	mustContain("internal/service/doc.go", "ptrDoc(", "biz.ListScope(\"space_id\"", "marshalDocProtoMsg(", "unmarshalDocProtoMsg(", "marshalDocProtoSlice(", "unmarshalDocProtoSlice[docv1.PropDef]", "current.Version = v")
 	mustContain("internal/data/doc_test.go", "PRAGMA foreign_keys = OFF", "kratoserrors.IsConflict(err)", "biz.ListScope(\"space_id\"")
-	mustContain("internal/service/doc_test.go", "biz.NewDocUsecase(&fakeDocRepo{items: map[uuid.UUID]*biz.Doc{}}, nil, nil)", "VERSION_CONFLICT")
+	mustContain("internal/service/doc_test.go", "func (r *fakeDocRepo) InTx(", "biz.NewDocUsecase(&fakeDocRepo{items: map[uuid.UUID]*biz.Doc{}}, nil)", "VERSION_CONFLICT")
 	mustContain("gen/meta/meta.txt", "svc=core", "tool=doc_create", "ui=chips")
 
 	// Also ensure postgres JSON helpers render $1 / encodeJSONBytes / $2 numbering cleanly.
@@ -595,11 +578,11 @@ func TestGenerateJSONOptionalScopeVersionTxEventsAndMeta(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pgData, err := RenderTemplate("", "data.go.tmpl", serviceRenderCtx{Project: model, Service: model.Services[0], Dialect: "postgres"})
+	pgData, err := RenderTemplate("", "go/data.go.tmpl", serviceRenderCtx{Project: model, Service: model.Services[0], Dialect: "postgres"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"encodeJSONBytes(item.Tags, \"[]\")", "encodeJSONBytes(item.MetaInfo, \"{}\")", "encodeJSONBytes(item.Props, \"[]\")", `"space_id = $1"`} {
+	for _, want := range []string{"return r.data.InTx(ctx, fn)", "encodeJSONBytes(item.Tags, \"[]\")", "encodeJSONBytes(item.MetaInfo, \"{}\")", "encodeJSONBytes(item.Props, \"[]\")", `"space_id = $1"`} {
 		if !strings.Contains(string(pgData), want) {
 			t.Errorf("postgres data.go.tmpl missing %q:\n%s", want, string(pgData))
 		}

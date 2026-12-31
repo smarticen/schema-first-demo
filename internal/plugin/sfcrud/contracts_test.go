@@ -13,9 +13,12 @@ import (
 
 func TestEditableAndGeneratedContracts(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "proto"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	for file, data := range map[string]string{
-		"resource.proto.tmpl":       "{{.Type}} {{.Collection}}",
-		"resource_error.proto.tmpl": "{{.Table}}",
+		"proto/resource.proto.tmpl":       "{{.Type}} {{.Collection}}",
+		"proto/resource_error.proto.tmpl": "{{.Table}}",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0600); err != nil {
 			t.Fatal(err)
@@ -44,7 +47,7 @@ func TestEditableAndGeneratedContracts(t *testing.T) {
 		}
 	}
 	// An existing application error enum also makes its template irrelevant.
-	if err = os.WriteFile(filepath.Join(dir, "resource_error.proto.tmpl"), []byte("{{"), 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(dir, "proto/resource_error.proto.tmpl"), []byte("{{"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	files, err = RenderContracts(spec, dir, func(path string) bool { return path == "stock_entry/v1/error_reason.proto" })

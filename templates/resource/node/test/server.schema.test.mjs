@@ -11,7 +11,6 @@ import { tables } from "../.build/server/gen/resource_sql.js";
 import { openResource } from "../.build/server/resource.js";
 import { standalone as resource } from "./fixtures.mjs";
 
-const { schema: ResourceSchema } = resource;
 const { storage } = tables.get(resource.table);
 
 // Each pair has the same SQLite column definition but different wire semantics.
@@ -27,13 +26,13 @@ const alternate = {
   double: "float",
 };
 
-test("SQLite records column semantics atomically and requires explicit migration of legacy data", async (t) => {
+test("SQLite initializes atomically and rejects missing or conflicting type metadata", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "sf-types-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const database = join(dir, "records.db");
   const ctx = { signal: new AbortController().signal, values: createContextValues() };
   async function withStore(operation) {
-    const store = await openResource(`sqlite:${database}`, ResourceSchema);
+    const store = await openResource(`sqlite:${database}`, resource.schema);
     try {
       return await operation(store);
     } finally {
@@ -42,7 +41,7 @@ test("SQLite records column semantics atomically and requires explicit migration
   }
 
   const attempts = await Promise.allSettled(
-    Array.from({ length: 3 }, () => withStore((store) => store.create(ctx, create(ResourceSchema)))),
+    Array.from({ length: 3 }, () => withStore((store) => store.create(ctx, create(resource.schema)))),
   );
   const records = [];
   for (const attempt of attempts) {
@@ -71,17 +70,22 @@ test("SQLite records column semantics atomically and requires explicit migration
     await assert.rejects(reopen(), /Protobuf schema mismatch/);
     assert.equal(read(), previous);
 
-    db.exec("DROP TABLE __sf_resource_types");
+    db.exec("ALTER TABLE __sf_resource_types RENAME TO saved_types");
     await assert.rejects(reopen(), /Stored types: missing/);
     const sql = execFileSync(process.execPath, [".build/server/schema.js"], { encoding: "utf8" });
     assert.equal(
       db.prepare("SELECT 1 FROM sqlite_schema WHERE name = '__sf_resource_types'").get(),
       undefined,
     );
-    db.exec(`BEGIN IMMEDIATE;\n${sql}\nCOMMIT;`);
+    db.exec("ALTER TABLE saved_types RENAME TO __sf_resource_types");
+    assert.throws(() => db.exec(sql), /UNIQUE constraint/);
+    assert.equal(read(), previous);
+    const restored = db
+      .prepare("UPDATE __sf_resource_types SET field_types = ? WHERE table_name = ? AND field_types = ?")
+      .run(expected, resource.table, previous);
+    assert.equal(restored.changes, 1);
     assert.equal(read(), expected);
     assert.deepEqual(await reopen(), records[0]);
-    assert.throws(() => db.exec(sql), /UNIQUE constraint/);
     const uniqueIndex = [...tables.values()].flatMap(({ uniqueIndexes }) => uniqueIndexes)[0];
     if (uniqueIndex) {
       db.exec(`DROP INDEX "${uniqueIndex.name}"`);

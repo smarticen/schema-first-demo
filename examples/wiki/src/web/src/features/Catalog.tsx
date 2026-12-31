@@ -1,3 +1,4 @@
+import { ui } from "@gen/pages/actions";
 import { AddRow, RemoveRow } from "../components/controls";
 import { useId, useLayoutEffect, useState } from "react";
 import { X } from "lucide-react";
@@ -142,18 +143,12 @@ export function Catalog({ value, onChange, aliases = false }: CatalogProps) {
     <div className="catalog" role="group" aria-label={label}>
       <div className="bar">
         <span>{label}</span>
-        <button
-          type="button"
-          className="plain-action secondary"
-          onClick={() => {
-            warn("");
-            setBulk(!bulk);
-            if (bulk) go(0);
-            else setFocus(id);
-          }}
-        >
-          {bulk ? "逐项编辑" : "批量编辑"}
-        </button>
+        {ui.secondary(bulk ? "逐项编辑" : "批量编辑", () => {
+          warn("");
+          setBulk(!bulk);
+          if (bulk) go(0);
+          else setFocus(id);
+        })}
       </div>
       {bulk ? (
         <>
@@ -176,7 +171,7 @@ export function Catalog({ value, onChange, aliases = false }: CatalogProps) {
         <>
           {page.controls}
           {page.entries.map(({ value: row, index: i }) => (
-            <div className="catalog-row" key={i}>
+            <div className="rule-top py-inset" key={i}>
               {field(i, 0)}
               {row.length > 1 && (
                 <div className="catalog-aliases">

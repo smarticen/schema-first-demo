@@ -6,7 +6,6 @@ import (
 
 	kerrors "schema-first-demo/gen/go/errors"
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
-	sfv1 "schema-first-demo/gen/go/sf/v1"
 
 	"google.golang.org/protobuf/compiler/protogen"
 	"google.golang.org/protobuf/proto"
@@ -17,19 +16,20 @@ import (
 func TestGenerateErrorMetadataHelpers(t *testing.T) {
 	officialOpts := &descriptorpb.EnumValueOptions{}
 	proto.SetExtension(officialOpts, kerrors.E_Code, int32(409))
-	proto.SetExtension(officialOpts, sfv1.E_Error, &sfv1.ErrorOptions{
+	proto.SetExtension(officialOpts, v2.E_ErrorContract, &v2.ErrorContractOptions{
 		Message:   "already exists",
 		Retryable: true,
 		I18NKey:   "err.todo.exists",
 	})
-	legacyOpts := &descriptorpb.EnumValueOptions{}
-	proto.SetExtension(legacyOpts, sfv1.E_Error, &sfv1.ErrorOptions{
-		HttpStatus: 429,
+	quotaOpts := &descriptorpb.EnumValueOptions{}
+	proto.SetExtension(quotaOpts, v2.E_ErrorContract, &v2.ErrorContractOptions{
+		StatusCode: 429,
+		FaultClass: v2.FaultClass_FAULT_CLASS_TRANSIENT,
 		Message:    "quota exceeded",
 		Retryable:  true,
 		I18NKey:    "err.todo.quota",
 	})
-	proto.SetExtension(legacyOpts, v2.E_ErrorContract, &v2.ErrorContractOptions{FaultClass: v2.FaultClass_FAULT_CLASS_TRANSIENT})
+
 	bare := new(descriptorpb.EnumValueOptions)
 	proto.SetExtension(bare, kerrors.E_Code, int32(403))
 	faultOnly := new(descriptorpb.EnumValueOptions)
@@ -49,7 +49,7 @@ func TestGenerateErrorMetadataHelpers(t *testing.T) {
 				Value: []*descriptorpb.EnumValueDescriptorProto{
 					{Name: proto.String("TODO_UNSPECIFIED"), Number: proto.Int32(0)},
 					{Name: proto.String("TODO_CONFLICT"), Number: proto.Int32(1), Options: officialOpts},
-					{Name: proto.String("TODO_QUOTA_EXCEEDED"), Number: proto.Int32(2), Options: legacyOpts},
+					{Name: proto.String("TODO_QUOTA_EXCEEDED"), Number: proto.Int32(2), Options: quotaOpts},
 					{Name: proto.String("TODO_RESTART"), Number: proto.Int32(3), Options: faultOnly},
 					{Name: proto.String("TODO_DENIED"), Number: proto.Int32(4), Options: bare},
 				},

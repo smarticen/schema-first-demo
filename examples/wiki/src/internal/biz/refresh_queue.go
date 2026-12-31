@@ -6,7 +6,6 @@ import (
 	"time"
 
 	ops "example.com/wiki/gen/operations"
-	queries "example.com/wiki/internal/queries"
 	"github.com/google/uuid"
 )
 
@@ -16,7 +15,7 @@ func (work *Workspace) acquire(space string) (*refreshLease, bool) {
 	if previous := work.active[space]; previous != nil {
 		return previous, false
 	}
-	lease := newLease()
+	lease := &refreshLease{id: uuid.NewString(), receipt: newReceipt()}
 	work.active[space] = lease
 	return lease, true
 }
@@ -41,27 +40,19 @@ func (work *Workspace) queueRefresh(ctx context.Context, lease *refreshLease, sp
 		return Run{}, false, nil
 	}
 	if lease.queued == nil {
-		run := Run{ID: uuid.NewString(), Space: space, Started: time.Now(), State: "running", Phase: "queued"}
-		if err := work.reserveFollowUp(ctx, run); err != nil {
+		run, err := work.admitRun(ctx, Run{ID: uuid.NewString(), Space: space}, "queued")
+		if err != nil {
 			return Run{}, false, err
 		}
-		lease.queued = &refreshRequest{reserved: run}
+		lease.queued = &refreshJob{lease: lease, run: run}
 	} else if err := work.recheck(ctx, space); err != nil {
 		return Run{}, false, err
 	}
 	lease.request(ctx, full, ids)
-	return lease.queued.reserved, true, nil
+	return lease.queued.run, true, nil
 }
 
-// Persist the receipt, never the issuer's credentials. After a process
-// restart the receipt becomes a retry under a new, current grant.
-func (work *Workspace) reserveFollowUp(ctx context.Context, run Run) error {
-	return work.withSpaceGrant(ctx, run.Space, func(ctx context.Context) error {
-		return work.store.Record(ctx, run, nil)
-	})
-}
-
-func (work *Workspace) advance(space string, lease *refreshLease) *refreshRequest {
+func (work *Workspace) advance(space string, lease *refreshLease) *refreshJob {
 	lease.gate.Lock()
 	defer lease.gate.Unlock()
 	next := lease.queued
@@ -69,8 +60,8 @@ func (work *Workspace) advance(space string, lease *refreshLease) *refreshReques
 		work.release(space, lease)
 		return nil
 	}
-	lease.id = next.reserved.ID
-	lease.receipt = &runReceipt{ready: make(chan struct{})}
+	lease.id = next.run.ID
+	lease.receipt = newReceipt()
 	lease.queued = nil
 	return next
 }
@@ -85,12 +76,8 @@ func (work *Workspace) abandonRun(run Run, reason string) {
 		if err := space.EndPublication(ctx, q, run.ID); err != nil {
 			return err
 		}
-		return q.AbandonRun(ctx, queries.AbandonRunParams{
-			FinishedAt:   time.Now().UTC().Format(runClock),
-			ErrorSummary: reason,
-			ID:           run.ID,
-			SpaceID:      run.Space,
-		})
+		return space.ID(run.ID).
+			ErrorSummary(reason).FinishedAt(time.Now().UTC().Format(runClock)).AbandonRun(ctx, q)
 	})
 	if err != nil {
 		slog.Error("refresh requires recovery", "space", run.Space, "run", run.ID, "err", err)
@@ -106,6 +93,6 @@ func (work *Workspace) abandonLease(space string, lease *refreshLease) {
 	const why = "本次更新执行中断，请核对更新记录并重试。"
 	work.abandonRun(Run{ID: lease.id, Space: space}, why)
 	if lease.queued != nil {
-		work.abandonRun(lease.queued.reserved, why)
+		work.abandonRun(lease.queued.run, why)
 	}
 }

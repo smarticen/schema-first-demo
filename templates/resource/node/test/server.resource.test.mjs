@@ -14,7 +14,6 @@ import { deadlineKey } from "../.build/server/policy.js";
 import { openResource } from "../.build/server/resource.js";
 import { example, instant, standalone as resource, sample } from "./fixtures.mjs";
 
-const { schema: ResourceSchema, client: resourceClient } = resource;
 const input = example(resource);
 const values = {
   string: "O'Hare",
@@ -27,7 +26,7 @@ const values = {
   double: -0.125,
   timestamp: fromJson(TimestampSchema, instant),
 };
-const defaults = create(ResourceSchema);
+const defaults = create(resource.schema);
 const auth = { headers: { authorization: "Bearer test" } };
 
 function context() {
@@ -45,7 +44,7 @@ test("Connect enforces access and idempotency, preserves disjoint patches and hi
   });
   t.after(app.close);
   const baseUrl = `http://127.0.0.1:${app.port}/rpc`;
-  const api = resourceClient(createConnectTransport({ baseUrl, httpVersion: "1.1" }));
+  const api = resource.client(createConnectTransport({ baseUrl, httpVersion: "1.1" }));
   await assert.rejects(api.list(), { code: Code.Unauthenticated });
   assert.equal((await api.list("", auth)).items.length, 0);
 
@@ -81,7 +80,7 @@ test("SQLite validates pagination and deadlines, drains writes and rejects schem
   const dir = await mkdtemp(join(tmpdir(), "sf-resource-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const database = join(dir, "records.db");
-  const records = await openResource(`sqlite:${database}`, ResourceSchema);
+  const records = await openResource(`sqlite:${database}`, resource.schema);
   const ctx = context();
   const request = { pageSize: 1, pageToken: "", orderBy: "id", filter: "" };
   let retained;
@@ -89,7 +88,7 @@ test("SQLite validates pagination and deadlines, drains writes and rejects schem
     const expired = context();
     expired.values.set(deadlineKey, Date.now() - 1);
     await assert.rejects(records.create(expired, defaults), { code: Code.DeadlineExceeded });
-    const populated = await records.create(ctx, create(ResourceSchema, example(resource, values)));
+    const populated = await records.create(ctx, create(resource.schema, example(resource, values)));
     await records.create(ctx, defaults);
     for (const f of resource.fields) {
       if (f.outputOnly || f.reference) continue;
@@ -141,7 +140,7 @@ test("SQLite validates pagination and deadlines, drains writes and rejects schem
     await records.close();
   }
 
-  const reopened = await openResource(`sqlite:${database}`, ResourceSchema);
+  const reopened = await openResource(`sqlite:${database}`, resource.schema);
   try {
     const result = await reopened.list(ctx, request);
     assert.equal(result.rows[0].id, retained);
@@ -155,5 +154,5 @@ test("SQLite validates pagination and deadlines, drains writes and rejects schem
   } finally {
     db.close();
   }
-  await assert.rejects(openResource(`sqlite:${database}`, ResourceSchema), /schema mismatch/);
+  await assert.rejects(openResource(`sqlite:${database}`, resource.schema), /schema mismatch/);
 });
