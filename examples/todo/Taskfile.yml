@@ -1,101 +1,128 @@
 version: "3"
 
-vars:
-  SF_DEFAULT:
-    sh: |
-      if [ -f ../../cmd/sf/main.go ] && [ -f ../../proto/sf/arch/v2/arch.proto ]; then
-        echo 'go run ../../cmd/sf'
-      else
-        echo sf
-      fi
-
 tasks:
   default:
+    cmds: [task --list]
+
+  tools:
+    desc: 安装 Buf 使用的 Go 插件与 Wire
     cmds:
-      - task --list
+      - go install github.com/google/wire/cmd/wire@v0.7.0
+      - go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+      - go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
+      - go install github.com/go-kratos/kratos/cmd/protoc-gen-go-http/v3@v3.0.0-20261123032133-56cfd65deee9
+      - go install github.com/go-kratos/kratos/cmd/protoc-gen-go-errors/v3@v3.0.0-20261123032133-56cfd65deee9
+      - go install github.com/google/gnostic/cmd/protoc-gen-openapi@v0.7.1
+
+  deps:
+    desc: 按锁文件安装前端依赖
+    dir: apps/web
+    status:
+      - test -x node_modules/.bin/protoc-gen-es && test -x node_modules/.bin/protoc-gen-connect-query && test -x node_modules/.bin/vite
+      - test -f node_modules/.package-lock.json && ! test package.json -nt node_modules/.package-lock.json && ! test package-lock.json -nt node_modules/.package-lock.json
+    cmds:
+      - npm ci --include=dev --ignore-scripts --no-fund --no-audit
+
+  api:
+    desc: 从服务和配置契约生成 Go、TypeScript 绑定和 OpenAPI
+    deps: [deps]
+    cmds:
+      - buf generate
+      - buf generate --template buf.gen.conf.yaml
+
+  sql:
+    desc: 根据迁移和查询生成数据库访问方法
+    cmds:
+      - cd apps/api && sqlc generate
+
+  wire:
+    desc: 更新服务启动时的依赖注入
+    cmds:
+      - cd apps/api && wire ./internal/bootstrap
+
+  generate:code:
+    desc: 按输入更新契约绑定和查询
+    cmds:
+      - task: api
+      - task: sql
 
   generate:
-    vars: &sf
-      SF_CMD: '{{if .SF_BIN}}{{.SF_BIN | shellQuote}}{{else}}{{.SF_DEFAULT}}{{end}}'
-    desc: 生成 Go 模块和 TypeScript 客户端，检查并构建页面
+    desc: 更新生成文件并构建前端
     cmds:
-      - |
-        if [ -f ../../cmd/protoc-gen-sf-app/main.go ] && [ -z {{.SF_BIN | default "" | shellQuote}} ]; then
-          if [ -e out/todo/data/todo.db ]; then
-            echo "请先备份 out/todo/data/todo.db 并恢复到 data/todo.db，再重新生成。" >&2
-            exit 1
-          fi
-          npm ci --include=dev --ignore-scripts --no-fund --no-audit
-          cd ../..
-          buf generate --config examples/todo/buf.app.yaml --template examples/todo/buf.gen.yaml
-        else
-          {{.SF_CMD}} generate
-        fi
-      - npm run check
-      - npm run build
+      - task: generate:code
+      - task: check:web
+      - task: web:bundle
 
-  dev:
-    vars: *sf
-    desc: 生成代码、迁移数据库并启动前后端 http://localhost:8000
+  check:go:
+    desc: 运行 Go 包测试，可在 -- 后指定包和参数
     cmds:
-      - '{{.SF_CMD}} dev'
+      - go -C apps/api test{{range .CLI_ARGS_LIST}} {{. | shellQuote}}{{else}} ./internal/...{{end}}
 
-  lint:
-    vars: *sf
-    desc: 检查契约、迁移与分层
+  check:web:
+    desc: 检查页面与客户端类型
+    deps: [deps]
     cmds:
-      - '{{.SF_CMD}} lint --strict-auth'
+      - npm --prefix apps/web run check
 
-  verify:
-    desc: 本地检查契约、前端与业务单元测试，超时失败
+  web:bundle:
+    internal: true
+    deps: [deps]
     cmds:
-      - |
-        timeout -k 5s 590s sh -ec '
-          stamp=out/todo/.sf/app.json
-          if [ ! -f "$stamp" ] || [ ! -x node_modules/.bin/tsc ] ||
-             [ ! -f node_modules/.package-lock.json ] ||
-             [ package.json -nt node_modules/.package-lock.json ] ||
-             [ package-lock.json -nt node_modules/.package-lock.json ] ||
-             [ -n "$(find proto schema sf.yaml buf.app.yaml buf.gen.yaml -type f -newer "$stamp" -print -quit)" ]; then
-            task generate
-          else
-            npm run check
-            npm run build
-          fi
-          task lint
-          go -C out/todo test ./...
-          go -C src test ./cmd/... ./internal/...
-        '
-
-  verify:ci:
-    vars: *sf
-    desc: 在应用目录完成生成、检查、测试和编译
-    cmds:
-      - '{{.SF_CMD}} verify --strict-tools --strict-auth --out out/todo'
+      - npm --prefix apps/web run build -- --outDir ../api/cmd/server/dist --emptyOutDir
 
   build:
-    desc: 编译 Todo 服务到 bin/
-    deps: [generate]
+    desc: 构建内嵌网页的 Todo 服务
     cmds:
-      - go -C src build -o ../bin/ ./cmd/server
+      - task: web:bundle
+      - go -C apps/api build -tags embed_web -o ../../bin/ ./cmd/server
 
-  docs:build:
-    vars: *sf
-    desc: 独立构建文档站到 out/todo-docs
+  migrate:
+    desc: 将 Atlas 迁移应用到选定的开发库
     cmds:
-      - '{{.SF_CMD}} docs build'
+      - |
+        set -eu
+        db="${KRATOS_DATABASE_SOURCE:-./data/todo.db}"
+        mkdir -p "$(dirname "$db")"
+        atlas migrate apply --dir file://apps/api/schema/sql/migrations --url "sqlite://$db?_fk=1"
 
-  docs:dev:
-    desc: 构建文档并启动 http://127.0.0.1:8081
-    deps: [docs:build]
+  dev:
+    desc: 一起启动 Todo API 和网页
     cmds:
-      - ./out/todo-docs/docs{{if eq OS "windows"}}.exe{{end}} -addr 127.0.0.1:8081
+      - task: build
+      - task: serve
+        vars: {SERVER: ./bin/server}
 
-  docs:open:
-    desc: 构建文档服务并在默认浏览器打开 http://127.0.0.1:8081/
-    deps: [docs:build]
+  dev:api:
+    desc: 单独启动 Todo API
     cmds:
-      - cmd: powershell.exe -NoProfile -Command "$p = Start-Process -FilePath './out/todo-docs/docs.exe' -ArgumentList '-addr','127.0.0.1:8081' -PassThru -WindowStyle Hidden; Start-Sleep -Milliseconds 800; Start-Process 'http://127.0.0.1:8081/'; Wait-Process -Id $p.Id"
-        platforms: [windows]
-      - cmd: (sleep 1; (open http://127.0.0.1:8081/ || xdg-open http://127.0.0.1:8081/)) >/dev/null 2>&1 & ./out/todo-docs/docs -addr 127.0.0.1:8081
-        platforms: [darwin, linux]
+      - go -C apps/api build -o ../../bin/api/ ./cmd/server
+      - task: serve
+        vars: {SERVER: ./bin/api/server}
+
+  dev:web:
+    desc: 启动 Vite 开发服务器，代理请求到本机 API
+    deps: [deps]
+    cmds:
+      - npm --prefix apps/web run dev
+
+  serve:
+    internal: true
+    env:
+      TODO_DEV_LOCAL: "1"
+    cmds:
+      - task: migrate
+      - '{{.SERVER}} -conf ./apps/api/configs'
+
+  lint:
+    desc: 检查服务契约与 Go 源码
+    cmds:
+      - buf lint
+      - go -C apps/api vet ./internal/...
+
+  verify:
+    desc: 更新绑定并检查应用、构建服务
+    cmds:
+      - task: generate
+      - task: lint
+      - go -C apps/api test -timeout 30m ./...
+      - go -C apps/api build -tags embed_web -o ../../bin/ ./cmd/server

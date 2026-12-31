@@ -1,3 +1,0 @@
-application: Application
-hooks: [BeforeCreateTodo, AfterCreateTodo, BeforeUpdateTodo]
-principal: Principal
