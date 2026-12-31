@@ -1,0 +1,7 @@
+package wikirules
+
+import wiki "example.com/wiki/internal/domain/contracts/wiki_page"
+
+func DirectoryVersion(item *wiki.LibraryItem) [{{len .Data.directory_version}}]string {
+	return [...]string{ {{range .Data.directory_version}}item.{{.}}, {{end}} }
+}

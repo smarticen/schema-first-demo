@@ -1,0 +1,19 @@
+package connector
+
+import "context"
+
+// {{pascal .Name}} uses the connection and scope selected in Open.
+type {{pascal .Name}} struct {
+	client *client
+	root   string
+}
+
+var _ Connector = (*{{pascal .Name}})(nil)
+
+func (c *{{pascal .Name}}) Walk(ctx context.Context, config map[string]string, sink Sink) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Return success only after the entire authorized source was traversed.
+	return ErrIncomplete
+}

@@ -1,6 +1,6 @@
 # 全文检索与本地图文向量
 
-Wiki [选择 SQLite 或 PostgreSQL](../README.md#选择数据库) 保存原文、发布记录、权限、证据、全文索引和向量。默认使用 SQLite FTS5 和图片相似度。选择 PostgreSQL 后，全文检索使用同一业务库的 GIN 索引。跨模态检索还需配置受信任的图文编码器。编码器只返回向量，应用在本地计算余弦相似度并核对证据。以下命令从 `examples/wiki` 运行，首次构建流程见 [README](../README.md)。
+Wiki [选择 SQLite 或 PostgreSQL](../README.md#数据库与运行) 保存原文、发布记录、权限、证据、全文索引和向量。默认使用 SQLite FTS5 和图片相似度。选择 PostgreSQL 后，全文检索使用同一业务库的 GIN 索引。跨模态检索还需配置受信任的图文编码器。编码器只返回向量，应用在本地计算余弦相似度并核对证据。以下命令从 `examples/wiki` 运行，首次构建流程见 [README](../README.md)。
 
 检索请求与命中用 `subject` 表示适用对象，`conditions` 按蓝图的稳定字段标识逐项匹配。展示以证据里的完整组合为准。文本条件只按原值匹配，查询有序成员时使用 `fact`。媒体返回的 `version` 标识原件修订，不能作为业务适用条件。关联的步骤才有权说明某张图片适用于什么对象。
 
@@ -16,17 +16,16 @@ Wiki [选择 SQLite 或 PostgreSQL](../README.md#选择数据库) 保存原文�
 
 单段多个步骤时，Markdown 图片有行号，HTML 中的图片只有在图注可唯一对应一行时才确定该行。不清楚属于哪一步的图片可随原件预览，不推荐到具体步骤。仅由图片命中的原文不能替同段其他步骤加分。引用中的 `id@version#anchor` 均须与下载对象相符。同一内容挂到两处仍需分别授权，公开图片链接无法访问图注、其他图片或文档版面。
 
-[建库脚本](../schema/sql/migrations/001_wiki/)定义证据反向索引和逐图向量表。来源变化后按完整证据组判断哪些条目仍能交付，检索排除受影响页的旧标题和联合向量。独立证据仍完整的条目由本地全文索引补充，交付前重新核对原文和引用。重建索引时保留原文及历史修订。
+[建库脚本](../apps/api/schema/sql/sqlite/migrations/001_wiki.sql)定义证据反向索引和逐图向量表。来源变化后按完整证据组判断哪些条目仍能交付，检索排除受影响页的旧标题和联合向量。独立证据仍完整的条目由本地全文索引补充，交付前重新核对原文和引用。重建索引时保留原文及历史修订。
 
 ## 2. 在本机运行 EmbeddingGemma 2 与 Google LiteRT-LM
 
-不启用模型时，`task dev` 仍使用本地全文检索和图片相似度。需要中英文和图文召回时，可以选择 [Google EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2) 的 440M 图文版。[RetrievalService](../proto/api/retrieval/v1/retrieval.proto) 通过 [Effect 契约](../../../docs/effects.md)声明 `needs: { embeddings: true }`，生成的处理器调用本机 LiteRT-LM。
+不启用模型时，`task dev` 仍使用本地全文检索和图片相似度。需要中英文和图文召回时，可以选择 [Google EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2) 的 440M 图文版。[RetrievalService](../contracts/api/retrieval/v1/retrieval.proto) 通过 [向量处理函数](../apps/api/internal/domain/embedding_effect.go)调用本机 LiteRT-LM。
 
-在 Linux x86-64 上准备好 Task、uv、curl 和 sha256sum。首次执行 `model:serve` 会用 uv 获取 Python 3.12、[LiteRT-LM 0.21.0](https://pypi.org/project/litert-lm/0.21.0/) 及其依赖，用 curl 下载约 370 MiB 的[固定版图文权重](https://huggingface.co/litert-community/embeddinggemma-2-text-vision-440m-litert-lm/tree/538e6574db281b4fe17993a3212f10c73bd678c6)。[生成的任务模板](../../../templates/codegen/models/embeddinggemma2.yml.tmpl)在导入前和每次启动前检查 SHA-256。损坏文件不会被自动覆盖。常规生成、构建和查询均不会下载模型。
+在 Linux x86-64 上准备好 Task、uv、curl 和 sha256sum。首次执行 `model:serve` 会用 uv 获取 Python 3.12、[LiteRT-LM 0.21.0](https://pypi.org/project/litert-lm/0.21.0/) 及其依赖，用 curl 下载约 370 MiB 的[固定版图文权重](https://huggingface.co/litert-community/embeddinggemma-2-text-vision-440m-litert-lm/tree/538e6574db281b4fe17993a3212f10c73bd678c6)。[模型任务](../apps/embedding/Taskfile.yml)在导入前和每次启动前检查 SHA-256。损坏文件不会被自动覆盖。常规生成、构建和查询均不会下载模型。
 
 ```sh
 # 终端一，在 examples/wiki 下
-task generate
 task model:serve
 ```
 
@@ -36,7 +35,7 @@ curl -fsS http://127.0.0.1:9379/v1/models
 task dev:gemma
 ```
 
-模型放在独立的 `SF_LITERT_HOME`，默认为 `${XDG_CACHE_HOME:-$HOME/.cache}/sf-litert-lm`。自定义端口时，在两个终端设置相同的 `SF_LITERT_PORT`。单独部署时，同时设置 `WIKI_EMBED_MODEL` 与 `WIKI_EMBED_URL` 才会启用模型。只允许受信任的 HTTP 或 HTTPS 端点，路径必须以 `/v1/embeddings` 结尾，不能包含用户信息、查询参数或片段。
+模型放在独立的 `WIKI_LITERT_HOME`，默认为 `${XDG_CACHE_HOME:-$HOME/.cache}/wiki-litert-lm`。自定义端口时，在两个终端设置相同的 `WIKI_LITERT_PORT`。单独部署时，同时设置 `WIKI_EMBED_MODEL` 与 `WIKI_EMBED_URL` 才会启用模型。只允许受信任的 HTTP 或 HTTPS 端点，路径必须以 `/v1/embeddings` 结尾，不能包含用户信息、查询参数或片段。
 
 ```sh
 export WIKI_EMBED_MODEL=eg2-tv-440m-92dcbea1-v1
@@ -72,10 +71,10 @@ export WIKI_EMBED_BATCH_TIMEOUT=4m
 
 ## 4. 验收检索与编码器
 
-以下命令默认使用临时 SQLite。若要验证 PostgreSQL，在运行测试前按[选择数据库](../README.md#选择数据库)设置 `WIKI_TEST_DATABASE_URL`。以下用例用本地数据和模拟的 LiteRT-LM 服务验证协议、权限和降级，无需模型权重。
+以下命令默认使用临时 SQLite。若要验证 PostgreSQL，在运行测试前按[选择数据库](../README.md#数据库与运行)设置 `WIKI_TEST_DATABASE_URL`。以下用例用本地数据和模拟的 LiteRT-LM 服务验证协议、权限和降级，无需模型权重。
 
 ```sh
-go -C src test -count=1 -p 2 -v ./integration -run '^Test(SearchLifecycle|CurrentLexicalTerms|OfflineEncoder|BackgroundIndexDrainsBacklogAfterRetry|MixedPageIndependentRecall|IdentifierRecall|JointImageRetrieval|MediaAttachmentsNeedUniqueSteps|SemanticMediaOrderAndRemoval|VersionedFilePreview|WithdrawalDuringEncoding|WithdrawalOfQueryAsset|SearchStopsAfterSessionLogout)$'
+go -C apps/api test -count=1 -p 2 -v ./tests/integration -run '^Test(SearchLifecycle|CurrentLexicalTerms|OfflineEncoder|BackgroundIndexDrainsBacklogAfterRetry|MixedPageIndependentRecall|IdentifierRecall|JointImageRetrieval|MediaAttachmentsNeedUniqueSteps|SemanticMediaOrderAndRemoval|VersionedFilePreview|WithdrawalDuringEncoding|WithdrawalOfQueryAsset|SearchStopsAfterSessionLogout)$'
 ```
 
 `TestIdentifierRecall` 检查报错码与相邻字符的匹配边界。`TestWithdrawalDuringEncoding` 和 `TestWithdrawalOfQueryAsset` 覆盖编码期间的撤回。`TestSearchStopsAfterSessionLogout` 检查会话注销后的搜索、交付和下载权限。
@@ -86,12 +85,12 @@ go -C src test -count=1 -p 2 -v ./integration -run '^Test(SearchLifecycle|Curren
 
 ```sh
 export WIKI_TEST_LITERT_URL=http://127.0.0.1:9379/v1/embeddings
-go -C src test -count=1 -timeout=30m -v -run '^TestNativeEmbeddingGemma2$' ./integration
-go -C src test -run '^$' -bench '^BenchmarkEmbeddingRetrieval$' \
-  -benchtime=1x -count=3 -timeout=45m ./integration
+go -C apps/api test -count=1 -timeout=30m -v -run '^TestNativeEmbeddingGemma2$' ./tests/integration
+go -C apps/api test -run '^$' -bench '^BenchmarkEmbeddingRetrieval$' \
+  -benchtime=1x -count=3 -timeout=45m ./tests/integration
 ```
 
-`TestNativeEmbeddingGemma2` 用中文描述、图片和图文联合输入查找截图与 GIF，并验证多附件证据定位、语义归类和段落归位。另有[固定对照集](../src/integration/embedding_bench_test.go)，在六条中文知识和两张几何图中取向量相似度第一名。每组先预热，然后编码 8 项候选，再分两批查询共 16 次。该测试隔离向量信号，不含全文检索、图片哈希、授权和融合排序。
+`TestNativeEmbeddingGemma2` 用中文描述、图片和图文联合输入查找截图与 GIF，并验证多附件证据定位、语义归类和段落归位。另有[固定对照集](../apps/api/tests/integration/embedding_bench_test.go)，在六条中文知识和两张几何图中取向量相似度第一名。每组先预热，然后编码 8 项候选，再分两批查询共 16 次。该测试隔离向量信号，不含全文检索、图片哈希、授权和融合排序。
 
 ### EmbeddingGemma 2 图文 440M 实测结果
 
@@ -106,7 +105,7 @@ go -C src test -run '^$' -bench '^BenchmarkEmbeddingRetrieval$' \
 在 Wiki 目录运行以下命令。基准在临时应用库执行，关闭外接模型。各规模均先通过真实发布得到一个样本，再在同一套表、索引和触发器中批量扩展为 1,000 或 10,000 个不同来源、主题和页面，每页包含一段正文、一个 Wiki 条目和一项原文依据。
 
 ```sh
-go -C src test -p 1 ./integration -run '^$' \
+go -C apps/api test -p 1 ./tests/integration -run '^$' \
   -bench '^BenchmarkWikiRetrieval$' -benchtime=1x -benchmem -cpu 1
 ```
 
@@ -151,9 +150,9 @@ KMS 列表里已返回的正文会与存档核对。仅返回元数据的附件�
 在 Wiki 目录运行以下测试。飞书、KMS 和帮助站采用本地 HTTP 仿真，需另用已获授权的真实租户检查平台接口与账号权限。
 
 ```sh
-go -C src test -count=1 -p 1 ./internal/connector ./internal/ingest
-go -C src test -p 1 -run '^$' -bench '^BenchmarkConnectorInventory10000$' -benchtime=1x -benchmem ./internal/connector
-go -C src test -count=1 -p 1 ./integration \
+go -C apps/api test -count=1 -p 1 ./internal/connector ./internal/ingest
+go -C apps/api test -p 1 -run '^$' -bench '^BenchmarkConnectorInventory10000$' -benchtime=1x -benchmem ./internal/connector
+go -C apps/api test -count=1 -p 1 ./tests/integration \
   -run 'Test(ReparseKeepsSourceIdentityAndRevision|SameRevisionConflictHoldsOriginalAndCopies|SameRevisionChangedAtConfirmation|ProviderOrdinalCannotGoBackwards|ConnectorWorksheetAttachmentParity|ConnectorPageDenialDoesNotRevokeVerifiedPrefix)$'
 ```
 

@@ -25,7 +25,7 @@ FILENAME ~ /_test\.go$/ {
 }
 $2 ~ /^[0-9]+$/ {check($4)}
 END {exit failed}
-' ../src/integration/*_test.go ../src/internal/*/*_test.go ../src/cmd/server/*_test.go v3/product-audit.md
+' ../apps/api/tests/integration/*_test.go ../apps/api/internal/*/*_test.go ../apps/api/cmd/server/*_test.go v3/product-audit.md
 sed '/^acceptance:$/,$d' site.yaml > "$tmp"
 awk -F'|' '
 function fail(msg) {print msg > "/dev/stderr"; failed=1; exit 1}

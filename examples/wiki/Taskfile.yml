@@ -1,146 +1,173 @@
 version: "3"
 
-vars:
-  SF_DEFAULT:
-    sh: |
-      if [ -f ../../cmd/sf/main.go ] && [ -f ../../proto/sf/arch/v2/arch.proto ]; then
-        echo 'go run ../../cmd/sf'
-      else
-        echo sf
-      fi
-
 tasks:
   default:
+    cmds: [task --list]
+
+  tools:
+    desc: 安装 Buf 使用的 Go 插件与 Wire
     cmds:
-      - task --list
+      - go install github.com/google/wire/cmd/wire@v0.7.0
+      - go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+      - go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
+      - go install github.com/go-kratos/kratos/cmd/protoc-gen-go-http/v3@v3.0.0-20261123032133-56cfd65deee9
+      - go install github.com/go-kratos/kratos/cmd/protoc-gen-go-errors/v3@v3.0.0-20261123032133-56cfd65deee9
+      - go install github.com/google/gnostic/cmd/protoc-gen-openapi@v0.7.1
+
+  deps:
+    desc: 按锁文件安装前端依赖
+    dir: apps/web
+    status:
+      - test -x node_modules/.bin/protoc-gen-es && test -x node_modules/.bin/protoc-gen-connect-query && test -x node_modules/.bin/vite
+      - test -f node_modules/.package-lock.json && ! test package.json -nt node_modules/.package-lock.json && ! test package-lock.json -nt node_modules/.package-lock.json
+    cmds:
+      - npm ci --include=dev --ignore-scripts --no-fund --no-audit
+
+  api:
+    desc: 从服务和配置契约生成 Go、TypeScript 绑定和 OpenAPI
+    deps: [deps]
+    cmds:
+      - buf generate
+      - buf generate --template buf.gen.conf.yaml
+
+  sql:
+    desc: 根据迁移和查询生成数据库访问方法
+    cmds:
+      - cd apps/api && sqlc generate
+      - go -C apps/api run ./tools/queries
+
+  catalog:
+    desc: 从 Wiki 规则和入门内容生成服务端、网页与参考文档
+    cmds:
+      - go -C apps/api run ./tools/catalog
+
+  wire:
+    desc: 更新服务启动时的依赖注入
+    cmds:
+      - cd apps/api && wire ./internal/bootstrap
+
+  generate:code:
+    desc: 按输入更新契约绑定和查询
+    cmds:
+      - task: api
+      - task: sql
+      - task: catalog
 
   generate:
-    vars: &sf
-      SF_CMD: '{{if .SF_BIN}}{{.SF_BIN | shellQuote}}{{else}}{{.SF_DEFAULT}}{{end}}'
-    desc: 生成 Go 模块和 TypeScript 客户端，检查并构建页面
+    desc: 更新生成文件并构建前端
     cmds:
-      - |
-        if [ -f ../../cmd/protoc-gen-sf-app/main.go ] && [ -z {{.SF_BIN | default "" | shellQuote}} ]; then
-          if [ -e out/wiki/data ] || [ -L out/wiki/data ]; then
-            echo "检测到 out/wiki/data，已停止生成以防清理数据。请将运行数据保存在生成目录之外。" >&2
-            exit 1
-          fi
-          npm ci --include=dev --ignore-scripts --no-fund --no-audit
-          cd ../..
-          buf generate --config examples/wiki/buf.app.yaml --template examples/wiki/buf.gen.yaml
-        else
-          {{.SF_CMD}} generate
-        fi
-      - npm run check
-      - npm run build
+      - task: generate:code
+      - task: check:web
+      - task: web:bundle
+
+  check:go:
+    desc: 运行 Go 包测试，可在 -- 后指定包和参数
+    cmds:
+      - go -C apps/api test{{range .CLI_ARGS_LIST}} {{. | shellQuote}}{{else}} ./internal/...{{end}}
+
+  check:web:
+    desc: 检查页面与客户端类型
+    deps: [deps]
+    cmds:
+      - npm --prefix apps/web run check
+
+  web:bundle:
+    internal: true
+    deps: [deps]
+    cmds:
+      - npm --prefix apps/web run build -- --outDir ../api/cmd/server/dist --emptyOutDir
 
   build:
-    desc: 编译 Wiki 服务到 bin/
-    deps: [generate]
+    desc: 构建内嵌网页的 Wiki 服务
     cmds:
-      - go -C src build -o ../bin/ ./cmd/server
+      - task: web:bundle
+      - go -C apps/api build -tags embed_web -o ../../bin/ ./cmd/server
 
-  model:serve:
-    desc: 按需获取图文模型并在本机运行 Google LiteRT-LM
+  migrate:
+    desc: 将 Atlas 迁移应用到选定的开发库
     cmds:
-      - task --dir out/wiki/gen/encoder serve
-
-  test:browser:
-    desc: 在临时数据库中验证多用户协作、蓝图编辑与知识检索
-    deps: [build]
-    cmds:
-      - npm run test:browser
+      - |
+        set -eu
+        case "${KRATOS_DATABASE_DRIVER:-sqlite}" in
+          postgres|pgx)
+            : "${KRATOS_DATABASE_SOURCE:?set KRATOS_DATABASE_SOURCE for PostgreSQL}"
+            exec atlas migrate apply --dir file://apps/api/schema/sql/postgres/migrations --url "$KRATOS_DATABASE_SOURCE"
+            ;;
+          sqlite) ;;
+          *) echo "Unsupported database driver" >&2; exit 1 ;;
+        esac
+        db="${KRATOS_DATABASE_SOURCE:-./data/wiki.db}"
+        mkdir -p "$(dirname "$db")"
+        atlas migrate apply --dir file://apps/api/schema/sql/sqlite/migrations --url "sqlite://$db?_fk=1"
 
   dev:
-    vars: *sf
+    desc: 一起启动 Wiki API 和网页
+    cmds:
+      - task: build
+      - task: serve
+        vars: {SERVER: ./bin/server}
+
+  dev:api:
+    desc: 单独启动 Wiki API
+    cmds:
+      - go -C apps/api build -o ../../bin/api/ ./cmd/server
+      - task: serve
+        vars: {SERVER: ./bin/api/server}
+
+  dev:web:
+    desc: 启动 Vite 开发服务器，代理请求到本机 API
+    deps: [deps]
+    cmds:
+      - npm --prefix apps/web run dev
+
+  serve:
+    internal: true
     env:
       WIKI_DEV_MAIL: "1"
       KRATOS_HTTP_TIMEOUT: "90s"
       KRATOS_GRPC_TIMEOUT: "90s"
-    desc: 首次建库，后续复用数据并启动前后端 http://localhost:8000
     cmds:
-      - '{{.SF_CMD}} dev'
-
-  dev:gemma:
-    desc: 使用本机 EmbeddingGemma 2 服务启动 Wiki
-    env:
-      WIKI_EMBED_URL: 'http://127.0.0.1:{{.SF_LITERT_PORT | default "9379"}}/v1/embeddings'
-      WIKI_EMBED_MODEL: eg2-tv-440m-92dcbea1-v1
-      WIKI_EMBED_QUERY_TIMEOUT: 45s
-      WIKI_EMBED_BATCH_TIMEOUT: 4m
-    cmds:
-      - 'task dev{{if .SF_BIN}} SF_BIN={{.SF_BIN | shellQuote}}{{end}}'
+      - task: migrate
+      - '{{.SERVER}} -conf ./apps/api/configs'
 
   lint:
-    vars: *sf
-    desc: 检查契约、产品文档引用、建库脚本与架构分层
+    desc: 检查服务契约与 Go 源码
     cmds:
-      - '{{.SF_CMD}} lint --strict-auth'
+      - buf lint
+      - go -C apps/api vet ./internal/...
 
   verify:
-    desc: 本地检查契约、前端与业务单元测试，超时失败
+    desc: 更新绑定并检查应用、构建服务
     cmds:
-      - |
-        timeout -k 5s 590s sh -ec '
-          stamp=out/wiki/.sf/app.json
-          if [ ! -f "$stamp" ] || [ ! -x node_modules/.bin/tsc ] ||
-             [ ! -f node_modules/.package-lock.json ] ||
-             [ package.json -nt node_modules/.package-lock.json ] ||
-             [ package-lock.json -nt node_modules/.package-lock.json ] ||
-             [ -n "$(find proto schema sf.yaml buf.app.yaml buf.gen.yaml -type f -newer "$stamp" -print -quit)" ]; then
-            task generate
-          else
-            npm run check
-            npm run build
-          fi
-          task lint
-          task docs:check
-          npm test
-          go -C out/wiki test ./...
-          go -C src test ./cmd/... ./internal/...
-          go -C src test ./integration -run "^(TestSignupHandbook|TestPolicyIdentityAndSpaceIsolation|TestTypedSearchReturnsOnlyCitedSteps|TestBlueprintOrderedProjectionAndReview|TestLiveDocumentIsolation)$"
-        '
-
-  verify:ci:
-    vars: *sf
-    desc: 在应用目录完成生成、检查、测试、编译与质量门禁
-    cmds:
-      - '{{.SF_CMD}} verify --strict-tools --strict-auth --out out/wiki'
-
-  quality:
-    vars: *sf
-    desc: 检查 Wiki 应用源码质量
-    deps: [generate]
-    cmds:
-      - '{{.SF_CMD}} quality check --dir src --full'
+      - task: generate
+      - task: lint
+      - task: docs:check
+      - npm --prefix apps/web test
+      - go -C apps/api test -timeout 30m ./...
+      - go -C apps/api build -tags embed_web -o ../../bin/ ./cmd/server
 
   docs:check:
     desc: 核对产品规格、验收场景和回归入口
     cmds:
       - sh docs/acceptance.sh
 
-  docs:build:
-    deps: [docs:check]
-    vars: *sf
-    desc: 独立构建完整产品与工程文档站到 out/wiki-docs
+  test:browser:
+    desc: 在临时数据库中运行浏览器测试
+    deps: [build]
     cmds:
-      - '{{.SF_CMD}} docs build'
+      - npm --prefix apps/web run test:browser
 
-  docs:serve:
-    vars: *sf
-    desc: 本地预览已构建的文档站
+  model:serve:
+    desc: 启动 LiteRT-LM 图文向量服务
     cmds:
-      - '{{.SF_CMD}} docs serve{{range .CLI_ARGS_LIST}} {{. | shellQuote}}{{end}}'
+      - task --dir apps/embedding serve
 
-  docs:export:
-    deps: [docs:check]
-    vars: *sf
-    desc: 导出单文件离线 Markdown PRD 到 out/wiki-prd.md
+  dev:gemma:
+    desc: 使用本机 EmbeddingGemma 2 服务启动 Wiki
+    env:
+      WIKI_EMBED_URL: 'http://127.0.0.1:{{.WIKI_LITERT_PORT | default "9379"}}/v1/embeddings'
+      WIKI_EMBED_MODEL: eg2-tv-440m-92dcbea1-v1
+      WIKI_EMBED_QUERY_TIMEOUT: 45s
+      WIKI_EMBED_BATCH_TIMEOUT: 4m
     cmds:
-      - '{{.SF_CMD}} docs export'
-
-  docs:public:
-    vars: *sf
-    desc: 独立构建对外公开文档站到 out/wiki-public
-    cmds:
-      - '{{.SF_CMD}} docs build --public'
+      - task: dev

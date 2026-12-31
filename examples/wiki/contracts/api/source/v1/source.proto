@@ -1,0 +1,214 @@
+syntax = "proto3";
+
+package source.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "example.com/wiki/api/source/v1;sourcev1";
+
+// SourceService manages external knowledge source connectors scoped to a space.
+service SourceService {
+  // CreateSource registers a new connector scoped to a space.
+  rpc CreateSource(CreateSourceRequest) returns (Source) {
+    option (google.api.http) = {
+      post: "/v1/sources"
+      body: "source"
+    };
+  }
+
+  // GetSource fetches a single source configuration.
+  rpc GetSource(GetSourceRequest) returns (Source) {
+    option (google.api.http) = {get: "/v1/sources/{id}"};
+  }
+
+  // ListSources lists connectors strictly filtered by space_id when provided.
+  rpc ListSources(ListSourcesRequest) returns (SourceSet) {
+    option (google.api.http) = {get: "/v1/sources"};
+  }
+
+  // UpdateSource updates connector metadata, tags, or config map.
+  rpc UpdateSource(UpdateSourceRequest) returns (Source) {
+    option (google.api.http) = {
+      put: "/v1/sources/{source.id}"
+      body: "source"
+    };
+  }
+
+  // DeleteSource soft-deletes a source connector.
+  rpc DeleteSource(DeleteSourceRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {delete: "/v1/sources/{id}"};
+  }
+
+  // SyncSource pulls incremental changes for one source and emits SourceSyncedEvent.
+  rpc SyncSource(SyncSourceRequest) returns (SyncSourceResponse) {
+    option (google.api.http) = {
+      post: "/v1/sources/{id}/sync"
+      body: "*"
+    };
+  }
+  // Annotate a saved original without changing its body or copying its bytes.
+  rpc ClassifyDocument(ClassifyDocumentRequest) returns (ClassifyDocumentResponse) {
+    option (google.api.http) = {
+      post: "/v1/spaces/{space_id}/sources/{source_id}/classification"
+      body: "*"
+    };
+  }
+  rpc DescribeConnector(DescribeConnectorRequest) returns (DescribeConnectorResponse) {
+    option (google.api.http) = {get: "/v1/spaces/{space_id}/connectors/{source_id}"};
+  }
+  rpc PreviewWithdrawal(PreviewWithdrawalRequest) returns (PreviewWithdrawalResponse) {
+    option (google.api.http) = {get: "/v1/spaces/{space_id}/sources/{source_id}/withdrawal"};
+  }
+}
+message PreviewWithdrawalRequest {
+  string space_id = 1;
+  string source_id = 2;
+}
+message PreviewWithdrawalResponse {
+  int32 documents = 1;
+  int32 pages = 2;
+  int32 media = 3;
+  int32 entries = 4;
+  repeated string affected_titles = 5;
+}
+
+enum SourceStatus {
+  SOURCE_STATUS_UNSPECIFIED = 0;
+  SOURCE_STATUS_ACTIVE = 1;
+  SOURCE_STATUS_DELETED = 2;
+}
+
+message Source {
+  option (google.api.resource) = {
+    type: "wiki.example.com/Source"
+    pattern: "{id}"
+    name_field: "id"
+  };
+  string id = 1 [
+    (google.api.field_behavior) = IDENTIFIER,
+    (buf.validate.field) = {
+      string: {uuid: true}
+      ignore: IGNORE_IF_ZERO_VALUE
+    }
+  ];
+  string space_id = 2 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.field_behavior) = IMMUTABLE,
+    (google.api.resource_reference).type = "wiki.example.com/Space",
+    (buf.validate.field) = {
+      string: {uuid: true}
+      ignore: IGNORE_IF_ZERO_VALUE
+    }
+  ];
+  string name = 3 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field) = {
+      string: {pattern: "\\S"}
+      ignore: IGNORE_IF_ZERO_VALUE
+    }
+  ];
+  string source_type = 4;
+  repeated string tags = 5;
+  map<string, string> config = 6;
+  string sync_cursor = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  SourceStatus status = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp created_at = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+  google.protobuf.Timestamp updated_at = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+message SourceSet {
+  repeated Source sources = 1;
+  string next_page_token = 2;
+}
+
+message CreateSourceRequest {
+  Source source = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetSourceRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListSourcesRequest {
+  string space_id = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+  string filter = 4;
+  string order_by = 5;
+}
+
+message UpdateSourceRequest {
+  Source source = 1 [(google.api.field_behavior) = REQUIRED];
+  google.protobuf.FieldMask update_mask = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message DeleteSourceRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message SyncSourceRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  bool full_sync = 2;
+}
+
+message SyncSourceResponse {
+  string sync_cursor = 1;
+  int32 synced_count = 2;
+}
+
+message Classification {
+  string schema_id = 1;
+  string topic = 2;
+  string event_id = 3;
+  map<string, string> values = 4;
+  map<string, string> comparisons = 5;
+  repeated ContextRow conditions = 6;
+  repeated string anchors = 7;
+  string key = 8;
+  // Optional shared predicate per paragraph, compared across this space.
+  map<string, string> assertion_keys = 9;
+}
+message ContextRow {
+  string anchor = 1;
+  string subject = 2;
+  map<string, string> values = 3;
+  repeated string unrestricted = 4;
+  repeated string unknown = 5;
+}
+message ClassifyDocumentRequest {
+  string space_id = 1;
+  string source_id = 2;
+  string base_version = 3;
+  repeated Classification targets = 4;
+}
+message ClassifyDocumentResponse {
+  string version = 1;
+}
+
+message DescribeConnectorRequest {
+  string space_id = 1;
+  string source_id = 2;
+}
+message ConnectorItem {
+  string external_id = 1;
+  string source_id = 2;
+  string version = 3;
+  string container = 4;
+  string kind = 5;
+  string state = 6;
+}
+message ConnectorProblem {
+  string external_id = 1;
+  string reason = 2;
+  string updated = 3;
+}
+message DescribeConnectorResponse {
+  repeated ConnectorItem items = 1;
+  repeated ConnectorProblem issues = 2;
+}

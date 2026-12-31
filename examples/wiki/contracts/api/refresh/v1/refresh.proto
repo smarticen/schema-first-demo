@@ -1,0 +1,85 @@
+syntax = "proto3";
+
+package refresh.v1;
+
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "example.com/wiki/api/refresh/v1;refreshv1";
+
+// RefreshService orchestrates per-space global unified refresh runs and failure retries.
+service RefreshService {
+  // TriggerRefresh queues or merges a global unified refresh run for one space.
+  rpc TriggerRefresh(TriggerRefreshRequest) returns (TriggerRefreshResponse) {
+    option (google.api.http) = {
+      post: "/v1/spaces/{space_id}/refresh"
+      body: "*"
+    };
+  }
+
+  // ListRefreshRuns returns refresh history for a space.
+  rpc ListRefreshRuns(ListRefreshRunsRequest) returns (ListRefreshRunsResponse) {
+    option (google.api.http) = {get: "/v1/spaces/{space_id}/refresh-runs"};
+  }
+
+  // RetryFailedItems retries failed compilation items from a previous run.
+  rpc RetryFailedItems(RetryFailedItemsRequest) returns (RetryFailedItemsResponse) {
+    option (google.api.http) = {
+      post: "/v1/refresh-runs/{run_id}/retry"
+      body: "*"
+    };
+  }
+}
+
+message TriggerRefreshRequest {
+  string space_id = 1;
+  bool full_rebuild = 2;
+  // Return once the durable header exists. Omit to wait for the result.
+  bool background = 3;
+}
+
+message TriggerRefreshResponse {
+  string run_id = 1;
+  string state = 2;
+}
+
+message RefreshRun {
+  string id = 1;
+  string space_id = 2;
+  string phase = 3;
+  string state = 4;
+  int32 changed_count = 5;
+  int32 failed_count = 6;
+  string error_summary = 7;
+  google.protobuf.Timestamp started_at = 8;
+  google.protobuf.Timestamp finished_at = 9;
+  // Changed pages include withdrawn pages.
+  int32 withdrawn_count = 10;
+  int32 publication_count = 11;
+  bool unchanged = 12;
+  repeated SourceProgress sources = 13;
+}
+
+message SourceProgress {
+  string source_id = 1;
+  string state = 2;
+}
+
+message ListRefreshRunsRequest {
+  string space_id = 1;
+  int32 page_size = 2;
+}
+
+message ListRefreshRunsResponse {
+  repeated RefreshRun runs = 1;
+}
+
+message RetryFailedItemsRequest {
+  string run_id = 1;
+  bool background = 2;
+}
+
+message RetryFailedItemsResponse {
+  string run_id = 1;
+  int32 queued_count = 2;
+}

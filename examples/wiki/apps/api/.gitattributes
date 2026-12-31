@@ -1,0 +1,7 @@
+schema/sql/**/*.sql text eol=lf
+schema/sql/**/atlas.sum text eol=lf
+api/**/*.pb.go linguist-generated=true
+internal/conf/*.pb.go linguist-generated=true
+internal/bootstrap/wire_gen.go linguist-generated=true
+internal/queries/*_gen.go linguist-generated=true
+internal/queries/*.sql.go linguist-generated=true

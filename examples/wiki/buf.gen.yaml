@@ -1,9 +1,27 @@
 version: v2
-clean: true
 inputs:
-  - directory: examples/wiki/proto/api
+  - directory: contracts/api
 plugins:
-  - local: [go, run, ./cmd/protoc-gen-sf-app]
+  - local: protoc-gen-go
+    out: apps/api/api
+    opt: paths=source_relative
+  - local: protoc-gen-go-grpc
+    out: apps/api/api
+    opt: paths=source_relative
+  - local: protoc-gen-go-http
+    out: apps/api/api
+    opt: paths=source_relative
+  - local: protoc-gen-go-errors
+    out: apps/api/api
+    opt: paths=source_relative
+  - local: protoc-gen-openapi
     strategy: all
-    out: examples/wiki/out/wiki
-    opt: [target=fullstack, source=examples/wiki]
+    out: contracts
+    opt: [fq_schema_naming=true, default_response=false]
+  - local: apps/web/node_modules/.bin/protoc-gen-es
+    out: apps/web/client
+    include_imports: true
+    opt: [target=ts, import_extension=js]
+  - local: apps/web/node_modules/.bin/protoc-gen-connect-query
+    out: apps/web/client
+    opt: [target=ts, import_extension=js]

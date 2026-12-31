@@ -1,0 +1,83 @@
+
+package wikirules
+
+const CaseReviewScope = {{quote .Data.case_review_scope}}
+
+// ValidRole reports whether role is an assignable space membership role.
+func ValidRole(role string) bool {
+	switch role {
+	case {{range $i, $r := .Data.roles}}{{if $i}}, {{end}}{{quote $r.id}}{{end}}:
+		return true
+	}
+	return false
+}
+
+func ScopeKind(scope string) string {
+	switch scope {
+{{- range .Data.agent_scopes}}
+	case {{quote .id}}:
+		return {{quote .kind}}
+{{- end}}
+	}
+	return ""
+}
+
+// ValidCaseAction reports whether action is a permitted case write verb.
+func ValidCaseAction(action string) bool {
+	switch action {
+	case {{range $i, $a := .Data.case_actions}}{{if $i}}, {{end}}{{quote $a.id}}{{end}}:
+		return true
+	}
+	return false
+}
+
+// IsOriginalSource reports whether sourceType belongs to library/file/reference originals.
+func IsOriginalSource(sourceType string) bool {
+	switch sourceType {
+	case {{$first := true}}{{range .Data.source_types}}{{if eq .group "original"}}{{if not $first}}, {{end}}{{quote .id}}{{$first = false}}{{end}}{{end}}:
+		return true
+	}
+	return false
+}
+
+// IsExternalSource reports whether sourceType is an external connector root.
+func IsExternalSource(sourceType string) bool {
+	switch sourceType {
+	case {{$first := true}}{{range .Data.source_types}}{{if .external}}{{if not $first}}, {{end}}{{quote .id}}{{$first = false}}{{end}}{{end}}:
+		return true
+	}
+	return false
+}
+
+// AgentReadPermission limits the agent to read policies explicitly selected by Wiki.
+func AgentReadPermission(method string) (string, bool) {
+	switch method {
+{{- range .Data.agent_read_methods}}
+	case {{quote .}}:
+		return {{quote (permission .)}}, true
+{{- end}}
+	}
+	return "", false
+}
+
+// PropertyControl classifies a wire value for editing and validation only.
+// Identity, revisions and migration compatibility still use the raw value.
+func PropertyControl(id string) string {
+	switch id {
+{{- range .Data.property_types}}
+	case {{quote .id}}:
+		return {{quote .control}}
+{{- end}}
+	}
+	return ""
+}
+
+func OrderedProperty(id string) bool {
+	control := PropertyControl(id)
+	return control == "ordered_set" || control == "range"
+}
+
+func LiteralProperty(id string) bool {
+	control := PropertyControl(id)
+	return control == "text" || control == "date"
+}

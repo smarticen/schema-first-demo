@@ -16,7 +16,7 @@
 
 ## 公共版式与操作
 
-所有页面从 [components.css](../src/web/src/styles/components.css) 取字号、正文宽度、行高和主题色。取样来自 [Notion 首页](https://www.notion.com/) 的公开交互演示、[Docs](https://www.notion.com/product/docs)、[Wikis](https://www.notion.com/product/wikis) 和[官方编辑指南](https://www.notion.com/help/writing-and-editing-basics)。在 1440 像素桌面视口下，首页演示的文档栏经缩放显示为 648 像素，按 0.9 倍缩放还原为 720 像素。标题计算字重为 750，正文为 450。按指南中的六点手柄、区块选择器、选区和手机操作核对行为。只对照公开演示，未登录私人工作区。
+所有页面从 [components.css](../apps/web/src/styles/components.css) 取字号、正文宽度、行高和主题色。取样来自 [Notion 首页](https://www.notion.com/) 的公开交互演示、[Docs](https://www.notion.com/product/docs)、[Wikis](https://www.notion.com/product/wikis) 和[官方编辑指南](https://www.notion.com/help/writing-and-editing-basics)。在 1440 像素桌面视口下，首页演示的文档栏经缩放显示为 648 像素，按 0.9 倍缩放还原为 720 像素。标题计算字重为 750，正文为 450。按指南中的六点手柄、区块选择器、选区和手机操作核对行为。只对照公开演示，未登录私人工作区。
 
 [react-notion-x](https://www.npmjs.com/package/react-notion-x) 8.0.8 和 [BlockNote](https://www.npmjs.com/package/@blocknote/react) 0.59.0 另用于同内容排版和区块操作对照。Wiki 运行时不加载这些参照组件或官网素材。
 
@@ -33,21 +33,21 @@
 
 同一页面类型有两个「启用日期」时，编辑和整页预览都会显示「同名属性 1/2」「同名属性 2/2」。如果有可用的关联类型、顺序集、问题或取值规则，提示会带上相应名称。点提示或用键盘聚焦后按 Enter，可以展开查看固定编号。
 
-序号表示当前排列位置。上移第二个属性后，它会排到第一位，固定编号保持不变。从预览点回该属性即可继续编辑。把其中一项改名为「停用日期」后，重名提示消失。操作见[蓝图预览与重排测试](../src/web/e2e/blueprint-preview.spec.ts)。
+序号表示当前排列位置。上移第二个属性后，它会排到第一位，固定编号保持不变。从预览点回该属性即可继续编辑。把其中一项改名为「停用日期」后，重名提示消失。操作见[蓝图预览与重排测试](../apps/web/e2e/blueprint-preview.spec.ts)。
 
 ## 原文与依据
 
 在「空间设置」的「数据源」中添加手写原文。点「查看原始文本」可核对和修改字面内容，点「返回正文」继续编辑同一份草稿。切换视图不会保存来源。
 
 - 粘贴带表头、分隔行和数据行的矩形管道表后，**点表头或单元格输入**。修改只替换这一格，保留其他单元格、列对齐标记、原有换行和声明。单元格只接受单行文本。遇到半角竖线、反斜线或反引号，界面会提示，原值保持不变。列数不齐、转义含义不明确或位于代码围栏内的表格按原文保留。
-- 在正文独立一行输入或粘贴 `![月相图](/field/sky-1.svg)`，然后在图下方的「图片替代文字」中**修改插图说明**。修改会保留图片地址和可选标题。只有[随应用提供的插图](../src/web/src/data/liveIllustration.ts)会自动加载。外部图片地址不会触发加载，可以在原始文本中核对。
+- 在正文独立一行输入或粘贴 `![月相图](/field/sky-1.svg)`，然后在图下方的「图片替代文字」中**修改插图说明**。修改会保留图片地址和可选标题。只有[随应用提供的插图](../apps/web/src/data/liveIllustration.ts)会自动加载。外部图片地址不会触发加载，可以在原始文本中核对。
 - 在声明卡片里**修改原文值或重新选取依据**。在两条声明之间、首条之前和末条之后都能继续写正文。不能无损识别的声明提供原始文本核对入口，界面不会猜测未知格式的引用关系。
 
 新粘贴的声明引用了尚未确认的本地段落，或改动了已引用段落时，「保存来源」会暂时停用。例如，声明引用第 1 段的表格，把其中一格从「朔月」改成「新月」，声明中的「朔月」仍然保留。请对照「原先选中」和「现在指向」，核对原文值后点「确认当前依据」。单独修改第 2 段未被引用的插图说明，无须重审第 1 段。
 
-在引用之前插入新段落也可能改变段号的含义。若旧段号已指向其他内容，先在卡片里更换依据。原段已移除或变成声明时，必须重新选到有效段落才能确认。[图表与依据重审测试](../src/web/e2e/source-media.spec.ts)和[段号变化测试](../src/web/e2e/source.spec.ts)分别演示这两种情况。
+在引用之前插入新段落也可能改变段号的含义。若旧段号已指向其他内容，先在卡片里更换依据。原段已移除或变成声明时，必须重新选到有效段落才能确认。[图表与依据重审测试](../apps/web/e2e/source-media.spec.ts)和[段号变化测试](../apps/web/e2e/source.spec.ts)分别演示这两种情况。
 
-[原文图表识别](../src/web/src/data/sourceMedia.ts)只在正文中识别独立的表格和插图。可在图表之前、之间和之后继续输入。相邻图表、换行和无法解析的输入见[图表原文保留测试](../src/web/test/sourceMedia.test.ts)。
+[原文图表识别](../apps/web/src/data/sourceMedia.ts)只在正文中识别独立的表格和插图。可在图表之前、之间和之后继续输入。相邻图表、换行和无法解析的输入见[图表原文保留测试](../apps/web/test/sourceMedia.test.ts)。
 
 原稿归类默认使用整稿。取消最后一个选段表示尚未选好，保存按钮会停用。显式选择当前全部段落时，保存的是这一批段落。归入多个目标时，原有整稿选择展开为当前快照的段落，新目标从空选择开始。超出所选段落的断言和条件应由用户核对。治理事项中的「编辑原稿」和阅读页使用相同的文档与修订检查。
 
@@ -55,10 +55,10 @@
 
 - [文档编辑与协作](collaboration.md)解释选区、表格和完整保存。[蓝图演进](meta-schema.md)说明草稿与线上结构的关系。
 - 同一秒内可能有两次目录编辑。协作者敲字也会改变更新时间。目录修改使用服务端给出的 `LibraryItem.etag` 对比稳定标识、类型、上级目录和名称。编辑正文不改变这个标记。标记只检查目录是否变化，授权仍在事务中复核。提交修改时带上该标记，才能检测并发变更。
-- [目录并发测试](../src/integration/complete_document_test.go)检查过期的目录操作是否被拒绝、并发正文是否保留。[页面标题测试](../src/web/e2e/inline-title.spec.ts)检查就地改名时是否提交当前标记。
+- [目录并发测试](../apps/api/tests/integration/complete_document_test.go)检查过期的目录操作是否被拒绝、并发正文是否保留。[页面标题测试](../apps/web/e2e/inline-title.spec.ts)检查就地改名时是否提交当前标记。
 
 ## 复核方式
 
-在 Wiki 目录执行 `task test:browser`。重点检查[侧栏](../src/web/e2e/sidebar.spec.ts)、[章节链接](../src/web/e2e/reader-sections.spec.ts)和[区块菜单](../src/web/e2e/block-menu.spec.ts)。浏览器测试使用临时数据库。可从[蓝图](../src/web/e2e/blueprint-preview.spec.ts)、[模板](../src/web/e2e/new-space.spec.ts)、[标题](../src/web/e2e/inline-title.spec.ts)、[检索和回到原稿](../src/web/e2e/reading-flow.spec.ts)、[声明依据](../src/web/e2e/source.spec.ts)、[段落归类](../src/web/e2e/classification-selection.spec.ts)、[正文协作](../src/web/e2e/rich.spec.ts)和[表格](../src/web/e2e/table.spec.ts)分别复核。检查窄屏时也应确认保存操作可见、文本不被截断、可横向滚动的表格不会撑宽整页。
+在 Wiki 目录执行 `task test:browser`。重点检查[侧栏](../apps/web/e2e/sidebar.spec.ts)、[章节链接](../apps/web/e2e/reader-sections.spec.ts)和[区块菜单](../apps/web/e2e/block-menu.spec.ts)。浏览器测试使用临时数据库。可从[蓝图](../apps/web/e2e/blueprint-preview.spec.ts)、[模板](../apps/web/e2e/new-space.spec.ts)、[标题](../apps/web/e2e/inline-title.spec.ts)、[检索和回到原稿](../apps/web/e2e/reading-flow.spec.ts)、[声明依据](../apps/web/e2e/source.spec.ts)、[段落归类](../apps/web/e2e/classification-selection.spec.ts)、[正文协作](../apps/web/e2e/rich.spec.ts)和[表格](../apps/web/e2e/table.spec.ts)分别复核。检查窄屏时也应确认保存操作可见、文本不被截断、可横向滚动的表格不会撑宽整页。
 
 编辑器的自动转换限于能可靠还原的内容。外部富文本按纯文本粘贴。只自动加载受信任的内置插图。原始证据、代码和无法可靠解释的表格保留字面内容。

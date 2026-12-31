@@ -100,7 +100,7 @@ flowchart TD
 |云端滚动发布|按租户、地区、批次、开关和有效时间定位|捏造一个可排序的版本号|
 |没有任何版本维度|只使用声明了的其他条件|要求每个业务对象维护版本表|
 
-适用范围用 `subject` 标明对象，`values` 按蓝图声明的稳定字段标识记录取值。检索请求与命中用 `subject` 和 `conditions` 表达同一组条件。任何字段名都没有内置的版本含义。文本只按原值匹配，字段显示名、位置或数量不会改变匹配规则。其他字段取值和原件修订号无法补齐缺项。明确的有序成员通过 `fact` 指定，见[具名条件测试](../src/internal/biz/named_condition_test.go)。
+适用范围用 `subject` 标明对象，`values` 按蓝图声明的稳定字段标识记录取值。检索请求与命中用 `subject` 和 `conditions` 表达同一组条件。任何字段名都没有内置的版本含义。文本只按原值匹配，字段显示名、位置或数量不会改变匹配规则。其他字段取值和原件修订号无法补齐缺项。明确的有序成员通过 `fact` 指定，见[具名条件测试](../apps/api/internal/biz/named_condition_test.go)。
 
 取值表归所属对象或明确指定的权威词表管理。页面属性引用这些值，不再复制候选表。一个对象可有多个维度，同一页面可同时展示“受影响范围”“已修复范围”和“已验证环境”。每一个都显式指明用途。调整字段显示顺序不得改变推理结果。
 
@@ -227,17 +227,17 @@ flowchart TD
 
 |场景|预期行为|应用测试|
 |---|---|---|
-|不同产品使用相同的发行标签|按对象和字段标识逐项匹配。文本不能自动推导先后或范围|[具名条件](../src/internal/biz/named_condition_test.go)、[条件与身份](../src/integration/facts_test.go)|
-|已登记顺序但兼容关系未知|顺序不代表兼容。显式未知阻止继承，明确不限仍需校验取值|[未知条件](../src/integration/evidence_policy_test.go)、[取值与组合](../src/internal/biz/scoped_evidence_test.go)|
-|改名、合并或连续调整蓝图|保留原有覆盖范围，逐次核对映射。缺失中间对应项时暂停确定答复|[合并与撤销](../src/integration/inbound_merge_test.go)、[范围演进](../src/integration/scope_evolution_test.go)|
-|删除关联目标或属性|检查全部目标的依赖关系。独立的普通选填字段可在需要时再填充|[依赖与退役](../src/integration/governance_test.go)、[变更影响](../src/internal/biz/schema_impact_test.go)|
-|同名主题、重复事件和旧链接|已登记身份不能被同名条目覆盖。原稿撤回时检查所有依赖者|[主题身份](../src/integration/topic_origins_test.go)、[来源依赖](../src/integration/lineage_test.go)|
-|多次编辑、拆分和合并|退役标识不得复用。文本相同不足以确认身份，已发布的合并路径须保持有效|[历史路径](../src/integration/published_routes_test.go)、[拆分与改名](../src/integration/governance_test.go)|
-|一份证据撤回|另一组完整独立证据可继续支持结论。共同证据缺项或同一条件下出现反证时，暂停确定答复|[证据撤回](../src/integration/retrieval_test.go)、[证据冲突](../src/integration/facts_advanced_test.go)|
-|冻结输入后又保存、撤权或重试|保留后续保存的目标。已失效的任务不得替换当前发布，审计失败时整个发布事务回滚|[冻结输入](../src/integration/freeze_test.go)、[提交与回滚](../src/integration/workspace_test.go)|
-|发布后的页面结构|检查必填属性、板块顺序、取值与条目依据。缺少必要依据时不能只发布有效片段|[蓝图发布](../src/integration/blueprint_test.go)、[段落分配](../src/integration/semantic_sections_test.go)|
-|候选排序和业务写入冲突|筛选必须先于数量截断。重复事件重新核权，过期修订不能覆盖较新的人工修改|[排序前筛选](../src/integration/retrieval_test.go)、[案例写入](../src/integration/cases_test.go)|
-|返回结果前授权或证据发生变化|逐条复核当前可读的完整证据组、覆盖与冲突。重新授权后应重新读取，旧响应不得复用|[交付时复核](../src/integration/access_cut_test.go)、[独立引用](../src/integration/reference_delivery_test.go)|
+|不同产品使用相同的发行标签|按对象和字段标识逐项匹配。文本不能自动推导先后或范围|[具名条件](../apps/api/internal/biz/named_condition_test.go)、[条件与身份](../apps/api/tests/integration/facts_test.go)|
+|已登记顺序但兼容关系未知|顺序不代表兼容。显式未知阻止继承，明确不限仍需校验取值|[未知条件](../apps/api/tests/integration/evidence_policy_test.go)、[取值与组合](../apps/api/internal/biz/scoped_evidence_test.go)|
+|改名、合并或连续调整蓝图|保留原有覆盖范围，逐次核对映射。缺失中间对应项时暂停确定答复|[合并与撤销](../apps/api/tests/integration/inbound_merge_test.go)、[范围演进](../apps/api/tests/integration/scope_evolution_test.go)|
+|删除关联目标或属性|检查全部目标的依赖关系。独立的普通选填字段可在需要时再填充|[依赖与退役](../apps/api/tests/integration/governance_test.go)、[变更影响](../apps/api/internal/biz/schema_impact_test.go)|
+|同名主题、重复事件和旧链接|已登记身份不能被同名条目覆盖。原稿撤回时检查所有依赖者|[主题身份](../apps/api/tests/integration/topic_origins_test.go)、[来源依赖](../apps/api/tests/integration/lineage_test.go)|
+|多次编辑、拆分和合并|退役标识不得复用。文本相同不足以确认身份，已发布的合并路径须保持有效|[历史路径](../apps/api/tests/integration/published_routes_test.go)、[拆分与改名](../apps/api/tests/integration/governance_test.go)|
+|一份证据撤回|另一组完整独立证据可继续支持结论。共同证据缺项或同一条件下出现反证时，暂停确定答复|[证据撤回](../apps/api/tests/integration/retrieval_test.go)、[证据冲突](../apps/api/tests/integration/facts_advanced_test.go)|
+|冻结输入后又保存、撤权或重试|保留后续保存的目标。已失效的任务不得替换当前发布，审计失败时整个发布事务回滚|[冻结输入](../apps/api/tests/integration/freeze_test.go)、[提交与回滚](../apps/api/tests/integration/workspace_test.go)|
+|发布后的页面结构|检查必填属性、板块顺序、取值与条目依据。缺少必要依据时不能只发布有效片段|[蓝图发布](../apps/api/tests/integration/blueprint_test.go)、[段落分配](../apps/api/tests/integration/semantic_sections_test.go)|
+|候选排序和业务写入冲突|筛选必须先于数量截断。重复事件重新核权，过期修订不能覆盖较新的人工修改|[排序前筛选](../apps/api/tests/integration/retrieval_test.go)、[案例写入](../apps/api/tests/integration/cases_test.go)|
+|返回结果前授权或证据发生变化|逐条复核当前可读的完整证据组、覆盖与冲突。重新授权后应重新读取，旧响应不得复用|[交付时复核](../apps/api/tests/integration/access_cut_test.go)、[独立引用](../apps/api/tests/integration/reference_delivery_test.go)|
 
 ### 接入与部署前提
 

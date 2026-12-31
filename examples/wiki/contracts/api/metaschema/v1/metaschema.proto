@@ -1,0 +1,355 @@
+syntax = "proto3";
+
+package metaschema.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "example.com/wiki/api/metaschema/v1;metaschemav1";
+
+// MetaSchemaService manages typed document blueprints using nested JSON definitions and optimistic locking.
+service MetaSchemaService {
+  // CreateMetaSchema creates a new blueprint type under a space.
+  rpc CreateMetaSchema(CreateMetaSchemaRequest) returns (MetaSchema) {
+    option (google.api.http) = {
+      post: "/v1/meta-schemas"
+      body: "meta_schema"
+    };
+  }
+
+  // GetMetaSchema reads a single blueprint definition.
+  rpc GetMetaSchema(GetMetaSchemaRequest) returns (MetaSchema) {
+    option (google.api.http) = {get: "/v1/meta-schemas/{id}"};
+  }
+
+  // ListMetaSchemas lists blueprints filtered by space_id.
+  rpc ListMetaSchemas(ListMetaSchemasRequest) returns (MetaSchemaSet) {
+    option (google.api.http) = {get: "/v1/meta-schemas"};
+  }
+
+  // UpdateMetaSchema saves a new blueprint version with optimistic locking and emits SchemaSavedEvent.
+  rpc UpdateMetaSchema(UpdateMetaSchemaRequest) returns (MetaSchema) {
+    option (google.api.http) = {
+      put: "/v1/meta-schemas/{meta_schema.id}"
+      body: "meta_schema"
+    };
+  }
+
+  // DeleteMetaSchema soft-deletes an unused blueprint definition.
+  rpc DeleteMetaSchema(DeleteMetaSchemaRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {delete: "/v1/meta-schemas/{id}"};
+  }
+
+  // Published definitions and the net queued changes come from the same transaction.
+  rpc InspectGovernance(InspectGovernanceRequest) returns (InspectGovernanceResponse) {
+    option (google.api.http) = {get: "/v1/spaces/{space_id}/governance"};
+  }
+
+  // Preview a complete proposal, including rewiring and retirement dependencies.
+  rpc PreviewEvolution(PreviewEvolutionRequest) returns (SchemaChange) {
+    option (google.api.http) = {
+      post: "/v1/spaces/{space_id}/evolution/preview"
+      body: "*"
+    };
+  }
+
+  rpc RetireSchema(RetireSchemaRequest) returns (SchemaChange) {
+    option (google.api.http) = {
+      post: "/v1/spaces/{space_id}/evolution/retire"
+      body: "*"
+    };
+  }
+
+  // ComputeSchemaDiff evaluates breaking changes before committing a blueprint update.
+  rpc ComputeSchemaDiff(ComputeSchemaDiffRequest) returns (ComputeSchemaDiffResponse) {
+    option (google.api.http) = {
+      post: "/v1/meta-schemas/{id}/diff"
+      body: "*"
+    };
+  }
+}
+
+enum MetaSchemaStatus {
+  META_SCHEMA_STATUS_UNSPECIFIED = 0;
+  META_SCHEMA_STATUS_ACTIVE = 1;
+  META_SCHEMA_STATUS_DELETED = 2;
+}
+
+message PropertyDef {
+  string key = 1;
+  string label = 2;
+  string value_type = 3;
+  bool required = 4;
+  string target_type = 5;
+  bool multiple = 6;
+  string value_policy = 7;
+  string options = 8;
+  // A relation key and a property key on its target, e.g. product.supported_versions.
+  string ref_relation_prop = 9;
+  // One relation may identify the owner of other applicability fields.
+  bool applicability = 10;
+  // Kept for wire compatibility. Text always matches the exact source value.
+  string comparison = 11 [(buf.validate.field).string = {
+    in: [
+      "",
+      "literal"
+    ]
+  }];
+  string ordered_set_id = 12;
+  repeated OrderedRange ranges = 13;
+  // Empty means the page subject. Otherwise resolve an actual relation.
+  string owner_relation = 14;
+}
+
+// Question ID is space-wide. A single definition can be used from other
+// page types. The fields below refer to stable property keys on its subject.
+message QuestionDef {
+  string id = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 96
+  }];
+  string label = 2 [(buf.validate.field).string.min_len = 1];
+  string owner_relation = 3;
+  string primary_kind = 4 [(buf.validate.field).string = {
+    in: [
+      "none",
+      "text",
+      "member"
+    ]
+  }];
+  string primary_field = 5;
+  string ordered_set_id = 6;
+  repeated string axis_ids = 7 [(buf.validate.field).repeated.unique = true];
+  // The canonical question, frozen at first publication. An empty value on
+  // legacy input inherits that question, or the first label for a new ID.
+  string meaning = 8;
+}
+
+// The same set name on two owners may define completely different orders.
+message OrderedSet {
+  string id = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 96
+  }];
+  string label = 2 [(buf.validate.field).string.min_len = 1];
+  string owner_id = 3 [(buf.validate.field).string.min_len = 1];
+  repeated OrderedBranch branches = 4 [(buf.validate.field).repeated.min_items = 1];
+}
+message OrderedBranch {
+  string id = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 96
+  }];
+  string label = 2 [(buf.validate.field).string.min_len = 1];
+  int32 revision = 3 [(buf.validate.field).int32.gt = 0];
+  repeated OrderedMember members = 4 [(buf.validate.field).repeated.min_items = 1];
+}
+message OrderedMember {
+  string id = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 96
+  }];
+  string label = 2 [(buf.validate.field).string.min_len = 1];
+}
+
+// Bound identity is repeated intentionally. Stale selections from a
+// different owner, branch or revision cannot bind to a homonymous member.
+message RangeBound {
+  string mode = 1 [(buf.validate.field).string = {
+    in: [
+      "open",
+      "closed",
+      "unbounded"
+    ]
+  }];
+  string member_id = 2;
+  string owner_id = 3;
+  string set_id = 4;
+  string branch_id = 5;
+  int32 revision = 6;
+}
+message OrderedRange {
+  string owner_id = 1 [(buf.validate.field).string.min_len = 1];
+  string set_id = 2 [(buf.validate.field).string.min_len = 1];
+  string branch_id = 3 [(buf.validate.field).string.min_len = 1];
+  int32 revision = 4 [(buf.validate.field).int32.gt = 0];
+  RangeBound lower = 5 [(buf.validate.field).required = true];
+  RangeBound upper = 6 [(buf.validate.field).required = true];
+}
+
+// A missing primary point is different from an explicit "none".
+message Point {
+  string kind = 1 [(buf.validate.field).string = {
+    in: [
+      "none",
+      "text",
+      "member"
+    ]
+  }];
+  string text = 2;
+  string set_id = 3;
+  string branch_id = 4;
+  int32 revision = 5;
+  string member_id = 6;
+}
+// Keep dimensions as pairs until duplicate IDs have been checked.
+message Dimension {
+  string id = 1 [(buf.validate.field).string.min_len = 1];
+  string value = 2 [(buf.validate.field).string.min_len = 1];
+}
+
+message ContentBlockDef {
+  string key = 1;
+  string title = 2;
+  string instructions = 3;
+  string rule = 5;
+  bool required = 4;
+}
+
+message MetaSchema {
+  string id = 1;
+  string space_id = 2;
+  string schema_key = 3;
+  string title = 4;
+  int64 version = 5;
+  repeated PropertyDef properties = 6;
+  repeated ContentBlockDef blocks = 7;
+  MetaSchemaStatus status = 8;
+  google.protobuf.Timestamp created_at = 9;
+  google.protobuf.Timestamp updated_at = 10;
+  string kind = 11;
+  string instance_policy = 12;
+  string instance_list = 13;
+  string hint = 14;
+  bool backfill = 15;
+  repeated QuestionDef questions = 16;
+  repeated OrderedSet ordered_sets = 17;
+  // Acknowledges the preview's old definition, proposed definition and source cut.
+  string coverage_review = 18;
+}
+
+message MetaSchemaSet {
+  repeated MetaSchema meta_schemas = 1;
+  string next_page_token = 2;
+}
+
+message CreateMetaSchemaRequest {
+  MetaSchema meta_schema = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message GetMetaSchemaRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListMetaSchemasRequest {
+  string space_id = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+  string filter = 4;
+  string order_by = 5;
+}
+
+message UpdateMetaSchemaRequest {
+  option (buf.validate.message).cel = {
+    id: "schema.require_version"
+    message: "请先获取最新蓝图版本"
+    expression: "has(this.meta_schema) && this.meta_schema.version > 0"
+  };
+  MetaSchema meta_schema = 1 [(google.api.field_behavior) = REQUIRED];
+  google.protobuf.FieldMask update_mask = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message DeleteMetaSchemaRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ComputeSchemaDiffRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  repeated PropertyDef proposed_properties = 2;
+  repeated ContentBlockDef proposed_blocks = 3;
+}
+
+message ComputeSchemaDiffResponse {
+  bool breaking = 1;
+  repeated string impacted_page_keys = 2;
+  repeated string warnings = 3;
+}
+
+message InspectGovernanceRequest {
+  string space_id = 1;
+}
+message InspectGovernanceResponse {
+  repeated MetaSchema published = 1;
+  repeated SchemaChange pending = 2;
+  repeated GovernanceIssue issues = 3;
+  repeated PageChange recent_changes = 4;
+}
+message PageChange {
+  string page_key = 1;
+  string entry_id = 2;
+  string operation = 3;
+  string reason = 4;
+  string run_id = 5;
+}
+message GovernanceIssue {
+  string kind = 1;
+  string page_key = 2;
+  string source_id = 3;
+  string detail = 4;
+  repeated string evidence = 5;
+  string schema_id = 6;
+}
+message SchemaChange {
+  string schema_id = 1;
+  string title = 2;
+  // add, lazy, migrate, rebuild, archive, merge, delete, unchanged, unresolved or obsolete.
+  // unresolved means a retirement decision is missing. obsolete removes a stale target without changing an earlier decision.
+  string strategy = 3;
+  repeated string warnings = 4;
+  repeated string blocked_by = 5;
+  repeated string impacted_page_keys = 6;
+  string target_id = 7;
+  int32 page_count = 8;
+  int64 target_version = 9;
+  repeated string affected_types = 10;
+  int32 indirect_page_count = 11;
+  string coverage_token = 12;
+  bool review_required = 13;
+  repeated Point covered_points = 14;
+  // Full groups on an explicit preview. Use the current address to locate
+  // an existing topic even when it will move to another type during a merge.
+  // impacted_page_keys remains a bounded direct sample for older clients.
+  repeated string review_page_keys = 15;
+  repeated string exiting_page_keys = 16;
+}
+message PreviewEvolutionRequest {
+  string space_id = 1;
+  MetaSchema proposed = 2;
+  string retirement = 3;
+  string target_id = 4;
+  Point sample_point = 5;
+  repeated Dimension sample_dimensions = 6;
+  string sample_question_id = 7;
+  string sample_owner_id = 8;
+}
+message RetireSchemaRequest {
+  string space_id = 1;
+  string id = 2;
+  int64 version = 3 [(buf.validate.field).int64.gt = 0];
+  string strategy = 4 [(buf.validate.field).string = {
+    in: [
+      "archive",
+      "merge",
+      "delete",
+      "restore"
+    ]
+  }];
+  string target_id = 5;
+  // Echo the preview's coverage_token when an explicit merge rewrites
+  // incoming relations or transfers lists still used by other types.
+  string merge_review = 6;
+}

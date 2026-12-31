@@ -1,0 +1,187 @@
+syntax = "proto3";
+
+package retrieval.v1;
+
+import "google/api/annotations.proto";
+import "metaschema/v1/facts.proto";
+
+option go_package = "example.com/wiki/api/retrieval/v1;retrievalv1";
+
+// RetrievalService provides dual-channel multimodal knowledge retrieval and raw source access.
+service RetrievalService {
+  // SearchKnowledge combines full-text and multimodal search within explicitly declared applicability conditions.
+  rpc SearchKnowledge(SearchKnowledgeRequest) returns (SearchKnowledgeResponse) {
+    option (google.api.http) = {
+      post: "/v1/retrieval/search"
+      body: "*"
+    };
+  }
+
+  // ReadRawSource fetches original source text or anchored snippets by version.
+  rpc ReadRawSource(ReadRawSourceRequest) returns (ReadRawSourceResponse) {
+    option (google.api.http) = {get: "/v1/retrieval/sources/{source_id}"};
+  }
+
+  // GetRawFile returns authorized file metadata and download URL for a specific source version.
+  rpc GetRawFile(GetRawFileRequest) returns (GetRawFileResponse) {
+    option (google.api.http) = {get: "/v1/retrieval/files/{file_id}"};
+  }
+
+  // GetRawAsset returns metadata and an access-controlled URL for images, GIFs, and other media assets.
+  rpc GetRawAsset(GetRawAssetRequest) returns (GetRawAssetResponse) {
+    option (google.api.http) = {get: "/v1/retrieval/assets/{asset_id}"};
+  }
+  // A grant identifies exactly one original image and its poster. No file access.
+  rpc ShareMedia(ShareMediaRequest) returns (ShareMediaResponse) {
+    option (google.api.http) = {
+      post: "/v1/retrieval/assets/{asset_id}/share"
+      body: "*"
+    };
+  }
+}
+message ShareMediaRequest {
+  string space_id = 1;
+  string asset_id = 2;
+  string version = 3;
+  bool enabled = 4;
+}
+message ShareMediaResponse {
+  string url = 1;
+}
+message SearchKnowledgeRequest {
+  string space_id = 1;
+  string query = 2;
+  reserved 3, 9;
+  reserved "product_version", "product";
+  string image_asset_id = 4;
+  int32 top_k = 5;
+  string image_data = 6;
+  string node_type = 7;
+  string source_type = 8;
+  string source_id = 10;
+  map<string, string> filters = 11;
+  string subject = 12;
+  map<string, string> conditions = 13;
+  metaschema.v1.FactSelector fact = 14;
+  // Zero uses the service default. Counts anchors in a complete joint group.
+  int32 evidence_budget = 15;
+}
+
+message SearchHit {
+  string page_key = 1;
+  string title = 2;
+  string snippet = 3;
+  string anchor = 4;
+  double score = 5;
+  reserved 6, 16;
+  reserved "product_version", "product";
+  string source_id = 7;
+  string version = 8;
+  string entry_id = 9;
+  repeated string citation_ids = 10;
+  repeated string asset_ids = 11;
+  string quality = 12;
+  bool fresh = 13;
+  string page_id = 14;
+  repeated string linked_pages = 15;
+  int32 step_no = 17;
+  string block_key = 18;
+  string subject = 19;
+  map<string, string> conditions = 20;
+  string coverage = 21;
+  bool authoritative = 22;
+  repeated SearchEvidenceGroup support = 23;
+  string locator = 24;
+}
+
+message SearchEvidenceGroup {
+  repeated string required = 1;
+}
+message SearchKnowledgeResponse {
+  // Kept for existing clients. The two budgets are reported independently below.
+  repeated SearchHit hits = 1;
+  repeated SearchHit wiki_hits = 2;
+  repeated SearchHit raw_hits = 3;
+  map<string, ResolvedSource> resolved_sources = 4;
+  map<string, GetRawAssetResponse> resolved_assets = 5;
+  string retrieval_mode = 6;
+  metaschema.v1.FactDecision decision = 7;
+}
+message ResolvedSource {
+  string source_id = 1;
+  string version = 2;
+  string title = 3;
+  string origin_url = 4;
+  repeated string anchors = 5;
+  string source_type = 6;
+}
+
+message ReadRawSourceRequest {
+  string space_id = 1;
+  string source_id = 2;
+  string version = 3;
+  string anchor = 4;
+}
+
+message ReadRawSourceResponse {
+  string source_id = 1;
+  string version = 2;
+  string anchor = 3;
+  string content = 4;
+  string origin_url = 5;
+  string latest_version = 6;
+  string title = 7;
+  repeated string cited_by = 8;
+  string locator = 9;
+  repeated string media_ids = 10;
+}
+
+message GetRawFileRequest {
+  string space_id = 1;
+  string file_id = 2;
+  string version = 3;
+}
+
+message GetRawFileResponse {
+  string file_id = 1;
+  string filename = 2;
+  string mime_type = 3;
+  string download_url = 4;
+  string origin_url = 5;
+  string latest_version = 6;
+  string title = 7;
+  repeated string cited_by = 8;
+  string version = 9;
+  repeated FileLocation locations = 10;
+  string sha256 = 11;
+  int64 size = 12;
+}
+
+message GetRawAssetRequest {
+  string space_id = 1;
+  string asset_id = 2;
+  string version = 3;
+}
+
+message GetRawAssetResponse {
+  string asset_id = 1;
+  string mime_type = 2;
+  string signed_url = 3;
+  reserved 4;
+  reserved "product_version";
+  string version = 5;
+  string poster_url = 6;
+  bool is_animated = 7;
+  string anchor = 8;
+  // Text on this mount only. Public media URLs deliver image bytes alone.
+  string caption = 9;
+}
+
+message FileLocation {
+  string anchor = 1;
+  string locator = 2;
+  string preview = 3;
+  repeated string media_ids = 4;
+  // Authenticated read-only rendering of this page or slide in this revision.
+  string preview_url = 5;
+}
