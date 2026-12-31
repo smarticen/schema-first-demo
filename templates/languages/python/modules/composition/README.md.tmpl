@@ -1,0 +1,5 @@
+# {{.Name}}
+
+{{if .Purpose}}{{.Purpose}}{{else}}并发执行两个独立查询。{{end}}
+
+`join` 通过 Python 3.11 的 `asyncio.TaskGroup` 启动两个协程。读取失败时取消同组任务并向调用方传播异常组。调用方负责配置客户端和超时。

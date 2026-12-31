@@ -1,59 +1,85 @@
-# Schema-First · sf
+# sf · 项目布局、应用与模块模板
 
-`sf` 是用 Protobuf 建模、用标准 `protoc` 插件生成代码的开发脚手架。应用定义资源、关系、服务和策略。插件生成 Go 或 TypeScript 服务、类型安全的客户端，以及带导航、路由和权限检查的 [React 资源应用](docs/buf.md#导航路由和权限)。应用维护业务逻辑、专用交互和样式。
-
-先用 `sf plan --dir <项目目录>` 查看公开 RPC、生成能力和应用还要实现的部分。`sf plan --presets` 列出可单独选用或随项目生成的模板。[履约样例](docs/architecture-composition.md#运行履约样例)演示如何把已有函数组合成配送查询，[独立生成 Go 组件](docs/architecture-composition.md#独立生成-go-组件)，或生成完整服务。
-
-在 Proto 中[声明角色和继承](docs/buf.md#角色授权)后，插件同时生成 Go 的 Casbin 策略和 TypeScript 的 CASL 规则。应用只需绑定当前用户、角色和作用域。
-
-在 Go 项目中，`sf add pipeline frames --stages inspect:2,compute:3 --capacity 8 --coordinator` 可直接生成[带状态机的异步流水线](docs/pipeline.md#用-protoactor-协调异步计算)。Proto.Actor Go 接收消息，stateless 检查状态转换，go-streams 执行并发计算。应用提供两个计算函数。插件从同一份 Protobuf 契约生成接线、测试、状态图和时序图。
-
-[Effect 声明](docs/effects.md)可以把组件需要的操作绑定到现有函数、[跨语言 gRPC 客户端](docs/effects.md#跨语言-grpc-调用)、Proto.Actor 单写者或本地模型服务。Wiki 用它处理发布审计、完整事务和 [LiteRT-LM + EmbeddingGemma2 图文检索](examples/wiki/docs/retrieval.md)。
-
-[架构扩展](docs/architecture-v2-design.md)使用 `sf.arch.v2`。标准 Protobuf 模块也可独立生成[客户端和参考文档](docs/schema-ecosystem-research.md#跨语言复用的边界)。[Wiki 复核](examples/wiki/docs/generation-study.md)记录了应用端还需维护多少代码和声明。
+`sf new` 创建项目布局，`sf add app` 添加独立运行的应用，`sf add module` 添加应用内部的模块。API、Web、Worker 都是应用模板。团队可以直接在仓库里添加新模板。
 
 ## 快速体验
 
-准备 Go、[Task](https://taskfile.dev/)、`protoc`、Node.js 和 npm。[版本要求](docs/ecosystem.md#版本基线)见工具清单。
-
-在仓库根目录安装生成工具，然后选择一个示例启动。
+用 Go 安装命令行工具。以下命令创建一个包含 TypeScript 店铺、Go 订单服务和 Python 报表任务的仓库骨架。
 
 ```sh
-export PATH="$(go env GOPATH)/bin:$PATH"
-go run ./cmd/sf tools install
+go install ./cmd/sf
+sf new shop
+cd shop
+sf add app web apps/storefront --lang typescript --purpose "展示商品和订单"
+sf add app api apps/orders --lang go --purpose "接收订单并查询状态"
+sf add app worker apps/reports --lang python --purpose "消费订单事件并汇总报表"
+sf add lib libs/pricing --purpose "订单与报表共用的计价规则"
+sf add module fsm apps/orders/internal/state --lang go
+sf add module pipeline apps/reports/batches --lang python
 ```
 
-| 应用 | 从哪里看模型 | 如何启动 |
+以 `sf add app api apps/orders --lang go` 为例，`api` 选择模板，`apps/orders` 指定输出目录，`go` 选择语言实现。也可以写成 `sf add app apps/orders --template api --lang go`。查看可用模板用 `sf template list --kind app`。
+
+## 项目布局
+
+`sf new` 创建[默认目录](templates/layout/)和项目 README。具体组件由 `sf add` 按需添加。
+
+| 目录 | 放什么 |
+| --- | --- |
+| `apps/` | 所有可独立运行的组件，按职责命名，例如 `web/`、`api/`、`embedding/` |
+| `packages/`、`libs/` | 可选的共享包、库和规则目录。包的位置由项目工作区决定 |
+| `contracts/` | 组件之间的接口和事件定义 |
+| `deploy/`、`tools/`、`tests/` | 系统部署、跨组件工具和联调测试 |
+| `templates/` | 项目自有的组件和模块模板 |
+
+上述示例中，订单 API 拥有自己的 `go.mod`，店铺网页拥有自己的 `tsconfig.json`，报表进程从 `main.py` 启动。模板提供起点，业务逻辑由应用实现。已有项目可以指定其他相对路径，用 `--add-missing` 补齐缺失文件。
+
+[布局设计与真实项目参考](docs/architecture.md)
+
+## 多个服务共用一个包
+
+`sf add package` 在给定路径创建一个包，`--lang` 选择模板。下面是三个独立项目中的用法。
+
+```sh
+# Go 的多个服务在 backend/ 内共用一个 go.mod
+sf add package backend/internal/money --lang go
+
+# TypeScript 工作区使用 packages/* 发现本地包
+sf add package packages/ui --lang typescript
+
+# Python 发行目录和导入名可以不同
+sf add package analytics/price-rules --lang python --name price_rules
+```
+
+目录由调用方指定。项目选择自己的依赖管理方式，`sf` 不会改动现有工作区或消费方的依赖清单。
+
+## 把做法留在项目里
+
+```sh
+# 定制团队的 API 模板，再创建库存应用
+sf template init templates/languages/go/apps/internal-api --from api
+# 在模板中接入团队的 HTTP 框架
+sf add app internal-api apps/inventory --lang go
+
+# 复用单写者范式，在库存应用内添加订阅模块
+sf template init templates/languages/go/modules/subscriber --from actor
+sf add module subscriber apps/inventory/internal/receipts --lang go
+```
+
+| 工作 | 入口 |
+| --- | --- |
+| 为团队定制基础布局 | `sf template export my-layout`，修改后用 `sf new project -r my-layout`。Git 布局可用 `-b` 指定分支 |
+| 记录组件职责、调用方和依赖 | [应用模板](templates/apps/)和[模块模板](templates/modules/)，链接实际使用的 Proto、OpenAPI、AsyncAPI、文档或代码 |
+| 选择语言和实现 | [范式目录](templates/languages/) 提供 Actor、Effect、FSM、Pipeline、组合查询和事务示例。应用可添加自己的语言、包与模板 |
+| 多种语言复用一份业务规则 | [Wiki 的生成工具](examples/wiki/apps/api/tools/catalog/)读取同一份 YAML，更新 Go、TypeScript 和使用指南 |
+
+## 两个独立项目
+
+| 项目 | 运行组件 | 项目模板 |
 | --- | --- | --- |
-| [Todo](examples/todo/README.md) | [任务服务与审计事件](examples/todo/proto/api/todo/v1/todo.proto) | `task --dir examples/todo dev` |
-| [Wiki](examples/wiki/README.md) | [多域服务](examples/wiki/proto/api/)和[业务绑定](examples/wiki/schema/bindings/app.yaml) | `task --dir examples/wiki dev` |
+| [Todo](examples/todo/) | [API](examples/todo/apps/api/)和[网页](examples/todo/apps/web/) | [任务创建事件订阅](examples/todo/templates/languages/go/modules/created-subscriber/) |
+| [Wiki](examples/wiki/) | [API](examples/wiki/apps/api/)、[网页](examples/wiki/apps/web/)和可选的[图文向量服务](examples/wiki/apps/embedding/) | [来源连接器](examples/wiki/templates/languages/go/modules/connector/) |
 
-两个应用都使用 Go 服务，默认使用本地 SQLite。Wiki 也可以[选用 PostgreSQL](examples/wiki/README.md#选择数据库)保存全部业务数据。默认地址为 [127.0.0.1:8000](http://127.0.0.1:8000/)。一次启动一个，按 Ctrl+C 停止。Todo 可以直接添加任务，Wiki 首次注册后会打开自然观察手册。
+进入任一项目运行 `task dev`，也可以在两个终端分别运行 `task dev:api` 和 `task dev:web`。各项目独立管理依赖、契约、任务和迁移历史。日常构建直接使用仓库中的绑定，修改接口或 SQL 时再调用相应工具。
 
-两个示例都在 `proto/` 定义协议，在 `schema/` 维护 SQL 和绑定。应用入口在 `src/cmd/server/main.go`，业务和测试在 `src/`，页面在 `src/web/`。开发库默认在各应用的 `data/<应用名>.db`。
-
-在仓库根目录执行以下命令。两个示例都使用 `fullstack` 目标，自动安装前端依赖，调用 [Buf 和独立插件](docs/buf.md#从源码重建-todo-和-wiki)重建 Go 模块和 TypeScript SDK，再检查类型并用 Vite 构建页面。两个前端都使用 React、严格 TypeScript、Tailwind CSS 和 Radix UI，直接通过生成的 Connect-Query 方法调用服务。
-
-```sh
-task --dir examples/todo generate
-task --dir examples/wiki generate
-```
-
-`src/go.mod` 引用 `out/<应用名>/` 下的 Go 模块。前端通过 `@gen/pages/App` 启动应用，按需用 `@gen/sdk` 和 `@gen/pages/<资源名>` 扩展[资源页面](docs/buf.md#资源页面)。在各应用目录执行 `task build` 可将 `src/web/dist/` 嵌入服务并编译到 `bin/`。请在 `src/` 修改代码，禁止手改 `out/`。
-
-## 应用开发与交付
-
-在应用目录定义契约和数据结构，运行 `task generate` 生成服务与客户端，再编写业务逻辑和测试。只改页面或业务逻辑时可以直接使用 `task dev` 和相关测试。
-
-在仓库根目录运行 `task verify:all`，脚手架与示例并行检查，共用十分钟上限。只检查两个示例用 `task verify`，单个应用用 `task --dir examples/wiki verify` 或 `task --dir examples/todo verify`。工具与范围见[本地检查](CONTRIBUTING.md#本地检查)。
-
-`task verify:ci` 在 CI 中为每个示例执行一次完整生成、严格质量检查、应用测试和编译。数据库实例回放与全浏览器回归有独立入口。
-
-## 开发自己的应用
-
-- 在 `proto/api/` 中定义服务和消息。需要自动生成 CRUD 时，在 `proto/model/` 中声明资源和关联。
-- 用 [Buf 和独立插件](docs/buf.md) 生成代码。应用可以在同一份 Buf 计划中添加自己的插件。
-- 也可以用 [CLI](docs/guide.md) 管理空白项目、生成、迁移和本地开发。目标可选 `go`、`fullstack` 或 `typescript`。
-- 在应用根目录运行 `sf template export`，按[模板目录结构](docs/guide.md#自定义布局与模板)修改生成规则。例如，Go 业务层模板位于 `.sf/templates/go/biz.go.tmpl`。
-
-[架构选择与组合](docs/architecture-composition.md) · [框架边界](docs/architecture.md) · [建模协议](proto/sf/arch/v2/arch.proto) · [插件实现](internal/plugin/) · [维护说明](docs/HANDOFF.md) · [贡献指南](CONTRIBUTING.md)
+[模板格式与用法](docs/development-workflow-plan.md) · [如何选择范式](docs/architecture-composition.md) · [参与开发](CONTRIBUTING.md)

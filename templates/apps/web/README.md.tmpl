@@ -1,0 +1,15 @@
+# {{.Name}}
+{{with .Purpose}}
+{{.}}
+{{end}}
+## 页面入口
+
+| 使用者 | 路由 | 可执行的操作 |
+| --- | --- | --- |
+
+## 接口依赖
+
+| API | 契约或 SDK | 所需权限 |
+| --- | --- | --- |
+{{with .Data}}{{range index . "apis"}}| {{.name}} | [{{.name}}]({{.source}}) | {{.access}} |
+{{end}}{{end}}

@@ -1,3 +1,3 @@
-# Collapse generated artifacts in GitHub/GitLab PR reviews across all consumer projects
-gen/go/**/*.pb.go linguist-generated=true
-examples/*/src/web/src/generated/** linguist-generated=true
+examples/*/apps/web/client/**/*_pb.ts linguist-generated=true
+examples/*/apps/web/client/**/*_connectquery.ts linguist-generated=true
+examples/*/contracts/openapi.yaml linguist-generated=true

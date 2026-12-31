@@ -1,73 +1,29 @@
 version: "3"
 
 tasks:
+  default:
+    cmds: [task --list]
+
   build:
-    desc: Build the single multicall sf binary into bin/sf.exe
+    desc: 构建 sf
     cmds:
-      - go build -o bin/sf.exe ./cmd/sf
-
-  doctor:
-    desc: Check all required ecosystem CLI tools
-    deps: [build]
-    cmds:
-      - ./bin/sf.exe doctor --target fullstack
-      - ./bin/sf.exe doctor --target typescript
-
-  proto:generate:
-    desc: Regenerate the framework bindings with the protobuf version in go.mod
-    cmds:
-      - buf generate
-
-  proto:check:
-    desc: Lint the protocol sources and verify all Go bindings against a clean generation
-    cmds:
-      - buf build
-      - buf lint
-      - go test -count=1 ./proto
-
-  test:framework:
-    desc: Run framework unit and end-to-end tests
-    cmds:
-      - go test -timeout={{.SF_FRAMEWORK_TEST_TIMEOUT | default "60m" | shellQuote}} -v ./...
+      - go build -o ./bin/ ./cmd/sf
 
   install:
-    desc: Install sf into the Go binary directory
+    desc: 安装 sf 到 Go 的二进制目录
     cmds:
       - go install ./cmd/sf
 
-  verify:ci:
-    desc: Generate, test and build Todo and Wiki with strict quality checks
-    deps: [build]
-    env:
-      SF_BIN: '{{.ROOT_DIR}}/bin/sf.exe'
-    cmds:
-      - for: [todo, wiki]
-        cmd: task --dir examples/{{.ITEM}} verify:ci
-
   verify:
-    desc: Check the example applications locally
+    desc: 检查和测试脚手架
     cmds:
-      - timeout -k 5s 590s sh -ec 'task --dir examples/todo verify && task --dir examples/wiki verify'
-
-  check:framework:
-    desc: Check framework contracts and unit tests without external servers
-    cmds:
-      - |
-        timeout -k 5s 590s sh -ec '
-          go mod tidy -diff
-          task proto:check
-          go vet ./...
-          go test -skip "^(TestServerSchemaAtlas|TestMySQLRenameReferenceReplay|TestPostgresRenameReferenceReplay|TestServerTableRenameReplay)$" ./internal/archir/... ./internal/backend/... ./internal/codegen/... ./internal/dbsnapshot/... ./internal/lint/... ./internal/migration/... ./internal/quality/... ./internal/sfopts/...
-          go test ./internal/cli -run "^(TestExamplesDoNotRequireFrameworkProofs|TestExampleRPCGuard)$"
-        '
+      - go vet ./...
+      - go test ./...
+      - task: build
 
   verify:all:
-    desc: Run the local framework and application checks under one ten-minute deadline
+    desc: 在各自的 Go 模块内检查脚手架、Todo 和 Wiki
     cmds:
-      - |
-        timeout -k 5s 590s sh -ec '
-          task --parallel check:framework verify
-          golangci-lint run ./...
-          git diff --check
-          git diff --cached --check
-        '
+      - task: verify
+      - task --dir examples/todo verify
+      - task --dir examples/wiki verify

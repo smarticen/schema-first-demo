@@ -1,0 +1,26 @@
+package {{.Name}}
+
+import "context"
+
+// Run owns the counter until the inbox closes or ctx is cancelled.
+// Callers send commands, then read the resulting snapshots in order.
+func Run(ctx context.Context, inbox <-chan int, snapshots chan<- int) error {
+	defer close(snapshots)
+	total := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case delta, ok := <-inbox:
+			if !ok {
+				return nil
+			}
+			total += delta
+			select {
+			case snapshots <- total:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
+}

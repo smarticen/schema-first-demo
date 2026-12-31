@@ -1,0 +1,3 @@
+module {{or (and .Data (index .Data "module")) (printf "example.com/%s" .Name)}}
+
+go 1.24.0

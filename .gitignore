@@ -10,11 +10,8 @@ out/
 *.out
 *.prof
 coverage.*
-!formal/lean/SfCore/Coverage.lean
 
 # Tooling & runtime caches
-.sf-build-*/
-.sf/
 .cache/
 tmp/
 .tmp/
@@ -43,6 +40,3 @@ configs/*secret*.yaml
 .idea/
 .DS_Store
 Thumbs.db
-
-# Lean 4 build caches
-.lake/

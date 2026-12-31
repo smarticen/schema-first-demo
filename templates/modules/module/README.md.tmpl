@@ -1,0 +1,8 @@
+# {{.Name}}
+{{with .Purpose}}
+{{.}}
+{{end}}
+| 入口 | 输入与结果 | 外部依赖或副作用 |
+| --- | --- | --- |
+{{with .Data}}{{range index . "entries"}}| [{{.name}}]({{.source}}) | {{.contract}} | {{.effects}} |
+{{end}}{{end}}

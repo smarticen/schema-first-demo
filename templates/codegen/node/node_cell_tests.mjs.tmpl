@@ -1,5 +1,0 @@
-import { existsSync } from "node:fs";
-
-if (existsSync("server/gen/cell_contract.test.ts")) {
-  await import("../.build/server/gen/cell_contract.test.js");
-}

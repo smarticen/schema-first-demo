@@ -1,8 +1,0 @@
-version: v2
-plugins:
-  - local: [{{quote .Executable}}, _plugin, crud]
-    out: .
-    strategy: all
-{{- if .TemplateDir}}
-    opt: {{quote (printf "dir=%s" .TemplateDir)}}
-{{- end}}

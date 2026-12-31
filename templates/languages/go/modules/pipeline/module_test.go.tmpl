@@ -1,0 +1,36 @@
+package {{.Name}}
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+)
+
+func TestProcess(t *testing.T) {
+	in := make(chan []int, 2)
+	in <- []int{-3, 2}
+	in <- []int{5}
+	close(in)
+	out := Process(t.Context(), in)
+	if !slices.Equal(<-out, []int{0, 4}) || !slices.Equal(<-out, []int{10}) {
+		t.Fatal("unexpected output")
+	}
+	if _, ok := <-out; ok {
+		t.Fatal("output still open")
+	}
+}
+
+func TestCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	out := Process(ctx, make(chan []int))
+	cancel()
+	select {
+	case _, ok := <-out:
+		if ok {
+			t.Fatal("unexpected batch")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("pipeline failed to stop")
+	}
+}

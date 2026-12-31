@@ -2,153 +2,153 @@ package cli
 
 import (
 	"fmt"
+	"io"
+	"os"
+	"path"
 	"path/filepath"
-	"strings"
 
-	"schema-first-demo/internal/codegen"
-	"schema-first-demo/internal/plugin/sfcrud"
+	"schema-first-demo/internal/scaffold"
+	"schema-first-demo/templates"
+
+	"github.com/spf13/cobra"
 )
 
-func validModelName(name string) bool { return codegen.ValidModelName(name) }
-
-func validDomain(name string) bool { return sfcrud.ValidDomain(name) }
-
-func modelTemplateDir(root string, cfg *ProjectConfig) string {
-	return filepath.Join(root, cfg.Codegen.TemplateDir)
+// Apps and modules use the same renderer and write policy. A preset only
+// supplies a template name for the package and lib shortcuts.
+func newAddCmd(kind scaffold.Kind, preset, short, example string) *cobra.Command {
+	var dir, purpose, data, schema, language, name string
+	selected := preset
+	var addMissing bool
+	cmd := &cobra.Command{
+		Short:   short,
+		Example: example,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			pattern := selected
+			if len(args) == 2 {
+				if cmd.Flags().Changed("template") {
+					return fmt.Errorf("specify the template once, either before the directory or with --template")
+				}
+				pattern = args[0]
+			}
+			if pattern == "" {
+				return fmt.Errorf("expected a %s template and a directory, see sf template list --kind %s", kind, kind)
+			}
+			dest := filepath.ToSlash(args[len(args)-1])
+			id := name
+			if id == "" {
+				id = path.Base(dest)
+			}
+			if !scaffold.ValidName(pattern) || !scaffold.ValidName(id) || (language != "" && !scaffold.ValidName(language)) {
+				return fmt.Errorf("invalid template, name or language")
+			}
+			opts := scaffold.Component{Kind: kind, Name: id, Path: dest, Pattern: pattern, Purpose: purpose, Language: language}
+			if schema != "" && data == "" {
+				return fmt.Errorf("--data-schema requires --data")
+			}
+			if data != "" {
+				value, err := scaffold.LoadData(dir, data, schema)
+				if err != nil {
+					return err
+				}
+				opts.Data = value
+			}
+			return addComponent(dir, opts, addMissing, cmd.OutOrStdout())
+		},
+	}
+	if preset == "" {
+		cmd.Use = string(kind) + " [template] <dir>"
+		cmd.Args = cobra.RangeArgs(1, 2)
+		cmd.Flags().StringVarP(&selected, "template", "t", "", "select the template by name instead of a positional argument")
+	} else {
+		cmd.Use = preset + " <dir>"
+		cmd.Args = cobra.ExactArgs(1)
+	}
+	cmd.Flags().StringVarP(&dir, "dir", "d", ".", "project root")
+	cmd.Flags().StringVar(&language, "lang", "", "language directory under templates/languages")
+	cmd.Flags().StringVar(&name, "name", "", "name to render (default: last directory component)")
+	cmd.Flags().StringVar(&purpose, "purpose", "", "responsibility of this app or module")
+	cmd.Flags().StringVar(&data, "data", "", "project-relative YAML or JSON input")
+	cmd.Flags().StringVar(&schema, "data-schema", "", "project-relative JSON Schema for the input")
+	cmd.Flags().BoolVar(&addMissing, "add-missing", false, "only add missing files, leave existing files untouched")
+	return cmd
 }
 
-type resourceSpec = codegen.ResourceSpec
-type resourceField = codegen.ResourceField
+func addComponent(dir string, opts scaffold.Component, addMissing bool, out io.Writer) error {
+	if !scaffold.ValidPath(opts.Path) || scaffold.Deferred(opts.Path+"/") {
+		return fmt.Errorf("invalid output directory %q", opts.Path)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	source, err := scaffold.Resolve(root.FS(), templates.FS, opts.Kind, opts.Pattern, opts.Language)
+	if err != nil {
+		return err
+	}
+	dest := filepath.FromSlash(opts.Path)
+	info, err := root.Lstat(dest)
+	exists := err == nil
+	if exists && !info.IsDir() {
+		return fmt.Errorf("expected a directory at %s", dest)
+	}
+	if exists && !addMissing {
+		return fmt.Errorf("%s already exists, use --add-missing to add missing files", dest)
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
 
-// AddResource creates proto/api/<name>/v1/<name>.proto and proto/api/<name>/v1/error_reason.proto
-// with sf.arch.v2 declarative extensions following kratos-layout v3 AIP CRUD conventions.
-func AddResource(projectDir, rawName, fieldsCSV string, softDelete bool) error {
-	return addResource(projectDir, rawName, fieldsCSV, softDelete, false)
-}
-
-func addResource(projectDir, rawName, fieldsCSV string, softDelete, withMigration bool) error {
-	absDir, err := filepath.Abs(projectDir)
-	if err != nil {
-		return err
-	}
-	cfg, err := LoadConfig(absDir)
-	if err != nil {
-		return err
-	}
-
-	if withMigration && cfg.inferredNoDB {
-		// An explicit first migration makes an otherwise empty model SQLite-backed.
-		cfg.DB = "sqlite"
-	}
-	serverStarter := withMigration && serverDB(cfg.DB)
-	if serverStarter {
-		if !softDelete {
-			return fmt.Errorf("managed CRUD requires soft delete")
-		}
-		if dirExists(cfg.migrationDir(absDir)) && !fileExists(filepath.Join(filepath.Dir(cfg.migrationDir(absDir)), "crud-model.json")) {
-			return fmt.Errorf("existing application-owned SQL requires a manual migration")
-		}
-	} else if withMigration && (cfg.plan().NodeServer() || cfg.DB != "sqlite") {
-		return fmt.Errorf("--with-migration requires target go or fullstack and db: sqlite (got target %s, db: %s)", cfg.Target, cfg.DB)
-	}
-	spec, err := makeResourceSpec(cfg, rawName, fieldsCSV, softDelete)
-	if err != nil {
-		return err
-	}
-	spec.Starter = serverStarter
-	files, err := resourceContracts(absDir, cfg, spec)
-	if err != nil {
-		return err
-	}
-	name, typ := spec.Name, spec.Type
-	var draft resourceFile
-	if withMigration && !serverStarter {
-		draft, err = resourceMigration(absDir, cfg, spec.Table, spec.Fields, softDelete)
+	var output *os.Root
+	if exists {
+		output, err = root.OpenRoot(dest)
 		if err != nil {
 			return err
 		}
-		files = append(files, draft)
+		defer func() { _ = output.Close() }()
 	}
-	if err := createResourceFiles(absDir, files); err != nil {
-		return err
-	}
-	if serverStarter {
-		fmt.Println("Run sf generate to plan the new resource with Atlas. Review the migration before applying it.")
-	} else if cfg.plan().NodeServer() {
-		fmt.Println("Run sf generate, then implement the new methods in " + filepath.ToSlash(filepath.Join(cfg.Web.Dir, "server/handlers", name+".v1."+typ+"Service.ts")))
-	} else if withMigration {
-		fmt.Printf("Review %s, then run sf migrate hash, sf migrate validate and sf verify. No SQL was executed.\n", draft.path)
-		fmt.Printf("Configure ServerOptions.Auth for %s:read and %s:write before using the API.\n", name, name)
-	} else {
-		fmt.Printf("Add the %s table with sf migrate new, review the SQL, run sf migrate hash, then sf generate.\n", spec.Table)
-	}
-	return nil
-}
-
-func makeResourceSpec(cfg *ProjectConfig, rawName, fieldsCSV string, softDelete bool) (resourceSpec, error) {
-	name := strings.ToLower(strings.TrimSpace(rawName))
-	spec, err := sfcrud.NewResource(name)
-	if err != nil {
-		return resourceSpec{}, err
-	}
-	spec.Fields, err = parseResourceFields(fieldsCSV)
-	if err != nil {
-		return resourceSpec{}, err
-	}
-
-	spec.Target, spec.SoftDelete = cfg.Target, softDelete
-	if cfg.plan().GoModule() {
-		spec.GoPackage = cfg.GoModule + "/api/" + name + "/v1;v1"
-	}
-
-	return *spec, nil
-}
-
-func resourceContracts(absDir string, cfg *ProjectConfig, spec resourceSpec) ([]resourceFile, error) {
-	root := apiRoot(absDir)
-	contracts, err := sfcrud.RenderContracts(&spec, modelTemplateDir(absDir, cfg), func(name string) bool {
-		return fileExists(filepath.Join(root, filepath.FromSlash(name)))
+	files, err := scaffold.Expand(source.Files, opts, func(name string) (bool, error) {
+		if !exists {
+			return false, nil
+		}
+		info, err := output.Lstat(filepath.FromSlash(name))
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !info.Mode().IsRegular() {
+			return false, fmt.Errorf("expected file at %s", name)
+		}
+		return true, nil
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	files := make([]resourceFile, 0, len(contracts))
-	for _, file := range contracts {
-		files = append(files, resourceFile{filepath.Join(root, filepath.FromSlash(file.Path)), file.Body})
+	if !exists {
+		if err := root.MkdirAll(filepath.Dir(dest), 0755); err != nil {
+			return err
+		}
+		if err := root.Mkdir(dest, 0755); err != nil {
+			return err
+		}
+		output, err = root.OpenRoot(dest)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = output.Close() }()
 	}
-	return files, nil
-}
-
-func parseResourceFields(csv string) ([]resourceField, error) {
-	csv = strings.TrimSpace(csv)
-	if csv == "" {
-		return nil, nil
+	if err := scaffold.Create(output, files); err != nil {
+		if !exists {
+			_ = root.Remove(dest)
+		}
+		return err
 	}
-	seen := map[string]bool{}
-	var fields []resourceField
-	for _, part := range strings.Split(csv, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
+	for _, file := range files {
+		if _, err := fmt.Fprintf(out, "[ADD] created %s\n", filepath.Join(dir, dest, filepath.FromSlash(file.Path))); err != nil {
+			return err
 		}
-		name, typ, ok := strings.Cut(part, ":")
-		if !ok {
-			return nil, fmt.Errorf("invalid field spec %q (expected name:type)", part)
-		}
-		name = strings.ToLower(strings.TrimSpace(name))
-		typ = strings.ToLower(strings.TrimSpace(typ))
-		if !validModelName(name) {
-			return nil, fmt.Errorf("invalid field name %q", name)
-		}
-		if seen[name] || sfcrud.IsSystemField(name) {
-			return nil, fmt.Errorf("duplicate or reserved field name %q", name)
-		}
-		seen[name] = true
-		field, ok := codegen.NewResourceField(name, typ)
-		if !ok {
-			return nil, fmt.Errorf("unsupported field type %q for %q (supported: string, bool, int32, int64, uint32, uint64, float, double, timestamp)", typ, name)
-		}
-		fields = append(fields, field)
 	}
-	return fields, nil
+	return nil
 }

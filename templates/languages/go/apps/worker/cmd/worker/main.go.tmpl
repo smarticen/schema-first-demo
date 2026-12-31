@@ -1,0 +1,32 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"os"
+)
+
+func run(input io.Reader, output io.Writer) error {
+	lines := bufio.NewScanner(input)
+	var result bytes.Buffer
+	for lines.Scan() {
+		result.Reset()
+		if err := json.Compact(&result, lines.Bytes()); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintln(output, result.String()); err != nil {
+			return err
+		}
+	}
+	return lines.Err()
+}
+
+func main() {
+	if err := run(os.Stdin, os.Stdout); err != nil {
+		log.Fatal(err)
+	}
+}

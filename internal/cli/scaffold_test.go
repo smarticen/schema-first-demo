@@ -1,294 +1,275 @@
 package cli
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"go.yaml.in/yaml/v3"
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/descriptorpb"
 )
 
-func putFixture(t *testing.T, dir, name, content string) string {
+func runCLI(args ...string) error {
+	cmd := NewRootCommand()
+	cmd.SetArgs(args)
+	return cmd.Execute()
+}
+
+func put(t *testing.T, name, contents string) {
 	t.Helper()
-	path := filepath.Join(dir, name)
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+	if err := os.WriteFile(name, []byte(contents), 0644); err != nil {
 		t.Fatal(err)
 	}
-	return path
 }
 
-func fixtureContent(t *testing.T, path string) string {
+func wantFile(t *testing.T, name, want string) {
 	t.Helper()
-	raw, err := os.ReadFile(path)
-	if err != nil {
+	got, err := os.ReadFile(name)
+	if err != nil || string(got) != want {
+		t.Fatalf("%s: got %q, %v, want %q", name, got, err, want)
+	}
+}
+
+func TestLayoutDistributesLocalTemplates(t *testing.T) {
+	base := t.TempDir()
+	layout := filepath.Join(base, "team")
+	project := filepath.Join(base, "shop")
+	put(t, filepath.Join(layout, "README.md.tmpl"), "{{.Name}}")
+	put(t, filepath.Join(layout, "templates/languages/custom/apps/worker/build.txt.tmpl"), "{{.Name}} {{.Language}}")
+	put(t, filepath.Join(layout, "templates/languages/custom/modules/actor/__name__.txt.tmpl"), "{{.Purpose}} {{.Data.queue}}")
+	put(t, filepath.Join(layout, "worker.yaml"), "queue: invoices")
+	if err := runCLI("new", project, "-r", layout); err != nil {
 		t.Fatal(err)
 	}
-	return string(raw)
+	wantFile(t, filepath.Join(project, "README.md"), "shop")
+	wantFile(t, filepath.Join(project, "templates/languages/custom/apps/worker/build.txt.tmpl"), "{{.Name}} {{.Language}}")
+	if err := runCLI("add", "app", "worker", "jobs/billing", "-d", project, "--lang", "custom"); err != nil {
+		t.Fatal(err)
+	}
+	wantFile(t, filepath.Join(project, "jobs/billing/build.txt"), "billing custom")
+	if err := runCLI("add", "module", "actor", "jobs/billing/inbox", "-d", project, "--lang", "custom", "--purpose", "read", "--data", "worker.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	wantFile(t, filepath.Join(project, "jobs/billing/inbox/inbox.txt"), "read invoices")
 }
 
-func TestNewPreservesExistingFiles(t *testing.T) {
-	dir := t.TempDir()
-	original := putFixture(t, dir, "sf.yaml", "name: mine\n")
-	if err := NewWithOptions(NewOptions{TargetDir: dir, Target: "typescript"}); err == nil || !strings.Contains(err.Error(), "would replace") {
-		t.Fatalf("new should detect the collision: %v", err)
+func TestDefaultProjectLayout(t *testing.T) {
+	base := t.TempDir()
+	project := filepath.Join(base, "shop")
+	exported := filepath.Join(base, "layout")
+	if err := runCLI("new", project); err != nil {
+		t.Fatal(err)
 	}
-	files, err := os.ReadDir(dir)
-	if err != nil || len(files) != 1 || fixtureContent(t, original) != "name: mine\n" {
-		t.Fatal("partial install or data loss")
+	if err := runCLI("template", "export", exported); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{project, exported} {
+		for _, name := range []string{"apps", "packages", "libs", "contracts", "deploy", "tools", "tests", "templates"} {
+			dir := filepath.Join(root, name)
+			if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+				t.Fatalf("missing layout directory %s: %v", dir, err)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(root, "services")); !os.IsNotExist(err) {
+			t.Errorf("unexpected services directory in %s: %v", root, err)
+		}
 	}
 }
 
-func TestProjectSettings(t *testing.T) {
-	for _, cfg := range []string{
-		"target: ruby\n", "target: go\n", "target: typescript\nweb:\n  dir: ../client\n",
-		"target: typescript\nweb:\n  dist_dir: .\n", "target: typescript\nweb:\n  dist_dir: ../../../public\n",
-		"target: fullstack\ngo_module: example.org/p\ncodegen:\n  business_dir: ../biz\n",
+func TestComponentsChooseLanguagesIndependently(t *testing.T) {
+	project := t.TempDir()
+	if err := runCLI("new", project); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(project, "orders.yaml"), "module: company.test/orders")
+	if err := runCLI("add", "app", "api", "apps/orders", "-d", project, "--lang", "go", "--data", "orders.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runCLI("add", "app", "apps/portal", "--template", "web", "-d", project, "--lang", "typescript"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runCLI("add", "app", "worker", "apps/reports", "-d", project, "--lang", "python"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runCLI("add", "lib", "libs/money", "-d", project); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(project, "libs/money/README.md")); err != nil {
+		t.Fatal(err)
+	}
+	wantFile(t, filepath.Join(project, "apps/orders/go.mod"), "module company.test/orders\n\ngo 1.24.0\n")
+	for _, name := range []string{"apps/orders/cmd/server/main.go", "apps/portal/tsconfig.json", "apps/portal/index.html", "apps/reports/main.py"} {
+		if _, err := os.Stat(filepath.Join(project, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"go.mod", "tsconfig.json", "apps/orders/tsconfig.json", "apps/portal/go.mod"} {
+		if _, err := os.Stat(filepath.Join(project, name)); !os.IsNotExist(err) {
+			t.Errorf("unexpected language config %s: %v", name, err)
+		}
+	}
+}
+
+func TestSharedPackagesUseCallerPaths(t *testing.T) {
+	project := t.TempDir()
+	put(t, filepath.Join(project, "backend/go.mod"), "module company.test/backend\n")
+	for _, pkg := range []struct {
+		language, dir, name, entry string
+	}{
+		{"go", "backend/internal/money", "money", "doc.go"},
+		{"typescript", "packages/ui", "ui", "src/index.ts"},
+		{"python", "analytics/price-rules", "price_rules", "src/price_rules/__init__.py"},
 	} {
-		d := t.TempDir()
-		putFixture(t, d, "sf.yaml", cfg)
-		if _, err := LoadConfig(d); err == nil {
-			t.Errorf("accepted %q", cfg)
-		}
-	}
-	for v, want := range map[string]bool{"v18.0.1": false, "22.12.0": false, "v22.13.0": true, "v23.2.0": false, "v24.1.2": true, "invalid": false} {
-		if compatibleNode(v) != want {
-			t.Errorf("compatibleNode(%q)", v)
-		}
-	}
-}
-
-func TestBootstrapPreservesApplicationHooks(t *testing.T) {
-	const original = "package server\n\ntype ServerOptions struct{}\n"
-	for _, edit := range []string{"", "\n// application-specific identity\n"} {
-		d := t.TempDir()
-		putFixture(t, d, "proto/api/todo/v1/todo.proto", "")
-		hook := putFixture(t, d, "internal/server/hooks.go", original+edit)
-		cfg := &ProjectConfig{Name: "demo", GoModule: "example.org/demo", DB: "sqlite"}
-		if err := BootstrapSkeleton(d, cfg); err != nil {
+		if err := runCLI("add", "package", pkg.dir, "-d", project, "--lang", pkg.language, "--name", pkg.name); err != nil {
 			t.Fatal(err)
 		}
-		got := fixtureContent(t, hook)
-		if got != original+edit {
-			t.Fatal("bootstrap overwrote application hooks")
-		}
-	}
-}
-
-func TestSDKOwnership(t *testing.T) {
-	src, dst := t.TempDir(), t.TempDir()
-	const header = "// Copyright 2026\n\n// @generated by protoc-gen-es v2.17.0\n"
-	old := putFixture(t, dst, "v1/old.ts", header)
-	hand := putFixture(t, dst, "readme.ts", "export const a = 1;\n"+header)
-	other := putFixture(t, dst, "v1/query.ts", "// @generated by protoc-gen-connect-query v2.3.1\n")
-	newSDK := putFixture(t, src, "sdk.ts", "// @generated by sf _plugin typescript. DO NOT EDIT.\n")
-	conflict := putFixture(t, dst, "sdk.ts", "// Handwritten\n")
-	if err := syncSDK(src, dst); err == nil {
-		t.Fatal("overwrote handwritten file")
-	}
-	if fixtureContent(t, conflict) != "// Handwritten\n" || !fileExists(old) {
-		t.Fatal("collision changed installed SDK")
-	}
-	if err := os.Remove(conflict); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 2; i++ {
-		if err := syncSDK(src, dst); err != nil {
+		if _, err := os.Stat(filepath.Join(project, pkg.dir, pkg.entry)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !fileExists(hand) || fileExists(old) || fileExists(other) || fixtureContent(t, newSDK) != fixtureContent(t, conflict) {
-		t.Fatal("SDK ownership was lost")
+	wantFile(t, filepath.Join(project, "backend/go.mod"), "module company.test/backend\n")
+	if _, err := os.Stat(filepath.Join(project, "backend/internal/money/go.mod")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected nested Go module: %v", err)
+	}
+	put(t, filepath.Join(project, "templates/languages/custom/modules/package/export.tmpl"), "{{.Path}}")
+	if err := runCLI("add", "package", "shared/money", "-d", project, "--lang", "custom"); err != nil {
+		t.Fatal(err)
+	}
+	wantFile(t, filepath.Join(project, "shared/money/export"), "shared/money")
+}
+
+func TestAddMissingPreservesEdits(t *testing.T) {
+	project := t.TempDir()
+	template := filepath.Join(project, "templates/modules/subscriber")
+	put(t, filepath.Join(template, "main.txt.tmpl"), "{{.Data.missing}}")
+	put(t, filepath.Join(template, "hooks/__name__.txt.tmpl"), "{{.Name}}")
+	put(t, filepath.Join(project, "existing/main.txt"), "edited")
+	args := []string{"add", "module", "subscriber", "existing", "-d", project}
+	if err := runCLI(args...); err == nil {
+		t.Fatal("an existing directory requires --add-missing")
+	}
+	if err := runCLI(append(args, "--add-missing")...); err != nil {
+		t.Fatal(err)
+	}
+	wantFile(t, filepath.Join(project, "existing/main.txt"), "edited")
+	wantFile(t, filepath.Join(project, "existing/hooks/existing.txt"), "existing")
+}
+
+func TestLayoutCollisionLeavesOriginalFiles(t *testing.T) {
+	project := t.TempDir()
+	layout := t.TempDir()
+	put(t, filepath.Join(layout, "README.md"), "team")
+	put(t, filepath.Join(layout, "components.md"), "new")
+	put(t, filepath.Join(project, "components.md"), "original")
+	if err := runCLI("new", project, "-r", layout); err == nil {
+		t.Fatal("expected a conflicting file")
+	}
+	wantFile(t, filepath.Join(project, "components.md"), "original")
+	if _, err := os.Stat(filepath.Join(project, "README.md")); !os.IsNotExist(err) {
+		t.Fatalf("partial project left on disk: %v", err)
 	}
 }
 
-func TestSchemaInputOwnership(t *testing.T) {
-	src, out := t.TempDir(), t.TempDir()
-	a := putFixture(t, src, "a/v1/service.proto", "message A {}")
-	putFixture(t, src, "b/v1/service.proto", "message B {}")
-	if err := syncModelInputs(src, out); err != nil {
+func TestAppAndModuleCanShareATemplateName(t *testing.T) {
+	project := t.TempDir()
+	for _, kind := range []string{"app", "module"} {
+		put(t, filepath.Join(project, "templates", kind+"s", "embedding", "__name__.txt.tmpl"),
+			"{{.Kind}} {{.Pattern}} {{.Path}} {{.Language}} {{.Purpose}}")
+	}
+	if err := runCLI("add", "app", "embedding", "jobs/encoder", "-d", project, "--lang", "rust", "--purpose", "serve"); err != nil {
 		t.Fatal(err)
 	}
-	manual := putFixture(t, out, "proto/api/other/v1/types.proto", "message Extra {}")
-	hand := putFixture(t, out, "api/a/v1/service.go", "package a")
-	if err := os.Remove(a); err != nil {
+	if err := runCLI("add", "module", "embedding", "jobs/encoder/client", "-d", project, "--lang", "rust", "--purpose", "call"); err != nil {
 		t.Fatal(err)
 	}
-	putFixture(t, src, "b/v1/service.proto", "message NewB {}")
-	old := putFixture(t, out, "proto/api/a/v1/service.proto", "message Edited {}")
-	if err := syncModelInputs(src, out); err == nil || !strings.Contains(err.Error(), "local edits") {
-		t.Fatalf("local edits must be reported: %v", err)
-	}
-	b := filepath.Join(out, "proto/api/b/v1/service.proto")
-	if fixtureContent(t, old) != "message Edited {}" || fixtureContent(t, b) != "message B {}" {
-		t.Fatal("a collision resulted in a partial install")
-	}
-	putFixture(t, out, "proto/api/a/v1/service.proto", "message A {}")
-	for i := 0; i < 2; i++ {
-		if err := syncModelInputs(src, out); err != nil {
+	wantFile(t, filepath.Join(project, "jobs/encoder/encoder.txt"), "app embedding jobs/encoder rust serve")
+	wantFile(t, filepath.Join(project, "jobs/encoder/client/client.txt"), "module embedding jobs/encoder/client rust call")
+}
+
+func TestTemplateListAndAddAgreeOnLocalOverrides(t *testing.T) {
+	project := t.TempDir()
+	put(t, filepath.Join(project, "templates/apps/api/main.txt.tmpl"), "generic")
+	put(t, filepath.Join(project, "templates/languages/go/apps/api/main.txt.tmpl"), "go")
+	put(t, filepath.Join(project, "templates/modules/api/main.txt.tmpl"), "module")
+	for _, tc := range []struct{ language, variant, source, want string }{
+		{"go", "go", "templates/languages/go/apps/api", "go"},
+		{"typescript", "*", "templates/apps/api", "generic"},
+	} {
+		cmd := NewRootCommand()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{"template", "list", "-d", project, "--kind", "app", "--lang", tc.language})
+		if err := cmd.Execute(); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if fileExists(old) || fixtureContent(t, b) != "message NewB {}" || !fileExists(manual) || !fileExists(hand) {
-		t.Fatal("unexpected API files after a model was removed")
-	}
-}
-
-func TestSDKRefusesLinkedOutput(t *testing.T) {
-	src, dst, other := t.TempDir(), t.TempDir(), t.TempDir()
-	putFixture(t, src, "v1/service.ts", "// @generated by protoc-gen-es v2.17.0\n")
-	file := putFixture(t, other, "service.ts", "manual")
-	if err := os.Symlink(other, filepath.Join(dst, "v1")); err != nil {
-		t.Skip(err)
-	}
-	if err := syncSDK(src, dst); err == nil || fixtureContent(t, file) != "manual" {
-		t.Fatal("SDK must not write through a linked destination")
-	}
-}
-
-func TestApplicationBufPlan(t *testing.T) {
-	root := t.TempDir()
-	putFixture(t, root, "proto/api/test/v1/service.proto", "")
-	putFixture(t, root, "proto/api/shared.proto", "")
-	putFixture(t, root, "buf.gen.yaml", `version: v2
-plugins:
-  - local: protoc-gen-go
-    out: api
-    opt: [paths=source_relative, Mshared.proto=example.org/custom]
-  - local: [sf, _plugin, policy]
-    out: api
-  - local: [my-generator, --flag]
-    out: special
-    opt: mode=fast
-  - local: protoc-gen-openapi
-    out: .
-`)
-	fds := new(descriptorpb.FileDescriptorSet)
-	for _, path := range []string{"test/v1/service.proto", "shared.proto", "unowned/external.proto"} {
-		fds.File = append(fds.File, &descriptorpb.FileDescriptorProto{Name: proto.String(path)})
-	}
-	appPlan, err := readGoBufPlan(root, targetGo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := appPlan.render(root, "/bin/my-sf", "example.org/demo", "overrides", fds)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var plan struct {
-		Plugins []struct {
-			Local any
-			Opt   any
-			Out   string
+		rows := out.String()
+		if !strings.Contains(rows, "app\tapi\t"+tc.variant+"\t"+tc.source+"\n") ||
+			strings.Count(rows, "app\tapi\t") != 1 || strings.Contains(rows, "module\t") {
+			t.Fatalf("wrong selection for %s: %s", tc.language, rows)
 		}
-	}
-	if err = yaml.Unmarshal(b, &plan); err != nil {
-		t.Fatal(err)
-	}
-	s := string(b)
-	if len(plan.Plugins) != 4 || strings.Count(s, "dir=overrides") != 1 || !hasPluginOption(pluginOptions(plan.Plugins[1].Opt), "dir") ||
-		plan.Plugins[2].Out != "special" || plan.Plugins[2].Opt != "mode=fast" || !strings.Contains(s, "/bin/my-sf") ||
-		strings.Count(s, "Mtest/v1/service.proto=example.org/demo/api/test/v1;v1") != 3 ||
-		strings.Count(s, "Mshared.proto=example.org/custom") != 3 ||
-		strings.Contains(s, "Mshared.proto=example.org/demo/api") || strings.Contains(s, "unowned/external.proto") {
-		t.Error(s)
-	}
-}
-
-func TestCellScaffolds(t *testing.T) {
-	d := t.TempDir()
-	putFixture(t, d, "sf.yaml", "name: cells\ngo_module: example.org/cells\n")
-	if err := os.MkdirAll(filepath.Join(d, "proto", "api"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	run := func(args ...string) error {
-		cmd := newAddCellCmd()
-		cmd.SilenceErrors, cmd.SilenceUsage = true, true
-		cmd.SetArgs(append([]string{"--dir", d}, args...))
-		return cmd.Execute()
-	}
-	for _, args := range [][]string{{"bad", "--paradigm", "ringbuf", "--capacity", "3"}, {"bad", "--workers", "2"}, {"bad", "--paradigm", "pipeline", "--workers", "0"}, {"break"}, {"bad__name"}, {"../bad"}} {
-		if err := run(args...); err == nil {
-			t.Errorf("accepted %v", args)
-		}
-	}
-	for _, kind := range []string{"actor", "sharded", "ringbuf", "pipeline", "crdt"} {
-		if err := run(kind, "--paradigm", kind); err != nil {
+		dest := "apps/" + tc.language
+		if err := runCLI("add", "app", "api", dest, "--lang", tc.language, "-d", project); err != nil {
 			t.Fatal(err)
 		}
-		if err := run(kind); err == nil {
-			t.Fatal("cell overwritten")
+		wantFile(t, filepath.Join(project, dest, "main.txt"), tc.want)
+		if _, err := os.Stat(filepath.Join(project, dest, "README.md")); !os.IsNotExist(err) {
+			t.Fatalf("local app unexpectedly inherited a built-in file: %v", err)
 		}
 	}
-	if err := Lint(d, false); err != nil {
+}
+
+func TestAppTemplateInitAndIncrementalAdd(t *testing.T) {
+	project := t.TempDir()
+	template := filepath.Join(project, "templates/languages/go/apps/public")
+	if err := runCLI("template", "init", template, "--from", "api"); err != nil {
 		t.Fatal(err)
 	}
+	put(t, filepath.Join(template, "owner.tmpl"), "{{.Name}}")
+	put(t, filepath.Join(project, "apps/catalog/cmd/server/main.go"), "edited")
+	args := []string{"add", "app", "public", "apps/catalog", "-d", project, "--lang", "go"}
+	if err := runCLI(args...); err == nil {
+		t.Fatal("extending an existing app requires --add-missing")
+	}
+	if err := runCLI(append(args, "--add-missing")...); err != nil {
+		t.Fatal(err)
+	}
+	wantFile(t, filepath.Join(project, "apps/catalog/owner"), "catalog")
+	wantFile(t, filepath.Join(project, "apps/catalog/cmd/server/main.go"), "edited")
+	wantFile(t, filepath.Join(project, "apps/catalog/go.mod"), "module example.com/catalog\n\ngo 1.24.0\n")
 }
 
-func TestOverrideResourceContractTemplates(t *testing.T) {
-	for _, dir := range []string{".sf/templates", "custom"} {
-		root := t.TempDir()
-		config := "name: test\ntarget: typescript\n"
-		if dir == "custom" {
-			config += "codegen:\n  template_dir: custom\n"
-			putFixture(t, root, ".sf/templates/proto/resource.proto.tmpl", "{{fail \"ignored explicit directory\"}}")
-		}
-		putFixture(t, root, "sf.yaml", config)
-		putFixture(t, root, "schema/templates/proto/resource.proto.tmpl", "{{fail \"implicit secondary directory\"}}")
-		putFixture(t, root, dir+"/proto/resource.proto.tmpl", "{{.Type}} {{.Collection}} {{.Target}} {{range .Fields}}{{.Name}} {{.ProtoType}}{{end}}")
-		putFixture(t, root, dir+"/proto/resource_error.proto.tmpl", "Errors for {{.Table}}")
-		if err := AddResource(root, "story", "title:string", false); err != nil {
-			t.Fatal(err)
-		}
-		api := filepath.Join(apiRoot(root), "story", "v1")
-		if fixtureContent(t, filepath.Join(api, "story.proto")) != "Story Stories typescript title string" ||
-			fixtureContent(t, filepath.Join(api, "error_reason.proto")) != "Errors for stories" {
-			t.Fatal("ignored resource template overrides")
-		}
+func TestExportPreservesAppTemplatesUntilAdd(t *testing.T) {
+	base := t.TempDir()
+	layout, project := filepath.Join(base, "layout"), filepath.Join(base, "project")
+	if err := runCLI("template", "export", layout); err != nil {
+		t.Fatal(err)
 	}
+	put(t, filepath.Join(layout, "templates/apps/worker/__name__.tmpl"), "{{.Name}}")
+	if err := runCLI("new", project, "-r", layout); err != nil {
+		t.Fatal(err)
+	}
+	wantFile(t, filepath.Join(project, "templates/apps/worker/__name__.tmpl"), "{{.Name}}")
+	if err := runCLI("add", "app", "worker", "apps/reports", "-d", project); err != nil {
+		t.Fatal(err)
+	}
+	wantFile(t, filepath.Join(project, "apps/reports/reports"), "reports")
 }
 
-func TestToolTarget(t *testing.T) {
-	dir := t.TempDir()
-	putFixture(t, dir, "sf.yaml", "name: inventory\ntarget: typescript\n")
-	if target, _, err := toolTarget(dir, ""); err != nil || target != targetTypeScript {
-		t.Fatal(target, err)
-	}
-	if target, db, err := toolTarget(dir, targetFullStack); err != nil || target != targetFullStack || db != "sqlite" {
-		t.Fatal(target, db, err)
-	}
-	if _, _, err := toolTarget(dir, "ruby"); err == nil {
-		t.Fatal("accepted unsupported target")
-	}
-}
-
-func TestResourceAndExplicitContractOwnership(t *testing.T) {
-	for _, first := range []string{schemaAPIInputs, crudContracts} {
-		t.Run(first, func(t *testing.T) {
-			src, out := t.TempDir(), t.TempDir()
-			rel := "person/v1/person.proto"
-			putFixture(t, src, rel, "// identical contents")
-			if err := syncProtoTree(src, out, standardProto.api, first); err != nil {
-				t.Fatal(err)
-			}
-			second := schemaAPIInputs
-			if first == schemaAPIInputs {
-				second = crudContracts
-			}
-			if err := syncProtoTree(src, out, standardProto.api, second); err == nil || !strings.Contains(err.Error(), "both proto/model and proto/api") {
-				t.Fatalf("dual ownership allowed: %v", err)
-			}
-			if fileExists(filepath.Join(out, second)) {
-				t.Fatal("partial ownership recorded")
-			}
-			if got := fixtureContent(t, filepath.Join(out, standardProto.api, rel)); got != "// identical contents" {
-				t.Fatal(got)
-			}
-		})
+func TestAppTemplateSelectionIsExplicit(t *testing.T) {
+	project := t.TempDir()
+	for _, args := range [][]string{
+		{"add", "service", "apps/orders"},
+		{"add", "app", "apps/api"},
+		{"add", "app", "actor", "apps/orders", "--lang", "go"},
+		{"add", "module", "api", "apps/orders"},
+		{"add", "app", "api", "apps/orders", "--template", "worker"},
+		{"add", "app", "api", "templates/apps/orders"},
+		{"template", "list", "--kind", "unknown"},
+	} {
+		if err := runCLI(append(args, "-d", project)...); err == nil {
+			t.Errorf("unexpectedly accepted %v", args)
+		}
 	}
 }

@@ -1,0 +1,32 @@
+package {{.Name}}
+
+import (
+	"context"
+	"errors"
+	"testing"
+)
+
+func TestSingleWriter(t *testing.T) {
+	in := make(chan int, 2)
+	in <- 4
+	in <- -1
+	close(in)
+	out := make(chan int, 2)
+	if err := Run(t.Context(), in, out); err != nil {
+		t.Fatal(err)
+	}
+	if <-out != 4 || <-out != 3 {
+		t.Fatal("unordered snapshots")
+	}
+	if _, ok := <-out; ok {
+		t.Fatal("output still open")
+	}
+}
+
+func TestStop(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := Run(ctx, nil, make(chan int)); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
