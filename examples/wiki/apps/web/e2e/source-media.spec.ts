@@ -35,7 +35,7 @@ test("原文表格和插图可就地修改，只有变动的声明依据需要�
   const editor = dialog.getByRole("textbox", { name: "原文", exact: true });
   await editor.click();
   await page.evaluate((text) => navigator.clipboard.writeText(text), original);
-  await page.keyboard.press("Control+v");
+  await page.keyboard.press("ControlOrMeta+v");
 
   const table = dialog.getByRole("table", { name: "原文表格", exact: true });
   const first = table.getByLabel("第 1 行第 1 列", { exact: true });

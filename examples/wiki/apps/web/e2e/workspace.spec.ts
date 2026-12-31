@@ -1,4 +1,4 @@
-import { invite } from "./workspaceSteps";
+import { invite, textEnd } from "./workspaceSteps";
 import { fromBinary } from "@bufbuild/protobuf";
 import {
   BrowseDirectoryRequestSchema,
@@ -916,7 +916,7 @@ test("标准 WebSocket 选区批注、失效定位和键盘区块编辑", async 
   // The list starts focused at the beginning. A change to a different
   // block must not rewind the next local keystroke to that old position.
   const remoteCode = paragraph(guest, 4);
-  await remoteCode.press("Control+End");
+  await remoteCode.press(textEnd);
   await remoteCode.pressSequentially("稿");
   await expect(code).toHaveValue("记录\n  签收稿");
   await list.press("End");

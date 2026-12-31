@@ -1,4 +1,4 @@
-import { openSampleSources } from "./workspaceSteps";
+import { openSampleSources, textEnd, textStart } from "./workspaceSteps";
 import { test, expect } from "@playwright/test";
 import { create } from "@bufbuild/protobuf";
 import { FactSelectorSchema } from "@client/metaschema/v1/facts_pb";
@@ -35,10 +35,10 @@ test("原稿与声明一起粘贴后，修改正文不会复制声明或悄悄�
   await expect(save).toBeEnabled();
   const field = claim.getByLabel("原文值");
   await expect(field).toHaveValue("第一行\n第二行");
-  await field.press("Control+End");
+  await field.press(textEnd);
   await field.press("x");
   await expect(raw).toHaveValue(initial.replace("第二行", "第二行x"));
-  await prose.first().press("Control+Home");
+  await prose.first().press(textStart);
   await p.keyboard.insertText("新加入的段落\n\n");
   await expect(claim).toHaveCount(1);
   const review = form.getByRole("region", { name: "重新核对依据" });

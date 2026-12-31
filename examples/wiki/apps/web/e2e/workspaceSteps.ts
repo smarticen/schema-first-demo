@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
 
+export const textStart =
+  process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home";
+export const textEnd =
+  process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End";
+
 export async function openSampleSources(p: Page, name: string) {
   const account = await p.request.post("/v1/auth/register", {
     data: {
