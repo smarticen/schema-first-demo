@@ -22,10 +22,10 @@ const (
 )
 
 type Capability struct {
-	Subject string
-	Feature string
-	Support Support
-	Detail  string
+	Subject string  `json:"subject"`
+	Feature string  `json:"feature"`
+	Support Support `json:"support"`
+	Detail  string  `json:"detail"`
 }
 
 // Capabilities reports only the requested deployment's owned inputs. A
@@ -36,18 +36,14 @@ func (p Plan) Capabilities(arch *archir.Architecture) []Capability {
 	local := func(c *archir.Cell) bool {
 		return c != nil && c.IsInput() && c.Deployment.Language == p.Language
 	}
-	for _, c := range arch.Cells {
-		if local(c) {
-			out = append(out, p.cellCapabilities(c)...)
-		} else if c.IsInput() && !knownLanguage(c.Deployment.Language) {
-			out = append(out, Capability{c.FullName, "deployment", Unsupported, "no bundled server for " + c.Deployment.Language.String()})
-		}
-	}
-
 	// Only a channel with a ring backpressure policy selects a Go
 	// constructor. A transport hint or port declaration alone is insufficient.
+	routed := make(map[string]bool)
 	connected := make(map[archir.Endpoint]bool)
 	for _, ch := range arch.Channels {
+		if !ch.Synthetic {
+			routed[ch.Src.Cell], routed[ch.Dst.Cell] = true, true
+		}
 		if !ch.Backpressure.IsRingBuffer() && ch.Transport != v2.WireTransport_WIRE_TRANSPORT_IN_PROCESS_RING_BUFFER {
 			continue
 		}
@@ -60,13 +56,38 @@ func (p Plan) Capabilities(arch *archir.Architecture) []Capability {
 		case p.NodeServer():
 			row.Support, row.Detail = Unsupported, "Node workers have no ring buffer transport"
 		case ch.Backpressure.IsRingBuffer() && arch.IsLocalChannel(ch, p.Language):
-			row.Support, row.Detail = Generated, "Go ring constructor only, supply the handler and lifecycle binding"
+			row.Support, row.Detail = Generated, "go-disruptor ring constructor only, supply the handler and lifecycle binding"
 		}
 		out = append(out, row)
 	}
+	// A stage is either part of a complete local path or requires its own
+	// routing. Never report the suffix of a broken path as a standalone stage.
+	stages := make(map[string]string)
+	paths, _ := arch.LocalPipelines(p.Language)
+	for _, path := range paths {
+		if !local(arch.CellByFullName[path.Name]) {
+			continue
+		}
+		detail := "local routing plan, supply the stage kernels"
+		if p.GoModule() {
+			detail = "go-streams local pipeline, bounded queues and at-most-once delivery"
+			for _, stage := range path.Stages {
+				stages[stage.Cell.FullName] = path.Name
+			}
+		}
+		out = append(out, Capability{path.Name, "pipeline", Generated, detail})
+	}
 	for _, c := range arch.Cells {
 		if !local(c) {
+			if c.IsInput() && !knownLanguage(c.Deployment.Language) {
+				out = append(out, Capability{c.FullName, "deployment", Unsupported, "no bundled server for " + c.Deployment.Language.String()})
+			}
 			continue
+		}
+		out = append(out, p.cellCapabilities(c)...)
+		if p.GoModule() {
+			out = append(out, effectCapabilities(c)...)
+			out = append(out, workerCapabilities(arch, c, stages, routed[c.FullName])...)
 		}
 		for _, port := range c.Ports {
 			if port.Backpressure.IsRingBuffer() && !connected[archir.Endpoint{Cell: c.FullName, Port: port.Name}] {
@@ -74,65 +95,16 @@ func (p Plan) Capabilities(arch *archir.Architecture) []Capability {
 			}
 		}
 	}
-	// Use the actual shared pipeline selector, which checks the entire
-	// connected component and rejects remote legs and partial routes.
-	paths, _ := arch.LocalPipelines(p.Language)
-	for _, path := range paths {
-		if local(arch.CellByFullName[path.Name]) {
-			out = append(out, Capability{path.Name, "pipeline", Generated, "local routing plan, supply the stage kernels"})
-		}
-	}
+	SortCapabilities(out)
+	return out
+}
+
+// SortCapabilities keeps generator-specific additions in the same stable
+// subject and feature order as the architecture projection.
+func SortCapabilities(out []Capability) {
 	slices.SortFunc(out, func(a, b Capability) int {
 		return cmp.Or(strings.Compare(a.Subject, b.Subject), strings.Compare(a.Feature, b.Feature))
 	})
-	return out
-}
-
-// ValidateOperations shares the provider selection used by lint. A declared
-// guard or view is an execution obligation, even for a foreign deployment.
-func (p Plan) ValidateOperations(arch *archir.Architecture) error {
-	for _, c := range p.operationCapabilities(arch) {
-		if c.Support == Unsupported {
-			return fmt.Errorf("%s: %s unsupported: %s", c.Subject, c.Feature, c.Detail)
-		}
-	}
-	return nil
-}
-
-func (p Plan) operationCapabilities(arch *archir.Architecture) []Capability {
-	var out []Capability
-	for _, op := range arch.InputOperations() {
-		rpc := "/" + op.Service + "/" + op.Method
-		cell := arch.CellByFullName[op.Service]
-		if cell.Internal || cell.Deployment.Language != p.Language {
-			out = append(out, Capability{rpc, "operation", Unsupported, "requires a public RPC on the selected server"})
-			continue
-		}
-		out = append(out, Capability{rpc, op.Kind, ModelOnly, "application owns business semantics"})
-		if op.DeliveryGuard != "" {
-			if p.GoModule() {
-				out = append(out,
-					Capability{rpc, "delivery_guard", Generated, "Kratos access middleware after successful unary handler, before delivery"},
-					Capability{rpc, "delivery_predicate", ApplicationRequired, "bind middleware and implement " + op.DeliveryGuard})
-			} else {
-				out = append(out, Capability{rpc, "delivery_guard", Unsupported, "requires a Go server with application middleware"})
-			}
-		}
-		view := func(feature, detail string) {
-			if !p.ConnectGo() {
-				out = append(out, Capability{rpc, feature, Unsupported, "requires the fullstack Connect-Query provider"})
-				return
-			}
-			out = append(out, Capability{rpc, feature, Generated, detail})
-		}
-		if op.View != "" {
-			view("view", op.View)
-		}
-		if len(op.Invalidates) > 0 {
-			view("invalidates", strings.Join(op.Invalidates, ", "))
-		}
-	}
-	return out
 }
 
 func knownLanguage(language v2.TargetLanguage) bool {
@@ -150,7 +122,11 @@ func (p Plan) cellCapabilities(c *archir.Cell) []Capability {
 		out = append(out, Capability{c.FullName, feature, support, detail})
 	}
 	if c.Behavior != nil {
-		add("behavior", ModelOnly, "validated control graph, application owns guards, effects and execution")
+		if p.GoModule() && c.HasGoBehavior() {
+			add("behavior", Generated, "stateless Step validates events and explicit branch choices, application owns effects and persistence")
+		} else {
+			add("behavior", ModelOnly, "validated control graph, application owns guards, effects and execution")
+		}
 	}
 	if c.CodegenBoundary == v2.CodegenBoundary_CODEGEN_BOUNDARY_FULL_CUSTOM {
 		add("custom-worker", ApplicationRequired, "implement the full worker and its routing")
@@ -180,12 +156,123 @@ func (p Plan) cellCapabilities(c *archir.Cell) []Capability {
 			add("supervision", ModelOnly, "Node does not implement restart policies")
 		case !actor || c.CodegenBoundary == v2.CodegenBoundary_CODEGEN_BOUNDARY_FULL_CUSTOM:
 			add("supervision", ApplicationRequired, "implement supervision for this worker")
-		case sup.Strategy > v2.SupervisionStrategy_SUPERVISION_STRATEGY_ONE_FOR_ONE ||
-			sup.SupervisorCell != "" || sup.FailureThreshold != 0 || sup.ResetTimeoutMS != 0:
-			add("supervision", ApplicationRequired, "wire group policies, parent links or circuit breakers beyond the suture budget")
+		case !sup.OneForOne():
+			add("supervision", ApplicationRequired, "wire group policies, parent links or circuit breakers beyond one-for-one restarts")
 		default:
-			add("supervision", Generated, "suture actor constructor with failure threshold and decay")
+			add("supervision", Generated, "Proto.Actor one-for-one guardian with a restart limit and window")
 		}
 	}
 	return out
+}
+
+// The effect adapter belongs to the consumer even when the selected method
+// belongs to an imported service. Only resolved needs grant method access.
+func effectCapabilities(c *archir.Cell) []Capability {
+	var out []Capability
+	if c.Needs.GetEmbeddings() {
+		out = append(out,
+			Capability{c.FullName, "effect-embeddings", Generated, "net/http embedding adapter, batching and vector validation"},
+			Capability{c.FullName, "embedding-binding", ApplicationRequired, "supply an EmbeddingHandler or configure a trusted endpoint, model and deadlines"})
+	}
+	for _, name := range c.Needs.GetRpc() {
+		b := c.Effects[name]
+		if b.Method == nil {
+			continue
+		}
+		subject := c.FullName + " -> " + name
+		feature, detail, bind := "effect-direct", "direct unary call without RPC middleware", "bind the internal handler and enforce business permissions"
+		switch {
+		case b.GRPCChannel != "":
+			feature, detail = "effect-grpc", "public gRPC client adapter on "+b.GRPCChannel
+			bind = "bind an authenticated gRPC client and manage its connection and credentials"
+		case b.Writer:
+			feature, detail = "effect-writer", "Proto.Actor writer adapter, acknowledges completion without committing the transaction"
+			bind = "bind the acknowledged writer and decide transaction outcome"
+		}
+		detail += ", at most one handler invocation with Protovalidate checks"
+		if b.TimeoutMS != 0 {
+			detail += fmt.Sprintf(", context timeout %d ms", b.TimeoutMS)
+		}
+		out = append(out, Capability{subject, feature, Generated, detail}, Capability{subject, "effect-binding", ApplicationRequired, bind})
+	}
+	return out
+}
+
+// Match projectActors precedence. A generic supervisor or raw PID is not a
+// schema-bound mailbox and an acknowledged command is not an event route.
+func workerCapabilities(a *archir.Architecture, c *archir.Cell, stages map[string]string, routed bool) []Capability {
+	if !c.Internal || !c.HasArchV2 || c.CodegenBoundary == v2.CodegenBoundary_CODEGEN_BOUNDARY_FULL_CUSTOM {
+		return nil
+	}
+	var out []Capability
+	add := func(feature string, support Support, detail string) {
+		out = append(out, Capability{c.FullName, feature, support, detail})
+	}
+	model := c.Concurrency.Model
+	switch model {
+	case v2.ConcurrencyModel_CONCURRENCY_MODEL_SINGLE_WRITER:
+		if c.NativeActorProps() {
+			add("actor-props", Generated, "native Proto.Actor producer with bounded blocking admission")
+		}
+	case v2.ConcurrencyModel_CONCURRENCY_MODEL_PARTITIONED_SHARDED, v2.ConcurrencyModel_CONCURRENCY_MODEL_DATAFLOW_PIPELINE:
+	default:
+		return nil
+	}
+	subscription, writer := a.LocalSubscription(c), c.LocalWriter()
+	binding := "provide worker routing, handler and lifecycle"
+	switch {
+	case c.PipelineDispatch != nil:
+		d := c.PipelineDispatch
+		if entry, ok := stages[d.Pipeline]; ok && entry == d.Pipeline && c.HasGoBehavior() && model == v2.ConcurrencyModel_CONCURRENCY_MODEL_SINGLE_WRITER {
+			add("pipeline-dispatch", Generated, fmt.Sprintf("Proto.Actor dispatch to %s, completion events %s/%s, timeout %d ms", d.Pipeline, d.OnSuccess, d.OnFailure, d.TimeoutMs))
+			binding = "spawn the coordinator and stop it before shutting down the pipeline"
+		}
+	case stages[c.FullName] != "":
+		binding = "supply the stage kernel for " + stages[c.FullName]
+	case subscription != nil:
+		add("event-subscription", Generated, "Proto.Actor at-most-once subscriber for "+subscription.MessageType+", acknowledges admission only")
+		binding = "register the handler, choose when to publish and handle admission errors"
+	case writer != nil:
+		add("actor-writer", Generated, "Proto.Actor at-most-once local command "+writer.RPC+", acknowledges handler completion only")
+		binding = "register the writer and decide whether to commit or roll back"
+	case !routed && a.LocalPoller(c):
+		add("pipeline-poller", Generated, fmt.Sprintf("go-streams poller every %d ms", c.LocalPollInterval()))
+		binding = "bind load, apply, result and error handlers and manage shutdown"
+	case !routed:
+		if feature, detail := standaloneWorker(a, c); feature != "" {
+			add(feature, Generated, detail)
+			binding = "supply the handler and manage worker shutdown"
+		}
+	}
+	add("worker-binding", ApplicationRequired, binding)
+	return out
+}
+
+func standaloneWorker(a *archir.Architecture, c *archir.Cell) (feature, detail string) {
+	mb, err := c.LocalWorker()
+	if err != nil {
+		return "", ""
+	}
+	port := c.Ports[0]
+	delivery := "at-most-once"
+	if port.Delivery == v2.DeliveryGuarantee_DELIVERY_GUARANTEE_FIFO_PER_KEY {
+		delivery = "FIFO per key"
+	}
+	admission := "block"
+	if mb.DropNewest {
+		admission = "drop newest"
+	}
+	detail = fmt.Sprintf("%s, %s, queue %d (%s)", port.MessageType, delivery, mb.Capacity, admission)
+	switch c.Concurrency.Model {
+	case v2.ConcurrencyModel_CONCURRENCY_MODEL_DATAFLOW_PIPELINE:
+		return "pipeline-stage", "go-streams standalone stage for " + detail
+	case v2.ConcurrencyModel_CONCURRENCY_MODEL_PARTITIONED_SHARDED:
+		key := c.ShardKey(a.Message(port.MessageType))
+		if key == nil {
+			return "", ""
+		}
+		return "actor-mailbox", fmt.Sprintf("Proto.Actor %d shards by %s for %s", c.Concurrency.EffectiveShardCount(), key.Name(), detail)
+	default:
+		return "actor-mailbox", "Proto.Actor single writer for " + detail
+	}
 }

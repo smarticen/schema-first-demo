@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -11,6 +12,22 @@ import (
 
 	_ "modernc.org/sqlite"
 )
+
+func TestQueryCountRange(t *testing.T) {
+	for _, n := range []int64{0, 1, math.MaxInt32} {
+		if got, err := queryCount(n, nil); int64(got) != n || err != nil {
+			t.Fatalf("count %d returned %d, %v", n, got, err)
+		}
+	}
+	for _, n := range []int64{-1, math.MaxInt32 + 1, math.MaxInt64} {
+		if got, err := groupCounts([]queries.GroupStatsRow{{SchemaID: "a", Count: 1}, {SchemaID: "b", Count: n}}, nil); err == nil || got != nil {
+			t.Fatalf("accepted count %d or leaked a partial result %v", n, got)
+		}
+	}
+	if got, err := queryCount(-1, sql.ErrNoRows); !errors.Is(err, sql.ErrNoRows) || got != 0 {
+		t.Fatalf("lost the SQL error, got %d, %v", got, err)
+	}
+}
 
 func TestWikiQueryHelpers(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
@@ -60,9 +77,8 @@ func TestWikiQueryHelpers(t *testing.T) {
 	}
 
 	now := time.Unix(1700000000, 123).UTC()
-	rt := runTimestamp(now)
-	wt := pageTime(now)
-	if rt.Seconds != now.Unix() || rt.Nanos != 123 || wt.Seconds != now.Unix() || wt.Nanos != 123 {
-		t.Fatalf("unexpected timestamps: %+v / %+v", rt, wt)
+	stamp := contractTimestamp(now)
+	if stamp.Seconds != now.Unix() || stamp.Nanos != 123 {
+		t.Fatalf("unexpected timestamp: %+v", stamp)
 	}
 }

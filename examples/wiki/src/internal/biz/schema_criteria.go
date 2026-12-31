@@ -1,19 +1,15 @@
 package biz
 
 import (
-	"context"
 	"maps"
 	"reflect"
 	"slices"
 
+	"github.com/samber/lo"
+
 	"example.com/wiki/app/internal/criteria"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 )
-
-func (types definitions) checkCriteria() error {
-	_, err := criteria.New(types)
-	return err
-}
 
 // Questions and order lists never authorize a rewrite of unrelated content.
 // Every candidate will be checked, including those whose body was reused.
@@ -25,26 +21,25 @@ func diffCriteria(change *meta.SchemaChange, old, next *blueprint) {
 	if !reflect.DeepEqual(old.OrderedSets, next.OrderedSets) {
 		mark(change, "lazy", "有序清单变化，复核各分支、区间与已有声明")
 	}
-	for _, field := range old.Properties {
-		if !orderedProperty(field) {
-			continue
-		}
-		after := propertyByKey(next, field.Key)
-		if after == nil || changedBinding(field, after) || ownerType(old, field) != ownerType(next, after) {
-			mark(change, "lazy", "复核原范围与目标范围 · "+field.Label)
-		}
+	for _, field := range changedBindings(old, next) {
+		mark(change, "lazy", "复核原范围与目标范围 · "+field.Label)
 	}
 }
 
-func warnQuestionChanges(change *meta.SchemaChange, before, after *blueprint) {
-	kept := map[string]bool{}
-	for _, q := range after.Questions {
-		if q != nil {
-			kept[q.Id] = true
+func changedBindings(before, after *blueprint) []*property {
+	return lo.Filter(before.Properties, func(f *property, _ int) bool {
+		if !orderedProperty(f) {
+			return false
 		}
-	}
+		next := propertyByKey(after, f.Key)
+		return next == nil || changedBinding(f, next) || ownerType(before, f) != ownerType(after, next)
+	})
+}
+
+func warnQuestionChanges(change *meta.SchemaChange, before, after *blueprint) {
+	kept := lo.KeyBy(lo.Compact(after.Questions), func(q *meta.QuestionDef) string { return q.Id })
 	for _, q := range before.Questions {
-		if q != nil && !kept[q.Id] {
+		if q != nil && kept[q.Id] == nil {
 			change.Warnings = append(change.Warnings, "将移除问题「"+q.Label+"」。有效原文仍引用它时，须先处理对应声明，不能用同名问题替代")
 		}
 	}
@@ -56,8 +51,8 @@ func changedBinding(a, b *property) bool {
 }
 
 func (e *evolution) outline(change *meta.SchemaChange, types definitions, pending rangeDependencies) {
-	validation := pending.preview(types, change)
-	if err := e.validateTransition(types, validation, false); err != nil {
+	cat, err := e.transition(types, pending.preview(types, change), false)
+	if err != nil {
 		change.BlockedBy = append(change.BlockedBy, problemMessage(err))
 		return
 	}
@@ -65,63 +60,27 @@ func (e *evolution) outline(change *meta.SchemaChange, types definitions, pendin
 	if next == nil {
 		return
 	}
+	change.ReviewRequired = e.requiresReview(change.SchemaId, next)
 	if len(pending) > 0 {
-		change.ReviewRequired = e.requiresReview(change.SchemaId, next)
 		return
 	}
-	if e.requiresReview(change.SchemaId, next) {
+	if change.ReviewRequired {
 		change.CoverageToken = e.reviewToken(change.SchemaId, types)
 		change.ReviewRequired = next.CoverageReview != change.CoverageToken
 		if change.ReviewRequired {
 			change.Warnings = append(change.Warnings, "范围待复核，确认前保留当前发布。新增成员须另有来源支撑")
 		}
 	}
-	e.previewPoints(types, next, change)
+	change.CoveredPoints = cat.PreviewPoints(next)
 }
 
-// A preview is a membership calculation, never a factual answer. Do not
-// flatten points belonging to distinct owners into an ambiguous result.
-func (e *evolution) previewPoints(types definitions, t *blueprint, change *meta.SchemaChange) {
-	if !slices.ContainsFunc(t.Properties, func(f *property) bool { return f != nil && len(f.Ranges) > 0 }) {
-		return
-	}
-	cat, err := criteria.New(types)
-	if err != nil {
-		return
-	}
-	owner := ""
-	seen := map[meta.Point]bool{}
-	for _, field := range t.Properties {
-		for _, r := range field.Ranges {
-			if owner != "" && r.OwnerId != owner {
-				change.CoveredPoints = nil
-				return
-			}
-			owner = r.OwnerId
-			points, err := cat.Expand(owner, []*meta.OrderedRange{r})
-			if err != nil {
-				continue
-			}
-			for _, point := range points {
-				if seen[*point] {
-					continue
-				}
-				seen[*point] = true
-				change.CoveredPoints = append(change.CoveredPoints, point)
-			}
-		}
-	}
-}
-
-func (work *Workspace) previewExamples(ctx context.Context, req *meta.PreviewEvolutionRequest, report *meta.SchemaChange) error {
+func (state evolution) previewExamples(req *meta.PreviewEvolutionRequest, report *meta.SchemaChange) error {
 	if req.SamplePoint == nil && req.SampleOwnerId == "" && req.SampleQuestionId == "" && len(req.SampleDimensions) == 0 {
 		return nil
 	}
-	state, err := work.evolution(ctx, req.SpaceId)
-	if err != nil {
-		return err
-	}
-	state.queued[req.Proposed.Id] = req.Proposed
+	// Use the same authorized snapshot, including the complete pending
+	// graph. A tolerant draft preview cannot validate an example.
+	state.queued = lo.Assign(state.queued, definitions{req.Proposed.Id: req.Proposed})
 	cat, err := criteria.New(state.queued)
 	if err != nil {
 		return invalid(err.Error())
@@ -159,7 +118,7 @@ func (e *evolution) reviewToken(id string, types definitions) string {
 	if len(routes) > 0 {
 		basis = append(basis, routes)
 	}
-	return digest(string(definitionJSON(basis)))
+	return digestJSON(basis)
 }
 func semantic(types definitions) definitions {
 	result := make(definitions, len(types))
@@ -184,16 +143,12 @@ func hasOrder(t *blueprint) bool {
 // list, by contrast, belongs to its stable topic. Moving only the definition
 // that stores it neither changes its revision nor calls for human approval.
 func (e *evolution) receivesOrder(id string, next *blueprint) bool {
-	for source, move := range e.retired {
-		if move.strategy != "merge" || move.target != id {
-			continue
-		}
+	_, found := lo.FindKeyBy(e.retired, func(source string, move retirement) bool {
 		before := e.published[source]
-		if before != nil && (len(bindings(before)) > 0 || needsReview(before, next)) {
-			return true
-		}
-	}
-	return false
+		return move.strategy == "merge" && move.target == id && before != nil &&
+			(len(bindings(before)) > 0 || needsReview(before, next))
+	})
+	return found
 }
 
 func (e *evolution) reviewMigration(report *meta.SchemaChange, old, next *blueprint) {
@@ -216,22 +171,14 @@ func needsReview(before, after *blueprint) bool {
 	if before == nil || after == nil {
 		return false
 	}
-	for _, f := range before.Properties {
-		if !orderedProperty(f) {
-			continue
-		}
-		next := propertyByKey(after, f.Key)
-		if next == nil || changedBinding(f, next) || ownerType(before, f) != ownerType(after, next) {
-			return true
-		}
+	if len(changedBindings(before, after)) != 0 {
+		return true
 	}
 	targets := branches(after)
-	for id, old := range branches(before) {
-		if !sameSequence(old, targets[id]) {
-			return true
-		}
-	}
-	return false
+	_, reordered := lo.FindKeyBy(branches(before), func(id branchKey, old *meta.OrderedBranch) bool {
+		return !sameSequence(old, targets[id])
+	})
+	return reordered
 }
 
 // Called after freezing, before any candidate becomes visible.

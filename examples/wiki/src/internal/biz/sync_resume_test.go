@@ -19,7 +19,7 @@ func TestResumeRequiresRevalidatedBytes(t *testing.T) {
 			problems:  map[string]bool{},
 		}
 	}
-	pending := obligation{source: "root", document: key, revision: "same", attempt: "previous"}
+	pending := obligation{SourceID: "root", DocumentID: key, Revision: "same", Attempt: "previous"}
 	item := connector.Item{Key: key, Kind: "attachment", Container: "page:1", Body: []byte(contents), Filename: "表格.xlsx", Revision: "same"}
 	r := newRun()
 	r.restoreTasks([]obligation{pending, pending})
@@ -40,8 +40,8 @@ func TestResumeRequiresRevalidatedBytes(t *testing.T) {
 		}
 	}
 	for _, other := range []obligation{
-		{source: "root", document: key, attempt: "access:other"},
-		{source: "root", document: key, revision: "different", attempt: "other"},
+		{SourceID: "root", DocumentID: key, Attempt: "access:other"},
+		{SourceID: "root", DocumentID: key, Revision: "different", Attempt: "other"},
 	} {
 		r = newRun()
 		r.restoreTasks([]obligation{other, pending})

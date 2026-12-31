@@ -65,7 +65,7 @@ func (r *interleavedArticles) InTx(ctx context.Context, fn func(context.Context)
 	if ctx.Value(editKey{}) == "views" {
 		close(r.secondStarted)
 	}
-	return r.ArticleRepo.(biz.Transaction).InTx(ctx, fn)
+	return r.ArticleRepo.InTx(ctx, fn)
 }
 
 var errAbort = errors.New("abort after update")

@@ -1,9 +1,6 @@
 -- name: SaveSourceVersion :exec
 INSERT INTO source_versions(source_id,cursor,content,origin,asset) VALUES(sqlc.arg('source_id'),sqlc.arg('cursor'),sqlc.arg('content'),sqlc.arg('origin'),sqlc.arg('asset')) ON CONFLICT DO NOTHING;
 
--- name: GetSourceVersion :one
-SELECT v.* FROM source_versions v JOIN sources s ON v.source_id=s.id JOIN spaces p ON p.id=s.space_id WHERE p.status=1 AND s.status=1 AND s.space_id=sqlc.arg('space_id') AND s.id=sqlc.arg('id') AND v.cursor=coalesce(nullif(CAST(sqlc.arg(revision) AS TEXT),''),s.sync_cursor);
-
 -- name: GetPublication :one
 SELECT page_id,cursor,page_version,schema_id,schema_version FROM publications WHERE source_id=sqlc.arg('source_id');
 

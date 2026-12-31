@@ -9,6 +9,7 @@
 ## 开发与验收
 
 - **启动应用**。在本目录运行 `task dev`，打开[应用](http://localhost:8000/)。Go 同端口提供页面和 API，开发前端时可另开终端运行 `npm run dev` 使用热更新。
+- **本机图文检索**。先执行 `task generate`，再运行 `task model:serve`，在另一个终端执行 `task dev:gemma`。首次按需下载约 388 MB 的 EmbeddingGemma 2 图文模型。[部署说明](docs/retrieval.md)说明了 LiteRT-LM 的配置、隐私边界与验收方法。
 - **修改服务契约**。运行 `task generate`，按 [Buf 生成计划](buf.gen.yaml)重建 Go 模块和 TypeScript SDK。手写业务与测试保留在 `src/`。
 - **本地检查**。运行 `task verify` 检查契约、类型、前端构建和单元测试，上限十分钟。`task verify:ci` 执行全量生成、严格质量工具和集成测试。手动运行 `task test:browser` 可在临时数据库检查浏览器交互。
 
@@ -60,16 +61,22 @@ WIKI_TEST_DATABASE_URL='postgres://localhost:5432/wiki_test?sslmode=disable' \
 | 维护入口 | 模板与输出 | 何时修改 |
 | --- | --- | --- |
 | [rules.yaml](schema/wiki/rules.yaml) 和 [约束](schema/wiki/rules.schema.json) | [rules_go](schema/custom_templates/rules_go/) → `gen/wikirules`， [rules_web](schema/custom_templates/rules_web/) → `web/wiki` | 属性类型、角色文案、凭证范围、来源分类和目录版本字段。RPC 权限和错误键从 Protobuf 读取。 |
+| [actions.yaml](schema/bindings/actions.yaml) | [react-actions](../../docs/buf.md#从公开-rpc-生成-react-操作) → `web/pages/actions.tsx` | 按钮样式、Radix 菜单和受权限约束的操作。选择具体回调时仍需核对当前对象和版本。 |
 | [views.yaml](schema/wiki/views.yaml) 和 [约束](schema/wiki/views.schema.json) | [views](schema/custom_templates/views/) → `web/pages/views` | 账号表单、扩展页入口、工作区依赖的视图与输入初值、来源和蓝图的更新掩码字段。RPC 声明投影和写后失效关系，前端按当前页面选择读取范围。 |
-| [SQL 查询](schema/sql/queries/) 与 sqlc 生成的参数和结果类型 | [operations](schema/custom_templates/operations/) → `gen/operations` | 查询参数变化时核对作用域字段和模板中的选键优先级。 |
+| [SQL 查询](schema/sql/queries/) 与[作用域及字段绑定](schema/bindings/queries.yaml) | [sqlc-adapters](../../templates/codegen/go/sqlc_adapters.go.tmpl) → `gen/operations` | 查询参数、返回列或 API 列表字段变化。 |
+| [starters.yaml](schema/wiki/starters.yaml) 和 [约束](schema/wiki/starters.schema.json) | [starters](schema/custom_templates/starters/) → `web/wiki/starters.ts` 与 `gen/agent/starters.md` | 修改五种新空间预设的标题、页面、属性和板块。每个页面按已有的 `MetaSchema` 消息校验。 |
+
+**维护取值表。** [字段指南](schema/custom_templates/skill/field-guide.md.tmpl)与界面共用 `rules.yaml` 中的 `catalogs`、`findings` 和 `case_actions`。执行 `task generate` 后可在 `out/wiki/gen/agent/field-guide.md` 查到原始标识和显示文字。模板用 [StringChoices](../../docs/buf.md#界面和文档共用字段取值) 核对 Protobuf 字段和取值，案例操作、图谱标记和退役策略漏项时生成会失败。治理项按清单顺序展示，未知值归到“其他事项”。
 
 **扩展属性类型。** 在 `rules.yaml` 的 `property_types` 中增加一项，例如 `{ id: service_window, label: 服务窗口, control: range }`，即可让新标识复用区间编辑和校验。保留已发布标识的解释，避免重新定义旧范围。Go 和浏览器按控件选择行为，版本比较仍使用原始类型标识。新增控件本身需要补齐两端实现及测试。空间成员通过蓝图编辑器创建属性或调整清单属于运行期操作，无需重新生成应用。
 
-**绑定查询作用域。** `sqlc: true` 让[模板](schema/custom_templates/operations/scopes_gen.go.tmpl)读取 sqlc 生成的签名。对包含两个字段的参数结构，`ScopedQueries` 按主键列表的顺序选取第一个类型为 `string` 的字段。对三个字段的参数结构，再从次键列表中选取另一个字符串字段。剩余字段保留原类型，由调用方传入。缺少匹配键时可直接使用 sqlc 方法。例如 [GetMemberRole](schema/sql/queries/shared_membership.sql) 的参数是 `ID` 和 `Email`，[账号存储](src/internal/biz/state_accounts.go) 通过 `ops.Email(email).GetMemberRole(ctx, data.Q(ctx), space)` 查询成员角色。
+**绑定查询作用域。** `sqlc: true` 让[内置预设](../../docs/buf.md#查询与响应)读取 sqlc 生成的签名。`projections` 将 11 个列表查询的指定列映射到 7 个 RPC 的响应，显式缩窄整数时检查范围。`scopes` 为已授权的调用方设置查询键。对包含两个字段的参数结构，`ScopedQueries` 按主键列表的顺序选取第一个类型为 `string` 的字段。对三个字段的参数结构，再从次键列表中选取另一个字符串字段。剩余字段保留原类型，由调用方传入。缺少匹配键时可直接使用 sqlc 方法。例如 [GetMemberRole](schema/sql/queries/shared_membership.sql) 的参数是 `ID` 和 `Email`，[账号存储](src/internal/biz/state_accounts.go) 通过 `ops.Email(email).GetMemberRole(ctx, data.Q(ctx), space)` 查询成员角色。另有 63 个四至七字段查询通过 `scopes.named` 启用具名参数，参见[蓝图历史记录](src/internal/biz/schema_history.go)。
+
+[目录](schema/sql/queries/shared_directory.sql)和[图谱](schema/sql/sqlite/queries/links.sql)复用同一个 `space_id` 参数，正反向链接共享已授权的空间。请求的筛选值只传一次。刷新和发布用 sqlc 的 `:execrows` 直接取得写入行数，应用在事务中核对受影响的记录。
 
 多步写入的顺序、事务边界和错误处理由 [Go 业务代码](src/internal/biz/) 维护。例如[发布流程](src/internal/biz/publication.go)使用同一事务的查询句柄，依次清除页面的证据、链接和检索记录，任一步失败立即返回错误。
 
-**接入页面。** [账号页面](src/web/src/features/Accounts.tsx)将生成的表单连接到 Connect-Query，负责登录、注册、密码重置和会话切换。[工作区读取](src/web/src/data/api.ts)先确认成员关系，再把当前空间的主体交给生成的查询函数。扩展页和查询调用复用生成的 RPC 权限判断，服务端仍独立鉴权。[蓝图编辑器](src/web/src/features/BlueprintFields.tsx)用同一个 React 列表组件处理属性与板块的增删、排序和焦点，分别设置默认值和类型切换规则。[事实表单](src/web/src/features/FactForm.tsx)继续核对完整区间和每段证据的原文。
+**接入页面。** [账号页面](src/web/src/features/Accounts.tsx)复用七个生成表单和 Connect-Query，负责登录、注册、密码重置和会话切换。新密码的 8 到 72 字节限制由 [Proto 字段约束](proto/api/space/v1/space.proto)供浏览器、服务端和接口文档共同使用。[工作区读取](src/web/src/data/api.ts)先确认成员关系，再把当前空间的主体交给生成的查询函数。扩展页和查询调用复用生成的 RPC 权限判断，服务端仍独立鉴权。[蓝图编辑器](src/web/src/features/BlueprintFields.tsx)用同一个 React 列表组件处理属性与板块的增删、排序和焦点，分别设置默认值和类型切换规则。[事实表单](src/web/src/features/FactForm.tsx)继续核对完整区间和每段证据的原文。
 
 单独调试时用 `npm run check` 检查所有 TSX、数据访问和[类型反例](src/web/test/api.contract.ts)，用 `npm test` 执行前端测试。`npm run build` 检查类型并将页面构建到 `src/web/dist/`。
 
@@ -77,9 +84,15 @@ WIKI_TEST_DATABASE_URL='postgres://localhost:5432/wiki_test?sslmode=disable' \
 
 Wire 注入应用实例，生成模块调用应用的 [RegisterArchitecture](src/internal/biz/architecture.go) 注册后台任务，Kratos 负责启停。手动刷新、失败重试与定时任务共用 `NewCompilerPipeline`，每个任务独立关联返回值。编译器最多运行 8 个任务，同一空间只允许一个活动刷新。SQLite 示例使用单连接，写入按事务串行执行。
 
-`NewAuditSupervisor` 管理单写者邮箱。编译器在提交前等待发布审计确认，审计写入沿用编译事务。若审计失败，页面、发布指针、索引与已发布蓝图一并回滚。已成功同步的原稿有独立的事务和游标，原文检索仍能找到新材料。停机时先排空编译任务，再关闭审计邮箱。
+生成器会提示 `compiler.v1.CompilerService needs application routing`。[编译入口](proto/api/compiler/v1/compiler.proto)接收同步来源、保存蓝图和触发刷新三类事件。[通道](proto/api/refresh/v1/refresh.proto)还声明了发布审计与至少一次投递的要求。这里复用生成的有界计算阶段，由 [Wiki](src/internal/biz/pipeline.go) 合并同一空间的请求并保留各自的回执。进程恢复依赖数据库中的运行记录，内存队列不能保证事件持久投递。
 
-`schema/bindings/app.yaml` 的 `Authenticate` 为每次请求解析登录会话或 Agent 凭证，`Principal` 将当前用户的角色和已授权空间交给生成的策略中间件。Agent 凭证只携带显式授权，不继承成员角色。更新已有资源时按数据库记录确定所属空间，跨空间请求会被拒绝。HTTP 路径使用 `space_id` 等 Protobuf 字段名，JSON 保留默认的 `spaceId`。Go 客户端使用生成项目 `go.mod` 中固定的 Kratos 版本展开路径变量。
+`RegisterAuditWriter` 把审计函数绑定到 Proto.Actor Go 的单写者邮箱。编译器在提交前等待发布审计确认，审计写入沿用编译事务。若审计失败，页面、发布指针、索引与已发布蓝图一并回滚。已成功同步的原稿有独立的事务和游标，原文检索仍能找到新材料。停机时先排空编译任务，再关闭审计邮箱。
+
+[刷新状态表](proto/api/refresh/v1/refresh.proto)生成基于 stateless 的 `RefreshStep`。业务函数选择完成、部分完成或失败事件，写回时校验运行 ID、空间和旧状态。go-streams 负责并发计算。[检索任务](src/internal/biz/search_worker.go)将加载、编码、确认和报错函数交给 `NewEmbeddingIndexPoller`，每秒检查待索引的版本，最多并行处理两个空间。发布涉及事务及恢复，必须逐个确认结果。只保留最新结果的预览类任务可另用[异步协调器](../../docs/pipeline.md#用-protoactor-协调异步计算)。
+
+[只读工具](src/internal/agent/tools.go)通过 `mcp-read-client` 预设复用六个查询的参数约束与 Connect 客户端。应用维护只读许可清单，绑定凭证、空间和端点。调用者传入空间字段会被拒绝。
+
+`schema/bindings/app.yaml` 的 `Authenticate` 为每次请求解析登录会话或 Agent 凭证，`LookupRPC` 使用传输层的完整 RPC 路径核对请求类型和公开标记，`Principal` 将当前用户的角色和已授权空间交给生成的策略中间件。Agent 凭证只携带显式授权，不继承成员角色。更新已有资源时按数据库记录确定所属空间，跨空间请求会被拒绝。HTTP 路径使用 `space_id` 等 Protobuf 字段名，JSON 保留默认的 `spaceId`。Go 客户端使用生成项目 `go.mod` 中固定的 Kratos 版本展开路径变量。
 
 `task build` 将 Wiki 服务编译到 `bin/`。排查多空间并发刷新、角色变更或协作同步时，可在生成后运行 `go -C src test -race ./integration/... ./internal/biz/...`。
 

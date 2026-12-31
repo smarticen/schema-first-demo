@@ -9,31 +9,45 @@ import (
 	"fmt"
 
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
+	"schema-first-demo/internal/backend"
 	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/plugin"
 
 	"golang.org/x/mod/module"
 	"google.golang.org/protobuf/compiler/protogen"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
 // Run consumes one CodeGeneratorRequest and writes only its response to stdout.
 func Run() error {
 	var opts codegen.Options
+	var components bool
 	var flags flag.FlagSet
 	flags.StringVar(&opts.GoModule, "go_module", "", "application Go module")
 	flags.StringVar(&opts.TemplateDir, "dir", "", "template override directory")
 	flags.StringVar(&opts.DB, "db", "", "none, sqlite, postgres or mysql")
 	flags.BoolVar(&opts.Connect, "connect", false, "serve browser RPCs through Kratos")
+	flags.BoolVar(&components, "components", false, "emit only a standalone Go architecture package")
 	return plugin.RunPortable(protogen.Options{ParamFunc: flags.Set}, func(gen *protogen.Plugin) error {
+		if components {
+			if opts.Connect || (opts.DB != "" && opts.DB != "none") {
+				return fmt.Errorf("components=true cannot generate a database or Connect server, omit db and connect")
+			}
+			opts.DB = "none" // Skip application storage inference.
+		}
 		plan, err := prepare(gen, opts)
 		if err != nil {
 			return err
 		}
-		return plan.Emit(func(name string, body []byte) error {
+		emit := func(name string, body []byte) error {
 			_, err := gen.NewGeneratedFile(name, "").Write(body)
 			return err
-		})
+		}
+		if components {
+			return plan.model.EmitComponents(opts.TemplateDir, emit)
+		}
+		return plan.Emit(false, emit)
 	})
 }
 
@@ -41,8 +55,11 @@ func Run() error {
 // same projection before writing any bindings. Render uses that exact model.
 type Plan struct {
 	plugin.Application
-	model *codegen.ProjectModel
-	opts  codegen.Options
+	ApplicationName string
+	SQLC            bool
+	TransactionRPCs map[string]bool // Populated by CheckBindings for documentation.
+	model           *codegen.ProjectModel
+	opts            codegen.Options
 }
 
 func Prepare(opts codegen.Options, fds *descriptorpb.FileDescriptorSet) (*Plan, error) {
@@ -71,15 +88,9 @@ func InferStorage(opts codegen.Options, fds *descriptorpb.FileDescriptorSet) ([]
 // Database is the dialect resolved from the plugin options and CRUD contracts.
 func (p *Plan) Database() string { return p.model.DB }
 
-// Emit renders a fresh application without incremental ownership metadata.
-func (p *Plan) Emit(emit func(string, []byte) error) error {
-	return p.EmitWithStubs(nil, emit)
-}
-
-// EmitWithStubs emits each ordinary RPC in its own editable file when the
-// caller also requests the original inline service for ownership checks.
-func (p *Plan) EmitWithStubs(inline func(string, []byte), emit func(string, []byte) error) error {
-	return p.model.RenderGo(p.opts, codegen.GoOutput{Emit: emit, InlineRPC: inline})
+// Emit renders a fresh application, optionally with one editable file per ordinary RPC.
+func (p *Plan) Emit(splitRPCs bool, emit func(string, []byte) error) error {
+	return p.model.RenderGo(p.opts, codegen.GoOutput{Emit: emit, SplitRPCs: splitRPCs})
 }
 
 // Render retains the ownership and incremental method rules of the destination.
@@ -114,7 +125,7 @@ func (p *Plan) RenderSQLC(root string, generated bool) error {
 		return err
 	}
 	model.Queries = queries
-	return model.RenderCustom(root, late)
+	return model.RenderCustom(root, p.opts.TemplateDir, late)
 }
 
 func prepare(gen *protogen.Plugin, opts codegen.Options) (*Plan, error) {
@@ -161,9 +172,66 @@ func (p *Plan) ValidateGeneration() error {
 	return p.model.ValidateGo()
 }
 
+// CheckBindings also validates transaction-only projects. LoadBindings changes
+// the transaction dependencies of the service constructors. Keep the unbound
+// model intact for a later standalone emission or a different project root.
 func (p *Plan) CheckBindings(root string) error {
-	if p.model.DB == "none" || len(p.model.Operations) > 0 {
-		return p.model.LoadBindings(root)
+	p.TransactionRPCs = nil
+	p.ApplicationName, p.SQLC = "", false
+	model := *p.model
+	model.Services = make([]*codegen.ServiceModel, len(p.model.Services))
+	for i, svc := range p.model.Services {
+		copyService := *svc
+		model.Services[i] = &copyService
+	}
+	if err := model.LoadBindings(root); err != nil {
+		return err
+	}
+	p.TransactionRPCs = model.Bindings.TransactionRPCs()
+	if b := model.Bindings; b != nil {
+		p.ApplicationName, p.SQLC = b.Application, b.SQLC
 	}
 	return nil
+}
+
+// PublicRPCs describes the selected Go methods after CheckBindings. Additional
+// RPCs on a CRUD service are still owned by the application.
+func (p *Plan) PublicRPCs() []codegen.RPCPlan {
+	starters := make(map[string]bool)
+	for _, r := range p.Resources {
+		starters[r.FullName] = true
+	}
+	out := []codegen.RPCPlan{}
+	for _, s := range p.model.PublicServices() {
+		methods := s.Cell.Descriptor().Methods()
+		for _, m := range s.Methods {
+			md := methods.ByName(protoreflect.Name(m.ProtoName))
+			rpc := codegen.PlanRPC(md)
+			rpc.TransactionWrapped = p.TransactionRPCs[string(md.FullName())]
+			switch {
+			case m.Composition != nil:
+				rpc.Handler = "query-" + m.Composition.Shape
+			case s.IsCRUD && m.CRUDRole != "":
+				rpc.Handler = "crud"
+				if starters[s.FullName] {
+					rpc.Handler = "starter"
+				}
+			}
+			out = append(out, rpc)
+		}
+	}
+	return out
+}
+
+// PipelineAdapters lists the extra generic constructors emitted by the Go
+// runtime template, independently of any typed pipeline or stage bindings.
+func (p *Plan) PipelineAdapters() []backend.Capability {
+	var rows []backend.Capability
+	for _, s := range p.model.UnboundPipelineCells() {
+		rows = append(rows, backend.Capability{
+			Subject: s.FullName, Feature: "pipeline-adapter", Support: backend.Generated,
+			Detail: fmt.Sprintf("generic go-streams constructor New%sPipeline only, parallelism %d, application owns routing and kernel", s.Resource, s.CellParallelism()),
+		})
+	}
+	return rows
 }

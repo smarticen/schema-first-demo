@@ -1,7 +1,8 @@
+@reference "./theme.css";
+
 .reader-heading {
   scroll-margin-top: 74px;
-  border-radius: 4px;
-  overflow-wrap: anywhere;
+  @apply rounded-tag wrap-anywhere;
 }
 .reader-heading:focus {
   outline: none;
@@ -11,8 +12,7 @@
   box-shadow: 0 0 0 4px var(--accent-soft);
 }
 .reader-heading .section-copy {
-  margin-left: 5px;
-  vertical-align: middle;
+  @apply ml-chip align-middle;
 }
 .reader-heading .section-copy:hover,
 .reader-heading .section-copy:focus-visible {
@@ -25,8 +25,7 @@
 }
 @media (pointer: coarse), (max-width: 640px) {
   .reader-heading .section-copy {
-    height: 36px;
-    width: 36px;
+    @apply h-target w-target;
   }
 }
 .reader-heading .section-manual {

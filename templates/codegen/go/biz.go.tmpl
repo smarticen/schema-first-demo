@@ -59,6 +59,7 @@ type {{.Service.Resource}} struct {
 
 // {{.Service.Resource}}Repo is the persistence interface for {{.Service.Resource}}.
 type {{.Service.Resource}}Repo interface {
+	Transaction
 	FindByID(context.Context, uuid.UUID) (*{{.Service.Resource}}, error)
 	List{{.Service.ResourcePlural}}(context.Context, ...ListOption) ([]*{{.Service.Resource}}, error)
 	Create{{.Service.Resource}}(context.Context, *{{.Service.Resource}}) (*{{.Service.Resource}}, error)
@@ -69,9 +70,6 @@ type {{.Service.Resource}}Repo interface {
 // {{.Service.Resource}}Usecase coordinates {{.Service.Resource}} business logic.
 type {{.Service.Resource}}Usecase struct {
 	repo {{.Service.Resource}}Repo
-{{- if .Service.NeedsTx}}
-	tx Transaction
-{{- end}}
 {{- if .Service.NeedsEventBus}}
 	events *EventBus
 {{- end}}
@@ -81,12 +79,9 @@ type {{.Service.Resource}}Usecase struct {
 }
 
 // New{{.Service.Resource}}Usecase creates a {{.Service.Resource}}Usecase.
-func New{{.Service.Resource}}Usecase(repo {{.Service.Resource}}Repo{{if .Service.NeedsTx}}, tx Transaction{{end}}{{if .Service.NeedsEventBus}}, events *EventBus{{end}}{{range .Service.ServiceDeps}}, {{.Slug}} *{{.Resource}}Usecase{{end}}) *{{.Service.Resource}}Usecase {
+func New{{.Service.Resource}}Usecase(repo {{.Service.Resource}}Repo{{if .Service.NeedsEventBus}}, events *EventBus{{end}}{{range .Service.ServiceDeps}}, {{.Slug}} *{{.Resource}}Usecase{{end}}) *{{.Service.Resource}}Usecase {
 	return &{{.Service.Resource}}Usecase{
 		repo: repo,
-{{- if .Service.NeedsTx}}
-		tx: tx,
-{{- end}}
 {{- if .Service.NeedsEventBus}}
 		events: events,
 {{- end}}
@@ -113,27 +108,11 @@ func (uc *{{.Service.Resource}}Usecase) Create{{.Service.Resource}}(ctx context.
 	}
 	return uc.repo.Create{{.Service.Resource}}(ctx, item)
 }
-// InTx executes fn inside a transaction when the usecase or repository supports it.
-func (uc *{{.Service.Resource}}Usecase) InTx(ctx context.Context, fn func(context.Context) error) error {
-{{- if .Service.NeedsTx}}
-	if uc.tx != nil {
-		return uc.tx.InTx(ctx, fn)
-	}
-{{- end}}
-	if tx, ok := uc.repo.(Transaction); ok {
-		return tx.InTx(ctx, fn)
-	}
-	return fn(ctx)
-}
-{{- if and (or (eq .Dialect "sqlite") (eq (index .Service.Meta "sf.starter") "crud")) .Service.HasUpdateMask}}
 
-// With{{.Service.Resource}}Update keeps a masked read, merge and write in the same
-// transaction when the repository supports it. Custom repositories retain
-// their existing interface and may supply their own transaction boundary.
-func (uc *{{.Service.Resource}}Usecase) With{{.Service.Resource}}Update(ctx context.Context, fn func(context.Context) error) error {
-	return uc.InTx(ctx, fn)
+// InTx runs fn in the repository transaction shared by hooks and CRUD calls.
+func (uc *{{.Service.Resource}}Usecase) InTx(ctx context.Context, fn func(context.Context) error) error {
+	return uc.repo.InTx(ctx, fn)
 }
-{{- end}}
 
 func (uc *{{.Service.Resource}}Usecase) Update{{.Service.Resource}}(ctx context.Context, item *{{.Service.Resource}}) (*{{.Service.Resource}}, error) {
 	if item == nil || item.ID == uuid.Nil {

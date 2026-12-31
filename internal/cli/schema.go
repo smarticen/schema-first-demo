@@ -16,7 +16,7 @@ import (
 )
 
 // materializeSchemaDir copies source-of-truth files from schemaDir into outDir and
-// bootstraps the Kratos v3 skeleton and sf/v1/options.proto without modifying schemaDir.
+// bootstraps the Kratos v3 skeleton and sf/arch/v2/arch.proto without modifying schemaDir.
 func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 	if err := checkModelDestination(schemaDir, outDir); err != nil {
 		return err
@@ -28,9 +28,6 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 		if err := checkBusinessDestination(business, outDir); err != nil {
 			return err
 		}
-	}
-	if err := checkProtoLayout(outDir); err != nil {
-		return err
 	}
 	if cfg.DB == dbNone && !cfg.inferredNoDB && plan.GoModule() && dirExists(filepath.Join(outDir, "internal", "data", "sql")) {
 		return fmt.Errorf("db: none cannot reuse SQL output at %s, select a clean --out directory", outDir)
@@ -72,11 +69,8 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 		return fmt.Errorf("copy model inputs from %s: %w", schemaDir, err)
 	}
 
-	schemaTemplates := filepath.Join(schemaDir, "schema", "templates")
-	if dirExists(schemaTemplates) {
-		if err := copyDirRecursive(schemaTemplates, filepath.Join(outDir, ".sf", "templates")); err != nil {
-			return fmt.Errorf("copy schema/templates: %w", err)
-		}
+	if err := syncTemplateInputs(schemaDir, outDir, cfg.Codegen); err != nil {
+		return fmt.Errorf("sync template inputs: %w", err)
 	}
 	if cfg.protoOnly {
 		if err := initSourceModule(outDir, cfg); err != nil {
@@ -153,51 +147,19 @@ func materializeSchemaDir(schemaDir, outDir string, cfg *ProjectConfig) error {
 				return err
 			}
 		}
-		if dirExists(filepath.Join(schemaSQL, "schema")) {
-			return fmt.Errorf("legacy schema/sql/schema detected: move DDL into versioned migrations before generating")
-		}
 		target := filepath.Join(outDir, "internal", "data", "sql")
-		if dir != original {
-			if err := copyDirRecursive(dir, filepath.Join(target, "migrations")); err != nil {
-				return err
+		for _, name := range []string{"migrations", "queries", "sqlc_schema.sql", "crud-model.json"} {
+			src := filepath.Join(schemaSQL, name)
+			if name == "migrations" {
+				src = dir
 			}
-		}
-		if err := copyTreeExcept(schemaSQL, target, dir != original); err != nil {
-			return fmt.Errorf("copy schema/sql: %w", err)
-		}
-	}
-
-	customTemplates := filepath.Join(schemaDir, "schema", "custom_templates")
-	if dirExists(customTemplates) {
-		if err := copyDirRecursive(customTemplates, filepath.Join(outDir, "schema", "custom_templates")); err != nil {
-			return fmt.Errorf("copy schema/custom_templates: %w", err)
-		}
-	}
-	for _, ct := range cfg.Codegen.Custom {
-		if ct.TemplateDir != "" {
-			srcCustom := filepath.Join(schemaDir, filepath.FromSlash(ct.TemplateDir))
-			dstCustom := filepath.Join(outDir, filepath.FromSlash(ct.TemplateDir))
-			if dirExists(srcCustom) && !dirExists(dstCustom) {
-				if err := copyDirRecursive(srcCustom, dstCustom); err != nil {
-					return fmt.Errorf("copy custom template %s: %w", ct.TemplateDir, err)
-				}
-			}
-		}
-		for _, dataFile := range []string{ct.Data, ct.DataSchema} {
-			if dataFile == "" {
+			if _, err := os.Stat(src); os.IsNotExist(err) {
 				continue
-			}
-			srcFile := filepath.Join(schemaDir, filepath.FromSlash(dataFile))
-			dstFile := filepath.Join(outDir, filepath.FromSlash(dataFile))
-			raw, err := os.ReadFile(srcFile)
-			if err != nil {
-				return fmt.Errorf("copy custom template data %s: %w", dataFile, err)
-			}
-			if err := os.MkdirAll(filepath.Dir(dstFile), 0o755); err != nil {
+			} else if err != nil {
 				return err
 			}
-			if err := os.WriteFile(dstFile, raw, 0o644); err != nil {
-				return fmt.Errorf("write custom template data %s: %w", dataFile, err)
+			if err := copyDirRecursive(src, filepath.Join(target, name)); err != nil {
+				return fmt.Errorf("copy %s: %w", src, err)
 			}
 		}
 	}
@@ -269,8 +231,7 @@ func withProjectSetting(raw []byte, key, value string) ([]byte, error) {
 	return yaml.Marshal(&doc)
 }
 
-func copyDirRecursive(src, dst string) error { return copyTreeExcept(src, dst, false) }
-func copyTreeExcept(src, dst string, skipMigrations bool) error {
+func copyDirRecursive(src, dst string) error {
 	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -278,9 +239,6 @@ func copyTreeExcept(src, dst string, skipMigrations bool) error {
 		rel, err := filepath.Rel(src, p)
 		if err != nil {
 			return err
-		}
-		if skipMigrations && rel == "migrations" {
-			return filepath.SkipDir
 		}
 		target := filepath.Join(dst, rel)
 		if d.IsDir() {
@@ -423,11 +381,11 @@ func embedWebDist(src, root string) error {
 }
 
 // Keep defaults in the same ownership manifest as user-supplied config.
-// An existing, untracked configuration in a legacy output belongs to its
+// An existing, untracked configuration in the output belongs to its
 // author. Never implicitly replace it with a default from the framework.
 func syncConfigProtos(schemaDir, outDir string, cfg *ProjectConfig) error {
 	const manifest = ".sf/schema-config.json"
-	src, rel := filepath.Join(schemaDir, sourceProtoPaths(schemaDir).conf), protoPaths(outDir).conf
+	src, rel := filepath.Join(schemaDir, sourceProtoPaths(schemaDir).conf), standardProto.conf
 	if _, err := os.Stat(src); !os.IsNotExist(err) {
 		return syncProtoTree(src, outDir, rel, manifest)
 	}

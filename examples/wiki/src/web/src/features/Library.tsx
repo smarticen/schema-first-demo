@@ -1,5 +1,6 @@
+import { ui } from "@gen/pages/actions";
 import { changedName } from "@gen/wiki/rules";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { saveLibraryItem } from "@gen/wiki/v1/wiki-WikiService_connectquery";
 import type { LibraryItem } from "@gen/wiki/v1/wiki_pb";
 import { Tabs } from "radix-ui";
@@ -18,18 +19,15 @@ import {
   Plus,
   Upload,
   Ellipsis,
-  Search,
 } from "lucide-react";
 import {
   addLibraryEntry,
-  libraryLabels,
-  libraryPaths,
   message,
   type WorkspaceProps,
 } from "../app/workspace";
 import { formats, useLibraryUpload } from "../data/useLibraryUpload";
 import { initial } from "../data/collaboration";
-import { DateLabel } from "./Home";
+import { DateLabel, shelfFind } from "./Home";
 import { FilePreview } from "./Raw";
 import Collaborative from "./Collaborative";
 import LibraryName, { useDirectoryMutation } from "./LibraryName";
@@ -74,18 +72,14 @@ export function EditItem({
   close,
 }: WorkspaceProps & { item: LibraryItem; close: () => void }) {
   const [draft, edit] = useState(item);
-  const mutation = useDirectoryMutation(info.principal.id, () => refresh());
+  const mutation = useDirectoryMutation(info.principal.id, refresh);
   const isDoc = item.kind === "doc";
   const title = item.id ? "重命名或移动" : isDoc ? "新建文档" : "新建文件夹";
   const { libraryDocs: items } = info;
-  const ancestors = useMemo(() => libraryPaths(items), [items]);
-  const label = useMemo(
-    () => libraryLabels(items, ancestors),
-    [items, ancestors],
-  );
+  const { label, paths, byId } = info.library;
   const folders = items.flatMap((f) => {
     if (f.kind !== "folder") return [];
-    const path = ancestors(f.id);
+    const path = paths(f.id);
     if (item.id && path.some((parent) => parent.id === item.id)) return [];
     const name = label(f);
     return [
@@ -97,18 +91,19 @@ export function EditItem({
   });
   // This dialog can outlive a role change or a source access review.
   // Keep the typed title only while the original item remains visible.
-  const current = items.find((entry) => entry.id === item.id);
+  const current = byId.get(item.id);
   const stale = !!current && changedName(item, current);
+  const locked = stale || mutation.isPending;
   const visible =
     info.can(saveLibraryItem) &&
     (!item.id || !!current) &&
-    (!item.parent || items.some((entry) => entry.id === item.parent));
+    (!item.parent || byId.has(item.parent));
   useEffect(() => {
     if (!visible) close();
   }, [visible, close]);
   if (!visible) return null;
   function save(remove = false) {
-    if (stale || mutation.isPending) return;
+    if (locked) return;
     mutation.mutate(
       {
         spaceId: info.id,
@@ -169,23 +164,14 @@ export function EditItem({
             <ConfirmDelete
               className="btn btn-danger"
               name={label(item)}
-              disabled={stale || mutation.isPending}
+              disabled={locked}
               onDelete={() => save(true)}
             />
           )}
-          <button
-            type="button"
-            className="btn btn-outline push"
-            onClick={close}
-          >
-            取消
-          </button>
-          <button
-            className="btn btn-primary"
-            disabled={stale || mutation.isPending || !draft.title.trim()}
-          >
-            保存
-          </button>
+          {ui.outline("取消", close, { className: "btn btn-outline push" })}
+          {ui.primary("保存", "submit", {
+            disabled: locked || !draft.title.trim(),
+          })}
         </div>
       </form>
     </PaperDialog>
@@ -193,42 +179,38 @@ export function EditItem({
 }
 export default function Library(props: WorkspaceProps & { fetching: boolean }) {
   const { info, selected, go } = props;
-  const author = info.user.name;
   const canEdit = info.can(saveLibraryItem);
   const items = info.libraryDocs;
-  const label = useMemo(() => libraryLabels(items), [items]);
-  const current = items.find((i) => i.id === selected);
+  const { label, byId, folders } = info.library;
+  const current = byId.get(selected);
   const folder = current?.kind === "folder" ? selected : current?.parent || "";
   const [query, search] = useState("");
   const [limit, setLimit] = useState(pageSize);
   const term = query.trim().toLowerCase();
-  const tabs = selected ? [all] : [all, mine];
   const recent =
     !selected && !term
       ? items.filter((i) => i.kind !== "folder").slice(0, 4)
       : [];
-  const matches = items.filter(
-    (i) => !term || i.title.toLowerCase().includes(term),
-  );
-  const docs = term ? matches : matches.filter((i) => i.parent === folder);
+  const matches = term
+    ? items.filter((i) => i.title.toLowerCase().includes(term))
+    : items;
+  const docs = term ? matches : (folders.get(folder) ?? []);
+  const tabs = [{ title: all, entries: docs }];
+  if (!selected)
+    tabs.push({ title: mine, entries: matches.filter((item) => item.isMine) });
+  const editable = { info, refresh: props.refresh, writable: canEdit };
   const tools = (item: LibraryItem) =>
-    canEdit && (
-      <button
-        aria-label={"管理" + label(item)}
-        title="重命名、移动或删除"
-        className="icon-btn"
-        onClick={() => props.open({ kind: "管理文档", item })}
-      >
-        <Ellipsis size={18} />
-      </button>
+    canEdit &&
+    ui.icon(
+      <Ellipsis size={18} />,
+      () => props.open({ kind: "管理文档", item }),
+      { "aria-label": "管理" + label(item), title: "重命名、移动或删除" },
     );
   const row = (item: LibraryItem) => (
     <div className="lib-file-row" key={item.id}>
       <LibraryName
         item={item}
-        info={info}
-        refresh={props.refresh}
-        writable={canEdit}
+        {...editable}
         row={{
           label: label(item),
           icon: <ItemIcon kind={item.kind} />,
@@ -256,11 +238,7 @@ export default function Library(props: WorkspaceProps & { fetching: boolean }) {
         {selected && !current && (
           <p role="status">
             {props.fetching ? "正在读取文档…" : "找不到文档，可能已被移除。"}{" "}
-            {!props.fetching && (
-              <button className="text-link" onClick={props.refresh}>
-                刷新目录
-              </button>
-            )}
+            {!props.fetching && ui.link("刷新目录", props.refresh)}
           </p>
         )}
         {current?.kind === "file" && (
@@ -275,32 +253,23 @@ export default function Library(props: WorkspaceProps & { fetching: boolean }) {
           <>
             <div className="bar">
               {current ? (
-                <LibraryName
-                  item={current}
-                  info={info}
-                  refresh={props.refresh}
-                  writable={canEdit}
-                />
+                <LibraryName item={current} {...editable} />
               ) : (
                 <h1 className="doc-title">文档库</h1>
               )}
               {canEdit && (
                 <div className="row">
                   <FileUpload {...props} folder={folder} />
-                  <button
-                    className="btn btn-outline"
-                    onClick={() => addLibraryEntry(props, folder, "folder")}
-                  >
-                    <FolderPlus size={15} />
-                    新建文件夹
-                  </button>
-                  <button
-                    className="btn btn-primary"
-                    onClick={() => addLibraryEntry(props, folder, "doc")}
-                  >
-                    <Plus size={15} />
-                    新建文档
-                  </button>
+                  {ui.outline(
+                    "新建文件夹",
+                    () => addLibraryEntry(props, folder, "folder"),
+                    { icon: FolderPlus },
+                  )}
+                  {ui.primary(
+                    "新建文档",
+                    () => addLibraryEntry(props, folder, "doc"),
+                    { icon: Plus },
+                  )}
                 </div>
               )}
             </div>
@@ -325,62 +294,48 @@ export default function Library(props: WorkspaceProps & { fetching: boolean }) {
               </section>
             )}
             <Tabs.Root
-              key={selected}
               defaultValue={all}
               onValueChange={() => setLimit(pageSize)}
             >
               <div className="bar filter-bar">
                 <Tabs.List aria-label="文档筛选">
-                  {tabs.map((t) => (
-                    <Tabs.Trigger key={t} value={t}>
-                      {t}
+                  {tabs.map(({ title }) => (
+                    <Tabs.Trigger key={title} value={title}>
+                      {title}
                     </Tabs.Trigger>
                   ))}
                 </Tabs.List>
-                <label className="shelf-find">
-                  <Search size={15} />
-                  <input
-                    type="search"
-                    aria-label="查找文档"
-                    placeholder="查找文档"
-                    value={query}
-                    onChange={(e) => {
-                      search(e.target.value);
-                      setLimit(pageSize);
-                    }}
-                  />
-                </label>
+                {shelfFind(
+                  "查找文档",
+                  query,
+                  (text) => {
+                    search(text);
+                    setLimit(pageSize);
+                  },
+                  "search",
+                )}
               </div>
-              {tabs.map((tab) => {
-                const entries =
-                  tab === all ? docs : matches.filter((i) => i.isMine);
-                return (
-                  <Tabs.Content key={tab} value={tab}>
-                    <div className="lib-file-row list-header">
-                      <span>名称</span>
-                      <span>创建者</span>
-                      <span>最近更新</span>
-                    </div>
-                    {entries.length ? (
-                      <>
-                        {entries.slice(0, limit).map(row)}
-                        {entries.length > limit && (
-                          <button
-                            className="btn lib-more"
-                            onClick={() => setLimit((n) => n + pageSize)}
-                          >
-                            显示更多（还剩 {entries.length - limit} 项）
-                          </button>
-                        )}
-                      </>
-                    ) : (
-                      <div className="empty-box">
-                        {query ? "没有匹配文档" : "暂无文档"}
-                      </div>
+              {tabs.map(({ title, entries }) => (
+                <Tabs.Content key={title} value={title}>
+                  <div className="lib-file-row list-header">
+                    <span>名称</span>
+                    <span>创建者</span>
+                    <span>最近更新</span>
+                  </div>
+                  {entries.slice(0, limit).map(row)}
+                  {entries.length > limit &&
+                    ui.button(
+                      `显示更多（还剩 ${entries.length - limit} 项）`,
+                      () => setLimit((n) => n + pageSize),
+                      { className: "btn lib-more" },
                     )}
-                  </Tabs.Content>
-                );
-              })}
+                  {!entries.length && (
+                    <div className="empty-box">
+                      {query ? "没有匹配文档" : "暂无文档"}
+                    </div>
+                  )}
+                </Tabs.Content>
+              ))}
             </Tabs.Root>
           </>
         )}
@@ -388,12 +343,8 @@ export default function Library(props: WorkspaceProps & { fetching: boolean }) {
       {current?.kind === "doc" && (
         <Collaborative
           {...props}
-          key={JSON.stringify([
-            props.info.principal.id,
-            props.space.id,
-            current.id,
-          ])}
-          author={author}
+          key={JSON.stringify([info.principal.id, info.id, current.id])}
+          author={info.user.name}
           item={current}
         />
       )}

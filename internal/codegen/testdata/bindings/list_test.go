@@ -19,6 +19,7 @@ func list(dialect, ctx, tenant string) (*statement, error) {
 	var r struct{ data struct{ dialect string } }
 	r.data.dialect = dialect
 	biz := struct{ VisibleBooks func(string) string }{func(s string) string { return s }}
+	db := struct{ VisibleBooks string }{"SELECT id FROM books WHERE reader_id = $1 AND flags ? 'visible'"}
 	bookAIPColumns := map[string]aipColumnSpec{"published": {Column: "published", Kind: aipColBool}}
 	options := struct {
 		ScopeValue    string
@@ -38,9 +39,9 @@ func TestList(t *testing.T) {
 		actor, tenant, suffix string
 		args                  []any
 	}{
-		{"alice", "north", "reader_id = $1 AND flags ? 'visible' AND tenant_id = $2 AND (published = $3) ORDER BY id ASC LIMIT $4 OFFSET $5", []any{"alice", "north", true, 30, 7}},
+		{"alice", "north", "id IN (\nSELECT id FROM books WHERE reader_id = $1 AND flags ? 'visible'\n) AND tenant_id = $2 AND (published = $3) ORDER BY id ASC LIMIT $4 OFFSET $5", []any{"alice", "north", true, 30, 7}},
 		{"", "north", "tenant_id = $1 AND (published = $2) ORDER BY id ASC LIMIT $3 OFFSET $4", []any{"north", true, 30, 7}},
-		{"alice", "", "reader_id = $1 AND flags ? 'visible' AND (published = $2) ORDER BY id ASC LIMIT $3 OFFSET $4", []any{"alice", true, 30, 7}},
+		{"alice", "", "id IN (\nSELECT id FROM books WHERE reader_id = $1 AND flags ? 'visible'\n) AND (published = $2) ORDER BY id ASC LIMIT $3 OFFSET $4", []any{"alice", true, 30, 7}},
 		{"", "", "(published = $1) ORDER BY id ASC LIMIT $2 OFFSET $3", []any{true, 30, 7}},
 	} {
 		for _, dialect := range []string{"postgres", "pgx"} {

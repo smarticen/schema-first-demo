@@ -1,11 +1,14 @@
 package biz
 
 import (
+	"cmp"
 	"maps"
 	"math"
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/samber/lo"
 
 	"example.com/wiki/app/internal/criteria"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
@@ -15,15 +18,9 @@ type branchKey struct{ owner, set, branch string }
 
 func branches(t *blueprint) map[branchKey]*meta.OrderedBranch {
 	result := map[branchKey]*meta.OrderedBranch{}
-	if t == nil {
-		return result
-	}
-	for _, set := range t.OrderedSets {
-		if set == nil {
-			continue
-		}
-		for _, b := range set.Branches {
-			if b != nil {
+	if t != nil {
+		for _, set := range lo.Compact(t.OrderedSets) {
+			for _, b := range lo.Compact(set.Branches) {
 				result[branchKey{set.OwnerId, set.Id, b.Id}] = b
 			}
 		}
@@ -38,24 +35,35 @@ func sameSequence(a, b *meta.OrderedBranch) bool {
 }
 
 func (e *evolution) validateTransition(types, validation definitions, final bool) error {
+	_, err := e.transition(types, validation, final)
+	return err
+}
+
+func (e *evolution) transition(types, validation definitions, final bool) (*criteria.Catalog, error) {
 	cat, err := criteria.New(validation)
 	if err != nil {
-		return invalid(err.Error())
+		return nil, invalid(err.Error())
 	}
-	prior := map[branchKey]*meta.OrderedBranch{}
 	for _, t := range e.published {
-		maps.Copy(prior, branches(t))
 		if err := e.questionsRemainStable(t, cat, types); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	if err := checkEditions(prior, types); err != nil {
-		return err
+	if err := checkEditions(e.published.branches(), types); err != nil {
+		return nil, err
 	}
 	if !final {
-		return checkOwners(types, e.targetTopicTypes(), false)
+		err = checkOwners(types, e.targetTopicTypes(), false)
 	}
-	return nil
+	return cat, err
+}
+
+func (types definitions) branches() map[branchKey]*meta.OrderedBranch {
+	all := map[branchKey]*meta.OrderedBranch{}
+	for _, t := range types {
+		maps.Copy(all, branches(t))
+	}
+	return all
 }
 
 // Revisions count effective edits, not keystrokes or repeated saves of a
@@ -85,13 +93,12 @@ func (e *evolution) targetTopicTypes() map[string]string {
 	if len(e.retired) == 0 {
 		return e.topicTypes
 	}
-	result := maps.Clone(e.topicTypes)
-	for topic, id := range result {
+	return lo.MapValues(e.topicTypes, func(id, _ string) string {
 		if retired := e.retired[id]; retired.strategy == "merge" {
-			result[topic] = retired.target
+			return retired.target
 		}
-	}
-	return result
+		return id
+	})
 }
 func (e *evolution) questionsRemainStable(old *blueprint, cat *criteria.Catalog, types definitions) error {
 	for _, q := range old.Questions {
@@ -122,10 +129,8 @@ func (e *evolution) bindQuestionMeanings() {
 func (published definitions) meanings() map[string]string {
 	prior := map[string]string{}
 	for _, t := range published {
-		for _, q := range t.Questions {
-			if q != nil {
-				prior[q.Id] = questionMeaning(q)
-			}
+		for _, q := range lo.Compact(t.Questions) {
+			prior[q.Id] = cmp.Or(q.Meaning, q.Label)
 		}
 	}
 	return prior
@@ -141,40 +146,25 @@ func (published definitions) previewDraft(draft *blueprint) *blueprint {
 	}
 	known := published.meanings()
 	view := *draft
-	view.Questions = slices.Clone(draft.Questions)
-	for i, q := range draft.Questions {
-		if q == nil || q.Meaning != "" {
-			continue
+	view.Questions = lo.Map(draft.Questions, func(q *meta.QuestionDef, _ int) *meta.QuestionDef {
+		if q != nil && q.Meaning == "" {
+			q.Meaning = known[q.Id]
+			if q.Meaning == "" {
+				return new(*q)
+			}
 		}
-		if original := known[q.Id]; original != "" {
-			q.Meaning = original
-			continue
-		}
-		local := *q
-		view.Questions[i] = &local
-	}
+		return q
+	})
 	return &view
 }
 
 func (types definitions) inheritMeanings(published definitions) {
 	prior := published.meanings()
 	for _, t := range types {
-		for _, q := range t.Questions {
-			if q != nil && q.Meaning == "" {
-				q.Meaning = prior[q.Id]
-				if q.Meaning == "" {
-					q.Meaning = q.Label
-				}
-			}
+		for _, q := range lo.Compact(t.Questions) {
+			q.Meaning = cmp.Or(q.Meaning, prior[q.Id], q.Label)
 		}
 	}
-}
-
-func questionMeaning(q *meta.QuestionDef) string {
-	if q.Meaning != "" {
-		return q.Meaning
-	}
-	return q.Label
 }
 
 func sameQuestion(a, b *meta.QuestionDef) bool {
@@ -244,7 +234,7 @@ func (e *evolution) verifyOwners(topics map[string]string) error {
 // Collection identities are owner-scoped. Two owners may use the same local
 // collection ID even when their topics have different types.
 func checkOwners(types definitions, topics map[string]string, final bool) error {
-	owners := map[string]map[string]bool{}
+	owners := map[setUse]bool{}
 	ids := slices.Sorted(maps.Keys(types))
 	for _, id := range ids {
 		for _, set := range types[id].OrderedSets {
@@ -252,10 +242,7 @@ func checkOwners(types definitions, topics map[string]string, final bool) error 
 			if !known && final || known && types[schema] == nil {
 				return invalid("清单「" + set.Label + "」的所属对象未登记或类型不符")
 			}
-			if owners[set.Id] == nil {
-				owners[set.Id] = map[string]bool{}
-			}
-			owners[set.Id][schema] = true
+			owners[setUse{set.Id, schema}] = true
 		}
 	}
 	for _, id := range ids {
@@ -266,21 +253,16 @@ func checkOwners(types definitions, topics map[string]string, final bool) error 
 	return nil
 }
 
-func verifySetTargets(t *blueprint, topics map[string]string, owners map[string]map[string]bool) error {
+func verifySetTargets(t *blueprint, topics map[string]string, owners map[setUse]bool) error {
 	for _, f := range t.Properties {
 		if f.OrderedSetId == "" {
 			continue
 		}
-		target := t.Id
-		if f.OwnerRelation != "" {
-			rel := propertyByKey(t, f.OwnerRelation)
-			if rel == nil {
-				return invalid("有序清单的所属关联不存在")
-			}
-			target = rel.TargetType
+		target := ownerType(t, f)
+		if f.OwnerRelation != "" && propertyByKey(t, f.OwnerRelation) == nil {
+			return invalid("有序清单的所属关联不存在")
 		}
-		family := owners[f.OrderedSetId]
-		if !family[target] && !family[""] {
+		if !owners[setUse{f.OrderedSetId, target}] && !owners[setUse{f.OrderedSetId, ""}] {
 			return invalid("清单所属对象与属性「" + f.Label + "」的目标类型不符")
 		}
 		for _, r := range f.Ranges {

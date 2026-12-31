@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { ui } from "@gen/pages/actions";
 import { Link2 } from "lucide-react";
 import type { ExtraProps } from "react-markdown";
 import { pageLink } from "@gen/pages/App";
@@ -59,13 +60,11 @@ export function ReaderSections({
     // The workspace resets scrolling after page changes. Position the section
     // only after that reset, and cancel pending work when navigation changes.
     const frame = requestAnimationFrame(() => {
-      const matches = Array.from(
-        body.current?.querySelectorAll<HTMLElement>(
-          ".reader-heading[data-section]",
-        ) ?? [],
-      ).filter((node) => node.dataset.section === target);
-      heading = matches.length === 1 ? matches[0] : undefined;
-      if (!heading) return expired();
+      const selector =
+        '.reader-heading[data-section="' + CSS.escape(target) + '"]';
+      const matches = body.current?.querySelectorAll<HTMLElement>(selector);
+      if (matches?.length !== 1) return expired();
+      heading = matches[0]!;
       heading.focus({ preventScroll: true });
       heading.scrollIntoView({ block: "start" });
       heading.classList.add("section-target");
@@ -89,19 +88,14 @@ export function ReaderSections({
   );
 }
 
-type HeadingTag = "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
-
+const headingTags = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
+type Heading = ExtraProps & { children?: ReactNode };
 export function SectionHeading({
   entryId,
-  tag: Tag = "h2",
-  offset,
+  node,
   children,
-}: {
-  entryId: string;
-  tag?: HeadingTag;
-  offset?: number;
-  children: ReactNode;
-}) {
+}: Heading & { entryId: string }) {
+  const Tag = (node?.tagName ?? "h2") as (typeof headingTags)[number];
   const context = useContext(Sections);
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
@@ -110,10 +104,9 @@ export function SectionHeading({
   const { page, notify } = context;
   // Markdown headings do not have their own stable identifiers. A position
   // is meaningful only within its original entry and published revision.
-  const marker =
-    offset === undefined
-      ? entryId
-      : ["m", entryId, page.version, offset].join(".");
+  const marker = node
+    ? ["m", entryId, page.version, node.position?.start.offset ?? -1].join(".")
+    : entryId;
   async function copy() {
     const url = new URL(import.meta.env.BASE_URL, location.origin);
     url.searchParams.set("section", marker);
@@ -133,16 +126,12 @@ export function SectionHeading({
       aria-labelledby={id}
     >
       <span id={id}>{children}</span>
-      <button
-        type="button"
-        ref={button}
-        className="icon-btn section-copy"
-        title="复制章节链接"
-        aria-label="复制章节链接"
-        onClick={copy}
-      >
-        <Link2 size={16} />
-      </button>
+      {ui.icon(<Link2 size={16} />, copy, {
+        ref: button,
+        className: "icon-btn section-copy",
+        title: "复制章节链接",
+        "aria-label": "复制章节链接",
+      })}
       {manual && (
         <input
           className="input section-manual"
@@ -162,24 +151,8 @@ export function SectionHeading({
 }
 
 export function markdownHeadings(entryId: string) {
-  const heading = ({
-    node,
-    children,
-  }: ExtraProps & { children?: ReactNode }) => (
-    <SectionHeading
-      tag={node?.tagName as HeadingTag}
-      entryId={entryId}
-      offset={node?.position?.start.offset ?? -1}
-    >
-      {children}
-    </SectionHeading>
+  const heading = ({ node, children }: Heading) => (
+    <SectionHeading {...{ entryId, node }}>{children}</SectionHeading>
   );
-  return {
-    h1: heading,
-    h2: heading,
-    h3: heading,
-    h4: heading,
-    h5: heading,
-    h6: heading,
-  };
+  return Object.fromEntries(headingTags.map((tag) => [tag, heading]));
 }

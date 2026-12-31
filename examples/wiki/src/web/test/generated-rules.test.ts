@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { errorContracts } from "@gen/sdk";
 import {
+  catalog,
+  findings,
+  findingOrder,
   agentScopeLabels,
   channelLabels,
   contractErrorLabels,
@@ -11,11 +14,7 @@ import {
   isOriginalSourceType,
   roleLabels,
 } from "@gen/wiki/rules";
-import {
-  findingKinds,
-  findingOrder,
-  findingTone,
-} from "../src/data/governanceHealth";
+import { findingKind } from "../src/data/governanceHealth";
 
 test("generated error labels cover every Protobuf ErrorReason i18nKey", () => {
   const keys = errorContracts.map((c) => c.i18nKey).filter(Boolean);
@@ -40,8 +39,8 @@ test("generated source type and governance finding rules stay disjoint and compl
     "viewer",
   ]);
   for (const kind of findingOrder) {
-    assert.ok(findingKinds[kind][0]);
-    assert.ok(["danger", "warn", "accent"].includes(findingTone(kind)));
+    assert.ok(findings[kind].label && findings[kind].hint);
+    assert.ok(["danger", "warn", "accent"].includes(findings[kind].tone));
   }
 });
 
@@ -70,5 +69,28 @@ test("source and credential options retain their order and scope", () => {
   assert.deepEqual(
     [...writeScopes],
     ["case:create", "case:append", "case:update"],
+  );
+});
+
+test("field catalogs preserve the empty choice, scope of remediation and unknown statuses", () => {
+  assert.equal(findingKind("constructor"), "other");
+  assert.equal(catalog.decision["constructor"], undefined);
+  assert.equal(catalog.quality["__proto__"], undefined);
+  assert.deepEqual(Object.keys(catalog.highlights), [
+    "",
+    "isolated",
+    "conflict",
+  ]);
+  assert.equal(findings.source_sync_failed.parent, true);
+  assert.equal(findings.conflict.parent, false);
+  assert.deepEqual(
+    findingOrder.filter((id) => findings[id].headline),
+    [
+      "conflict",
+      "source_sync_failed",
+      "parse_error",
+      "stale",
+      "pending_entity",
+    ],
   );
 });

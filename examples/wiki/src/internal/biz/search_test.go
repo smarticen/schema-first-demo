@@ -18,6 +18,16 @@ func TestSearchTerms(t *testing.T) {
 		t.Fatal("one Han character")
 	}
 }
+func TestMixedScriptTokenBoundaries(t *testing.T) {
+	const text = "A雨𠀀カbあC"
+	if got := terms(text, false); got != "a 雨 雨𠀀 𠀀 𠀀カ カ b あ c" {
+		t.Fatal(got)
+	}
+	if got := strings.Join(queryWords(text), " "); got != "a 雨𠀀 𠀀カ b あ c" {
+		t.Fatal(got)
+	}
+}
+
 func TestScopedSearch(t *testing.T) {
 	query, err := newSearch(nil, &retrieve.SearchKnowledgeRequest{Subject: "FineBI", Conditions: map[string]string{"edition": "6.1.5"}})
 	if err != nil {

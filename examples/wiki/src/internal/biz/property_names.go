@@ -1,13 +1,16 @@
 package biz
 
 import (
+	"cmp"
 	"context"
-	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/samber/lo"
+
 	gen "example.com/wiki/internal/biz"
+	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 	queries "example.com/wiki/internal/queries"
 )
 
@@ -26,18 +29,16 @@ func (names labelKeys) bind(label, key string) {
 
 func (h *schemaHistory) loadProperties(ctx context.Context, db gen.Statements, space string) error {
 	h.properties = map[string]labelKeys{}
-	return readRows(db.Q(ctx).PropertyNames(ctx, space)).each(func(record queries.PropertyNamesRow) error {
+	return readRows(db.Q(ctx).PropertyNames(ctx, space)).visit(func(record queries.PropertyNamesRow) {
 		if h.properties[record.SchemaID] == nil {
 			h.properties[record.SchemaID] = labelKeys{}
 		}
 		h.properties[record.SchemaID].bind(record.Label, record.PropertyKey)
-		return nil
 	})
 }
 
 func (e *evolution) propertyLabels(t *blueprint) labelKeys {
-	names := labelKeys{}
-	maps.Copy(names, e.ledger.properties[t.Id])
+	names := lo.Assign(e.ledger.properties[t.Id])
 	// Include the current definition when upgrading a pre-ledger database,
 	// and the proposed definition before its first successful publication.
 	for _, schema := range []*blueprint{e.published[t.Id], t} {
@@ -58,12 +59,9 @@ func literalField(t *blueprint, f *property) bool {
 	if f == nil || f.Applicability || f.RefRelationProp != "" || f.OwnerRelation != "" || f.OrderedSetId != "" || len(f.Ranges) > 0 {
 		return false
 	}
-	for _, q := range t.Questions {
-		if q.PrimaryField == f.Key || slices.Contains(q.AxisIds, f.Key) {
-			return false
-		}
-	}
-	return literalProperty(f)
+	return literalProperty(f) && !slices.ContainsFunc(t.Questions, func(q *meta.QuestionDef) bool {
+		return q.PrimaryField == f.Key || slices.Contains(q.AxisIds, f.Key)
+	})
 }
 
 // Accept a standalone header, optionally preceded by the document title.
@@ -111,10 +109,7 @@ func headerValues(t *blueprint, names labelKeys, lines []headerLine, explicit ma
 	values := map[string][]string{}
 	for _, line := range lines {
 		key := names[line.label]
-		if key == "" {
-			continue
-		}
-		if _, provided := explicit[key]; provided {
+		if key == "" || lo.HasKey(explicit, key) {
 			continue
 		}
 		field := propertyByKey(t, key)
@@ -153,8 +148,5 @@ func (p *publicationPlan) attributeInput(t *blueprint, s Snapshot, evidence map[
 }
 
 func fieldReference(s Snapshot, key string, fromHeader map[string]string) string {
-	if ref := fromHeader[key]; ref != "" {
-		return ref
-	}
-	return s.ID + "@" + s.Cursor + "#" + s.fieldAnchor(key)
+	return cmp.Or(fromHeader[key], s.ID+"@"+s.Cursor+"#"+s.fieldAnchor(key))
 }

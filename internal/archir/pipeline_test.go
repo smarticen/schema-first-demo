@@ -58,6 +58,32 @@ func TestLocalPipelinesOrderAndTypes(t *testing.T) {
 	}
 }
 
+func TestPipelineStageEffectIsNotADataBranch(t *testing.T) {
+	a := localPipelineFixture()
+	stage := a.CellByFullName["map"]
+	provider := &Cell{FullName: "archive.Service"}
+	a.CellByFullName[provider.FullName] = provider
+	stage.Needs = &v2.EffectRequirements{Rpc: []string{"archive.Service.Get", "archive.Service.Head"}}
+	stage.inferEffectDependencies()
+	rpc := &Channel{Src: Endpoint{Cell: stage.FullName}, Dst: Endpoint{Cell: provider.FullName}, Synthetic: true, Interaction: v2.InteractionKind_INTERACTION_KIND_SYNC_RPC}
+	a.Channels = append(a.Channels, rpc)
+	if plans, warnings := a.LocalPipelines(pipelineGo); len(warnings) != 0 || len(plans) != 1 || len(plans[0].Stages) != 3 || len(stage.DependsOn) != 1 {
+		t.Fatalf("lost pipeline or duplicate dependency: %v %v %v", plans, warnings, stage.DependsOn)
+	}
+	for _, tc := range []struct {
+		synthetic   bool
+		interaction v2.InteractionKind
+	}{
+		{false, v2.InteractionKind_INTERACTION_KIND_SYNC_RPC},
+		{true, v2.InteractionKind_INTERACTION_KIND_PUBSUB},
+	} {
+		rpc.Synthetic, rpc.Interaction = tc.synthetic, tc.interaction
+		if plans, warnings := a.LocalPipelines(pipelineGo); len(plans) != 0 || len(warnings) == 0 {
+			t.Fatalf("dropped a separate route %v", rpc)
+		}
+	}
+}
+
 func TestLocalPipelineNeverExecutesPartialRoutes(t *testing.T) {
 	for name, mutate := range map[string]func(*Architecture){
 		"cross-process":     func(a *Architecture) { a.Cells[0].Deployment.Unit = "elsewhere" },

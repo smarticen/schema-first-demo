@@ -11,8 +11,9 @@ import (
 	"strings"
 )
 
-// SharedVersions distinguishes ordered SQL fragments from an older flat
-// migration history. Checksums always belong to a single dialect.
+// SharedVersions checks the shared migration directory when a dialect
+// directory is in use. Only versioned fragments can be shared. Each
+// dialect owns its assembled history and checksum.
 func SharedVersions(tree fs.FS) (bool, error) {
 	entries, err := fs.ReadDir(tree, "schema/sql/migrations")
 	if os.IsNotExist(err) {

@@ -56,7 +56,7 @@ func TestTypedMailboxObservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := codegen.RenderTemplate("", "arch_runtime.go.tmpl", model)
+	raw, err := codegen.RenderTemplate("", "go/arch_runtime.go.tmpl", model)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,5 +72,65 @@ func TestTypedMailboxObservation(t *testing.T) {
 	}
 	if strings.Contains(body, "NewPersistentMailbox") {
 		t.Fatalf("unexpected durable worker generated:\n%s", body)
+	}
+}
+
+func TestWriterAndPollerRequireAnExplicitSchema(t *testing.T) {
+	const key = "widget.v1.Task"
+	write := &descriptorpb.ServiceOptions{}
+	channel := &descriptorpb.MethodOptions{}
+	proto.SetExtension(write, v2.E_Cell, &v2.CellOptions{Internal: true,
+		State:       &v2.StateSpec{AccessMode: v2.StateAccessMode_STATE_ACCESS_MODE_APPEND_ONLY_LOG},
+		Concurrency: &v2.ConcurrencySpec{Model: v2.ConcurrencyModel_CONCURRENCY_MODEL_SINGLE_WRITER}})
+	proto.SetExtension(channel, v2.E_Port, &v2.PortOptions{
+		Interaction:  v2.InteractionKind_INTERACTION_KIND_ASYNC_MESSAGE,
+		Backpressure: &v2.BackpressureSpec{Kind: v2.BackpressureKind_BACKPRESSURE_KIND_BOUNDED_BLOCK, Capacity: 19},
+	})
+	poll := &descriptorpb.ServiceOptions{}
+	proto.SetExtension(poll, v2.E_Cell, &v2.CellOptions{Internal: true,
+		State:       &v2.StateSpec{AccessMode: v2.StateAccessMode_STATE_ACCESS_MODE_STATELESS},
+		Concurrency: &v2.ConcurrencySpec{Model: v2.ConcurrencyModel_CONCURRENCY_MODEL_DATAFLOW_PIPELINE, Parallelism: 5},
+		Ports:       []*v2.PortDeclaration{{PortName: "tick", MessageType: "widget.v1.Tick", Direction: v2.PortDirection_PORT_DIRECTION_IN, Interaction: v2.InteractionKind_INTERACTION_KIND_TIMER_TICK, TimerIntervalMs: 1250}},
+	})
+	tick := &descriptorpb.DescriptorProto{Name: proto.String("Tick")}
+	method := &descriptorpb.MethodDescriptorProto{Name: proto.String("Append"), InputType: proto.String("." + key), OutputType: proto.String("." + key), Options: channel}
+	fds := &descriptorpb.FileDescriptorSet{File: []*descriptorpb.FileDescriptorProto{{
+		Name: proto.String("widget/v1/app.proto"), Package: proto.String("widget.v1"), Syntax: proto.String("proto3"),
+		MessageType: []*descriptorpb.DescriptorProto{tick, {Name: proto.String("Task")}},
+		Service: []*descriptorpb.ServiceDescriptorProto{
+			{Name: proto.String("JournalService"), Options: write, Method: []*descriptorpb.MethodDescriptorProto{method}},
+			{Name: proto.String("ScoreService"), Options: poll},
+		},
+	}}}
+	render := func() string {
+		t.Helper()
+		model, err := codegen.ParseDescriptors(codegen.Options{GoModule: "example.org/widget", GoOnly: true}, fds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := codegen.RenderTemplate("", "go/arch_runtime.go.tmpl", model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err = format.Source(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	src := render()
+	for _, want := range []string{"github.com/asynkron/protoactor-go/actor", "actor.PropsFromProducer", "NewJournalProps(", "limitedMailbox(19)", "actor.MailboxMessageObserver", "actor.Unbounded(m)",
+		"type JournalCommand = pipelinepb0.Task", "func RegisterJournalWriter(", "func NewScorePoller[", "1250*time.Millisecond, 5", "c.ReenterAfter(future,", "actor.LifetimeContext(c)"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	tick.Field = []*descriptorpb.FieldDescriptorProto{{Name: proto.String("value"), Number: proto.Int32(1), Type: descriptorpb.FieldDescriptorProto_TYPE_INT32.Enum()}}
+	method.ClientStreaming = proto.Bool(true)
+	src = render()
+	for _, name := range []string{"NewScorePoller", "RegisterJournalWriter", "NewJournalProps"} {
+		if strings.Contains(src, name) {
+			t.Errorf("cannot bind streaming RPC or nonempty timer: %s", name)
+		}
 	}
 }

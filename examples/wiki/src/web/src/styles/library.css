@@ -4,16 +4,14 @@
   gap: 25px;
 }
 .lib-home.doc-path {
-  padding-top: 10px;
-  padding-bottom: 0;
+  @apply pt-field pb-zero;
 }
 .lib-path,
 .edit-toolbar {
   @apply control-row gap-control flex-wrap text-quiet text-detail;
 }
 .filter-bar {
-  border-bottom: 1px solid var(--border);
-  @apply gap-group;
+  @apply rule-bottom gap-group;
 }
 .filter-bar [role="tablist"] {
   border: 0;
@@ -22,22 +20,17 @@
   margin-bottom: 6px;
 }
 .lib-file-row {
-  @apply grid items-center gap-group;
+  @apply grid items-center gap-group rule-bottom;
   grid-template-columns: minmax(0, 1fr) minmax(72px, 16%) 90px 28px;
   padding: 6px 5px;
   min-height: 44px;
-  border-bottom: 1px solid var(--border);
 }
 .lib-file-row.list-header {
-  min-height: 32px;
-  @apply text-detail;
+  @apply min-h-bar text-detail;
 }
 .lib-file-main {
-  @apply control-row;
-  gap: 9px;
-  text-align: left;
+  @apply control-row gap-item text-left weight-medium;
   padding: 6px 0;
-  font-weight: 500;
 }
 .lib-file-main svg {
   color: var(--fg-muted);
@@ -47,12 +40,10 @@
   @apply text-detail;
 }
 .collab-shell {
-  display: flex;
-  gap: 32px;
+  @apply flex gap-bar items-start;
   max-width: 1190px;
   margin: 0 auto;
   padding: 8px clamp(56px, 6vw, 96px) 120px;
-  align-items: flex-start;
 }
 .collab-paper {
   @apply flex-1 min-w-zero;
@@ -66,11 +57,8 @@
   @apply min-w-zero text-caption;
 }
 .draft-recovery {
-  @apply grid gap-control text-ink text-control;
+  @apply grid gap-control text-ink text-control rounded-control p-gutter mb-shelf;
   background: color-mix(in srgb, #e6a33c 10%, transparent);
-  border-radius: 6px;
-  padding: 16px;
-  margin-bottom: 20px;
 }
 .draft-recovery p {
   margin: 0;
@@ -80,8 +68,7 @@
   @apply flex flex-wrap gap-control;
 }
 .draft-recovery textarea {
-  width: 100%;
-  min-width: 0;
+  @apply w-full min-w-zero;
 }
 .commit-document {
   @apply inline-flex items-center text-detail;
@@ -97,10 +84,9 @@
   background-color: #1b6ebd;
 }
 .commit-document:disabled {
-  color: var(--fg-muted);
+  @apply text-quiet cursor-default;
   background-color: transparent;
   box-shadow: inset 0 0 0 1px var(--border);
-  cursor: default;
 }
 .edit-toolbar .history-actions {
   margin-left: auto;
@@ -109,19 +95,13 @@
 .edit-toolbar > .plain-action {
   color: var(--fg-muted);
 }
-.presence-stack {
-  display: inline-flex;
-  padding-left: 5px;
-}
 .presence-avatar {
-  @apply grid place-items-center;
+  @apply text-tiny weight-emphasis grid-center;
   width: 27px;
   height: 27px;
   border-radius: 50%;
   border: 2px solid var(--bg);
   margin-left: -5px;
-  font-size: 11px;
-  font-weight: 600;
   background: #ede8dd;
   color: #845d34;
 }
@@ -138,22 +118,17 @@
 }
 .collab-comments {
   width: 235px;
-  flex: none;
-  position: sticky;
+  @apply flex-none sticky pl-shelf overflow-auto;
   top: 82px;
-  padding-left: 20px;
   border-left: 1px solid var(--border);
   max-height: 76dvh;
-  overflow: auto;
 }
 .collab-comments .input {
   margin: 13px 0 8px;
 }
 .comment-help,
 .comment-detached {
-  @apply text-caption text-quiet;
-  line-height: 1.6;
-  margin-top: 8px;
+  @apply body-relaxed mt-control quiet-caption;
 }
 .comment-card,
 .comment-card p {
@@ -161,22 +136,16 @@
 }
 .comment-target,
 .comment-jump {
-  @apply control-row min-w-zero;
-  gap: 5px;
+  @apply gap-chip row-fit;
 }
 .comment-target {
   margin-top: 10px;
 }
 .comment-target .icon-btn {
-  flex: none;
-  margin-left: auto;
+  @apply flex-none ml-auto;
 }
 .comment-jump {
-  @apply max-w-full text-quiet text-caption whitespace-nowrap;
-  margin-top: 6px;
-  padding: 4px 6px;
-  border-radius: 5px;
-  text-align: left;
+  @apply max-w-full whitespace-nowrap mt-compact pad-compact rounded-chip text-left quiet-caption;
 }
 .comment-jump:hover,
 .comment-jump:focus-visible {
@@ -187,8 +156,7 @@
   flex: none;
 }
 .comment-jump span + span {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  @apply overflow-hidden text-ellipsis;
 }
 .comment-card {
   border-bottom: 1px solid var(--border);
@@ -198,17 +166,14 @@
   color: var(--fg-muted);
 }
 .comment-card p {
-  white-space: pre-wrap;
-  margin-top: 5px;
+  @apply whitespace-pre-wrap mt-chip;
 }
 .bn-blocks {
-  font-size: var(--body-size);
+  @apply body-size body-leading;
   font-weight: var(--body-weight);
-  line-height: var(--body-line);
 }
 .edit-block {
-  position: relative;
-  border-radius: 5px;
+  @apply relative rounded-chip;
   min-height: 30px;
   margin: 2px -2px;
 }
@@ -223,13 +188,10 @@
 }
 .edit-block[data-place]::before {
   content: "";
-  position: absolute;
+  @apply absolute h-inset z-3 pointer-events-none;
   inset-inline: 0;
-  height: 3px;
   border-radius: 2px;
   background: #2383e2;
-  z-index: 3;
-  pointer-events: none;
 }
 .edit-block[data-place="before"]::before {
   top: -1px;
@@ -244,44 +206,29 @@
   background: transparent;
 }
 .block-tools {
-  position: absolute;
-  @apply control-row;
+  @apply absolute control-row top-inset pr-zero opacity-0;
   right: 100%;
-  top: 3px;
-  padding-right: 0;
-  opacity: 0;
 }
 .block-tools .icon-btn {
-  width: 24px;
-  height: 24px;
-  border-radius: 4px;
-  color: var(--fg-muted);
+  @apply w-section h-section rounded-tag text-quiet;
 }
 .edit-block:is(:hover, :focus-within) .block-tools,
 .block-tools:has([data-state="open"]) {
   opacity: 1;
 }
 .edit-line {
-  @apply flex items-baseline gap-compact;
-  position: relative;
+  @apply flex items-baseline gap-compact relative;
 }
 .edit-line textarea,
 .cursor-mirror {
-  @apply min-w-zero whitespace-pre-wrap wrap-anywhere;
+  @apply min-w-zero body-leading reset-border surface-clear wrap-pre;
   font: inherit;
-  line-height: var(--body-line);
   padding: 3px 4px;
   letter-spacing: inherit;
-  border: 0;
-  background: transparent;
 }
 .edit-line textarea {
-  margin: 0;
-  @apply flex-1 w-full;
+  @apply m-zero flex-1 w-full resize-none reset-outline overflow-hidden;
   min-height: 30px;
-  resize: none;
-  outline: none;
-  overflow: hidden;
   scroll-margin-block: 64px;
 }
 .edit-line textarea:focus-visible {
@@ -309,10 +256,8 @@
 }
 .edit-line .bn-code,
 .edit-line:has(.bn-code) .cursor-mirror {
-  font-family: var(--mono);
-  @apply text-control;
+  @apply font-code text-control rounded-chip;
   padding: 12px 15px;
-  border-radius: 5px;
 }
 .edit-line .bn-code {
   background: var(--code-bg);
@@ -322,19 +267,13 @@
   color: var(--fg-muted);
 }
 .cursor-mirror {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
+  @apply absolute inset-zero pointer-events-none overflow-x-clip z-2;
   color: transparent;
-  overflow-x: clip;
-  z-index: 2;
 }
 .edit-line .block-marker,
 .edit-line input[type="checkbox"] {
   width: 15px;
-  margin: 0;
-  flex: none;
-  text-align: center;
+  @apply m-zero flex-none text-center;
 }
 .edit-line input[type="checkbox"] {
   height: 15px;
@@ -349,11 +288,10 @@
   margin-right: -2px;
 }
 .remote-caret b {
-  position: absolute;
+  @apply absolute truncate;
   bottom: 100%;
   left: -2px;
   max-width: min(136px, 60vw);
-  @apply truncate;
   color: #fff;
   background: var(--peer);
   font: 11px system-ui;
@@ -363,8 +301,7 @@
 .block-choices {
   width: min(326px, calc(100vw - 22px));
   min-width: min(202px, 75vw);
-  padding: 2px;
-  border-radius: 6px;
+  @apply p-xs rounded-control;
   box-shadow: 0 4px 12px #0002;
   max-height: min(
     420px,
@@ -373,23 +310,17 @@
 }
 .block-choices .menu-title {
   padding: 4px 12px;
-  @apply text-quiet text-caption;
-  font-weight: 500;
+  @apply weight-medium quiet-caption;
 }
 .popup.block-choices :is([role="option"], [role="menuitem"]) {
-  @apply flex gap-field;
+  @apply flex gap-field text-left rounded-tag;
   min-height: 56px;
   padding: 4px 12px;
-  text-align: left;
-  border-radius: 4px;
 }
 .block-choices .format-symbol {
-  @apply grid place-items-center flex-none;
+  @apply flex-none rounded-tag surface-card rule-strong grid-center;
   width: 46px;
   height: 46px;
-  border-radius: 4px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-strong);
   box-shadow: 0 1px 2px #00000008;
 }
 .block-choices .format-symbol svg {
@@ -397,39 +328,30 @@
   height: 22px;
 }
 .block-choices .format-text {
-  @apply text-control;
-  font-weight: 500;
+  @apply text-control weight-medium;
   line-height: 20px;
 }
 .block-choices .format-text small {
-  @apply block text-caption text-subtitle;
+  @apply block text-caption text-subtitle weight-regular;
   line-height: 16px;
-  font-weight: 400;
 }
 .slash-menu {
-  max-width: 100%;
-  position: absolute;
+  @apply max-w-full absolute left-tight z-8 grid;
   top: 100%;
-  left: 4px;
-  z-index: 8;
-  display: grid;
 }
 .slash-menu.above {
   top: auto;
   bottom: 100%;
 }
 .slash-menu kbd {
-  margin-left: auto;
-  @apply text-caption text-quiet;
+  @apply ml-auto quiet-caption;
 }
 @media (max-width: 640px) {
   /* Fit the block picker above the mobile keyboard. Slash completion
      stays in a single column for the editor's up/down navigation. */
   .popup.block-choices[role="menu"] {
-    display: grid;
+    @apply grid gap-chip p-control;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 5px;
-    padding: 8px;
     width: min(360px, calc(100vw - 24px));
     border-radius: 12px;
   }
@@ -439,35 +361,18 @@
   .popup.block-choices[role="menu"] [role="menuitem"] {
     min-height: 44px;
     padding: 6px 10px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    @apply gap-control;
+    @apply rule-box rounded-control gap-control;
   }
   .block-choices[role="menu"] .format-symbol {
-    width: 20px;
-    height: 20px;
+    @apply w-shelf h-shelf reset-border;
     background: none;
-    border: 0;
     box-shadow: none;
   }
   .block-choices[role="menu"] .format-text small {
     display: none;
   }
 }
-.add-block {
-  margin-top: 18px;
-  margin-left: -4px;
-}
 /* Graph */
-.graph-stage {
-  min-width: 0;
-  position: relative;
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  height: clamp(350px, 58vh, 650px);
-}
 .graph-type-pill {
   display: inline-flex;
   align-items: center;
@@ -478,15 +383,8 @@
 .graph-type-pill:hover {
   background: var(--bg-hover);
 }
-.graph-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-}
 .graph-svg {
-  width: 100%;
-  height: 100%;
-  cursor: grab;
+  @apply w-full h-full cursor-grab;
   touch-action: none;
 }
 .graph-svg:active {
@@ -497,16 +395,9 @@
   stroke-width: 3px;
   vector-effect: non-scaling-stroke;
 }
-.graph-zoom-bar {
-  position: absolute;
-  bottom: 14px;
-  right: 14px;
-  @apply flex gap-tight;
-}
 @media (max-width: 1100px) {
   .collab-shell {
-    flex-direction: column;
-    align-items: stretch;
+    @apply flex-col items-stretch;
   }
   .collab-comments,
   .collab-paper {
@@ -526,8 +417,7 @@
     padding: 18px 18px 90px 58px;
   }
   .edit-toolbar .history-actions {
-    margin-left: 0;
-    gap: 2px;
+    @apply ml-zero gap-xs;
   }
   .edit-toolbar .icon-btn {
     width: 34px;
@@ -620,8 +510,7 @@
 }
 
 .lib-recent h2 {
-  @apply text-detail text-quiet;
-  font-weight: 500;
+  @apply weight-medium quiet-detail;
   margin: 2px 0 10px;
 }
 .lib-tray {
@@ -629,22 +518,17 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .lib-tray > button {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  @apply grid items-center text-quiet;
+  @apply rule-box rounded-sheet grid items-center text-quiet p-section-sm text-left;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 5px 8px;
-  padding: 14px;
-  text-align: left;
   box-shadow: 0 2px 4px rgb(0 0 0 / 3%);
 }
 .lib-tray > button:hover {
   background: var(--bg-hover);
 }
 .lib-tray > button > span {
-  @apply min-w-zero text-control text-ink;
+  @apply min-w-zero text-control text-ink weight-label;
   grid-column: 1 / -1;
-  font-weight: 550;
   margin: 5px 0 1px;
 }
 .lib-tray small,
@@ -652,9 +536,8 @@
   @apply text-caption;
 }
 .lib-more {
-  @apply w-full text-quiet;
+  @apply w-full text-quiet mt-compact;
   justify-content: start;
-  margin-top: 6px;
 }
 @media (max-width: 1120px) {
   .lib-tray {
@@ -666,9 +549,8 @@
     grid-auto-flow: column;
     grid-template-columns: none;
     grid-auto-columns: min(175px, 70vw);
-    overflow-x: auto;
+    @apply overflow-x-auto pb-tight;
     scroll-snap-type: x proximity;
-    padding-bottom: 4px;
   }
   .lib-tray > button {
     scroll-snap-align: start;
@@ -686,17 +568,12 @@
   @apply control-row gap-tight;
 }
 .library-title-trigger {
-  @apply block w-full wrap-anywhere;
-  text-align: left;
+  @apply block w-full wrap-anywhere text-left cursor-text rounded-tag;
   letter-spacing: inherit;
-  cursor: text;
-  border-radius: 4px;
 }
 .library-title-trigger svg {
-  display: inline;
+  @apply inline align-middle text-quiet;
   margin-inline-start: 10px;
-  vertical-align: middle;
-  color: var(--fg-muted);
 }
 @media (hover: hover) {
   .library-title-trigger:not(:hover, :focus-visible) svg,
@@ -705,24 +582,16 @@
   }
 }
 .library-name-field {
-  width: 100%;
-  display: grid;
+  @apply w-full grid gap-chip cursor-text;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
-  gap: 5px;
-  cursor: text;
 }
 .library-name-field textarea {
-  @apply w-full min-w-zero text-ink;
+  @apply w-full min-w-zero text-ink m-zero p-zero surface-clear resize-none reset-outline;
   min-height: 1lh;
-  margin: 0;
-  padding: 0;
   border: none;
   border-radius: 1px;
-  background: transparent;
   letter-spacing: inherit;
-  resize: none;
-  outline: none;
   box-shadow: 0 1px 0 var(--border-strong);
 }
 .library-name-field textarea:focus {
@@ -736,15 +605,12 @@
 }
 .library-name-field [role="alert"] {
   grid-column: 1/-1;
-  color: var(--danger);
-  @apply text-detail;
+  @apply text-danger text-detail weight-regular;
   letter-spacing: normal;
-  font-weight: 400;
   line-height: 1.55;
 }
 .library-name-field .rename-controls {
-  align-self: center;
-  color: var(--fg-muted);
+  @apply self-center text-quiet;
 }
 .rename-controls button:first-child {
   color: var(--accent);
@@ -763,7 +629,6 @@
     font-size: max(16px, 1em);
   }
   .library-name-field .icon-btn {
-    min-width: 32px;
-    min-height: 32px;
+    @apply min-w-bar min-h-bar;
   }
 }

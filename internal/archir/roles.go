@@ -107,8 +107,8 @@ func CollectRoles(inputs []protoreflect.FileDescriptor) (RoleSet, error) {
 			methods := file.Services().Get(i).Methods()
 			for j := range methods.Len() {
 				method := methods.Get(j)
-				opts, _ := sfopts.EffectiveMethodOptions(method)
-				for _, name := range opts.GetAuth().GetRoles() {
+				port, _ := sfopts.GetPortOptions(method)
+				for _, name := range port.GetPolicy().GetAuth().GetRoles() {
 					if index[name] == nil {
 						return RoleSet{}, fmt.Errorf("%s: unknown role %q in auth.roles", method.FullName(), name)
 					}

@@ -9,7 +9,6 @@ import (
 
 	todov1 "example.com/todo/api/todo/v1"
 	gen "example.com/todo/internal/biz"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -48,40 +47,26 @@ func (app *application) BeforeUpdateTodo(_ context.Context, item *gen.Todo) erro
 	return nil
 }
 
-var todoCreated = string(proto.MessageName((*todov1.TodoCreatedEvent)(nil)))
-
 func (app *application) notifyCreated(ctx context.Context, saved *gen.Todo) {
 	// Snapshot just the audit fields. The caller retains its mutable Todo.
 	event := &todov1.TodoCreatedEvent{Id: saved.ID.String(), CreatedAt: timestamppb.New(saved.CreatedAt)}
 	// The insert already committed. Bound the wait and never retry the write.
 	delivery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Millisecond)
 	defer cancel()
-	if err := app.events.Publish(delivery, todoCreated, event); err != nil {
+	if err := app.events.Publish(delivery, gen.AuditEventName, event); err != nil {
 		slog.WarnContext(ctx, "todo.audit_dropped", "todo_id", event.Id)
 	}
 }
 
 func (app *application) RegisterArchitecture(rt *gen.ArchRuntime) {
-	supervisor, actor := gen.NewAuditSupervisor(auditLog{}, 256)
-	rt.Supervise(supervisor, actor)
-	app.events.Subscribe(todoCreated, func(ctx context.Context, raw any) error {
-		event, ok := raw.(*todov1.TodoCreatedEvent)
-		if !ok || event == nil {
-			return gen.ErrTodoInvalidArgument
-		}
-		return actor.Send(ctx, event)
-	})
+	gen.RegisterAuditSubscriber(rt, app.events, uint64(0), recordCreated)
 }
-
-type auditLog struct{}
-
-func (auditLog) Init() uint64 { return 0 }
 
 func nextOrdinal(count uint64) uint64 {
 	return count + 1
 }
 
-func (auditLog) Handle(ctx context.Context, count uint64, event *todov1.TodoCreatedEvent) uint64 {
+func recordCreated(ctx context.Context, count uint64, event *todov1.TodoCreatedEvent) uint64 {
 	count = nextOrdinal(count)
 	slog.InfoContext(ctx, "todo.created", "ordinal", count, "todo_id", event.Id, "created_at", event.CreatedAt.AsTime())
 	return count

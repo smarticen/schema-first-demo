@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"os"
@@ -28,20 +29,17 @@ func refreshBudget() time.Duration {
 func (work *Workspace) dueSpaces(ctx context.Context, now time.Time) ([]string, error) {
 	minute := now.Truncate(time.Minute)
 	var due []string
-	err := readRows(work.store.Q(ctx).ScheduledSpaces(ctx)).each(func(record queries.ScheduledSpacesRow) error {
+	err := readRows(work.store.Q(ctx).ScheduledSpaces(ctx)).visit(func(record queries.ScheduledSpacesRow) {
 		rule, err := cron.ParseStandard(record.RefreshSchedule)
 		if err == nil && rule.Next(minute.Add(-time.Minute)).Equal(minute) {
 			due = append(due, record.ID)
 		}
-		return nil
 	})
 	return due, err
 }
 
 func (work *Workspace) Tick(ctx context.Context, now time.Time, logger *slog.Logger) {
-	if logger == nil {
-		logger = slog.Default()
-	}
+	logger = cmp.Or(logger, slog.Default())
 	if work.compilations == nil {
 		logger.Error("schedule", "err", errRuntimeUnavailable)
 		return

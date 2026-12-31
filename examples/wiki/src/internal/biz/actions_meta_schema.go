@@ -17,7 +17,7 @@ func (work *Workspace) ComputeSchemaDiff(ctx context.Context, req *metaschemav1.
 		return nil, err
 	}
 	next.Properties, next.Blocks = req.ProposedProperties, req.ProposedBlocks
-	result, err := work.preview(ctx, next.SpaceId, next, retirement{})
+	result, err := work.preview(ctx, &metaschemav1.PreviewEvolutionRequest{SpaceId: next.SpaceId, Proposed: next})
 	if err != nil {
 		return nil, err
 	}
@@ -32,3 +32,5 @@ func definitionJSON(value any) json.RawMessage {
 	}
 	return json.RawMessage("[]")
 }
+
+func definitionText(value any) string { return string(definitionJSON(value)) }

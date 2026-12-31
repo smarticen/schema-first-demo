@@ -1,8 +1,8 @@
 -- name: InsertLibrarySource :exec
-INSERT INTO sources(id,space_id,name,source_type,config,sync_cursor,created_at,updated_at) VALUES(sqlc.arg('id'),sqlc.arg('space_id'),sqlc.arg('name'),sqlc.arg('source_type'),sqlc.arg('config'),sqlc.arg('sync_cursor'),sqlc.arg('created_at'),sqlc.arg('updated_at'));
+INSERT INTO sources(id,space_id,name,source_type,config,sync_cursor,created_at,updated_at) VALUES(sqlc.arg('id'),sqlc.arg('space_id'),sqlc.arg('name'),sqlc.arg('source_type'),sqlc.arg('config'),sqlc.arg('sync_cursor'),sqlc.arg('created_at'),sqlc.arg('created_at'));
 
 -- name: InsertLibraryPage :exec
-INSERT INTO wiki_pages(id,space_id,page_key,title,summary,markdown_body,source_refs,created_at,updated_at) VALUES(sqlc.arg('id'),sqlc.arg('space_id'),sqlc.arg('page_key'),sqlc.arg('title'),sqlc.arg('summary'),sqlc.arg('markdown_body'),sqlc.arg('source_refs'),sqlc.arg('created_at'),sqlc.arg('updated_at'));
+INSERT INTO wiki_pages(id,space_id,page_key,title,summary,markdown_body,source_refs,created_at,updated_at) VALUES(sqlc.arg('id'),sqlc.arg('space_id'),sqlc.arg('page_key'),sqlc.arg('title'),sqlc.arg('summary'),sqlc.arg('markdown_body'),sqlc.arg('source_refs'),sqlc.arg('created_at'),sqlc.arg('created_at'));
 
 -- name: ListLibraryItems :many
 SELECT i.id,i.parent,i.title,i.kind,i.author,i.updated,coalesce(s.sync_cursor,''),coalesce(f.mime_type,''),

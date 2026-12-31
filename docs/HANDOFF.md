@@ -1,6 +1,6 @@
 # sf 维护说明
 
-`sf` 负责软件建模和代码生成。模型通过 Protobuf 描述，生成器遵循 `protoc` 插件协议。CLI 编排项目、工具和本地运行。生成的应用可以独立构建和部署。
+`sf` 负责软件建模和代码生成。架构模型使用 `sf.arch.v2` 描述，生成器遵循 `protoc` 插件协议。CLI 编排项目、工具和本地运行。生成的应用可以独立构建和部署。
 
 ## 代码入口
 
@@ -8,15 +8,15 @@
 | --- | --- |
 | 通用建模选项 | [sf.arch.v2](../proto/sf/arch/v2/arch.proto)，由 Buf 生成 [Go 绑定](../gen/go/) |
 | 描述符解析与约束 | [archir](../internal/archir/)、[lint](../internal/lint/) |
-| 生成计划与代码 | [标准插件入口](../cmd/)、[插件实现](../internal/plugin/)、[共享生成器](../internal/codegen/)、[模板](../templates/) |
+| 生成计划与代码 | [目标能力](../internal/backend/)、[计划预览](../internal/cli/plan.go)、[标准插件入口](../cmd/)、[插件实现](../internal/plugin/)、[共享生成器](../internal/codegen/)、[模板](../templates/) |
 | 资源页面 | [资源投影](../internal/plugin/sftypescript/pages.go)读取公开服务的状态和 CRUD 契约，[React 模板](../templates/codegen/web/pages/)生成应用入口、导航、列表、详情、编辑器和查询 |
 | 角色和授权 | [角色模型](../internal/archir/roles.go)读取 `file_arch.roles`。[策略插件](../internal/plugin/sfpolicy/rbac.go)生成 Go Casbin 授权包，[SDK](../templates/codegen/web/sdk.ts.tmpl)为 Node 和浏览器提供 CASL 规则。示例仅绑定身份和作用域 |
 | 项目操作 | [CLI](../internal/cli/)、[独立应用插件](../internal/plugin/sfapp/) |
 | 领域契约、数据与业务 | [Todo](../examples/todo/)、[Wiki](../examples/wiki/) 各自的 `proto/`、`schema/` 和 `src/`，页面在 `src/web/` |
 
-应用特有的选项、插件和模板随应用维护。通用测试输入在 [proto/testdata](../proto/testdata/)，不作为框架协议发布。新增构建步骤前先检查 [Buf 插件](buf.md) 和[生态工具](ecosystem.md)是否已提供该能力。
+应用特有的选项、插件和模板随应用维护。Todo 和 Wiki 用于端到端验收。框架功能使用独立测试，不按示例名称或业务规则分支。通用测试输入在 [proto/testdata](../proto/testdata/)，不作为框架协议发布。新增构建步骤前先检查 [Buf 插件](buf.md) 和[生态工具](ecosystem.md)是否已提供该能力。
 
-[内置生成模板](../templates/codegen/)按 `proto/`、`go/`、`sql/`、`node/` 和 `web/` 分组。这个分组只用于框架内部。应用继续按原文件名覆盖模板，例如 `biz.go.tmpl`，页面模板使用 `pages/app.tsx.tmpl`、`pages/resource.tsx.tmpl` 和 `pages/controls.tsx.tmpl`。同一覆盖路径必须唯一。
+[内置生成模板](../templates/codegen/)按 `proto/`、`go/`、`sql/`、`node/`、`web/`、`docs/` 和 `models/` 分组。导出、查找和覆盖模板都使用相同的相对路径，例如 `go/biz.go.tmpl` 和 `web/pages/resource.tsx.tmpl`。项目通过 `codegen.template_dir` 指定覆盖根目录，默认为 `.sf/templates`。
 
 ## 验收
 
@@ -29,8 +29,10 @@
 
 两个应用都使用 React TSX、Tailwind CSS 和 Radix UI。[CLI 集成测试](../internal/cli/cli_test.go)在临时副本中保持字段编号不变，重命名 `Todo.completed` 和 `SearchHit.snippet`。验收要求 TypeScript 在引用旧字段的页面上报错，并保留上次通过验收的生成结果。
 
-插件将 Go 模块、`web/` 下的 Protobuf-ES 类型、Connect-Query 方法及 `pages/*.tsx`、配置和报告写到 `out/<应用名>/`，禁止手改。迁移历史在 `schema/sql/migrations/`。应用从 `src/cmd/server/main.go` 调用 `bootstrap.Run(biz.Build, web.Files())` 嵌入 `src/web/dist/`，在 `src/` 运行 Go 测试。`task build` 将服务编译到 `bin/`，开发库默认在 `data/<应用名>.db`。验收首次启动时用源码的临时副本，排除 `bin/`、`out/`、`data/`、`node_modules/` 和 `src/web/dist/`。
+插件将 Go 模块、`web/` 下的 Protobuf-ES 类型、Connect-Query 方法及 `pages/*.tsx`、配置和报告写到 `out/<应用名>/`，禁止手改。迁移历史在 `schema/sql/migrations/` 和各方言的 `schema/sql/<方言>/migrations/`。应用从 `src/cmd/server/main.go` 调用 `bootstrap.Run(biz.Build, web.Files())` 嵌入 `src/web/dist/`，在 `src/` 运行 Go 测试。`task build` 将服务编译到 `bin/`，开发库默认在 `data/<应用名>.db`。验收首次启动时用源码的临时副本，排除 `bin/`、`out/`、`data/`、`node_modules/` 和 `src/web/dist/`。
 
 ## 框架检查
 
 协议改动后执行 `task proto:generate` 和 `task proto:check`。本地快速检查使用 `task check:framework`，完整框架测试使用 `task test:framework`。默认超时为 60 分钟，可用 `SF_FRAMEWORK_TEST_TIMEOUT` 调整。
+
+推送或创建 PR 前须按[本地检查清单](../CONTRIBUTING.md#本地检查)执行 `task verify:all`。

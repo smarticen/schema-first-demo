@@ -1,3 +1,5 @@
+@reference "./theme.css";
+
 .popup.block-actions {
   width: 268px;
   max-height: min(
@@ -6,25 +8,14 @@
   );
 }
 .block-actions .action-filter {
-  display: block;
-  position: sticky;
+  @apply block sticky z-1 surface-card p-chip;
   top: -5px;
-  z-index: 1;
-  background: var(--bg-card);
-  padding: 5px;
 }
 .block-actions .action-filter input {
-  width: 100%;
-  padding: 6px 9px;
-  font-size: 14px;
-  color: var(--fg);
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-strong);
-  border-radius: 5px;
+  @apply w-full pad-item text-control text-ink surface-subtle rule-strong rounded-chip;
 }
 .block-actions .action-filter input:focus {
-  outline: none;
-  border-color: var(--accent);
+  @apply reset-outline border-accent;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 .popup.block-actions [role="menuitem"] {
@@ -34,9 +25,7 @@
 }
 .block-actions [role="group"] > div:not([role]),
 .block-actions [role="status"] {
-  padding: 6px 9px;
-  color: var(--fg-muted);
-  font-size: 12px;
+  @apply pad-item quiet-caption;
 }
 @media (pointer: coarse) {
   .block-actions .action-filter input {

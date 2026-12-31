@@ -2,7 +2,6 @@ package biz
 
 import (
 	"context"
-	"time"
 
 	"github.com/go-kratos/kratos/v3/errors"
 
@@ -12,23 +11,16 @@ import (
 var errRuntimeUnavailable = errors.ServiceUnavailable("RUNTIME_UNAVAILABLE", "后台任务暂时不可用")
 
 type refreshJob struct {
-	reserved *Run
-	ctx      context.Context
-	space    string
-	full     bool
-	ids      []string
-	lease    *refreshLease
+	run   Run
+	ctx   context.Context
+	full  bool
+	ids   []string
+	lease *refreshLease
 }
 
 type refreshResult struct {
 	run Run
 	err error
-}
-
-type auditRequest struct {
-	ctx          context.Context
-	space, runID string
-	reply        chan error
 }
 
 // Register the writer first. Shutdown drains the compiler before closing its
@@ -40,37 +32,16 @@ func (work *Workspace) RegisterArchitecture(rt *gen.ArchRuntime) {
 		rt.Fail(err)
 		return
 	}
-	sup, writer := gen.NewAuditSupervisor(auditKernel{work}, 64)
-	rt.Supervise(sup, writer)
+	// Reuse the publication transaction, including its single SQLite connection.
+	work.compiler.RecordAuditHandler = gen.RegisterAuditWriter(rt, func(ctx context.Context, cmd *gen.AuditCommand) error {
+		return work.store.Log(ctx, cmd.SpaceId, cmd.Actor, cmd.Action, cmd.TargetId)
+	})
 	work.registerIndex(rt)
-	work.auditWriter = writer
-	work.compilations = gen.NewCompilerPipeline(64, work.execute)
+	work.compilations = gen.NewCompilerPipeline(0, work.execute)
 	rt.Add(work.compilations)
 	rt.Add(work.live)
 }
 
-type auditKernel struct{ work *Workspace }
-
-func (auditKernel) Init() struct{} { return struct{}{} }
-
-func (k auditKernel) Handle(_ context.Context, state struct{}, req auditRequest) struct{} {
-	// req.ctx carries the compiler's transaction. Opening another connection
-	// here would deadlock the single-connection SQLite pool.
-	req.reply <- k.work.store.Log(req.ctx, req.space, "system", "publish", req.runID)
-	return state
-}
-
 func (work *Workspace) recordPublication(ctx context.Context, space, runID string) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	req := auditRequest{ctx: ctx, space: space, runID: runID, reply: make(chan error, 1)}
-	if err := work.auditWriter.Send(ctx, req); err != nil {
-		return err
-	}
-	select {
-	case err := <-req.reply:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return work.compiler.RecordAudit(ctx, &gen.AuditCommand{SpaceId: space, Actor: "system", Action: "publish", TargetId: runID})
 }

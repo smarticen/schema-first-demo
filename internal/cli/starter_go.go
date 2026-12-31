@@ -50,8 +50,11 @@ func publishInitialMigration(root, dir, override string, resources []*resourceSp
 		return fmt.Errorf("cannot initialize an empty resource schema")
 	}
 	var sql []byte
-	var err error
-	if hasCRUDModels(root) && !fileExists(filepath.Join(override, "resource_migration.sql.tmpl")) {
+	changed, err := codegen.TemplateChanged(override, "sql/resource_migration.sql.tmpl")
+	if err != nil {
+		return err
+	}
+	if hasCRUDModels(root) && !changed {
 		sql, err = codegen.ModelSQLiteMigration(resources)
 	} else {
 		sql, err = codegen.InitialSQLiteMigrations(override, resources)

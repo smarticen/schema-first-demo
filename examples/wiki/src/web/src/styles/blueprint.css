@@ -4,28 +4,22 @@
 .blueprint-issue {
   margin: 9px 0;
   padding: 9px 14px;
-  border-radius: 4px;
+  @apply rounded-tag surface-subtle wrap-anywhere;
   border-left: 3px solid var(--fg-muted);
-  background: var(--bg-subtle);
-  overflow-wrap: anywhere;
 }
 .blueprint-issue {
-  display: grid;
-  gap: 5px;
+  @apply grid gap-chip border-danger;
   justify-items: start;
-  border-color: var(--danger);
 }
 .blueprint-issue small {
   color: var(--fg-secondary);
 }
 .blueprint-form .field-help {
-  @apply text-quiet text-detail;
-  margin-bottom: 7px;
+  @apply mb-row quiet-detail;
 }
 .ordered-set,
 .blueprint-form .question {
-  @apply field-grid gap-group;
-  border-top: 1px solid var(--border);
+  @apply field-grid gap-group rule-top;
   padding: 16px 0;
 }
 .ordered-set .bar,
@@ -35,8 +29,7 @@
 }
 .ordered-set input.input,
 .blueprint-form .question input.input {
-  background: transparent;
-  border-color: transparent;
+  @apply surface-clear border-transparent;
 }
 .ordered-set input.input:hover,
 .blueprint-form .question input.input:hover {
@@ -44,26 +37,22 @@
 }
 .ordered-set input.input:focus,
 .blueprint-form .question input.input:focus {
-  border-color: var(--accent);
-  background: var(--bg);
+  @apply border-accent surface-base;
 }
 .ordered-set > .bar .input,
 .blueprint-form .question > .bar .input {
-  font-weight: 600;
-  font-size: 16px;
+  @apply weight-emphasis text-body;
 }
 .ordered-set .input.grow,
 .blueprint-form .question .input.grow,
 .range-segment .grow {
-  flex: 1 1 0;
-  min-width: 0;
+  @apply fluid-item min-w-zero;
 }
 .set-owner,
 .range-endpoint,
 .order-members li,
 .attribute-pair {
-  @apply control-row min-w-zero;
-  gap: 7px;
+  @apply gap-row row-fit;
 }
 .set-owner > span,
 .order-previous,
@@ -79,44 +68,30 @@
   padding-block: 5px;
 }
 .owner-picker:disabled {
-  opacity: 1;
-  background: var(--bg-subtle);
-  border-color: transparent;
+  @apply opacity-100 surface-subtle border-transparent;
 }
 .order-popover {
   z-index: 150;
-  background: var(--bg-card);
-  border-radius: 8px;
+  @apply surface-card rounded-panel p-compact;
   box-shadow: var(--shadow-modal);
-  padding: 6px;
   width: min(340px, calc(100vw - 28px));
 }
 .order-popover .bar {
-  flex-wrap: nowrap;
+  @apply flex-nowrap text-quiet rule-bottom;
   padding: 3px 7px;
-  color: var(--fg-muted);
-  border-bottom: 1px solid var(--border);
 }
 .order-popover input.input {
-  border: 0;
+  @apply reset-border surface-clear flex-fill;
   padding: 6px 0;
-  background: transparent;
   box-shadow: none;
-  @apply flex-1 min-w-zero;
 }
 .order-popover select.input {
   flex: 0 1 38%;
-  @apply min-w-zero text-quiet;
-  padding: 5px;
-  border: 0;
-  background: var(--bg-subtle);
-  text-overflow: ellipsis;
+  @apply min-w-zero text-quiet p-chip reset-border surface-subtle text-ellipsis;
 }
 .owner-pagination {
-  @apply control-row text-quiet;
-  gap: 5px;
+  @apply control-row text-quiet gap-chip rule-top;
   padding: 5px 4px 0 8px;
-  border-top: 1px solid var(--border);
 }
 .owner-pagination small {
   margin-right: auto;
@@ -126,7 +101,7 @@
   flex-shrink: 0;
 }
 .owner-list {
-  padding-top: 5px;
+  @apply pt-chip overflow-auto;
   max-height: min(
     280px,
     40dvh,
@@ -135,16 +110,13 @@
       calc(var(--radix-popover-content-available-height, 400px) - 100px)
     )
   );
-  overflow: auto;
 }
 .owner-list small,
 .shared-questions small {
-  margin-left: auto;
-  color: var(--fg-muted);
+  @apply ml-auto text-quiet;
 }
 .owner-list > small {
-  display: block;
-  padding: 9px;
+  @apply block p-item;
 }
 .order-branch {
   margin-left: 9px;
@@ -155,8 +127,7 @@
   box-shadow: inset 0 0 0 1px var(--warn);
 }
 .order-branch > .bar {
-  gap: 5px;
-  color: var(--fg-muted);
+  @apply gap-chip text-quiet;
 }
 .order-branch .bar small {
   white-space: nowrap;
@@ -170,9 +141,7 @@
   counter-reset: none;
 }
 .order-members .position {
-  width: 20px;
-  @apply text-caption text-quiet flex-none;
-  text-align: center;
+  @apply w-shelf flex-none text-center quiet-caption;
   font-variant-numeric: tabular-nums;
 }
 .order-members .input {
@@ -185,20 +154,13 @@
 .order-members li:is(:hover, :focus-within) .member-tools {
   opacity: 1;
 }
-.order-actions {
-  margin-left: 4px;
-}
 .order-previous {
   margin-block: 7px;
   padding: 7px 10px;
-  border-radius: 5px;
-  background: var(--bg-subtle);
-  overflow-wrap: anywhere;
+  @apply rounded-chip surface-subtle wrap-anywhere;
 }
 .range-segment {
-  @apply field-grid inset-panel;
-  gap: 9px;
-  padding: 12px;
+  @apply field-grid inset-panel gap-item p-group;
 }
 .range-segment .plain-action {
   justify-self: start;
@@ -216,14 +178,12 @@
 .range-preview > div,
 .question-axes,
 .shared-questions > div {
-  @apply control-row flex-wrap gap-control;
-  padding-top: 5px;
+  @apply gap-control pt-chip row-wrap;
 }
 .range-preview span {
-  @apply item-active text-detail;
+  @apply item-active text-detail rounded-tag;
   line-height: 1.4;
   padding: 2px 7px;
-  border-radius: 4px;
 }
 .shared-questions,
 .question-axes > span {
@@ -231,11 +191,6 @@
 }
 .shared-questions {
   padding-bottom: 12px;
-}
-.review-coverage {
-  margin-top: 10px;
-  @apply text-detail;
-  line-height: 1.6;
 }
 .attribute-input {
   @apply field-grid gap-compact;
@@ -249,8 +204,7 @@
 }
 @media (max-width: 600px) {
   .order-branch {
-    margin-left: 0;
-    padding-left: 7px;
+    @apply ml-zero pl-row;
   }
   .member-tools {
     opacity: 1;
@@ -285,46 +239,31 @@
 .question-removed {
   margin-block: 9px;
   padding: 10px 12px;
-  background: var(--warn-soft);
-  border-radius: 6px;
+  @apply surface-warn-soft rounded-control;
 }
 .question-removed small {
   flex-basis: 100%;
 }
-.review-ranges {
-  margin-block: 14px;
-  @apply field-grid gap-control;
-}
 .review-pair {
-  display: grid;
-  gap: 7px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
+  @apply grid gap-row pt-group rule-top;
 }
 .review-pair > div {
-  display: grid;
+  @apply grid items-baseline;
   grid-template-columns: 4em minmax(0, 1fr);
-  align-items: baseline;
 }
 .review-pair strong,
 .review-pair > div {
   overflow-wrap: anywhere;
 }
 .review-members {
-  margin-top: 3px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+  @apply mt-inset flex flex-wrap gap-chip;
 }
 .review-members span {
-  background: var(--bg-subtle);
+  @apply surface-subtle rounded-tag text-detail;
   padding: 2px 7px;
-  border-radius: 4px;
-  @apply text-detail;
 }
 .review-members [data-change] {
-  background: var(--warn-soft);
-  color: var(--warn);
+  @apply emphasis-warn;
 }
 
 .attribute-display + .attribute-display::before {
@@ -334,34 +273,21 @@
   margin-right: 14px;
 }
 .summary-attribute strong {
-  font-weight: 500;
-  color: var(--fg-secondary);
-}
-.range-probe {
-  @apply text-subtitle text-detail;
-}
-.range-probe .row,
-.range-probe p {
-  margin-top: 7px;
+  @apply weight-medium text-subtitle;
 }
 
 .impact-pages {
-  border-top: 1px solid var(--border);
-  margin-top: 10px;
-  padding-top: 6px;
+  @apply rule-top mt-field pt-compact;
 }
 .impact-pages > summary {
-  @apply text-control;
-  font-weight: 500;
+  @apply text-control weight-medium cursor-pointer;
   padding-block: 4px;
-  cursor: pointer;
 }
 .impact-pages > summary:hover {
   background: var(--bg-hover);
 }
 .impact-pages > .input {
-  min-width: 0;
-  width: 100%;
+  @apply min-w-zero w-full;
   margin: 6px 0;
 }
 .impact-pages .owner-pagination {
@@ -382,18 +308,12 @@
   }
 }
 .blueprints .draft-bar {
-  position: sticky;
+  @apply sticky z-3 surface-base gap-tight mt-chip rule-bottom;
   top: var(--bar-height);
-  z-index: 3;
-  background: var(--bg);
-  @apply gap-tight;
   padding-block: 3px;
-  margin-top: 5px;
-  border-bottom: 1px solid var(--border);
 }
 .blueprints .draft-bar > .muted {
-  margin-right: auto;
-  @apply text-detail;
+  @apply mr-auto text-detail;
 }
 .blueprints .blueprint-switch {
   color: var(--fg);
@@ -407,43 +327,33 @@
   scroll-margin-block: 110px 85px;
 }
 .blueprint-page :is(.page-name, .row-name, .row-kind, .row-preview) {
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  text-align: left;
-  min-width: 0;
-  padding: 4px 6px;
+  @apply reset-border rounded-chip surface-clear text-left min-w-zero pad-compact;
 }
 .blueprint-page
   :is(.page-name, .row-name, .row-kind, .row-preview):enabled:hover {
   background: var(--bg-hover);
 }
 .blueprint-page :is(input.page-name, .row-name, .row-kind):focus {
-  outline: none;
+  @apply reset-outline surface-subtle;
   box-shadow: 0 0 0 2px var(--accent-soft);
-  background: var(--bg-subtle);
 }
 .blueprint-page .page-name {
-  display: block;
-  width: 100%;
+  @apply block w-full;
   font-size: var(--title-size);
   line-height: var(--title-line);
   font-weight: var(--title-weight, 750);
   letter-spacing: normal;
 }
 .blueprint-page .ordered-field {
-  display: block;
+  @apply block p-zero;
   border-top: none;
-  padding: 0;
 }
 .blueprint-line,
 .row-preview {
   @apply control-row gap-tight min-w-zero;
 }
 .blueprint-page .row-preview {
-  flex: 1;
-  padding: 0;
-  text-align: left;
+  @apply flex-1 p-zero text-left;
 }
 .blueprint-line .row-name {
   flex: 1 1 0;
@@ -455,20 +365,17 @@
   @apply text-detail text-quiet;
 }
 .blueprint-line .row-kind {
-  cursor: pointer;
-  color: var(--fg-secondary);
+  @apply cursor-pointer text-subtitle;
   max-width: 45%;
 }
 .blueprint-line .row-settings {
   margin-left: auto;
 }
 .row-settings[aria-expanded="true"] {
-  color: var(--accent);
-  background: var(--accent-soft);
+  @apply emphasis-accent;
 }
 .blueprint-line .field-tools {
-  margin-top: 0;
-  flex-direction: row;
+  @apply mt-zero flex-row;
 }
 .property-list {
   padding: 12px 0 14px;
@@ -477,8 +384,7 @@
 .property-list .blueprint-line,
 .property-list > .plain-action {
   min-height: 38px;
-  padding-left: 9px;
-  color: var(--fg-muted);
+  @apply pl-item text-quiet;
 }
 .property-list .blueprint-line > svg {
   flex: none;
@@ -506,18 +412,14 @@
   line-height: 1.45;
 }
 .property-input textarea {
-  width: 100%;
-  align-self: stretch;
-  resize: none;
-  overflow: hidden;
+  @apply w-full self-stretch resize-none overflow-hidden;
 }
 .property-list .row-kind,
 .property-list .row-preview span:last-child {
   @apply text-control text-ink;
 }
 .property-list .row-preview span:last-child {
-  padding-left: 10px;
-  min-width: 0;
+  @apply pl-field min-w-zero;
 }
 .property-hint {
   @apply text-quiet text-detail wrap-anywhere;
@@ -526,8 +428,7 @@
   margin: 0 4px 5px 32px;
 }
 .property-hint summary {
-  width: fit-content;
-  cursor: pointer;
+  @apply w-fit cursor-pointer;
   padding-block: 3px;
 }
 .property-hint summary:is(:hover, :focus-visible) {
@@ -557,13 +458,11 @@
   border-left: 2px solid var(--border-strong);
 }
 .blueprint-options {
-  margin-top: 32px;
-  border-top: 1px solid var(--border);
+  @apply mt-bar rule-top;
   padding: 12px 6px;
 }
 .blueprint-options > details > summary {
-  font-weight: 500;
-  cursor: pointer;
+  @apply weight-medium cursor-pointer;
   padding-block: 6px;
 }
 .blueprint-options > details > .stack {
@@ -573,14 +472,12 @@
   flex-basis: 145px;
 }
 .blueprint-options .field-title {
-  @apply text-section;
-  font-weight: 500;
+  @apply text-section weight-medium;
   margin-top: 22px;
 }
 @media (min-width: 641px) and (hover: hover) and (pointer: fine) {
   .ordered-field:not(:hover):not(:focus-within) .field-tools {
-    opacity: 0;
-    pointer-events: none;
+    @apply opacity-0 pointer-events-none;
   }
 }
 @media (max-width: 640px) {
@@ -600,14 +497,11 @@
   }
   .blueprint-line .row-flags {
     order: 1;
-    min-width: 0;
-    margin-left: 8px;
+    @apply min-w-zero ml-control;
   }
   .blueprint-line .field-tools {
     order: 2;
-    opacity: 1;
-    margin-left: auto;
-    @apply gap-compact;
+    @apply opacity-100 ml-auto gap-compact;
   }
   .blueprint-line .icon-btn {
     width: 34px;
@@ -619,9 +513,7 @@
   }
 }
 .block-preview .skeleton-lines {
-  @apply flex-1 min-w-zero gap-control;
-  min-height: 0;
-  border: 0;
+  @apply gap-control min-h-zero reset-border flex-fill;
   place-items: stretch;
 }
 .block-preview:is(.items, .procedure) .skeleton-lines {
@@ -635,11 +527,10 @@
 }
 .block-preview:is(.items, .procedure) i::before {
   content: "•";
-  position: absolute;
+  @apply absolute text-subtitle;
   left: -18px;
   top: 50%;
   transform: translateY(-50%);
-  color: var(--fg-secondary);
   font-style: normal;
 }
 .block-preview.procedure i::before {
@@ -649,36 +540,20 @@
 .block-preview.procedure span:last-child {
   flex-basis: min(100px, 42%);
   min-height: 60px;
-  align-content: center;
-  gap: 3px;
-  text-align: center;
+  @apply content-center gap-inset text-center;
 }
 .sample-picker,
 .sample-picker label {
   @apply control-row gap-compact min-w-zero;
 }
 .sample-picker {
-  margin: 6px;
-  @apply flex-wrap text-quiet text-detail;
+  @apply m-compact flex-wrap quiet-detail;
 }
 .sample-picker select {
-  @apply min-w-zero text-ink;
+  @apply min-w-zero text-ink overflow-hidden text-ellipsis pad-compact surface-subtle reset-border rounded-tag cursor-pointer;
   max-width: min(290px, 52vw);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding: 4px 6px;
-  background: var(--bg-subtle);
-  border: 0;
-  border-radius: 4px;
-  cursor: pointer;
 }
 .blueprint-page .sample-content {
-  min-width: 0;
+  @apply min-w-zero text-body body-leading;
   margin: 5px 4px;
-  font-size: 16px;
-  line-height: var(--body-line);
-}
-.sample-empty {
-  margin: 6px;
-  @apply text-quiet text-control;
 }

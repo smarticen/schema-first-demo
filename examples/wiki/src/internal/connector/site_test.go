@@ -32,15 +32,15 @@ func TestHelpStaticAnchorsAndLazyPictures(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/help/map.XML":
-			fmt.Fprint(w, `<urlset><url><loc>/help/sales.CSV</loc></url><url><loc>/help/guide.HTML</loc></url></urlset>`)
+			_, _ = fmt.Fprint(w, `<urlset><url><loc>/help/sales.CSV</loc></url><url><loc>/help/guide.HTML</loc></url></urlset>`)
 		case "/help/guide.HTML":
-			fmt.Fprint(w, `<title>使用手册</title><nav>忽略</nav><div hidden>忽略</div><a name="step-1"></a><h2>第一步</h2>
+			_, _ = fmt.Fprint(w, `<title>使用手册</title><nav>忽略</nav><div hidden>忽略</div><a name="step-1"></a><h2>第一步</h2>
 <p><img src="loading.png" data-original="operation.gif" alt="演示"></p><a href="sales.CSV#part">下载</a>
 <a href="./guide.HTML#step-1">目录</a><a href="/outside">站外</a>`)
 		case "/help/operation.gif":
 			_, _ = w.Write(original)
 		case "/help/sales.CSV":
-			fmt.Fprint(w, "门店,金额\n上海,100")
+			_, _ = fmt.Fprint(w, "门店,金额\n上海,100")
 		default:
 			t.Errorf("unexpected reference: %s", r.URL)
 			w.WriteHeader(http.StatusNotFound)

@@ -5,6 +5,8 @@
 package archir
 
 import (
+	"strings"
+
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	sfarchv2 "schema-first-demo/gen/go/sf/arch/v2"
@@ -12,6 +14,7 @@ import (
 
 // Architecture is the parsed whole-system graph of cells, channels, and message contracts.
 type Architecture struct {
+	messages       map[string]protoreflect.MessageDescriptor
 	RoleSet        RoleSet
 	ID             string
 	Version        string
@@ -25,6 +28,12 @@ type Architecture struct {
 	Combinators    []sfarchv2.CompositionCombinator
 }
 
+// Message resolves worker inputs from the complete descriptor set, including
+// nested and imported types referenced only by name in annotations.
+func (arch *Architecture) Message(name string) protoreflect.MessageDescriptor {
+	return arch.messages[strings.TrimPrefix(name, ".")]
+}
+
 // IsSyncEdge selects the service dependencies used by cycle detection.
 // Local, remote and projected calls all participate. External endpoints and
 // asynchronous notifications do not induce synchronous service dependencies.
@@ -34,33 +43,38 @@ func (arch *Architecture) IsSyncEdge(ch *Channel) bool {
 		arch.CellByFullName[ch.Src.Cell] != nil && arch.CellByFullName[ch.Dst.Cell] != nil
 }
 
-// Cell represents a single stateful or stateless computational component (sf.v1 service or sf.arch.v2 cell).
+// Cell represents a single stateful or stateless computational component.
 type Cell struct {
-	service         protoreflect.ServiceDescriptor
-	importedFrom    string // Empty for services in the application input set.
-	ID              string
-	FullName        string
-	ShortName       string
-	Domain          string
-	Owner           string
-	Summary         string
-	Internal        bool
-	HasHTTP         bool
-	HasArchV2       bool
-	ResourceName    string // legacy resource name or v2 SQL state message
-	State           StateSpec
-	Behavior        *sfarchv2.BehaviorSpec
-	Concurrency     ConcurrencySpec
-	Supervision     SupervisionSpec
-	CodegenBoundary sfarchv2.CodegenBoundary
-	KernelContract  string
-	Deployment      DeploymentSpec
-	Ports           []PortDecl
-	RPCInputs       map[string]string // Original RPC names, including methods without port annotations.
-	DependsOn       []string
-	EmitsEvents     []string
-	ConsumesEvents  []string
-	Meta            map[string]string
+	service          protoreflect.ServiceDescriptor
+	importedFrom     string   // Empty for services in the application input set.
+	effectOnly       []string // Providers inferred solely from needs.rpc.
+	ID               string
+	FullName         string
+	ShortName        string
+	Domain           string
+	Owner            string
+	Summary          string
+	Internal         bool
+	HasHTTP          bool
+	HasArchV2        bool
+	ResourceName     string // SQL resource derived from the state message and Create RPC
+	State            StateSpec
+	Behavior         *sfarchv2.BehaviorSpec
+	PipelineDispatch *sfarchv2.PipelineDispatchSpec `json:",omitempty"`
+	Needs            *sfarchv2.EffectRequirements   `json:",omitempty"`
+	Effects          map[string]RPCBinding          `json:",omitempty"`
+	Queries          map[string]*QueryPlan          `json:"-"` // Shared with the corresponding Operation.
+	Concurrency      ConcurrencySpec
+	Supervision      SupervisionSpec
+	CodegenBoundary  sfarchv2.CodegenBoundary
+	KernelContract   string
+	Deployment       DeploymentSpec
+	Ports            []PortDecl
+	RPCInputs        map[string]string // Original RPC names, including methods without port annotations.
+	DependsOn        []string
+	EmitsEvents      []string
+	ConsumesEvents   []string
+	Meta             map[string]string
 }
 
 // Descriptor returns the source service for projections that need RPC shapes
@@ -92,7 +106,7 @@ type ConcurrencySpec struct {
 	Parallelism      uint32
 }
 
-// SupervisionSpec captures Erlang/suture-style supervision metadata.
+// SupervisionSpec captures one-for-one and group supervision metadata.
 type SupervisionSpec struct {
 	Strategy         sfarchv2.SupervisionStrategy
 	MaxRestarts      uint32
@@ -128,9 +142,9 @@ type PortDecl struct {
 
 // BackpressureSpec describes buffer capacity and overflow discipline.
 type BackpressureSpec struct {
-	implicit bool // Track an omitted port policy so it can inherit its channel's bound.
-	Kind     sfarchv2.BackpressureKind
-	Capacity uint32
+	Defaulted bool `json:",omitempty"` // Retain an omitted policy through reference.json.
+	Kind      sfarchv2.BackpressureKind
+	Capacity  uint32
 }
 
 // Endpoint identifies either the system boundary ("external") or a cell port.
@@ -152,7 +166,7 @@ type Channel struct {
 	Transport        sfarchv2.WireTransport
 	Combinator       sfarchv2.CompositionCombinator
 	PartitionKeyExpr string
-	Synthetic        bool // True when projected from sf.v1 depends_on / events
+	Synthetic        bool // True when projected from cell dependencies or events
 }
 
 // TypeContract captures message-level algebraic, CRDT, and layout annotations.
@@ -166,7 +180,7 @@ type TypeContract struct {
 
 // Implicit reports whether the port's queue was omitted from the descriptor.
 // Its effective graph kind may still be UNBOUNDED until a link supplies a bound.
-func (b BackpressureSpec) Implicit() bool { return b.implicit }
+func (b BackpressureSpec) Implicit() bool { return b.Defaulted }
 
 // IsRingBuffer reports whether the backpressure mode requires a bounded lock-free ring buffer.
 func (b BackpressureSpec) IsRingBuffer() bool {

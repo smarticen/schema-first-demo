@@ -13,17 +13,11 @@ SELECT sync_cursor,config FROM sources WHERE id=sqlc.arg('id') AND space_id=sqlc
 -- name: SaveDocumentCursor :exec
 UPDATE sources SET name=sqlc.arg('name'),sync_cursor=sqlc.arg('sync_cursor'),updated_at=sqlc.arg('updated_at') WHERE id=sqlc.arg('id') AND space_id=sqlc.arg('space_id') AND status=1;
 
--- name: DocumentSnapshot :one
-SELECT content FROM source_versions WHERE source_id=sqlc.arg('source_id') AND cursor=sqlc.arg('cursor');
-
 -- name: RefreshPointers :exec
 UPDATE publications SET page_version=sqlc.arg('page_version') WHERE page_id=sqlc.arg('page_id');
 
 -- name: SetSourceMetadata :exec
 UPDATE sources SET config=sqlc.arg('config'),sync_cursor=sqlc.arg('sync_cursor'),updated_at=sqlc.arg('updated_at'),name=sqlc.arg('name') WHERE space_id=sqlc.arg('space_id') AND id=sqlc.arg('id') AND status=1;
-
--- name: DocumentDetails :one
-SELECT parent,title,kind FROM library_items WHERE space_id=sqlc.arg('space_id') AND id=sqlc.arg('id');
 
 -- name: ClearOldRoute :exec
 DELETE FROM publication_routes WHERE source_id=sqlc.arg('source_id') AND route_key=sqlc.arg('route_key');

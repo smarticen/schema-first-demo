@@ -6,7 +6,6 @@ import (
 
 	kerrors "schema-first-demo/gen/go/errors"
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
-	v1 "schema-first-demo/gen/go/sf/v1"
 	"schema-first-demo/internal/plugin/sferrors"
 	"schema-first-demo/internal/plugin/sfpolicy"
 
@@ -23,7 +22,7 @@ func TestLocalPluginContracts(t *testing.T) {
 		{"unknown fault", "fault_class"},
 		{"unknown interaction", "InteractionKind"},
 		{"unknown repeated combinator", "CompositionCombinator"},
-		{"conflicting auth", "conflicting sf.v1.method"},
+		{"conflicting cache", "cache and idempotency"},
 		{"public permissions", "public RPC"},
 		{"success as error", "errors.code 200"},
 		{"invalid official", "errors.code 700"},
@@ -35,7 +34,7 @@ func TestLocalPluginContracts(t *testing.T) {
 			mo, so := new(descriptorpb.MethodOptions), new(descriptorpb.ServiceOptions)
 			fo := &descriptorpb.FileOptions{GoPackage: proto.String("example.org/demo")}
 			eo, vo := new(descriptorpb.EnumOptions), new(descriptorpb.EnumValueOptions)
-			fault := &v2.ErrorContractOptions{Message: "busy"}
+			fault := &v2.ErrorContractOptions{Message: "busy", StatusCode: 503}
 			port := &v2.PortOptions{Policy: &v2.PolicySpec{Auth: &v2.AuthPolicySpec{Permissions: []string{"book:read"}}}}
 			switch tc.name {
 			case "invalid status":
@@ -48,8 +47,9 @@ func TestLocalPluginContracts(t *testing.T) {
 				proto.SetExtension(fo, v2.E_FileArch, &v2.FileArchOptions{Manifest: &v2.ArchitectureManifest{
 					Topology: &v2.TopologySpec{Combinators: []v2.CompositionCombinator{1, 99}},
 				}})
-			case "conflicting auth":
-				proto.SetExtension(mo, v1.E_Method, &v1.MethodOptions{Auth: &v1.AuthPolicy{Public: true}})
+			case "conflicting cache":
+				port.Policy.Cache = &v2.CachePolicySpec{TtlSeconds: 30}
+				port.Policy.Idempotent = true
 			case "public permissions":
 				port.Policy.Auth.Public = true
 			case "success as error":
@@ -63,7 +63,7 @@ func TestLocalPluginContracts(t *testing.T) {
 				proto.SetExtension(eo, kerrors.E_DefaultCode, int32(422))
 				proto.SetExtension(vo, kerrors.E_Code, int32(0))
 			case "partial graph":
-				proto.SetExtension(so, v1.E_Service, &v1.ServiceOptions{DependsOn: []string{"other.v1.Support"}})
+				proto.SetExtension(so, v2.E_Cell, &v2.CellOptions{DependsOn: []string{"other.v1.Support"}})
 			}
 			proto.SetExtension(mo, v2.E_Port, port)
 			proto.SetExtension(vo, v2.E_ErrorContract, fault)
@@ -78,7 +78,7 @@ func TestLocalPluginContracts(t *testing.T) {
 				}}}},
 			}
 			req := &pluginpb.CodeGeneratorRequest{FileToGenerate: []string{"demo.proto"}, ProtoFile: []*descriptorpb.FileDescriptorProto{f}}
-			for name, generate := range map[string]func(*protogen.Plugin) error{"errors": sferrors.Generate, "policy": sfpolicy.Generate} {
+			for name, generate := range map[string]func(*protogen.Plugin) error{"errors": sferrors.Generate, "policy": func(gen *protogen.Plugin) error { return sfpolicy.Generate(gen, "") }} {
 				g, err := (protogen.Options{}).New(proto.CloneOf(req))
 				if err != nil {
 					t.Fatal(err)

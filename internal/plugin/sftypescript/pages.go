@@ -10,8 +10,6 @@ import (
 	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/sfopts"
 
-	"buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
-	"go.einride.tech/aip/fieldbehavior"
 	"go.einride.tech/aip/reflect/aipreflect"
 	"google.golang.org/genproto/googleapis/api/annotations"
 	"google.golang.org/protobuf/proto"
@@ -32,10 +30,11 @@ type Page struct {
 }
 
 type PageField struct {
-	Name, Prop, Label, Kind                              string
-	Reference, RefDisplay, RefPlural, RefScope           string
-	Required, Immutable, OutputOnly, Repeated, Multiline bool
-	MinLength, MaxLength                                 uint64
+	Name, Prop, Label, Kind                               string
+	Reference, RefDisplay, RefPlural, RefScope            string
+	Required, Immutable, OutputOnly, Repeated, Multiline  bool
+	MinLength, MaxLength                                  uint64
+	HasMinLength, HasMaxLength, PresenceOnly, HasPresence bool
 }
 
 // Pages only projects opted-in application resources. Starter resources own a
@@ -196,8 +195,7 @@ func checkPageRequest(method protoreflect.MethodDescriptor, props []string) erro
 	fields := method.Input().Fields()
 	for i := range fields.Len() {
 		f := fields.Get(i)
-		rules, _ := proto.GetExtension(f.Options(), validate.E_Field).(*validate.FieldRules)
-		if !rules.GetRequired() && !fieldbehavior.Has(f, annotations.FieldBehavior_REQUIRED) && f.Cardinality() != protoreflect.Required {
+		if !sfopts.InspectField(f).Required {
 			continue
 		}
 		if !codegen.ValidModelName(string(f.Name())) || !slices.Contains(props, esProperty(string(f.Name()))) {
@@ -282,7 +280,7 @@ func (p *Page) projectFields(msg, list protoreflect.MessageDescriptor, state arc
 		if !codegen.ValidModelName(name) {
 			return fmt.Errorf("%s: expected a snake_case field", f.FullName())
 		}
-		opts, _ := sfopts.EffectiveFieldOptions(f)
+		opts, _ := sfopts.GetFieldContractOptions(f)
 		ref, _ := proto.GetExtension(f.Options(), annotations.E_ResourceReference).(*annotations.ResourceReference)
 		matches := func(key string) bool { return key != "" && (key == name || key == opts.GetColumn()) }
 		switch {
@@ -307,20 +305,7 @@ func (p *Page) projectFields(msg, list protoreflect.MessageDescriptor, state arc
 		if o := f.ContainingOneof(); o != nil && !o.IsSynthetic() {
 			return fmt.Errorf("%s: explicit oneof requires a custom page", f.FullName())
 		}
-		rules, _ := proto.GetExtension(f.Options(), validate.E_Field).(*validate.FieldRules)
-		length := rules.GetString()
-		field := PageField{
-			Name: name, Prop: esProperty(name), Kind: pageKind(f), Repeated: f.IsList(),
-			Label:      cmp.Or(opts.GetMeta()["label"], strings.ReplaceAll(name, "_", " ")),
-			Multiline:  opts.GetMeta()["multiline"] == "true",
-			Required:   rules.GetRequired() || fieldbehavior.Has(f, annotations.FieldBehavior_REQUIRED),
-			Immutable:  opts.GetImmutable() || fieldbehavior.Has(f, annotations.FieldBehavior_IMMUTABLE),
-			OutputOnly: fieldbehavior.Has(f, annotations.FieldBehavior_OUTPUT_ONLY),
-			MinLength:  length.GetMinLen(), MaxLength: length.GetMaxLen(),
-		}
-		if length.HasLen() {
-			field.MinLength, field.MaxLength = length.GetLen(), length.GetLen()
-		}
+		field := pageField(f)
 		switch {
 		case ref != nil:
 			if field.Kind != "string" || ref.GetChildType() != "" || ref.GetType() == "" || ref.GetType() == "*" {
@@ -339,6 +324,30 @@ func (p *Page) projectFields(msg, list protoreflect.MessageDescriptor, state arc
 	}
 	p.Display = cmp.Or(p.Display, "id")
 	return nil
+}
+
+// Both command inputs and CRUD pages use the same scalar widgets and
+// Protovalidate hints. Each surface chooses its own writable subset.
+func pageField(f protoreflect.FieldDescriptor) PageField {
+	name := string(f.Name())
+	opts, _ := sfopts.GetFieldContractOptions(f)
+	facts := sfopts.InspectField(f)
+	minimum, maximum := facts.StringLength.Range()
+	field := PageField{
+		Name: name, Prop: esProperty(name), Kind: pageKind(f), Repeated: f.IsList(),
+		Label:     cmp.Or(opts.GetMeta()["label"], strings.ReplaceAll(name, "_", " ")),
+		Multiline: opts.GetMeta()["multiline"] == "true",
+		Required:  facts.Required, PresenceOnly: facts.Required && !facts.NonZero, HasPresence: facts.HasPresence,
+		Immutable: facts.Immutable, OutputOnly: facts.OutputOnly,
+		HasMinLength: minimum != nil, HasMaxLength: maximum != nil,
+	}
+	if minimum != nil {
+		field.MinLength = *minimum
+	}
+	if maximum != nil {
+		field.MaxLength = *maximum
+	}
+	return field
 }
 
 func pageKind(f protoreflect.FieldDescriptor) string {

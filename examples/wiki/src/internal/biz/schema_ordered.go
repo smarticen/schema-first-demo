@@ -72,13 +72,10 @@ func (p *publicationPlan) actualOwner(c *candidate, f *property, id string) bool
 	if f.OwnerRelation == "" {
 		return c.page.TopicId == id
 	}
-	for _, key := range choices(c.page.Attributes[f.OwnerRelation]) {
+	return slices.ContainsFunc(choices(c.page.Attributes[f.OwnerRelation]), func(key string) bool {
 		target := p.current[key]
-		if target != nil && !target.page.Archived && target.page.TopicId == id {
-			return true
-		}
-	}
-	return false
+		return target != nil && !target.page.Archived && target.page.TopicId == id
+	})
 }
 
 // A previously bound SINGLE member may follow its stable ID into the next
@@ -88,27 +85,9 @@ func (c *candidate) carryMember(cat *criteria.Catalog, f *property, row attribut
 	if c.previous == nil || !c.sameObservation(f.Key) {
 		return false
 	}
-	set, ok := cat.OwnedSet(row.Owner, f.OrderedSetId)
-	if !ok {
-		return false
-	}
-	for _, prior := range valueRows(c.previous.Attributes[f.Key]) {
-		if !sameMember(row, prior) {
-			continue
-		}
-		for _, branch := range set.Branches {
-			if branch.Id != prior.Point.BranchId || branch.Revision < prior.Point.Revision {
-				continue
-			}
-			point := *row.Point
-			point.Revision = branch.Revision
-			if cat.CheckMember(row.Owner, &point) == nil {
-				row.Point.Revision = point.Revision
-				return true
-			}
-		}
-	}
-	return false
+	return slices.ContainsFunc(valueRows(c.previous.Attributes[f.Key]), func(prior attributeChoice) bool {
+		return sameMember(row, prior) && cat.CarryMember(row.Owner, row.Point, prior.Point.Revision)
+	})
 }
 func sameMember(x, y attributeChoice) bool {
 	if x.Owner != y.Owner || y.Point == nil || x.Point == nil || x.Point.Revision < 1 || x.Point.Revision > y.Point.Revision {

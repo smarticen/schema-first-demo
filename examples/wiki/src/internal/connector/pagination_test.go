@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -158,6 +159,25 @@ func TestConnectorInventoryRetryAndLimit(t *testing.T) {
 	}
 }
 
+func TestConfluenceCheckpointsWholePageAtItemLimit(t *testing.T) {
+	remote, known, _ := sampleInventory(t, "confluence", 100)
+	remote.(*kms).limit = 75
+	var observed, accepted int
+	err := remote.Walk(t.Context(), known, Sink{
+		ObservePage: func(items []Item) error {
+			observed += len(items)
+			return nil
+		},
+		Accept: func(Item) error {
+			accepted++
+			return nil
+		},
+	})
+	if !errors.Is(err, ErrIncomplete) || accepted != 75 || observed != 100 {
+		t.Fatalf("observed %d, accepted %d: %v", observed, accepted, err)
+	}
+}
+
 func BenchmarkConnectorInventory10000(b *testing.B) {
 	for _, kind := range []string{"confluence", "feishu"} {
 		b.Run(kind, func(b *testing.B) {
@@ -214,5 +234,25 @@ func TestSuspensionPreservesEarlierErrorAndOnlyMarksParentOnce(t *testing.T) {
 	failure := errors.New("inventory interrupted")
 	if err := walk.complete(walk.collectionResult("sibling", failure)); err != failure || len(suspended) != 1 {
 		t.Fatalf("unexpected inventory result %v, %v", err, suspended)
+	}
+}
+
+func TestPaginationStopsAtCycleOrCancellation(t *testing.T) {
+	for _, cancelAfterPage := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		pages := 0
+		err := paginate(ctx, func(token string) ([]string, string, bool, error) {
+			return []string{token}, "next", true, nil
+		}, func(rows []string) error {
+			pages++
+			if cancelAfterPage {
+				cancel()
+			}
+			return nil
+		})
+		cancel()
+		if cancelAfterPage && (pages != 1 || !errors.Is(err, context.Canceled)) || !cancelAfterPage && (pages != 2 || !errors.Is(err, ErrIncomplete)) {
+			t.Fatalf("cancel=%v, pages=%d, error=%v", cancelAfterPage, pages, err)
+		}
 	}
 }

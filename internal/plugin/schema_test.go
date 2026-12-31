@@ -14,6 +14,7 @@ import (
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/pluginpb"
 )
@@ -110,7 +111,14 @@ func checkProducerSchema(t *testing.T, dir, want string) {
 		t.Fatal(err)
 	}
 	var fds descriptorpb.FileDescriptorSet
-	if err = proto.Unmarshal(raw, &fds); err != nil {
+	// Forward a foreign producer's option payload untouched. The harness
+	// links Protovalidate too, but only the plugin under test may interpret
+	// those tags. Keep the compatible in-process projection typed below.
+	var decode proto.UnmarshalOptions
+	if want != "" {
+		decode.Resolver = new(protoregistry.Types)
+	}
+	if err = decode.Unmarshal(raw, &fds); err != nil {
 		t.Fatal(err)
 	}
 	if want == "" {
@@ -162,7 +170,7 @@ func TestUnknownModelPayload(t *testing.T) {
 	}
 	topo.ProtoReflect().SetUnknown(nil)
 	opts.ProtoReflect().SetUnknown(protowire.AppendBytes(protowire.AppendTag(nil, 99991, protowire.BytesType), []byte("unrelated")))
-	if _, err := archir.Build(fds); err != nil {
-		t.Fatalf("unrelated option rejected: %v", err)
+	if _, err := archir.Build(fds); err == nil || !strings.Contains(err.Error(), "undeclared extension 99991 of google.protobuf.FileOptions") {
+		t.Fatalf("undeclared file option accepted: %v", err)
 	}
 }

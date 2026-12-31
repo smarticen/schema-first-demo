@@ -29,7 +29,7 @@ func (p *publicationPlan) verifyEntry(c *candidate, e *entry) error {
 	if err := p.verifyGroups(e); err != nil {
 		return err
 	}
-	checkText := !c.keep && !c.reusable()
+	checkText := !c.keep && !c.reused
 	for _, ref := range e.Evidence {
 		if err := p.verifyAnchor(ref, e.Text, checkText); err != nil {
 			return err

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samber/lo"
+
 	"example.com/wiki/gen/wikirules"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 )
@@ -21,19 +23,16 @@ func validOwner(key string, fields map[string]*meta.PropertyDef) bool {
 }
 func (c *Catalog) addQuestion(b binding) error {
 	q := b.question
-	if q == nil || invalidID(q.Id) || blank(q.Label) {
+	switch {
+	case q == nil || invalidID(q.Id) || blank(q.Label):
 		return fmt.Errorf("请填写完整的问题标识和名称")
-	}
-	if q.Meaning != "" && blank(q.Meaning) {
+	case q.Meaning != "" && blank(q.Meaning):
 		return fmt.Errorf("请为「%s」填写完整问句", q.Label)
-	}
-	if _, exists := c.questions[q.Id]; exists {
+	case c.questions[q.Id].question != nil:
 		return fmt.Errorf("空间内的问题标识已被使用 %s", q.Label)
-	}
-	if !validOwner(q.OwnerRelation, b.fields) {
+	case !validOwner(q.OwnerRelation, b.fields):
 		return fmt.Errorf("问题「%s」的所属对象必须来自有效关联", q.Label)
-	}
-	if !b.validPrimary() {
+	case !b.validPrimary():
 		return fmt.Errorf("问题「%s」的主条件与字段或所属清单不符", q.Label)
 	}
 	if err := b.validAxes(); err != nil {
@@ -51,14 +50,12 @@ func (b binding) validPrimary() bool {
 	case "text":
 		return f != nil && wikirules.PropertyControl(f.ValueType) == "text" && q.OrderedSetId == "" && b.matchesOwner(f)
 	case "member":
-		return orderedField(f, q)
+		return f != nil && wikirules.OrderedProperty(f.ValueType) &&
+			f.OrderedSetId == q.OrderedSetId && f.OwnerRelation == q.OwnerRelation
 	}
 	return false
 }
-func orderedField(f *meta.PropertyDef, q *meta.QuestionDef) bool {
-	return f != nil && wikirules.OrderedProperty(f.ValueType) &&
-		f.OrderedSetId == q.OrderedSetId && f.OwnerRelation == q.OwnerRelation
-}
+
 func (b binding) matchesOwner(f *meta.PropertyDef) bool {
 	if f.RefRelationProp == "" {
 		return true
@@ -138,7 +135,7 @@ func (c *Catalog) CheckMember(owner string, p *meta.Point) error {
 	if p == nil || p.Kind != "member" || p.Text != "" {
 		return fmt.Errorf("请选择清单中的成员")
 	}
-	b, ok := c.branches[series{scope{owner, p.SetId}, p.BranchId}]
+	b, ok := c.branches[series{owner, p.SetId, p.BranchId}]
 	if !ok || p.Revision != b.definition.Revision {
 		return fmt.Errorf("所属对象、分支或清单修订失效")
 	}
@@ -148,12 +145,31 @@ func (c *Catalog) CheckMember(owner string, p *meta.Point) error {
 	return nil
 }
 
+// CarryMember follows a stable member only after the caller has verified
+// the original observation. Never change the point on a failed lookup.
+func (c *Catalog) CarryMember(owner string, p *meta.Point, prior int32) bool {
+	if p == nil {
+		return false
+	}
+	b, ok := c.branches[series{owner, p.SetId, p.BranchId}]
+	if !ok || b.definition.Revision < prior {
+		return false
+	}
+	next := *p
+	next.Revision = b.definition.Revision
+	if c.CheckMember(owner, &next) != nil {
+		return false
+	}
+	*p = next
+	return true
+}
+
 // MemberLabel is projection-only. The label is never used to resolve identity.
 func (c *Catalog) MemberLabel(owner string, p *meta.Point) (string, bool) {
 	if c.CheckMember(owner, p) != nil {
 		return "", false
 	}
-	b := c.branches[series{scope{owner, p.SetId}, p.BranchId}]
+	b := c.branches[series{owner, p.SetId, p.BranchId}]
 	return b.definition.Members[b.positions[p.MemberId]].Label, true
 }
 
@@ -162,17 +178,13 @@ func (b binding) normalizeAxes(dims []*meta.Dimension) ([]*meta.Dimension, error
 		return nil, fmt.Errorf("附加条件数量不符")
 	}
 	out := slices.Clone(dims)
-	remaining := make(map[string]bool, len(dims))
-	for _, id := range b.question.AxisIds {
-		remaining[id] = true
-	}
+	remaining := lo.Keyify(b.question.AxisIds)
 	for i, d := range dims {
-		if d == nil || !remaining[d.Id] || !ValidLiteral(b.fields[d.Id], d.Value) {
+		if d == nil || !lo.HasKey(remaining, d.Id) || !ValidLiteral(b.fields[d.Id], d.Value) {
 			return nil, fmt.Errorf("附加条件缺失、重复或取值无效")
 		}
 		delete(remaining, d.Id)
-		copy := *d
-		out[i] = &copy
+		out[i] = new(*d)
 	}
 	slices.SortFunc(out, func(a, b *meta.Dimension) int { return strings.Compare(a.Id, b.Id) })
 	return out, nil
@@ -184,16 +196,13 @@ func ValidLiteral(field *meta.PropertyDef, value string) bool {
 	if field == nil || blank(value) {
 		return false
 	}
-	if wikirules.PropertyControl(field.ValueType) == "date" {
+	switch wikirules.PropertyControl(field.ValueType) {
+	case "date":
 		return ValidDate(value)
+	case "text":
+		return field.ValuePolicy != "strict" || field.RefRelationProp != "" || slices.Contains(strings.Split(field.Options, "\n"), value)
 	}
-	if wikirules.PropertyControl(field.ValueType) != "text" {
-		return false
-	}
-	if field.ValuePolicy == "strict" && field.RefRelationProp == "" {
-		return slices.Contains(strings.Split(field.Options, "\n"), value)
-	}
-	return true
+	return false
 }
 
 // ValidDate requires a positive Gregorian year, unlike time.Parse alone

@@ -59,6 +59,10 @@ func TestProtoValidatorTodoRules(t *testing.T) {
 
 type testRepo struct{ biz.TodoRepo }
 
+func (testRepo) InTx(ctx context.Context, fn func(context.Context) error) error {
+	return fn(ctx)
+}
+
 func (testRepo) FindByID(_ context.Context, id uuid.UUID) (*biz.Todo, error) {
 	return &biz.Todo{ID: id, Title: "ship it"}, nil
 }

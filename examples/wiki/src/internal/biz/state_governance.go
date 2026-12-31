@@ -6,6 +6,9 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/samber/lo"
+
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 	queries "example.com/wiki/internal/queries"
@@ -31,64 +34,41 @@ func (work *Workspace) evolution(ctx context.Context, space string) (*evolution,
 	if err != nil {
 		return nil, err
 	}
-	e := &evolution{published: current, versions: map[string]int64{}, queued: definitions{}, retired: map[string]retirement{}, pages: map[string][]string{}}
-	types, err := work.schemas.ListMetaSchemas(ctx, gen.ListScope("space_id", space), gen.ListLimit(100000))
+	e := &evolution{published: current, versions: map[string]int64{}, queued: definitions{}, retired: map[string]retirement{}}
+	types, err := collect(readRows(work.schemas.ListMetaSchemas(ctx, gen.ListScope("space_id", space), gen.ListLimit(100000))), definition)
 	if err != nil {
 		return nil, err
 	}
-	for _, item := range types {
-		t, err := definition(item)
-		if err != nil {
-			return nil, err
-		}
+	for _, t := range types {
 		e.queued[t.Id] = t
 		e.versions[t.Id] = t.Version
 	}
-	err = readRows(work.store.Q(ctx).Retirements(ctx, space)).each(func(record queries.RetirementsRow) error {
-		var id string
-		var r retirement
-		var version int64
-		id, r.strategy, r.target, version = record.SchemaID, record.Strategy, record.TargetID, record.Version
-		e.retired[id] = r
-		e.versions[id] = version
-		return nil
+	err = readRows(work.store.Q(ctx).Retirements(ctx, space)).visit(func(record queries.RetirementsRow) {
+		e.retired[record.SchemaID] = retirement{record.Strategy, record.TargetID}
+		e.versions[record.SchemaID] = record.Version
 	})
 	if err != nil {
 		return nil, err
 	}
-	err = readRows(work.store.Q(ctx).TypeKeys(ctx, space)).each(func(record queries.TypeKeysRow) error {
-		e.pages[record.SchemaID] = append(e.pages[record.SchemaID], record.PageKey)
-		return nil
-	})
+	rows, err := work.store.Q(ctx).TypeKeys(ctx, space)
 	if err != nil {
 		return nil, err
 	}
+	e.pages = lo.GroupByMap(rows, func(row queries.TypeKeysRow) (string, string) { return row.SchemaID, row.PageKey })
 
 	publicationFenceRow, err := work.store.Q(ctx).PublicationFence(ctx, space)
 	if err != nil {
 		return nil, err
 	}
 	e.inputs = publicationFenceRow.InputGeneration
-	if e.topicTypes, err = work.currentTopicTypes(ctx, space); err != nil {
-		return nil, err
-	}
-	e.ledger, err = loadSchemaHistory(ctx, work.store, space)
-	maps.Copy(e.retired, e.ledger.exits)
-	return e, err
-}
-
-func (work *Workspace) currentTopicTypes(ctx context.Context, space string) (map[string]string, error) {
-	types := map[string]string{}
 	registry, err := loadTopics(ctx, work.store, space)
 	if err != nil {
 		return nil, err
 	}
-	for id, t := range registry {
-		if !t.Retired {
-			types[id] = t.Schema
-		}
-	}
-	return types, nil
+	e.topicTypes = registry.types()
+	e.ledger, err = loadSchemaHistory(ctx, work.store, space)
+	maps.Copy(e.retired, e.ledger.exits)
+	return e, err
 }
 
 func (work *Workspace) InspectGovernance(ctx context.Context, req *meta.InspectGovernanceRequest) (*meta.InspectGovernanceResponse, error) {
@@ -111,20 +91,13 @@ func (work *Workspace) InspectGovernance(ctx context.Context, req *meta.InspectG
 }
 
 func (work *Workspace) readHealth(ctx context.Context, space string, published definitions, out *meta.InspectGovernanceResponse) error {
-	err := readRows(work.store.Q(ctx).Issues(ctx, space)).each(func(record queries.IssuesRow) error {
-		var issue meta.GovernanceIssue
-		var evidence string
-		issue.Kind = record.Kind
-		issue.PageKey = record.PageKey
-		issue.SourceId = record.SourceID
-		issue.SchemaId = record.SchemaID
-		issue.Detail = record.Detail
-		evidence = record.Evidence
-		if err := json.Unmarshal([]byte(evidence), &issue.Evidence); err != nil {
-			return err
+	var err error
+	out.Issues, err = collect(readRows(work.store.Q(ctx).Issues(ctx, space)), func(record queries.IssuesRow) (*meta.GovernanceIssue, error) {
+		issue, err := ops.ProjectIssues(record)
+		if err != nil {
+			return nil, err
 		}
-		out.Issues = append(out.Issues, &issue)
-		return nil
+		return issue, json.Unmarshal([]byte(record.Evidence), &issue.Evidence)
 	})
 	if err != nil {
 		return err
@@ -132,14 +105,6 @@ func (work *Workspace) readHealth(ctx context.Context, space string, published d
 	if err = work.collectHealth(ctx, space, published, out); err != nil {
 		return err
 	}
-	out.RecentChanges, err = collect(readRows(work.store.Q(ctx).Changes(ctx, space)), func(record queries.ChangesRow) (*meta.PageChange, error) {
-		var c meta.PageChange
-		c.RunId = record.RunID
-		c.PageKey = record.PageKey
-		c.EntryId = record.EntryID
-		c.Operation = record.Operation
-		c.Reason = record.Reason
-		return &c, nil
-	})
+	out.RecentChanges, err = collect(readRows(work.store.Q(ctx).Changes(ctx, space)), ops.ProjectChanges)
 	return err
 }

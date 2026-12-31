@@ -60,8 +60,8 @@ func testServerTableRename(t *testing.T, driver string) {
 			task.Identity, task.ResourceType = task.ResourceType, "api.example.com/WorkItem"
 		}
 		return []*codegen.ResourceSpec{
-			{Table: "projects", SoftDelete: true}, {Table: "members", SoftDelete: true}, task,
-			{Table: "comments", SoftDelete: true, Fields: []codegen.ResourceField{ref(1, child, table)}},
+			{Table: "projects", ResourceType: "api.example.com/Project", SoftDelete: true}, {Table: "members", ResourceType: "api.example.com/Member", SoftDelete: true}, task,
+			{Table: "comments", ResourceType: "api.example.com/Comment", SoftDelete: true, Fields: []codegen.ResourceField{ref(1, child, table)}},
 		}
 	}
 	old, next := model("tasks", "member_id", "task_id"), model("work_items", "owner_id", "work_item_id")

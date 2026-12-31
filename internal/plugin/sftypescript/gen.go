@@ -92,9 +92,9 @@ type Fault struct {
 }
 
 func methodPolicy(m protoreflect.MethodDescriptor, hasCache bool) Policy {
-	opts, _ := sfopts.EffectiveMethodOptions(m)
 	port, _ := sfopts.GetPortOptions(m)
-	retry := port.GetPolicy().GetRetry()
+	opts := port.GetPolicy()
+	retry := opts.GetRetry()
 	auth, rate := opts.GetAuth(), opts.GetRateLimit()
 	return Policy{
 		Public: auth == nil || auth.Public, Permissions: append([]string{}, auth.GetPermissions()...),
@@ -104,7 +104,7 @@ func methodPolicy(m protoreflect.MethodDescriptor, hasCache bool) Policy {
 		TimeoutMS: opts.GetTimeoutMs(), Idempotent: opts.GetIdempotent(),
 		Transaction: opts.GetTransaction(), RetryMaxAttempts: retry.GetMaxAttempts(),
 		RetryInitialBackoffMS: retry.GetInitialBackoffMs(), RetryMaxBackoffMS: retry.GetMaxBackoffMs(),
-		CompensationMethod: port.GetPolicy().GetCompensationMethod(),
+		CompensationMethod: opts.GetCompensationMethod(),
 		RateLimit:          rate.GetRequestsPerMinute(), RateScope: rate.GetScope(), AuditLog: opts.GetAuditLog(),
 	}
 }
@@ -128,17 +128,11 @@ func generateWithDatabase(gen *protogen.Plugin, overrideDir string, node bool, d
 	if err != nil {
 		return err
 	}
-	return plan.Render(overrideDir)
+	return plan.Render(overrideDir, false)
 }
 
-// Render uses the same service and resource selection as the application layout.
-func (plan *Plan) Render(overrideDir string) error {
-	return plan.RenderWithStubs(overrideDir, nil)
-}
-
-// RenderWithStubs emits typed method files and a generated service registry
-// when the application requests the original inline handlers for adoption.
-func (plan *Plan) RenderWithStubs(overrideDir string, inline func(string, []byte)) error {
+// Render optionally places each ordinary Node RPC in its own editable file.
+func (plan *Plan) Render(overrideDir string, splitRPCs bool) error {
 	gen, node, db := plan.gen, plan.node, plan.db
 	gen.SupportedFeatures = uint64(pluginpb.CodeGeneratorResponse_FEATURE_PROTO3_OPTIONAL)
 	arch, specs, services := plan.Arch, plan.Resources, plan.Services
@@ -191,7 +185,7 @@ func (plan *Plan) RenderWithStubs(overrideDir string, inline func(string, []byte
 					data.MaskedUpdates[string(m.Input.Desc.FullName())] = field
 				}
 				name := string(m.Desc.Name())
-				local := esMethod(name)
+				local := codegen.ESMethod(name)
 				if local == "__proto__" {
 					return fmt.Errorf("%s: method name conflicts with a JavaScript object key", m.Desc.FullName())
 				}
@@ -249,23 +243,38 @@ func (plan *Plan) RenderWithStubs(overrideDir string, inline func(string, []byte
 		_, err = gen.NewGeneratedFile(path, "").Write(src)
 		return err
 	}
-	if err := render("sdk.ts.tmpl", "sdk.ts", data); err != nil {
+	if err := render("web/sdk.ts.tmpl", "sdk.ts", data); err != nil {
 		return err
 	}
 	if len(plan.views.Views)+len(plan.views.Commands) > 0 {
-		if err := render("views.ts.tmpl", "views.ts", plan.views); err != nil {
+		if err := render("web/views.ts.tmpl", "views.ts", plan.views); err != nil {
+			return err
+		}
+	}
+	// Keep the React adapter off the SDK import path. A command-only project
+	// needs the shared controls but no generated routes or application shell.
+	if len(plan.pages)+len(plan.views.Commands) > 0 {
+		controls, err := codegen.RenderTemplate(overrideDir, "web/pages/controls.tsx.tmpl", plan.pages)
+		if err != nil {
+			return err
+		}
+		if len(plan.views.Commands) > 0 {
+			forms, err := codegen.RenderTemplate(overrideDir, "web/pages/commands.tsx.tmpl", plan.views.Commands)
+			if err != nil {
+				return err
+			}
+			controls = append(controls, forms...)
+		}
+		if _, err := gen.NewGeneratedFile("pages/controls.tsx", "").Write(controls); err != nil {
 			return err
 		}
 	}
 	if pages := plan.pages; len(pages) > 0 {
-		if err := render("pages/app.tsx.tmpl", "pages/App.tsx", pages); err != nil {
-			return err
-		}
-		if err := render("pages/controls.tsx.tmpl", "pages/controls.tsx", pages); err != nil {
+		if err := render("web/pages/app.tsx.tmpl", "pages/App.tsx", pages); err != nil {
 			return err
 		}
 		for _, page := range pages {
-			if err := render("pages/resource.tsx.tmpl", "pages/"+page.Name+".tsx", page); err != nil {
+			if err := render("web/pages/resource.tsx.tmpl", "pages/"+page.Name+".tsx", page); err != nil {
 				return err
 			}
 		}
@@ -278,7 +287,6 @@ func (plan *Plan) RenderWithStubs(overrideDir string, inline func(string, []byte
 				return fmt.Errorf("%s sf.starter=crud: %w", spec.FullName, err)
 			}
 			if node {
-				item.Dialect = db
 				// Remote deployments use Atlas. Their offline tests run
 				// SQLite fixtures independent of application DDL overrides.
 				sqliteDir := ""
@@ -294,17 +302,17 @@ func (plan *Plan) RenderWithStubs(overrideDir string, inline func(string, []byte
 			starters[spec.FullName] = item
 			data.Resources = append(data.Resources, item)
 		}
-		resources := resourceSet{data.Resources[0], data.Resources}
-		if err := render("resource.ts.tmpl", "resource.ts", resources); err != nil {
+		resources := resourceSet{Resources: data.Resources, Dialect: db}
+		if err := render("web/resource.ts.tmpl", "resource.ts", resources); err != nil {
 			return err
 		}
 		if node {
 			if db != "sqlite" {
-				if err := render("node_resource_driver.ts.tmpl", "__sf_node/gen/resource_driver.ts", resources); err != nil {
+				if err := render("node/node_resource_driver.ts.tmpl", "__sf_node/gen/resource_driver.ts", resources); err != nil {
 					return err
 				}
 			}
-			if err := render("node_resource_sql.ts.tmpl", "__sf_node/gen/resource_sql.ts", resources); err != nil {
+			if err := render("node/node_resource_sql.ts.tmpl", "__sf_node/gen/resource_sql.ts", resources); err != nil {
 				return err
 			}
 		}
@@ -324,7 +332,7 @@ func (plan *Plan) RenderWithStubs(overrideDir string, inline func(string, []byte
 	data.indexKernels()
 	for _, cell := range data.Kernels {
 		data.Sharded = data.Sharded || cell.Shards > 0
-		if err := render("node_kernel.ts.tmpl", "__sf_node/cells/"+cell.FullName+".ts", cell); err != nil {
+		if err := render("node/node_kernel.ts.tmpl", "__sf_node/cells/"+cell.FullName+".ts", cell); err != nil {
 			return err
 		}
 	}
@@ -333,44 +341,39 @@ func (plan *Plan) RenderWithStubs(overrideDir string, inline func(string, []byte
 	}
 	if len(cells) != 0 {
 		if data.Pipelines {
-			if err := render("node_pipeline.ts.tmpl", "__sf_node/gen/pipeline.ts", data); err != nil {
+			if err := render("node/node_pipeline.ts.tmpl", "__sf_node/gen/pipeline.ts", data); err != nil {
 				return err
 			}
 		}
 		for _, file := range []string{"cells", "cell_runtime", "cell_contract.test"} {
-			if err := render("node_"+file+".ts.tmpl", "__sf_node/gen/"+file+".ts", data); err != nil {
+			if err := render("node/node_"+file+".ts.tmpl", "__sf_node/gen/"+file+".ts", data); err != nil {
 				return err
 			}
 		}
-		if err := render("node_cell_tests.mjs.tmpl", "__sf_node/test/server.cells.test.mjs", data); err != nil {
+		if err := render("node/node_cell_tests.mjs.tmpl", "__sf_node/test/server.cells.test.mjs", data); err != nil {
 			return err
 		}
 	}
-	if err := render("node_validation.ts.tmpl", "__sf_node/gen/validation.ts", data); err != nil {
+	if err := render("node/node_validation.ts.tmpl", "__sf_node/gen/validation.ts", data); err != nil {
 		return err
 	}
-	if err := render("node_registry.ts.tmpl", "__sf_node/gen/registry.ts", data); err != nil {
+	if err := render("node/node_registry.ts.tmpl", "__sf_node/gen/registry.ts", data); err != nil {
 		return err
 	}
 	for _, svc := range data.Services {
 		path := "__sf_node/handlers/" + svc.FullName + ".ts"
-		template, value := "node_handler.ts.tmpl", any(svc)
+		template, value := "node/node_handler.ts.tmpl", any(svc)
 		starter := starters[svc.FullName]
 		if starter != nil {
 			starter.Methods = starter.customMethods(svc.Methods)
 			svc.Methods = starter.Methods
-			template, value = "node_resource_handler.ts.tmpl", starter
+			template, value = "node/node_resource_handler.ts.tmpl", starter
 		}
-		if inline != nil && len(svc.Methods) != 0 {
-			old, err := codegen.RenderTemplate(overrideDir, template, value)
-			if err != nil {
-				return err
-			}
-			inline(svc.FullName+".ts", old)
+		if splitRPCs && len(svc.Methods) != 0 {
 			if starter != nil {
 				starter.Split = true
 			} else {
-				template = "node_router.ts.tmpl"
+				template = "node/node_router.ts.tmpl"
 			}
 			for _, m := range svc.Methods {
 				data := struct {
@@ -378,7 +381,7 @@ func (plan *Plan) RenderWithStubs(overrideDir string, inline func(string, []byte
 					method
 				}{svc.FullName, m}
 				name := "__sf_node/handlers/" + svc.FullName + "/rpc_" + m.Name + ".ts"
-				if err := render("node_method.ts.tmpl", name, data); err != nil {
+				if err := render("node/node_method.ts.tmpl", name, data); err != nil {
 					return err
 				}
 			}

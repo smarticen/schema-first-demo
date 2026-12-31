@@ -14,11 +14,14 @@ import (
 
 func historyResources(link bool) []*codegen.ResourceSpec {
 	name, _ := codegen.NewResourceField("name", "string")
-	target := &codegen.ResourceSpec{Name: "workspace", Table: "workspaces", Type: "Workspace", Starter: true, SoftDelete: true, Fields: []codegen.ResourceField{name}}
+	name.Number = 7
+	target := &codegen.ResourceSpec{Name: "workspace", ResourceType: "test.example/Workspace", Table: "workspaces", Type: "Workspace", Starter: true, SoftDelete: true, Fields: []codegen.ResourceField{name}}
 	text, _ := codegen.NewResourceField("title", "string")
-	item := &codegen.ResourceSpec{Name: "document", Table: "documents", Type: "Document", Starter: true, SoftDelete: true, Fields: []codegen.ResourceField{text}}
+	text.Number = 7
+	item := &codegen.ResourceSpec{Name: "document", ResourceType: "test.example/Document", Table: "documents", Type: "Document", Starter: true, SoftDelete: true, Fields: []codegen.ResourceField{text}}
 	if link {
 		ref, _ := codegen.NewResourceField("workspace_id", "string")
+		ref.Number = 11
 		ref.Reference = &codegen.ResourceReference{Name: target.Name, Type: target.Type, Table: target.Table}
 		item.Fields = append(item.Fields, ref)
 	}
@@ -69,15 +72,16 @@ func TestHistoryRejectsMutation(t *testing.T) {
 	if _, err := exec.LookPath("atlas"); err != nil {
 		t.Skip("requires Atlas")
 	}
-	for _, action := range []string{"adopt", "different baseline", "corrupt", "append by hand", "metadata", "no-op", "type alias", "remap", "reuse column", "retarget"} {
+	for _, action := range []string{"missing model", "missing number", "missing retired number", "missing identity", "corrupt", "append by hand", "metadata", "no-op", "type alias", "remap", "reuse column", "retarget"} {
 		t.Run(action, func(t *testing.T) {
 			cfg := Config{Project: t.TempDir(), DB: "postgres"}
 			old := t.TempDir()
 			resources := historyResources(true)
 			quantity, _ := codegen.NewResourceField("quantity", "int64")
+			quantity.Number = 21
 			resources[1].Fields = append(resources[1].Fields, quantity)
 			var err error
-			if action == "adopt" || action == "different baseline" {
+			if strings.HasPrefix(action, "missing ") {
 				err = renderMigrations(old, cfg.DB, "", resources)
 			} else {
 				err = renderProjectMigrations(old, cfg, resources)
@@ -94,6 +98,21 @@ func TestHistoryRejectsMutation(t *testing.T) {
 				}
 			}
 			switch action {
+			case "missing number", "missing retired number", "missing identity":
+				model := migration.Project(cfg.DB, resources)
+				if action == "missing identity" {
+					delete(model.Resources, "documents")
+				} else {
+					field := model.Tables["documents"]["quantity"]
+					field.Number = 0
+					model.Tables["documents"]["quantity"] = field
+				}
+				if err := saveStorageModel(old, model); err != nil {
+					t.Fatal(err)
+				}
+				if action == "missing retired number" {
+					resources = nil
+				}
 			case "corrupt":
 				mutate("migrations/"+firstMigration, "SELECT 1;")
 			case "append by hand":
@@ -106,13 +125,13 @@ func TestHistoryRejectsMutation(t *testing.T) {
 			case "type alias":
 				resources[1].Fields[2].Kind = "uint64"
 			case "remap":
+				resources[1].Fields[2].Number = 22
 				resources[1].Fields[2].Column.ColumnName = "mass"
 			case "reuse column":
+				resources[1].Fields[2].Number = 22
 				resources[1].Fields[2].Name = "mass"
 			case "retarget":
 				resources[1].Fields[1].Reference.Table = "unrelated"
-			case "different baseline":
-				resources = resources[:1]
 			}
 			read := func(root string) []byte {
 				t.Helper()
@@ -125,7 +144,14 @@ func TestHistoryRejectsMutation(t *testing.T) {
 			sum := read(old)
 			next := t.TempDir()
 			err = renderProjectMigrations(next, cfg, resources)
-			if action == "adopt" || action == "no-op" {
+			if strings.HasPrefix(action, "missing ") {
+				if err == nil || !strings.Contains(err.Error(), "crud-model.json") {
+					t.Fatalf("expected model rejection, got %v", err)
+				}
+				if _, err := os.Stat(filepath.Join(next, sqlRoot)); !os.IsNotExist(err) {
+					t.Fatalf("staged invalid history: %v", err)
+				}
+			} else if action == "no-op" {
 				if err != nil || !bytes.Equal(sum, read(next)) {
 					t.Fatalf("history was rewritten: %v", err)
 				}

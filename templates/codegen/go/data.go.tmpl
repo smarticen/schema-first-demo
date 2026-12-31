@@ -104,13 +104,11 @@ func (r *{{lowerFirst .Service.Resource}}Repo) writeError(err error) error {
 func New{{.Service.Resource}}Repo(data *Data) biz.{{.Service.Resource}}Repo {
 	return &{{lowerFirst .Service.Resource}}Repo{data: data}
 }
-{{- if and (or (eq .Dialect "sqlite") $server) .Service.HasUpdateMask}}
 
-// InTx lets masked updates share the transaction used by Q(ctx).
+// InTx binds repository queries and application hooks to the same transaction.
 func (r *{{lowerFirst .Service.Resource}}Repo) InTx(ctx context.Context, fn func(context.Context) error) error {
 	return r.data.InTx(ctx, fn)
 }
-{{- end}}
 
 func (r *{{lowerFirst .Service.Resource}}Repo) FindByID(ctx context.Context, id uuid.UUID) (*biz.{{.Service.Resource}}, error) {
 {{- if and $server .Service.HasUpdateMask}}
@@ -156,24 +154,22 @@ func (r *{{lowerFirst .Service.Resource}}Repo) List{{.Service.ResourcePlural}}(c
 {{- if .Service.HasSoftDelete}}
 	baseWhere = append(baseWhere, "status = 1")
 {{- end}}
-{{- if and .Project.Bindings (or .Service.HasSoftDelete .Project.Bindings.SQLC)}}
-{{- with index .Project.Bindings.Scopes .Service.Resource}}
+{{- $visibility := and .Project.Bindings .Project.Bindings.SQLC (index .Project.Bindings.Scopes .Service.Resource)}}
+{{- with $visibility}}
 	if value := biz.{{.}}(ctx); value != "" {
-{{- if $.Project.Bindings.SQLC}}
-		{{if $alternative}}statement:=db.{{.}}
- if r.data.dialect=="postgres"{statement=db.PostgresStatement(statement)}
- baseWhere=append(baseWhere,"id IN (\n"+statement+"\n)")
- {{else}}baseWhere = append(baseWhere, "id IN (\n" + db.{{.}} + "\n)"){{end}}
-{{- else}}
-		baseWhere = append(baseWhere, {{quote (index $.Project.Bindings.Queries .)}})
+		statement := db.{{.}}
+{{- if $alternative}}
+		if r.data.dialect == "postgres" {
+			statement = db.PostgresStatement(statement)
+		}
 {{- end}}
+		baseWhere = append(baseWhere, "id IN (\n" + statement + "\n)")
 		baseArgs = append(baseArgs, value)
 	}
 {{- end}}
-{{- end}}
 {{- if .Service.ScopeField}}
 	if options.ScopeValue != "" {
-{{- if or $alternative (and (eq .Dialect "postgres") .Project.Bindings (or .Service.HasSoftDelete .Project.Bindings.SQLC) (index .Project.Bindings.Scopes .Service.Resource))}}
+{{- if or $alternative (and (eq .Dialect "postgres") $visibility)}}
 		// The optional visibility predicate may already have bound $1.
 		scope := aipSQLBuilder{dialect: r.data.dialect, args: baseArgs}
 		baseWhere = append(baseWhere, {{quote (printf "%s = " .Service.ScopeColumn)}}+scope.bind(options.ScopeValue))

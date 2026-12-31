@@ -18,8 +18,8 @@ extensions:
   - { name: members, title: 空间成员, method: ListMembers, settings: true }
 reads:
   directory: { input: {includeRecent: true} }
-  sources: {}
-  schemas: {}
+  sources: { input: {pageSize: 50} }
+  schemas: { input: {pageSize: 50} }
   history: {}
   library: {}
   governance: {}

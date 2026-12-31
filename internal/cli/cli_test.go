@@ -14,6 +14,7 @@ import (
 
 	"schema-first-demo/internal/cli"
 
+	"go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/pluginpb"
 )
@@ -106,19 +107,19 @@ func TestNewGenerateVerifyAndAddResource(t *testing.T) {
 		t.Fatalf("starter sf generate failed: %v\n%s", err, out)
 	}
 	// Ensure generated options & protos are 100% self-contained inside the project module
-	sfOptPB, err := os.ReadFile(filepath.Join(projDir, "api/sf/v1/options.pb.go"))
+	archPB, err := os.ReadFile(filepath.Join(projDir, "api/sf/arch/v2/arch.pb.go"))
 	if err != nil {
-		t.Fatalf("expected project-local api/sf/v1/options.pb.go: %v", err)
+		t.Fatalf("expected project-local api/sf/arch/v2/arch.pb.go: %v", err)
 	}
-	if strings.Contains(string(sfOptPB), "schema-first-demo") {
-		t.Fatal("api/sf/v1/options.pb.go must not reference schema-first-demo")
+	if strings.Contains(string(archPB), "schema-first-demo") {
+		t.Fatal("api/sf/arch/v2/arch.pb.go must not reference schema-first-demo")
 	}
 	itemPB, err := os.ReadFile(filepath.Join(projDir, "api/item/v1/item.pb.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(itemPB), "schema-first-demo") || strings.Contains(string(itemPB), `"sf/v1"`) {
-		t.Fatalf("item.pb.go must not reference schema-first-demo or bare sf/v1")
+	if strings.Contains(string(itemPB), "schema-first-demo") || !strings.Contains(string(itemPB), `"example.com/demo/api/sf/arch/v2"`) {
+		t.Fatalf("item.pb.go must import the project-local architecture options")
 	}
 	if out, err := runBin(projDir, sfBin, "verify"); err != nil {
 		t.Fatalf("starter sf verify failed: %v\n%s", err, out)
@@ -132,7 +133,7 @@ func TestNewGenerateVerifyAndAddResource(t *testing.T) {
 		t.Fatalf("sf template init failed: %v\n%s", err, out)
 	}
 	// Override biz.go.tmpl with a harmless comment marker
-	bizTmplPath := filepath.Join(projDir, ".sf/templates/biz.go.tmpl")
+	bizTmplPath := filepath.Join(projDir, ".sf/templates/go/biz.go.tmpl")
 	origBizTmpl, err := os.ReadFile(bizTmplPath)
 	if err != nil {
 		t.Fatal(err)
@@ -663,9 +664,6 @@ func TestSchemaOnlyExampleGenerateAndVerify(t *testing.T) {
 			t.Fatalf("invalid %s snapshot: %v", file, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(outDir, "internal/data/sql/schema")); !os.IsNotExist(err) {
-		t.Fatal("legacy DDL directory should not exist")
-	}
 	// Internal module AuditService must be injected into TodoUsecase and excluded from server registrar
 	bizTodo, err := os.ReadFile(filepath.Join(outDir, "internal/biz/todo.go"))
 	if err != nil || !strings.Contains(strings.Join(strings.Fields(string(bizTodo)), " "), "audit *AuditUsecase") {
@@ -707,7 +705,7 @@ func TestWikiExampleFullCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, internal := range []string{"AuditService", "CompilerService"} {
+	for _, internal := range []string{"AuditService", "CompilerService", "EmbeddingIndexService"} {
 		if strings.Contains(string(reg), internal) {
 			t.Errorf("register_gen.go must exclude internal %s:\n%s", internal, string(reg))
 		}
@@ -743,6 +741,26 @@ func TestWikiExampleFullCapabilities(t *testing.T) {
 			t.Errorf("wiki-prd.md missing %q", want)
 		}
 	}
+	pubPath := filepath.Join(tmp, "public.md")
+	mustRunSF(t, tmp, sfBin, "docs", "export", "--dir", srcExample, "--public", "--out", pubPath)
+	public, err := os.ReadFile(pubPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkExportCoverage(t, outDir, prd, string(public))
+	if count := strings.Count(prd, "| `atomic` | 是 |"); count != 6 {
+		t.Errorf("wiki-prd.md identified %d whole-RPC transaction bindings, want 6", count)
+	}
+	for _, meaning := range []string{"unresolved means", "obsolete removes", "certain requires joint evidence", "unavailable lacks"} {
+		if !strings.Contains(prd, meaning) || !bytes.Contains(public, []byte(meaning)) {
+			t.Errorf("missing field semantics %q from a Wiki export", meaning)
+		}
+	}
+	for _, private := range []string{"RecordAudit", "CheckPermissionDelivery", "go-streams", "Proto.Actor", "LiteRT-LM", "stateless", "TransactionEffects", "refresh-to-compiler", "wiki-published-audit", "compiler.v1.CompilerService needs application routing"} {
+		if !strings.Contains(prd, private) || bytes.Contains(public, []byte(private)) {
+			t.Errorf("expected %s only in the internal export", private)
+		}
+	}
 
 	// Full & public Astro Starlight builds
 	fullDocs := filepath.Join(tmp, "wiki-docs")
@@ -768,7 +786,7 @@ func TestWikiExampleFullCapabilities(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		for _, internal := range []string{"AuditService", "CompilerService"} {
+		for _, internal := range []string{"AuditService", "CompilerService", "EmbeddingIndexService"} {
 			if strings.Contains(string(b), internal) {
 				t.Errorf("public docs %s leaked internal service %s", p, internal)
 			}
@@ -778,6 +796,48 @@ func TestWikiExampleFullCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Compare both independently built documents with the application's published
+// contract. A new method or model must be covered without maintaining a list.
+func checkExportCoverage(t *testing.T, app string, editions ...string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(app, "openapi.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec struct {
+		Paths      map[string]map[string]any
+		Components struct{ Schemas map[string]any }
+	}
+	if err := yaml.Unmarshal(raw, &spec); err != nil {
+		t.Fatal(err)
+	}
+	var operations []string
+	for _, path := range spec.Paths {
+		for _, value := range path {
+			op, _ := value.(map[string]any)
+			if id, _ := op["operationId"].(string); id != "" {
+				operations = append(operations, id)
+			}
+		}
+	}
+	if len(operations) == 0 || len(spec.Components.Schemas) == 0 {
+		t.Fatal("empty OpenAPI comparison")
+	}
+	for i, doc := range editions {
+		for _, id := range operations {
+			if !strings.Contains(doc, "\n操作：`"+id+"`\n") {
+				t.Errorf("export %d missing operation %q", i, id)
+			}
+		}
+		for model := range spec.Components.Schemas {
+			if !strings.Contains(doc, "\n## "+model+"\n") {
+				t.Errorf("export %d missing model %q", i, model)
+			}
+		}
+	}
+	t.Logf("%d exports checked against %d operations and %d schemas", len(editions), len(operations), len(spec.Components.Schemas))
 }
 
 func TestQualityCheckDetectsInjectedDefects(t *testing.T) {
@@ -822,5 +882,32 @@ func TestQualityCheckDetectsInjectedDefects(t *testing.T) {
 		if err == nil || !strings.Contains(out, "[FAIL] gitleaks") {
 			t.Fatalf("expected secret-scan failure, err=%v\n%s", err, out)
 		}
+	}
+}
+
+func TestAddCommandArguments(t *testing.T) {
+	for _, tc := range []struct {
+		args    string
+		wantErr bool
+	}{
+		{"add", false},
+		{"add --help", false},
+		{"add unknown", true},
+		{"add unknown thing", true},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			cmd := cli.NewRootCommand()
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			cmd.SetArgs(strings.Fields(tc.args))
+			err := cmd.Execute()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Execute() error = %v, wantErr = %v", err, tc.wantErr)
+			}
+			if !tc.wantErr && !strings.Contains(out.String(), "Available Commands:") {
+				t.Fatalf("expected add help, got %q", out.String())
+			}
+		})
 	}
 }

@@ -1,6 +1,6 @@
 // Package codegen generates and incrementally syncs kratos-layout v3 layers
 // using overridable Go templates (templates/codegen/<target>/*.tmpl or project-local override dir)
-// driven directly by compiled Protobuf FileDescriptorSets and sf.v1 options.
+// driven directly by compiled Protobuf FileDescriptorSets and sf.arch.v2 options.
 package codegen
 
 import (
@@ -68,15 +68,21 @@ func (model *ProjectModel) checkBindings() error {
 		return err
 	}
 	for _, op := range model.Operations {
+		if op.Compose != nil && model.Bindings == nil {
+			return fmt.Errorf("%s.%s: compose requires bindings.application in schema/bindings/app.yaml", op.Service, op.Method)
+		}
 		if op.DeliveryGuard != "" && (model.Bindings == nil || model.Bindings.Middleware == "") {
 			return fmt.Errorf("%s.%s: delivery_guard %s requires bindings.application and bindings.middleware", op.Service, op.Method, op.DeliveryGuard)
 		}
 	}
+	if _, err := model.goEffects(); err != nil {
+		return err
+	}
 	if model.DB != "none" {
 		return nil
 	}
-	if b := model.Bindings; b != nil && (b.SQLC || len(b.Queries) != 0 || len(b.Scopes) != 0) {
-		return fmt.Errorf("db: none cannot provide SQL queries or scopes in schema/bindings/app.yaml")
+	if b := model.Bindings; b != nil && b.SQLC {
+		return fmt.Errorf("db: none cannot provide sqlc queries or scopes in schema/bindings/app.yaml")
 	}
 	for _, service := range model.Services {
 		switch {
@@ -130,7 +136,7 @@ func Generate(root string, opts Options, fds *descriptorpb.FileDescriptorSet) er
 type GoOutput struct {
 	Root      string
 	Emit      func(name string, body []byte) error
-	InlineRPC func(name string, body []byte) // Optional original form when emitting per-method stubs.
+	SplitRPCs bool // Emit editable files for ordinary RPCs alongside the generated service.
 	layers    *crudLayers
 }
 
@@ -195,8 +201,7 @@ func (model *ProjectModel) ValidateGo() error {
 	if len(model.Services) == 0 {
 		return fmt.Errorf("no Go services in the application model, select a matching target or declare a Go cell")
 	}
-	// Resources can be supplied by legacy sf.v1 options. Check their Go
-	// identifiers and filenames before emitting or touching any project file.
+	// Check Go identifiers and filenames before emitting any project file.
 	slugs := map[string]string{"provider_gen": "Wire providers", "crud_helpers_gen": "CRUD helpers"}
 	for _, svc := range model.Services {
 		if !token.IsIdentifier(svc.Resource+"Usecase") || !filepath.IsLocal(svc.Slug+".go") {
@@ -248,17 +253,17 @@ func (model *ProjectModel) RenderGo(opts Options, out GoOutput) error {
 		}
 		model.renderTables = index
 		defer func() { model.renderTables = nil }()
-		if err := out.generate(dir, "aip_sql.go.tmpl", "internal/data/aip_sql_gen.go", model); err != nil {
+		if err := out.generate(dir, "go/aip_sql.go.tmpl", "internal/data/aip_sql_gen.go", model); err != nil {
 			return err
 		}
-		if err := out.generate(dir, "data_provider.go.tmpl", "internal/data/provider_gen.go", model); err != nil {
+		if err := out.generate(dir, "go/data_provider.go.tmpl", "internal/data/provider_gen.go", model); err != nil {
 			return err
 		}
 	}
 	for _, file := range []struct{ template, name string }{
-		{"validator.go.tmpl", "internal/server/validator_gen.go"},
-		{"biz_provider.go.tmpl", "internal/biz/provider_gen.go"},
-		{"service_provider.go.tmpl", "internal/service/provider_gen.go"},
+		{"go/validator.go.tmpl", "internal/server/validator_gen.go"},
+		{"go/biz_provider.go.tmpl", "internal/biz/provider_gen.go"},
+		{"go/service_provider.go.tmpl", "internal/service/provider_gen.go"},
 	} {
 		if err := out.generate(dir, file.template, file.name, model); err != nil {
 			return err
@@ -317,23 +322,23 @@ func (model *ProjectModel) RenderGo(opts Options, out GoOutput) error {
 			return err
 		}
 	}
-	if err := model.RenderCustom(out.Root, opts.Custom); err != nil {
+	if err := model.RenderCustom(out.Root, opts.TemplateDir, opts.Custom); err != nil {
 		return err
 	}
 	if opts.Connect && opts.WebDir != "" {
 		// For fresh plugin output, WebDir is set only when the frontend was emitted.
 		model.HasWebDist = out.Emit != nil || out.exists(filepath.Join(opts.WebDir, "index.html"))
 	}
-	return out.generate(dir, "server_register.go.tmpl", "internal/server/register_gen.go", model)
+	return out.generate(dir, "go/server_register.go.tmpl", "internal/server/register_gen.go", model)
 }
 
 func (model *ProjectModel) renderService(out GoOutput, dir string, svc *ServiceModel) error {
 	ctx := serviceRenderCtx{Project: model, Service: svc, Dialect: model.DB}
-	biz, service := "biz_noncrud.go.tmpl", "service_noncrud.go.tmpl"
+	biz, service := "go/biz_noncrud.go.tmpl", "go/service_noncrud.go.tmpl"
 	if svc.IsCRUD {
-		biz, service = "biz.go.tmpl", "service.go.tmpl"
+		biz, service = "go/biz.go.tmpl", "go/service.go.tmpl"
 		if model.Bindings == nil || model.Bindings.SQLCAlternative == "" || !out.exists("internal/data/sql/shared/"+svc.Slug+".sql") {
-			if err := out.create(dir, "sql_queries.sql.tmpl", "internal/data/sql/queries/"+svc.Slug+".sql", ctx); err != nil {
+			if err := out.create(dir, "sql/sql_queries.sql.tmpl", "internal/data/sql/queries/"+svc.Slug+".sql", ctx); err != nil {
 				return err
 			}
 		}
@@ -345,10 +350,10 @@ func (model *ProjectModel) renderService(out GoOutput, dir string, svc *ServiceM
 		return model.adapters(out.Root, dir, svc)
 	}
 	if svc.IsCRUD {
-		if err := out.create(dir, "data.go.tmpl", "internal/data/"+svc.Slug+".go", ctx); err != nil {
+		if err := out.create(dir, "go/data.go.tmpl", "internal/data/"+svc.Slug+".go", ctx); err != nil {
 			return err
 		}
-		if err := out.create(dir, "data_test.go.tmpl", "internal/data/"+svc.Slug+"_test.go", ctx); err != nil {
+		if err := out.create(dir, "go/data_test.go.tmpl", "internal/data/"+svc.Slug+"_test.go", ctx); err != nil {
 			return err
 		}
 	}
@@ -362,16 +367,7 @@ func (model *ProjectModel) renderService(out GoOutput, dir string, svc *ServiceM
 		}
 		return nil
 	}
-	if out.Emit != nil && out.InlineRPC != nil && (!svc.IsCRUD || svc.HasCustomMethods()) {
-		// Keep the inline form for recognizing unchanged projects. The service
-		// itself retains its constructor and every generated CRUD operation.
-		original := GoOutput{Emit: func(file string, body []byte) error {
-			out.InlineRPC(file, body)
-			return nil
-		}}
-		if err := original.create(dir, service, name, ctx); err != nil {
-			return err
-		}
+	if out.SplitRPCs && (!svc.IsCRUD || svc.HasCustomMethods()) {
 		base := *svc
 		base.Methods = nil
 		for _, method := range svc.Methods {
@@ -381,7 +377,7 @@ func (model *ProjectModel) renderService(out GoOutput, dir string, svc *ServiceM
 			}
 			methodCtx := methodRenderCtx{Project: model, Service: svc, Method: method}
 			file := "internal/service/" + svc.Slug + "." + method.GoName + ".rpc.go"
-			if err := out.generate(dir, "stub_service.go.tmpl", file, methodCtx); err != nil {
+			if err := out.generate(dir, "go/stub_service.go.tmpl", file, methodCtx); err != nil {
 				return err
 			}
 		}
@@ -391,27 +387,34 @@ func (model *ProjectModel) renderService(out GoOutput, dir string, svc *ServiceM
 		return err
 	}
 	if svc.IsCRUD {
-		return out.create(dir, "service_test.go.tmpl", "internal/service/"+svc.Slug+"_test.go", ctx)
+		return out.create(dir, "go/service_test.go.tmpl", "internal/service/"+svc.Slug+"_test.go", ctx)
 	}
 	return nil
 }
 
 // RenderCustom applies project-defined templates or built-in presets to either language target.
-func (model *ProjectModel) RenderCustom(root string, custom []CustomTemplate) error {
+func (model *ProjectModel) RenderCustom(root, overrideDir string, custom []CustomTemplate) error {
+	if err := ValidateCustomTemplates(custom); err != nil {
+		return err
+	}
 	for _, ct := range custom {
-		if ct.Out == "" || (ct.TemplateDir == "" && ct.Preset == "") {
-			continue
-		}
-		if err := ValidateCustomTemplate(ct); err != nil {
-			return err
-		}
 		if ct.SQLC && len(model.Queries) == 0 {
 			return fmt.Errorf("custom template %q requires Go sqlc generation", ct.Name)
+		}
+		renderModel := model
+		if ct.Data != "" {
+			data, err := LoadCustomData(root, ct.Data, ct.DataSchema)
+			if err != nil {
+				return fmt.Errorf("custom template %q: %w", ct.Name, err)
+			}
+			cloned := *model
+			cloned.Data = data
+			renderModel = &cloned
 		}
 		outDir := filepath.Join(root, filepath.FromSlash(ct.Out))
 		if ct.Preset != "" {
 			fmt.Fprintf(os.Stderr, "[codegen] rendering built-in preset %q (%s -> %s)\n", ct.Name, ct.Preset, ct.Out)
-			name, body, err := RenderPreset(ct.Preset, model)
+			name, body, err := renderProjectPreset(overrideDir, ct, renderModel)
 			if err != nil {
 				return fmt.Errorf("custom template %q: %w", ct.Name, err)
 			}
@@ -428,16 +431,6 @@ func (model *ProjectModel) RenderCustom(root string, custom []CustomTemplate) er
 				return fmt.Errorf("custom template %q: %w", ct.Name, err)
 			}
 			continue
-		}
-		renderModel := model
-		if ct.Data != "" {
-			data, err := LoadCustomData(root, ct.Data, ct.DataSchema)
-			if err != nil {
-				return fmt.Errorf("custom template %q: %w", ct.Name, err)
-			}
-			cloned := *model
-			cloned.Data = data
-			renderModel = &cloned
 		}
 		srcDir := filepath.Join(root, filepath.FromSlash(ct.TemplateDir))
 		fmt.Fprintf(os.Stderr, "[codegen] rendering custom template %q (%s -> %s)\n", ct.Name, ct.TemplateDir, ct.Out)

@@ -1,39 +1,34 @@
 package biz
 
 import (
-	"bytes"
+	"cmp"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"image"
-	"io"
 	"math"
-	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/samber/lo"
+	"golang.org/x/image/draw"
+
 	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	queries "example.com/wiki/internal/queries"
-	"golang.org/x/image/draw"
 )
 
 // Off by default. Only the deployment can choose a trusted model endpoint.
 // The query is encoded independently and never inserted into the index.
 type encoder struct {
-	endpoint, model            string
+	gen.RetrievalEffects
+	model                      string
 	threshold                  float64
 	queryTimeout, batchTimeout time.Duration
 }
-type sample struct {
-	Text   string   `json:"text"`
-	Images []string `json:"images,omitempty"`
-	// Only used to place the response. Source identifiers never leave the app.
-	mount string
-}
+type sample = gen.EmbeddingInput
 type pendingSample struct {
 	id int64
 	fragment
@@ -58,67 +53,18 @@ func deploymentEncoder() *encoder {
 	if err != nil || threshold <= 0 || threshold > 1 || math.IsNaN(threshold) {
 		threshold = 0.25
 	}
+	handler, err := gen.NewEmbeddingHandler(nil, endpoint, model)
+	if err != nil {
+		return nil
+	}
+	// Changing the model, task prefixes or frame fusion changes the index.
 	return &encoder{
-		endpoint: endpoint, model: model, threshold: threshold,
-		queryTimeout: retrievalTimeout("WIKI_EMBED_QUERY_TIMEOUT", 10*time.Second),
-		batchTimeout: retrievalTimeout("WIKI_EMBED_BATCH_TIMEOUT", time.Minute),
+		RetrievalEffects: gen.RetrievalEffects{EmbeddingHandler: handler},
+		model:            "litert-lm/eg2-v1/" + model,
+		threshold:        threshold,
+		queryTimeout:     retrievalTimeout("WIKI_EMBED_QUERY_TIMEOUT", 10*time.Second),
+		batchTimeout:     retrievalTimeout("WIKI_EMBED_BATCH_TIMEOUT", time.Minute),
 	}
-}
-func (e *encoder) encode(ctx context.Context, inputs []sample) ([][]float64, error) {
-	data, err := json.Marshal(map[string]any{"model": e.model, "inputs": inputs})
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > 64<<20 {
-		return nil, errors.New("向量请求过大")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.endpoint, bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: max(e.queryTimeout, e.batchTimeout), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	return decodeEmbeddings(resp, len(inputs))
-}
-
-func decodeEmbeddings(resp *http.Response, expected int) ([][]float64, error) {
-	var out struct {
-		Vectors [][]float64 `json:"vectors"`
-	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&out) != nil || len(out.Vectors) != expected {
-		return nil, errors.New("向量模型响应无效")
-	}
-	for _, vec := range out.Vectors {
-		if len(vec) == 0 || len(vec) > 4096 || len(vec) != len(out.Vectors[0]) || !normalizeEmbedding(vec) {
-			return nil, errors.New("向量维度或数值错误")
-		}
-	}
-	return out.Vectors, nil
-}
-
-// Normalize before pooling so a provider's arbitrary output scale cannot
-// change frame weighting. Reject subnormal, zero and nonfinite vectors.
-func normalizeEmbedding(v []float64) bool {
-	var norm float64
-	for _, x := range v {
-		if math.Abs(x) > 1e10 {
-			return false
-		}
-		norm += x * x
-	}
-	if !(norm > 1e-40) {
-		return false
-	}
-	norm = math.Sqrt(norm)
-	for i := range v {
-		v[i] /= norm
-	}
-	return true
 }
 
 func cosine(a, b []float64) float64 {
@@ -154,70 +100,59 @@ func modelFrame(src image.Image) image.Image {
 	return dst
 }
 
-func (s Snapshot) images() ([]string, error) {
-	frames, err := s.frames()
-	if err != nil {
-		return nil, err
-	}
-	var data []string
-	for _, img := range frames {
+func modelImages(frames []image.Image) ([]string, error) {
+	return lo.MapErr(frames, func(img image.Image, _ int) (string, error) {
 		b, err := pngBytes(modelFrame(img))
 		if err != nil {
-			return nil, err
+			return "", err
 		}
-		data = append(data, "data:image/png;base64,"+base64.StdEncoding.EncodeToString(b))
-	}
-	return data, nil
+		return dataURL("image/png", b), nil
+	})
 }
 
-// Bind an existing media query to the exact live revision. An uploaded
-// query has no source record and never becomes an asset or a search row.
-type assetInput struct {
-	work               *Workspace
-	space, id, version string
-}
-
-func (a *assetInput) validate(ctx context.Context) error {
-	if a == nil {
-		return nil
-	}
-	now, err := a.work.asset(ctx, a.space, a.id, "")
-	if err != nil {
-		return err
-	}
-	if now.Cursor != a.version || now.Asset == "" {
-		return gen.ErrSourceNotFound
-	}
-	return nil
-}
-
+// Bind a stored image to its exact live revision. Capture only the identifiers,
+// so neither the original bytes nor decoded frames survive until revalidation.
 func (work *Workspace) querySample(ctx context.Context, q *searchSet, includeFrames bool) (sample, error) {
-	var err error
+	input := sample{Text: q.req.Query}
 	s := Snapshot{Asset: q.req.ImageData}
-	sampleQuery := sample{Text: q.req.Query}
-	if q.req.ImageAssetId != "" {
-		s, err = work.asset(ctx, q.req.SpaceId, q.req.ImageAssetId, "")
+	if space, id := q.req.SpaceId, q.req.ImageAssetId; id != "" {
+		asset, err := work.asset(ctx, space, id, "")
 		if err != nil {
 			return sample{}, err
 		}
-		if s.Asset == "" {
+		if asset.Asset == "" {
 			return sample{}, gen.ErrSourceNotFound
 		}
-		q.input = &assetInput{work, q.req.SpaceId, q.req.ImageAssetId, s.Cursor}
-	}
-	if s.Asset != "" {
-		q.queryImage, err = s.Vector()
-		if err != nil {
-			return sample{}, err
+		s = asset
+		version := s.Cursor
+		q.validateImage = func(ctx context.Context) error {
+			now, err := work.asset(ctx, space, id, "")
+			if err == nil && (now.Cursor != version || now.Asset == "") {
+				return gen.ErrSourceNotFound
+			}
+			return err
 		}
-		if includeFrames {
-			sampleQuery.Images, err = s.images()
-		}
 	}
-	return sampleQuery, err
+	if s.Asset == "" {
+		return input, nil
+	}
+	frames, err := s.frames()
+	if err != nil {
+		return sample{}, err
+	}
+	q.queryImage = imageVector(frames)
+	if includeFrames {
+		input.Images, err = modelImages(frames)
+	}
+	return input, err
 }
 
 func (work *Workspace) prepareEmbedding(ctx context.Context, q *searchSet) error {
+	req := q.req
+	if req.Fact != nil && strings.TrimSpace(req.Query) == "" && req.ImageData == "" && req.ImageAssetId == "" {
+		q.mode = "fact"
+		return nil
+	}
 	provider := deploymentEncoder()
 	sampleQuery, err := work.querySample(ctx, q, provider != nil)
 	if err != nil {
@@ -232,7 +167,7 @@ func (work *Workspace) prepareEmbedding(ctx context.Context, q *searchSet) error
 		return nil
 	}
 	query, stop := context.WithTimeout(ctx, provider.queryTimeout)
-	v, err := provider.encode(query, []sample{sampleQuery})
+	v, err := provider.Embed(query, gen.EmbeddingQuery, []sample{sampleQuery})
 	stop()
 	if err != nil {
 		q.mode += "+encoder-offline"
@@ -245,45 +180,51 @@ func (work *Workspace) prepareEmbedding(ctx context.Context, q *searchSet) error
 func (work *Workspace) applyQueryVector(ctx context.Context, q *searchSet, provider *encoder, vector []float64) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	dim, err := work.embeddingDimension(ctx, q.req.SpaceId, provider.model)
-	if err != nil || (dim != 0 && dim != len(vector)) {
+	dim, err := work.embeddingDimension(ctx, q.req.SpaceId, provider.model, len(vector))
+	if err != nil {
 		q.mode += "+encoder-mismatch"
 		return
 	}
-	q.model, q.semantic, q.threshold = provider.model, vector, provider.threshold
-	count, err := work.populate(ctx, q.req.SpaceId, provider, len(q.semantic))
+	count, err := work.populate(ctx, q.req.SpaceId, provider, len(vector))
 	if err != nil && dim == 0 && count == 0 {
 		q.mode += "+encoder-offline"
-		q.semantic = nil
 		return
 	}
+	// A shared fill may have been started by the background worker without
+	// this query's dimension. Check the first committed vectors before scoring.
+	if dim == 0 && work.indexer != nil {
+		if _, checkErr := work.embeddingDimension(ctx, q.req.SpaceId, provider.model, len(vector)); checkErr != nil {
+			q.mode += "+encoder-mismatch"
+			return
+		}
+	}
+	q.model, q.semantic, q.threshold = provider.model, vector, provider.threshold
 	q.mode += "+multimodal-rrf"
 	if err != nil || count == 32 {
 		q.mode += "+partial"
 	}
 }
 
-func (work *Workspace) embeddingDimension(ctx context.Context, space, model string) (int, error) {
+var errDimension = errors.New("模型与索引维度不一致")
+
+func (work *Workspace) embeddingDimension(ctx context.Context, space, model string, expected int) (int, error) {
 	dim, err := ops.SpaceID(space).EmbeddingDimension(ctx, work.store.Q(ctx), model)
+	if err == nil && expected != 0 && dim != 0 && dim != int64(expected) {
+		return 0, errDimension
+	}
 	return int(dim), err
 }
 
 func (work *Workspace) pendingSamples(ctx context.Context, space, model string, limit int) ([]pendingSample, error) {
-	var pending []pendingSample
-	err := readRows(ops.SpaceID(space).Model(model).PendingEmbeddings(ctx, work.store.Q(ctx), int64(limit))).each(func(record queries.PendingEmbeddingsRow) error {
-		var item pendingSample
-		var payload string
-		item.id, payload = record.ID, record.Payload
-		if err := json.Unmarshal([]byte(payload), &item.fragment); err != nil {
-			return err
+	rows := readRows(ops.SpaceID(space).Model(model).PendingEmbeddings(ctx, work.store.Q(ctx), int64(limit)))
+	return collect(rows, func(row queries.PendingEmbeddingsRow) (pendingSample, error) {
+		item := pendingSample{id: row.ID}
+		err := json.Unmarshal([]byte(row.Payload), &item.fragment)
+		if err == nil && item.Entry == nil {
+			err = errors.New("缺少检索条目")
 		}
-		if item.Entry == nil {
-			return errors.New("缺少检索条目")
-		}
-		pending = append(pending, item)
-		return nil
+		return item, err
 	})
-	return pending, err
 }
 
 var errEmbeddingStale = errors.New("source content changed during embedding")
@@ -305,7 +246,7 @@ func (work *Workspace) fillEmbeddings(ctx context.Context, space string, e *enco
 			if err != nil {
 				return err
 			}
-			batch, err = work.pendingSamples(ctx, space, e.model, min(8, limit-count))
+			batch, err = work.pendingSamples(ctx, space, e.model, min(gen.EmbeddingBatchSize, limit-count))
 			return err
 		})
 		if err != nil || len(batch) == 0 {
@@ -335,17 +276,12 @@ func (work *Workspace) unchanged(ctx context.Context, space, expected string) er
 }
 
 func (work *Workspace) embedBatch(ctx context.Context, space string, e *encoder, batch []pendingSample, token string) ([][]float64, error) {
-	window := embeddingWindow{batch: batch, vectors: make([][]float64, len(batch)), provider: e, space: space, token: token}
-	for i := range batch {
-		if err := window.collect(ctx, work, i); err != nil {
-			return nil, err
-		}
-	}
-	if err := window.flush(ctx, work); err != nil {
+	window := embeddingWindow{vectors: make([][]float64, len(batch))}
+	if err := window.encode(ctx, work, space, token, e, batch); err != nil {
 		return nil, err
 	}
 	for _, v := range window.vectors {
-		if len(v) != len(window.vectors[0]) || !normalizeEmbedding(v) {
+		if len(v) != len(window.vectors[0]) || !gen.NormalizeEmbedding(v) {
 			return nil, errors.New("条目合并后的向量无效")
 		}
 	}
@@ -361,8 +297,12 @@ func (work *Workspace) evidenceFrames(ctx context.Context, space, ref, text stri
 	if caption := asset.explicitCaption(); caption != "" {
 		text = caption + "\n" + text
 	}
-	frames, err := asset.images()
-	return sample{Text: text, Images: frames}, err
+	frames, err := asset.frames()
+	if err != nil {
+		return sample{}, err
+	}
+	images, err := modelImages(frames)
+	return sample{Text: text, Images: images}, err
 }
 
 func (work *Workspace) storeVectors(ctx context.Context, cut embeddingBatch, batch []pendingSample, vectors [][]float64, dim int) error {
@@ -370,20 +310,18 @@ func (work *Workspace) storeVectors(ctx context.Context, cut embeddingBatch, bat
 		if err := work.unchanged(ctx, cut.Space, cut.Snapshot); err != nil {
 			return err
 		}
-		current, err := work.embeddingDimension(ctx, cut.Space, cut.Model)
+		current, err := work.embeddingDimension(ctx, cut.Space, cut.Model, dim)
 		if err != nil {
 			return err
 		}
+		dim = cmp.Or(dim, current)
 		for i, v := range vectors {
-			if dim != 0 && len(v) != dim || current != 0 && len(v) != current {
-				return errors.New("模型与索引维度不一致")
+			if dim != 0 && len(v) != dim {
+				return errDimension
 			}
-			if err := work.store.Q(ctx).NewEmbedding(ctx, queries.NewEmbeddingParams{
-				Model:     cut.Model,
-				Embedding: encodeVector(v),
-				ID:        batch[i].id,
-				SpaceID:   cut.Space,
-			}); err != nil {
+			if err := ops.SpaceID(cut.Space).Model(cut.Model).
+				Embedding(encodeVector(v)).ID(batch[i].id).
+				NewEmbedding(ctx, work.store.Q(ctx)); err != nil {
 				return err
 			}
 			if err := work.storeMounts(ctx, cut, batch[i]); err != nil {
@@ -403,14 +341,9 @@ func (work *Workspace) storeMounts(ctx context.Context, cut embeddingBatch, row 
 		if len(v) == 0 {
 			return errors.New("缺少媒体引用向量")
 		}
-		if err := work.store.Q(ctx).NewMediaEmbedding(ctx, queries.NewMediaEmbeddingParams{
-			Model:          cut.Model,
-			AssetRef:       ref,
-			Embedding:      encodeVector(v),
-			ID:             row.id,
-			SpaceID:        cut.Space,
-			AssetRefFilter: ref,
-		}); err != nil {
+		if err := ops.SpaceID(cut.Space).Model(cut.Model).
+			AssetRef(ref).AssetRefFilter(ref).Embedding(encodeVector(v)).ID(row.id).
+			NewMediaEmbedding(ctx, work.store.Q(ctx)); err != nil {
 			return err
 		}
 	}

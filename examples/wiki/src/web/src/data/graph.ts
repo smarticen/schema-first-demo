@@ -1,10 +1,9 @@
+import { catalog } from "@gen/wiki/rules";
 import type { SpaceGraphResponse } from "@gen/wiki/v1/wiki_pb";
 
-export const graphHighlights = new Map([
-  ["全部", ""],
-  ["孤岛页", "isolated"],
-  ["来源冲突页", "conflict"],
-]);
+export const graphHighlights = new Map(
+  Object.entries(catalog.highlights).map(([id, label]) => [label, id]),
+);
 
 type Selection = {
   focus: string;

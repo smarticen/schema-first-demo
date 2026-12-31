@@ -12,18 +12,18 @@ import (
 // predicate and the request scope are optional on each invocation.
 func TestPostgresListScopeBindings(t *testing.T) {
 	project := &ProjectModel{GoModule: "example.org/catalog", DB: "postgres", Bindings: &Bindings{
-		Scopes:  map[string]string{"Book": "VisibleBooks"},
-		Queries: map[string]string{"VisibleBooks": "reader_id = $1 AND flags ? 'visible'"},
+		Scopes: map[string]string{"Book": "VisibleBooks"},
+		SQLC:   true,
 	}}
 	service := &ServiceModel{
 		Resource: "Book", ResourcePlural: "Books", TableName: "books",
 		HasSoftDelete: true, ScopeField: "tenant_id", ResourceMsg: &MessageModel{},
 	}
-	repo, err := RenderTemplate("", "data.go.tmpl", serviceRenderCtx{project, service, project.DB})
+	repo, err := RenderTemplate("", "go/data.go.tmpl", serviceRenderCtx{project, service, project.DB})
 	if err != nil {
 		t.Fatal(err)
 	}
-	builder, err := RenderTemplate("", "aip_sql.go.tmpl", project)
+	builder, err := RenderTemplate("", "go/aip_sql.go.tmpl", project)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,50 +3,74 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"schema-first-demo/templates"
+
+	"go.yaml.in/yaml/v3"
 )
 
-func TestEnsureBufProtovalidateDep(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "buf.yaml")
-	if err := os.WriteFile(path, []byte("version: v2\ndeps:\n  - buf.build/googleapis/googleapis\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	added, err := EnsureBufProtovalidateDep(dir)
-	if err != nil || !added {
-		t.Fatalf("first call: added=%v err=%v", added, err)
-	}
-	raw, _ := os.ReadFile(path)
-	if !strings.Contains(string(raw), "  - "+bufProtovalidateDep+"\n") {
-		t.Fatalf("dependency not inserted under deps:\n%s", string(raw))
-	}
-	if strings.Count(string(raw), "deps:") != 1 {
-		t.Fatalf("expected a single deps section:\n%s", string(raw))
-	}
-	added, err = EnsureBufProtovalidateDep(dir)
-	if err != nil || added {
-		t.Fatalf("second call must be a no-op: added=%v err=%v", added, err)
+const bufProtovalidateDep = "buf.build/bufbuild/protovalidate"
+
+func TestBufTemplateDependencies(t *testing.T) {
+	for _, name := range []string{"kratos-layout/buf.yaml", "typescript/buf.yaml", "codegen/proto/buf.model.yaml.tmpl"} {
+		raw, err := templates.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg struct{ Deps []string }
+		if err := yaml.Unmarshal(raw, &cfg); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, dep := range []string{"buf.build/googleapis/googleapis", bufProtovalidateDep} {
+			if !slices.Contains(cfg.Deps, dep) {
+				t.Errorf("%s missing %s", name, dep)
+			}
+		}
 	}
 }
 
-func TestEnsureBufProtovalidateDepInlineAndMissing(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "buf.yaml")
-	if err := os.WriteFile(path, []byte("version: v2\ndeps: [buf.build/googleapis/googleapis]\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if added, err := EnsureBufProtovalidateDep(dir); err != nil || !added {
-		t.Fatalf("inline call: added=%v err=%v", added, err)
-	}
-	raw, _ := os.ReadFile(path)
-	if !strings.Contains(string(raw), "buf.build/googleapis/googleapis, "+bufProtovalidateDep) {
-		t.Fatalf("unexpected inline deps:\n%s", string(raw))
-	}
-
-	empty := t.TempDir()
-	if added, err := EnsureBufProtovalidateDep(empty); err != nil || added {
-		t.Fatalf("missing buf.yaml must be a no-op: added=%v err=%v", added, err)
+func TestPreserveProjectBufConfig(t *testing.T) {
+	for _, tc := range []struct{ name, config string }{
+		{"custom", "version: v2\n# Local validation schemas\ndeps: [buf.build/googleapis/googleapis]\n"},
+		{"absent", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "buf.yaml")
+			if tc.config != "" {
+				if err := os.WriteFile(path, []byte(tc.config), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			files := []resourceFile{{path: filepath.Join(dir, "proto/api/item.proto")}}
+			if err := createResourceFiles(dir, files); err != nil {
+				t.Fatal(err)
+			}
+			updated := false
+			run := modelRunner(func(_ string, _ []string, name string, args ...string) error {
+				if name != "buf" || !slices.Equal(args, []string{"dep", "update"}) {
+					t.Fatalf("unexpected command %s %v", name, args)
+				}
+				updated = true
+				return nil
+			})
+			if err := run.prepareModelWorkspace(dir, &ProjectConfig{GoModule: "example.com/demo"}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if updated != (tc.config != "") {
+				t.Errorf("unexpected buf dep update status: %v", updated)
+			}
+			raw, err := os.ReadFile(path)
+			if tc.config == "" && os.IsNotExist(err) {
+				return
+			}
+			if err != nil || tc.config == "" || string(raw) != tc.config {
+				t.Fatalf("unexpected buf.yaml: %q, err=%v", raw, err)
+			}
+		})
 	}
 }
 
@@ -95,16 +119,19 @@ func TestSyncCompileTimeProtosWritesSourcesOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"proto/third_party/sf/v1/options.proto", "proto/third_party/errors/errors.proto"} {
+	if len(found) != 2 {
+		t.Fatalf("unexpected set of synced imports: %v", found)
+	}
+	for _, want := range []string{"proto/third_party/sf/arch/v2/arch.proto", "proto/third_party/errors/errors.proto"} {
 		if !found[want] {
 			t.Errorf("missing synced source %s", want)
 		}
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "proto/third_party/sf/v1/options.proto"))
+	raw, err := os.ReadFile(filepath.Join(dir, "proto/third_party/sf/arch/v2/arch.proto"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `option go_package = "example.com/demo/api/sf/v1;sfv1";`) {
+	if !strings.Contains(string(raw), `option go_package = "example.com/demo/api/sf/arch/v2;sfarchv2";`) {
 		t.Fatalf("generated project go_package was not rewritten:\n%s", raw)
 	}
 }

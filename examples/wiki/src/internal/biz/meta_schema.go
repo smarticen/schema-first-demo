@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	ops "example.com/wiki/gen/operations"
-	queries "example.com/wiki/internal/queries"
 	"github.com/go-kratos/kratos/v3/errors"
 	"github.com/google/uuid"
 
@@ -44,7 +43,7 @@ func (work *Workspace) validateBlueprint(ctx context.Context, item *gen.MetaSche
 	if item.ID == uuid.Nil {
 		next.Id = ""
 	}
-	report, err := work.preview(ctx, item.SpaceId, next, retirement{})
+	report, err := work.preview(ctx, &meta.PreviewEvolutionRequest{SpaceId: item.SpaceId, Proposed: next})
 	if err != nil {
 		return err
 	}
@@ -86,16 +85,14 @@ func (work *Workspace) PreviewEvolution(ctx context.Context, req *meta.PreviewEv
 	var report *meta.SchemaChange
 	err := work.store.InTx(ctx, func(ctx context.Context) error {
 		var err error
-		report, err = work.preview(ctx, req.SpaceId, req.Proposed, retirement{req.Retirement, req.TargetId})
-		if err == nil && len(report.BlockedBy) == 0 && req.Retirement == "" {
-			return work.previewExamples(ctx, req, report)
-		}
+		report, err = work.preview(ctx, req)
 		return err
 	})
 	return report, err
 }
 
-func (work *Workspace) preview(ctx context.Context, space string, proposed *blueprint, r retirement) (*meta.SchemaChange, error) {
+func (work *Workspace) preview(ctx context.Context, req *meta.PreviewEvolutionRequest) (*meta.SchemaChange, error) {
+	space, proposed, r := req.SpaceId, req.Proposed, retirement{req.Retirement, req.TargetId}
 	if proposed == nil || proposed.SpaceId != "" && proposed.SpaceId != space {
 		return nil, gen.ErrMetaSchemaInvalidArgument
 	}
@@ -113,15 +110,17 @@ func (work *Workspace) preview(ctx context.Context, space string, proposed *blue
 	proposed.SpaceId = space
 	canonicalize(proposed)
 	report, _, err := work.preparedPreview(ctx, e, proposed, r)
+	if err == nil && len(report.BlockedBy) == 0 && r.strategy == "" {
+		err = e.previewExamples(req, report)
+	}
 	return report, err
 }
 
 func (work *Workspace) preparedPreview(ctx context.Context, e *evolution, proposed *blueprint, r retirement) (*meta.SchemaChange, *inboundMerge, error) {
-	move, err := e.effectiveExit(proposed.Id, r)
+	r, err := e.effectiveExit(proposed.Id, r)
 	if err != nil {
 		return nil, nil, err
 	}
-	r = move
 	plan := e.inboundPlan(proposed, r)
 	staged := *e
 	if plan != nil {
@@ -188,11 +187,11 @@ func (work *Workspace) BeforeDeleteMetaSchema(ctx context.Context, id uuid.UUID)
 	if err != nil {
 		return ctx, err
 	}
-	report, plan, err := work.prepareRetirement(ctx, e, req)
+	pending, err := work.prepareRetirement(ctx, e, req)
 	if err != nil {
 		return ctx, err
 	}
-	return context.WithValue(ctx, pendingRetirementKey{}, pendingRetirement{req: req, report: report, plan: plan}), nil
+	return context.WithValue(ctx, pendingRetirementKey{}, pending), nil
 }
 
 func (work *Workspace) AfterDeleteMetaSchema(ctx context.Context, _ uuid.UUID) error {
@@ -200,7 +199,7 @@ func (work *Workspace) AfterDeleteMetaSchema(ctx context.Context, _ uuid.UUID) e
 	if !ok {
 		return nil
 	}
-	return work.finishRetirement(ctx, pending.req, pending.report, pending.plan)
+	return work.finishRetirement(ctx, pending)
 }
 
 func (work *Workspace) RetireSchema(ctx context.Context, req *meta.RetireSchemaRequest) (*meta.SchemaChange, error) {
@@ -220,64 +219,52 @@ func (work *Workspace) RetireSchema(ctx context.Context, req *meta.RetireSchemaR
 			report, err = work.restoreType(ctx, e, req)
 			return err
 		}
-		report, err = work.stageRetirement(ctx, e, req)
-		return err
+		pending, err := work.prepareRetirement(ctx, e, req)
+		report = pending.report
+		if err != nil {
+			return err
+		}
+		if err := work.schemas.DeleteMetaSchema(ctx, uuidFrom(req.Id)); err != nil {
+			return err
+		}
+		return work.finishRetirement(ctx, pending)
 	})
 	return report, err
 }
-func (work *Workspace) prepareRetirement(ctx context.Context, e *evolution, req *meta.RetireSchemaRequest) (*meta.SchemaChange, *inboundMerge, error) {
+func (work *Workspace) prepareRetirement(ctx context.Context, e *evolution, req *meta.RetireSchemaRequest) (pendingRetirement, error) {
 	item := e.queued[req.Id]
 	if item == nil {
-		return nil, nil, gen.ErrMetaSchemaNotFound
+		return pendingRetirement{}, gen.ErrMetaSchemaNotFound
 	}
 	if req.Version != item.Version {
-		return nil, nil, errors.Conflict("VERSION", "蓝图已被更新，请刷新后重试")
+		return pendingRetirement{}, errors.Conflict("VERSION", "蓝图已被更新，请刷新后重试")
 	}
-	r := retirement{req.Strategy, req.TargetId}
-	report, plan, err := work.preparedPreview(ctx, e, item, r)
+	report, plan, err := work.preparedPreview(ctx, e, item, retirement{req.Strategy, req.TargetId})
 	if err != nil {
-		return nil, nil, err
+		return pendingRetirement{}, err
 	}
-	if err = blocked(report); err != nil {
-		return report, nil, err
+	pending := pendingRetirement{req, report, plan}
+	if err := blocked(report); err != nil {
+		return pending, err
 	}
 	if req.MergeReview != report.CoverageToken {
-		return report, nil, invalid("请重新预览合并并确认受影响的关联、清单和属性")
+		return pending, invalid("请重新预览合并并确认受影响的关联、清单和属性")
 	}
-	return report, plan, nil
+	return pending, nil
 }
 
-func (work *Workspace) finishRetirement(ctx context.Context, req *meta.RetireSchemaRequest, report *meta.SchemaChange, plan *inboundMerge) error {
-	if report.Strategy == "obsolete" {
-		if plan != nil {
-			return work.applyInbound(ctx, plan)
+func (work *Workspace) finishRetirement(ctx context.Context, pending pendingRetirement) error {
+	req := pending.req
+	journal := pending.report.Strategy != "obsolete"
+	if journal {
+		if err := ops.SpaceID(req.SpaceId).SchemaID(req.Id).
+			Strategy(req.Strategy).TargetID(req.TargetId).Retire(ctx, work.store.Q(ctx)); err != nil {
+			return err
 		}
-		return nil
 	}
-	if err := work.store.Q(ctx).Retire(ctx, queries.RetireParams{
-		SpaceID:  req.SpaceId,
-		SchemaID: req.Id,
-		Strategy: req.Strategy,
-		TargetID: req.TargetId,
-	}); err != nil {
-		return err
-	}
-	if plan != nil {
-		return work.saveInbound(ctx, plan)
-	}
-	return nil
+	return work.applyInbound(ctx, pending.plan, journal)
 }
 
-func (work *Workspace) stageRetirement(ctx context.Context, e *evolution, req *meta.RetireSchemaRequest) (*meta.SchemaChange, error) {
-	report, plan, err := work.prepareRetirement(ctx, e, req)
-	if err != nil {
-		return report, err
-	}
-	if err = work.schemas.DeleteMetaSchema(ctx, uuidFrom(req.Id)); err != nil {
-		return report, err
-	}
-	return report, work.finishRetirement(ctx, req, report, plan)
-}
 func validateRetirement(r retirement) error {
 	if r.strategy != "archive" && r.strategy != "merge" && r.strategy != "delete" {
 		return invalid("请选择退役方式")

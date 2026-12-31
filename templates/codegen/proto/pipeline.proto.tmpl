@@ -74,3 +74,41 @@ service {{.Service}} {
   };
 }
 {{end}}
+{{- if .Coordinator}}
+// One PID per logical owner. Only the latest accepted request can publish a
+// result. Each stage must pin its own immutable input until the kernel exits.
+service {{.Type}}CoordinatorService {
+  option (sf.arch.v2.cell) = {
+    domain: "{{.Name}}"
+    internal: true
+    state: { access_mode: STATE_ACCESS_MODE_OWNED_EXCLUSIVE }
+    concurrency: { model: CONCURRENCY_MODEL_SINGLE_WRITER }
+    supervision: { strategy: SUPERVISION_STRATEGY_ONE_FOR_ONE max_restarts: 3 window_seconds: 60 }
+    ports: [{
+      port_name: "submit"
+      direction: PORT_DIRECTION_IN
+      message_type: "{{.Name}}.v1.{{.Type}}BatchRef"
+      interaction: INTERACTION_KIND_ASYNC_MESSAGE
+      backpressure: { kind: BACKPRESSURE_KIND_BOUNDED_BLOCK capacity: {{.Capacity}} }
+    }]
+    behavior: {
+      states: ["ready", "running", "failed"]
+      initial: "ready"
+      transitions: [
+        { source: "ready" event: "submit" target: "running" },
+        { source: "running" event: "submit" target: "running" },
+        { source: "running" event: "completed" target: "ready" },
+        { source: "running" event: "failed" target: "failed" },
+        { source: "failed" event: "submit" target: "running" }
+      ]
+    }
+    pipeline_dispatch: {
+      pipeline: "{{.Name}}.v1.{{(index .Stages 0).Service}}"
+      event: "submit"
+      on_success: "completed"
+      on_failure: "failed"
+      timeout_ms: 30000
+    }
+  };
+}
+{{- end}}

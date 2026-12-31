@@ -3,6 +3,8 @@ package biz
 import (
 	"slices"
 
+	"github.com/samber/lo"
+
 	gen "example.com/wiki/internal/biz"
 )
 
@@ -28,21 +30,15 @@ func scopeLayoutChanged(before, after *blueprint) bool {
 // "unrestricted" was a statement within a named domain, not permission
 // to discard that domain. Look in old field order for a stable diagnostic.
 func changedScopeAxes(before *blueprint, next scopeShape) []*property {
-	var changes []*property
-	for _, old := range before.Properties {
-		if !old.Applicability || propertyControl(old) == "relation" {
-			continue
-		}
+	return lo.Filter(before.Properties, func(old *property, _ int) bool {
 		now := next.axes[old.Key]
-		if now == nil || now.ValueType != old.ValueType || now.RefRelationProp != old.RefRelationProp {
-			changes = append(changes, old)
-		}
-	}
-	return changes
+		return old.Applicability && propertyControl(old) != "relation" &&
+			(now == nil || now.ValueType != old.ValueType || now.RefRelationProp != old.RefRelationProp)
+	})
 }
 
-func (p *publicationPlan) checkScopeAxes(e scopeEvidence, before *blueprint, after scopeShape, prior *gen.WikiPage) error {
-	for _, old := range changedScopeAxes(before, after) {
+func (p *publicationPlan) checkScopeAxes(e scopeEvidence, changes []*property, after scopeShape, prior *gen.WikiPage) error {
+	for _, old := range changes {
 		cells := e.retained(old.Key)
 		if after.axes[old.Key] == nil && len(cells) > 0 {
 			return invalid("移除「" + old.Label + "」会丢失" + p.visibleTopic(prior) + "的适用条件，空白或不限也不能自动改为无条件适用。请核对并修订原文或适用条件")
@@ -76,22 +72,20 @@ func (p *publicationPlan) checkScopeChanges(c *candidate) error {
 func (p *publicationPlan) checkScopeLayout(s Snapshot, target *blueprint) error {
 	pub := p.pointers[p.scopePointer(s)]
 	prior := p.byID[pub.ID]
-	if prior == nil || prior.Archived || target == nil {
+	if prior == nil || prior.Archived || target == nil || p.schema.published[prior.SchemaId] == nil {
 		return nil
 	}
 	old := p.schema.published[prior.SchemaId]
-	if old == nil {
-		return nil
-	}
 	before, after := dimensions(old), dimensions(target)
-	if !scopeLayoutChanged(old, target) && (pub.Cursor == s.Cursor || before.owner == nil) {
+	changes := changedScopeAxes(old, after)
+	if sameScopeOwner(before.owner, after.owner) && len(changes) == 0 && (pub.Cursor == s.Cursor || before.owner == nil) {
 		return nil
 	}
 	evidence, err := p.scopeEvidence(s, pub)
 	if err != nil {
 		return err
 	}
-	if err = p.checkScopeAxes(evidence, old, after, prior); err != nil {
+	if err = p.checkScopeAxes(evidence, changes, after, prior); err != nil {
 		return err
 	}
 	return p.checkRetainedOwners(evidence, before.owner, after.owner, prior)
@@ -160,6 +154,6 @@ func (p *publicationPlan) keepsSubject(old, next *property, label string, links 
 		return false
 	}
 	current, err := p.relationTarget(next, label)
-	return err == nil && current != nil && !current.page.Archived && current.page.SchemaId == next.TargetType &&
+	return err == nil && liveRelation(current, next) &&
 		current.page.TopicId == before.TopicId && slices.Contains(links.after, current.page.PageKey)
 }

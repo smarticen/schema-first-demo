@@ -6,7 +6,6 @@ import (
 	"maps"
 
 	ops "example.com/wiki/gen/operations"
-	queries "example.com/wiki/internal/queries"
 	"github.com/google/uuid"
 
 	"example.com/wiki/app/internal/connector"
@@ -22,12 +21,31 @@ func (r *importRun) owned(ctx context.Context, item *source.ConnectorItem) (*gen
 	return doc, nil
 }
 
+// An unmirrored parent can still have children with local copies.
+// Check ownership for every saved item before changing any grants.
+func (r *importRun) ownedDocuments(ctx context.Context, keys []string) ([]*gen.Source, error) {
+	docs := make([]*gen.Source, 0, len(keys))
+	for _, key := range keys {
+		if item := r.docs[key]; item != nil {
+			doc, err := r.owned(ctx, item)
+			if err != nil {
+				return nil, err
+			}
+			docs = append(docs, doc)
+		}
+	}
+	return docs, nil
+}
+
 // Some providers include a body even when they claim the revision
 // is unchanged. An already received original outranks that shortcut.
 func (r *importRun) conflicts(item connector.Item) bool {
+	return item.Body != nil && r.sameVersion(item) && digest(string(item.Body)) != r.originals[item.Key]
+}
+
+func (r *importRun) sameVersion(item connector.Item) bool {
 	old := r.docs[item.Key]
-	return item.Body != nil && old != nil && item.Revision == old.Version &&
-		digest(string(item.Body)) != r.originals[item.Key]
+	return old != nil && item.Revision == old.Version
 }
 
 func (r *importRun) quarantine(ctx context.Context, key string) error {
@@ -111,7 +129,7 @@ func (r *importRun) recordProblem(ctx context.Context, item connector.Item) erro
 		return err
 	}
 	r.problems[item.Key] = true
-	return ops.ParentID(r.id).ExternalID(item.Key).ParentIssue(ctx, r.work.store.Q(ctx), encodeProblem(item.Issue))
+	return r.parentIssue(ctx, item.Key, item.Issue)
 }
 
 func (r *importRun) save(ctx context.Context, item connector.Item, f original) error {
@@ -135,14 +153,9 @@ func (r *importRun) save(ctx context.Context, item connector.Item, f original) e
 	if err != nil {
 		return err
 	}
-	if err = r.work.store.Q(ctx).RegisterMirror(ctx, queries.RegisterMirrorParams{
-		ParentID:     r.id,
-		ExternalID:   item.Key,
-		SourceID:     f.ID,
-		RemoteCursor: item.Revision,
-		Container:    item.Container,
-		Kind:         item.Kind,
-	}); err != nil {
+	if err = ops.ParentID(r.id).ExternalID(item.Key).
+		Container(item.Container).Kind(item.Kind).RemoteCursor(item.Revision).
+		SourceID(f.ID).RegisterMirror(ctx, r.work.store.Q(ctx)); err != nil {
 		return err
 	}
 	r.docs[item.Key] = &source.ConnectorItem{ExternalId: item.Key, SourceId: f.ID, Version: item.Revision, Container: item.Container, Kind: item.Kind, State: "active"}

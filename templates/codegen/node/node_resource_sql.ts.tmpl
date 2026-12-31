@@ -7,7 +7,6 @@ export const driver = undefined;
 
 type Mapping = { column: string; index: boolean; unique: boolean };
 type SQLiteTable = {
-  databaseName: string;
   schema: string;
   signature: string;
   registration: string;
@@ -23,7 +22,6 @@ export const checkColumn = {{quote .StorageColumnCheck}};
 export const tables = new Map<string, SQLiteTable>([
 {{- range .Resources}}
   [{{quote .Table}}, {
-    databaseName: {{quote .DatabaseName}},
     schema: {{quote .Schema}},
     signature: {{quote .StorageSignature}},
     registration: {{quote .StorageRegistration}},
@@ -47,5 +45,3 @@ export const tables = new Map<string, SQLiteTable>([
   }],
 {{- end}}
 ]);
-
-export const { schema, signature, registration, storage } = tables.get({{quote .Table}})!;

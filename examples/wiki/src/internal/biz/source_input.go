@@ -8,6 +8,7 @@ import (
 	"example.com/wiki/gen/wikirules"
 	gen "example.com/wiki/internal/biz"
 	source "example.com/wiki/internal/biz/contracts/source"
+	"github.com/samber/lo"
 )
 
 func isSystemField(name string) bool {
@@ -44,9 +45,8 @@ func validateMetadata(config map[string]string) error {
 		}
 	}
 	if raw, found := config["@values"]; found {
-		if _, err := parseAttributes(raw); err != nil {
-			return err
-		}
+		_, err := parseAttributes(raw)
+		return err
 	}
 	return nil
 }
@@ -76,34 +76,32 @@ func applySelection(config, previous map[string]string) error {
 }
 
 func (work *Workspace) BeforeCreateSource(ctx context.Context, item *gen.Source) error {
-	if item == nil {
-		return gen.ErrSourceInvalidArgument
-	}
-	if err := work.validateInput(ctx, item, nil); err != nil {
-		return err
-	}
-	if err := applySelection(item.Config, nil); err != nil {
-		return err
-	}
-	item.SyncCursor = ""
-	return nil
+	return work.prepareSource(ctx, item, false)
 }
 
 func (work *Workspace) BeforeUpdateSource(ctx context.Context, item *gen.Source) error {
+	return work.prepareSource(ctx, item, true)
+}
+
+func (work *Workspace) prepareSource(ctx context.Context, item *gen.Source, update bool) error {
 	if item == nil {
 		return gen.ErrSourceInvalidArgument
 	}
-	previous, err := work.editableSource(ctx, item)
-	if err != nil {
+	var previous *gen.Source
+	if update {
+		var err error
+		if previous, err = work.editableSource(ctx, item); err != nil {
+			return err
+		}
+	}
+	if err := work.validateInput(ctx, item, previous); err != nil {
 		return err
 	}
-	if err = work.validateInput(ctx, item, previous); err != nil {
+	old := lo.FromPtr(previous)
+	if err := applySelection(item.Config, old.Config); err != nil {
 		return err
 	}
-	if err = applySelection(item.Config, previous.Config); err != nil {
-		return err
-	}
-	item.SyncCursor = previous.SyncCursor
+	item.SyncCursor = old.SyncCursor
 	return nil
 }
 

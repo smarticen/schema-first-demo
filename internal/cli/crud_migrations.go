@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"schema-first-demo/internal/codegen"
 )
 
 // Only generate can append model changes. Lint, validation, and ordinary
@@ -18,7 +20,14 @@ func inspectResourceHistory(root string, cfg *ProjectConfig, resources []*resour
 		return planServerHistory(root, cfg, resources, publish, false)
 	}
 	ddl, meta, original := inspectHistory(dir, cfg, resources...)
-	if original == nil || cfg.DB != "sqlite" || len(resources) == 0 || !hasCRUDModels(root) || fileExists(filepath.Join(root, cfg.Codegen.TemplateDir, "resource_migration.sql.tmpl")) {
+	if original == nil || cfg.DB != "sqlite" || len(resources) == 0 || !hasCRUDModels(root) {
+		return ddl, meta, original
+	}
+	changed, err := codegen.TemplateChanged(modelTemplateDir(root, cfg), "sql/resource_migration.sql.tmpl")
+	if err != nil {
+		return nil, nil, err
+	}
+	if changed {
 		return ddl, meta, original
 	}
 	project, err := os.OpenRoot(root)

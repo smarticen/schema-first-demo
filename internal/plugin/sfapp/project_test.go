@@ -90,6 +90,24 @@ func TestProjectReconcilesOnlyGeneratedFiles(t *testing.T) {
 	}
 }
 
+func checkUntrackedConflict(t *testing.T, name string, existing, fresh []byte) {
+	t.Helper()
+	cfg, publish := projectFixture(t)
+	if err := writeFile(cfg.Project, name, existing); err != nil {
+		t.Fatal(err)
+	}
+	err := publish(map[string]string{name: string(fresh), "api/a.pb.go": "new"})
+	if err == nil || !strings.Contains(err.Error(), "untracked file at "+name) {
+		t.Fatalf("expected conflict with untracked %s, got %v", name, err)
+	}
+	wantFile(t, name, string(existing))
+	for _, file := range []string{projectState, "api/a.pb.go"} {
+		if _, err := os.Stat(filepath.Join(cfg.Project, file)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("unexpected publication of %s: %v", file, err)
+		}
+	}
+}
+
 func TestProjectConflictsNeverPartiallyPublish(t *testing.T) {
 	const name = "web/src/gen/old.ts"
 	for _, tc := range []string{"collision", "both changed", "stale edited", "tampered history", "missing history", "pending publication", "malformed state", "path traversal", "symlink"} {

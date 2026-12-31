@@ -6,11 +6,13 @@ import (
 	"math"
 	"math/bits"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/samber/lo"
+	"github.com/samber/lo/mutable"
 
 	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
@@ -33,15 +35,8 @@ func (target indexTarget) add(ctx context.Context, db gen.Statements, item *entr
 	if len(visuals) > 0 {
 		image = visuals[0]
 	}
-	row, err := db.Q(ctx).NewFragment(ctx, queries.NewFragmentParams{
-		SpaceID: target.space,
-		Channel: target.channel,
-		Subject: target.subject,
-		Item:    item.Id,
-		Cursor:  target.cursor,
-		Payload: string(payload),
-		Visual:  image,
-	})
+	row, err := ops.SpaceID(target.space).Channel(target.channel).Cursor(target.cursor).
+		Item(item.Id).Payload(string(payload)).Subject(target.subject).Visual(image).NewFragment(ctx, db.Q(ctx))
 	if err != nil {
 		return err
 	}
@@ -133,14 +128,9 @@ func identifierTerms(text string) string {
 // Keep one prefix probe per component, even past the ordinary term cap.
 // lexicalMatch.strength independently checks the whole original code.
 func identifierSuffixes(text string) []string {
-	var suffixes []string
-	for _, code := range identifier.FindAllString(normalized(text), -1) {
-		part := code[strings.LastIndexAny(code, "_.:/-")+1:]
-		if !slices.Contains(suffixes, part) {
-			suffixes = append(suffixes, part)
-		}
-	}
-	return suffixes
+	codes := identifier.FindAllString(normalized(text), -1)
+	mutable.Map(codes, func(code string) string { return code[strings.LastIndexAny(code, "_.:/-")+1:] })
+	return lo.Uniq(codes)
 }
 
 // The punctuation around every interior word guarantees a token
@@ -154,11 +144,11 @@ func identifierMatch(code string) string {
 	}
 	words := strings.Fields(tail)
 	words = words[max(0, len(words)-64):]
-	for i, word := range words {
-		words[i] = `"` + word + `"`
-	}
+	mutable.Map(words, quoteToken)
 	return strings.Join(words, " AND ") + "*"
 }
+
+func quoteToken(word string) string { return `"` + word + `"` }
 
 // SQLite's unicode61 splits on punctuation but treats a Han sentence as
 // a single token. Supply overlapping bigrams, retaining single characters
@@ -168,9 +158,7 @@ func terms(text string, query bool) string {
 		return strings.Join(tokenize(text, false), " ")
 	}
 	words := queryWords(text)
-	for i, word := range words {
-		words[i] = `"` + word + `"`
-	}
+	mutable.Map(words, quoteToken)
 	for _, suffix := range identifierSuffixes(text) {
 		words = append(words, `"`+suffix+`"*`)
 	}
@@ -184,7 +172,7 @@ func tokenize(text string, query bool) []string {
 			chunks = append(chunks, word)
 		}
 	}
-	for _, word := range strings.FieldsFunc(strings.ToLower(text), separator) {
+	for word := range strings.FieldsFuncSeq(strings.ToLower(text), separator) {
 		splitTerms(word, query, emit)
 	}
 	return chunks
@@ -200,12 +188,7 @@ func queryWords(text string) []string {
 type localTerms map[string]uint64
 
 func rankTerms(text string) localTerms {
-	words := queryWords(text)
-	targets := make(localTerms, len(words))
-	for i, word := range words {
-		targets[word] = uint64(1) << i
-	}
-	return targets
+	return lo.AssociateI(queryWords(text), func(word string, i int) (string, uint64) { return word, 1 << i })
 }
 
 func (terms localTerms) count(text string) int {
@@ -228,23 +211,22 @@ func eastAsian(r rune) bool {
 	return unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) || unicode.Is(unicode.Katakana, r)
 }
 func splitTerms(word string, query bool, emit func(string)) {
-	start := 0
-	var prev rune
+	start, prev := 0, -1
 	for i, r := range word {
-		if eastAsian(r) {
-			emit(word[start:i])
-			if prev != 0 {
-				emit(string([]rune{prev, r}))
-			}
-			start = i + utf8.RuneLen(r)
-			next, _ := utf8.DecodeRuneInString(word[start:])
-			if !query || prev == 0 && !eastAsian(next) {
-				emit(string(r))
-			}
-			prev = r
+		if !eastAsian(r) {
+			prev = -1
 			continue
 		}
-		prev = 0
+		emit(word[start:i])
+		start = i + utf8.RuneLen(r)
+		if prev >= 0 {
+			emit(word[prev:start])
+		}
+		next, _ := utf8.DecodeRuneInString(word[start:])
+		if !query || prev < 0 && !eastAsian(next) {
+			emit(word[i:start])
+		}
+		prev = i
 	}
 	emit(word[start:])
 }

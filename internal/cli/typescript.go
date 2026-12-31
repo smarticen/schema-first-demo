@@ -72,10 +72,6 @@ func copyEmbeddedOnce(src, dest string) error {
 	if err != nil {
 		return err
 	}
-	switch src {
-	case "typescript/buf.yaml", "typescript/" + tsPlan, "kratos-layout/buf.yaml", "kratos-layout/buf.gen.yaml":
-		raw = stockBufPlan(filepath.Dir(dest), raw)
-	}
 	if err = os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 		return err
 	}
@@ -271,10 +267,8 @@ func configureTSPlugin(p map[string]any, web, exe, overrides string, excluded []
 		opts := pluginOptions(p["opt"])
 		switch cmd[2] {
 		case "typescript":
-			for i, v := range opts {
-				if v == "dir=.sf/templates" {
-					opts[i] = "dir=" + filepath.ToSlash(overrides)
-				}
+			if overrides != "" && !hasPluginOption(opts, "dir") {
+				opts = append(opts, "dir="+filepath.ToSlash(overrides))
 			}
 			if node {
 				opts = append(opts, "server=true")

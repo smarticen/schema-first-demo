@@ -8,7 +8,6 @@ import (
 	"time"
 
 	ops "example.com/wiki/gen/operations"
-	queries "example.com/wiki/internal/queries"
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 
 	"example.com/wiki/app/internal/document"
@@ -29,7 +28,7 @@ type draft struct {
 }
 
 func bodyDigest(title string, lines []document.Line) string {
-	return digest(string(definitionJSON([]any{title, lines})))
+	return digestJSON([]any{title, lines})
 }
 
 func (data *State) documentRevision(ctx context.Context, key realtime.Key) (draft, string, error) {
@@ -149,7 +148,7 @@ func (data *State) completeDraft(ctx context.Context, d draft, basis *caseBasis)
 	// A restoration after a later commit is a new observation. The Yjs
 	// checkpoint is not a revision ID, and neither are the comments.
 	fingerprint := bodyDigest(d.title, d.lines)
-	snap.Cursor = digest(string(definitionJSON([]any{previous, fingerprint, attrs})))
+	snap.Cursor = digestJSON([]any{previous, fingerprint, attrs})
 	if err = data.saveOriginal(ctx, snap, previous); err != nil {
 		return "", err
 	}
@@ -160,24 +159,10 @@ func (data *State) saveOriginal(ctx context.Context, snap Snapshot, previous str
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	var err error
 	if previous == "" {
-		err = data.Q(ctx).InsertLibrarySource(ctx, queries.InsertLibrarySourceParams{
-			ID:         snap.ID,
-			SpaceID:    snap.Space,
-			Name:       snap.Name,
-			SourceType: snap.SourceType,
-			Config:     "{}",
-			SyncCursor: snap.Cursor,
-			CreatedAt:  now,
-			UpdatedAt:  now,
-		})
+		err = snap.createSource(ctx, data.Q(ctx), "{}", now)
 	} else {
-		err = data.Q(ctx).SaveDocumentCursor(ctx, queries.SaveDocumentCursorParams{
-			Name:       snap.Name,
-			SyncCursor: snap.Cursor,
-			UpdatedAt:  now,
-			ID:         snap.ID,
-			SpaceID:    snap.Space,
-		})
+		err = ops.SpaceID(snap.Space).ID(snap.ID).
+			Name(snap.Name).SyncCursor(snap.Cursor).UpdatedAt(now).SaveDocumentCursor(ctx, data.Q(ctx))
 	}
 	if err != nil {
 		return err
@@ -185,7 +170,7 @@ func (data *State) saveOriginal(ctx context.Context, snap Snapshot, previous str
 	if err = data.Save(ctx, snap); err != nil {
 		return err
 	}
-	if err = invalidateRevision(ctx, data.Q(ctx), ops.SpaceID(snap.Space), ops.SourceID(snap.ID), snap.Cursor); err != nil {
+	if err = ops.SpaceID(snap.Space).SourceID(snap.ID).MarkOutdated(ctx, data.Q(ctx), snap.Cursor); err != nil {
 		return err
 	}
 	return data.invalidateCopies(ctx, snap)

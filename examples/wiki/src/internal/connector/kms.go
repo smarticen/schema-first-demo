@@ -31,59 +31,6 @@ type confluenceBatch struct {
 	Links              struct{ Next string } `json:"_links"`
 }
 
-type traversal struct {
-	known       map[string]string
-	emit        Sink
-	seen        map[string]bool
-	limit       int
-	blocked     map[string]bool
-	attachments map[string][]string
-}
-
-func (t traversal) add(id string) error {
-	if id == "" || t.seen[id] || len(t.seen) >= t.limit {
-		return ErrIncomplete
-	}
-	t.seen[id] = true
-	return nil
-}
-
-// Denial of a continuation does not establish that the entire root
-// disappeared. Suspend only what the provider has not confirmed.
-func (t traversal) inventoryError(err error) error {
-	if !errors.Is(err, ErrLost) || len(t.seen) == 0 {
-		return err
-	}
-	if t.emit.SuspendMissing != nil {
-		if err = t.emit.SuspendMissing(t.seen); err != nil {
-			return err
-		}
-	}
-	return ErrIncomplete
-}
-
-func (c *client) traversal(known map[string]string, emit Sink) traversal {
-	return traversal{known: known, emit: emit, limit: c.limit, seen: map[string]bool{}, blocked: map[string]bool{}}
-}
-
-func (t traversal) complete(err error) error {
-	if err == nil && len(t.blocked) != 0 {
-		return ErrIncomplete
-	}
-	return err
-}
-
-func (t traversal) suspend(parent string) error {
-	if t.blocked[parent] {
-		return nil
-	}
-	t.blocked[parent] = true
-	if t.emit.Suspend != nil {
-		return t.emit.Suspend(parent)
-	}
-	return nil
-}
-
 func (c *kms) Walk(ctx context.Context, known map[string]string, emit Sink) error {
 	t := c.traversal(known, emit)
 	return t.complete(c.walk(ctx, t))
@@ -101,20 +48,8 @@ func (c *kms) walk(ctx context.Context, t traversal) error {
 	if json.Unmarshal(data, &root) != nil || root.ID != c.parent {
 		return ErrIncomplete
 	}
-	if err = c.page(ctx, t, root, ""); err != nil {
-		return err
-	}
-	return c.descendants(ctx, t, c.parent)
-}
-
-func (c *kms) descendants(ctx context.Context, t traversal, id string) error {
-	key := "page:" + id
-	if t.blocked[key] {
-		return nil
-	}
-	uri := "/" + id + "/child/page?type=page"
-	err := c.pages(ctx, t, uri, key)
-	return t.collectionResult(key, err)
+	root.Ancestors = nil
+	return c.page(ctx, t, root, t.metadata(root, "page", ""))
 }
 
 // A denied collection only suspends its parent, never its siblings.
@@ -126,136 +61,90 @@ func (t traversal) collectionResult(key string, err error) error {
 }
 
 func (c *kms) pages(ctx context.Context, t traversal, uri, parent string) error {
-	return c.list(ctx, t, uri+"&expand=version,ancestors,body.view", "page", parent, func(v confluenceEntry) error {
-		for _, ancestor := range v.Ancestors {
-			if t.blocked["page:"+ancestor.ID] {
-				return t.suspend("page:" + v.ID)
+	return c.list(ctx, t, uri+"&expand=version,ancestors,body.view", "page", parent)
+}
+
+func (c *kms) list(ctx context.Context, t traversal, uri, kind, parent string) error {
+	route := c.link("rest/api/content" + uri + "&limit=50&start=")
+	return paginate(ctx, func(start int) ([]confluenceEntry, int, bool, error) {
+		// Checkpoint a complete page even when t.add reaches the limit partway through it.
+		if start > c.limit {
+			return nil, 0, false, ErrIncomplete
+		}
+		raw, err := c.get(ctx, route+strconv.Itoa(start), false)
+		if err != nil {
+			return nil, 0, false, err
+		}
+		var page confluenceBatch
+		if json.Unmarshal(raw, &page) != nil || page.Start != start || len(page.Results) > c.limit {
+			return nil, 0, false, ErrIncomplete
+		}
+		count := len(page.Results)
+		more := page.Links.Next != "" || page.Limit > 0 && count >= page.Limit
+		return page.Results, start + count, more, nil
+	}, func(rows []confluenceEntry) error {
+		describe := func(v confluenceEntry) Item { return t.metadata(v, kind, parent) }
+		return visitPage(ctx, t, rows, describe, func(v confluenceEntry, item Item) error {
+			if kind == "attachment" {
+				return c.attachment(ctx, t, v, item)
 			}
-		}
-		if err := c.page(ctx, t, v, v.container(parent)); err != nil {
-			return err
-		}
-		if c.parent != "" {
-			return c.descendants(ctx, t, v.ID)
-		}
-		return nil
+			for _, ancestor := range v.Ancestors {
+				if t.blocked["page:"+ancestor.ID] {
+					return t.suspend(item.Key)
+				}
+			}
+			return c.page(ctx, t, v, item)
+		})
 	})
 }
 
-func (v confluenceEntry) container(parent string) string {
-	if n := len(v.Ancestors); n > 0 && parent == "" {
-		return "page:" + v.Ancestors[n-1].ID
-	}
-	return parent
-}
-
-func (c *kms) batch(ctx context.Context, uri string, start int) (confluenceBatch, error) {
-	var page confluenceBatch
-	u := c.link("rest/api/content" + uri + "&limit=50&start=" + strconv.Itoa(start))
-	raw, err := c.get(ctx, u, false)
-	if err != nil {
-		return page, err
-	}
-	if json.Unmarshal(raw, &page) != nil || page.Results == nil || page.Start != start || len(page.Results) > c.limit {
-		return page, ErrIncomplete
-	}
-	return page, nil
-}
-
-func (c *kms) list(ctx context.Context, t traversal, uri, kind, parent string, each func(confluenceEntry) error) error {
-	for start := 0; start <= c.limit; {
-		page, err := c.batch(ctx, uri, start)
-		if err != nil {
-			return err
-		}
-		if err = t.stage(page.Results, kind, parent); err != nil {
-			return err
-		}
-		for _, v := range page.Results {
-			if err = each(v); err != nil {
-				return err
-			}
-		}
-		if page.Links.Next == "" && (page.Limit < 1 || len(page.Results) < page.Limit) {
-			return nil
-		}
-		if len(page.Results) == 0 {
-			return ErrIncomplete
-		}
-		start += len(page.Results)
-	}
-	return ErrIncomplete
-}
-
-func (t traversal) stage(rows []confluenceEntry, kind, parent string) error {
-	if t.emit.ObservePage == nil {
-		return nil
-	}
-	items := make([]Item, 0, len(rows))
-	for _, v := range rows {
-		item, err := t.metadata(v, kind, v.container(parent))
-		if err != nil {
-			return err
-		}
-		if kind == "page" && v.Body.View.Value != nil {
-			item.Body = []byte(*v.Body.View.Value)
-		}
-		items = append(items, item)
-	}
-	return t.emit.ObservePage(items)
-}
-
-func (t traversal) metadata(v confluenceEntry, kind, parent string) (Item, error) {
-	item := Item{Key: kind + ":" + v.ID, Container: parent, Kind: kind, Title: v.Title, Filename: v.Title}
+func (t traversal) metadata(v confluenceEntry, kind, parent string) Item {
 	if !objectKey.MatchString(v.ID) || v.Title == "" {
-		return item, ErrIncomplete
+		return Item{}
 	}
-	if v.Version.Number > 0 {
-		item.Revision = revision(strconv.Itoa(v.Version.Number), parent, v.Title)
-		item.Ordinal = int64(v.Version.Number)
+	if n := len(v.Ancestors); n > 0 && parent == "" && kind == "page" {
+		parent = "page:" + v.Ancestors[n-1].ID
+	}
+	item := Item{Key: kind + ":" + v.ID, Container: parent, Kind: kind, Title: v.Title, Filename: v.Title}
+	if version := v.Version.Number; version > 0 {
+		item.Revision = revision(strconv.Itoa(version), parent, v.Title)
+		item.Ordinal = int64(version)
 		item.Unchanged = t.known[item.Key] == item.Revision
 	}
-	return item, nil
-}
-
-func (c *kms) remoteItem(t traversal, v confluenceEntry, kind, parent string) (Item, error) {
-	item, err := t.metadata(v, kind, parent)
-	if err != nil {
-		return item, err
+	if kind == "page" && v.Body.View.Value != nil {
+		item.Body = []byte(*v.Body.View.Value)
 	}
-	return item, t.add(item.Key)
+	return item
 }
 
-func (c *kms) page(ctx context.Context, t traversal, v confluenceEntry, parent string) error {
-	item, err := c.remoteItem(t, v, "page", parent)
-	if err != nil {
+func (c *kms) page(ctx context.Context, t traversal, v confluenceEntry, item Item) error {
+	if err := t.add(item.Key); err != nil {
 		return err
 	}
 	item.Origin = c.link("pages/viewpage.action?pageId=" + v.ID)
 	item.Filename = v.ID + ".html"
-	if v.Body.View.Value != nil {
-		item.Body = []byte(*v.Body.View.Value)
-	} else if !item.Unchanged {
+	if v.Body.View.Value == nil && !item.Unchanged {
 		item.Issue = ErrIncomplete
 	}
-	if err = c.deliver(ctx, item, t.known, t.emit); err != nil {
+	if err := c.deliver(ctx, item, t.known, t.emit); err != nil {
 		return err
 	}
-	err = c.list(ctx, t, "/"+v.ID+"/child/attachment?expand=version", "attachment", item.Key, func(a confluenceEntry) error {
-		return c.attachment(ctx, t, a, item.Key)
-	})
-	return t.collectionResult(item.Key, err)
+	uri := "/" + v.ID + "/child/"
+	err := c.list(ctx, t, uri+"attachment?expand=version", "attachment", item.Key)
+	if err = t.collectionResult(item.Key, err); err != nil || c.parent == "" || t.blocked[item.Key] {
+		return err
+	}
+	return t.collectionResult(item.Key, c.pages(ctx, t, uri+"page?type=page", item.Key))
 }
 
-func (c *kms) attachment(ctx context.Context, t traversal, a confluenceEntry, parent string) error {
-	item, err := c.remoteItem(t, a, "attachment", parent)
-	if err != nil {
+func (c *kms) attachment(ctx context.Context, t traversal, a confluenceEntry, item Item) error {
+	if err := t.add(item.Key); err != nil {
 		return err
 	}
 	if item.Unchanged {
 		return t.emit.Accept(item)
 	}
-	if err = t.emit.discover(item); err != nil {
+	if err := t.emit.discover(item); err != nil {
 		return err
 	}
 	if !ingest.Supported(item.Filename) {

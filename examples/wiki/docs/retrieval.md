@@ -1,4 +1,4 @@
-# 全文检索与中文图文向量
+# 全文检索与本地图文向量
 
 Wiki [选择 SQLite 或 PostgreSQL](../README.md#选择数据库) 保存原文、发布记录、权限、证据、全文索引和向量。默认使用 SQLite FTS5 和图片相似度。选择 PostgreSQL 后，全文检索使用同一业务库的 GIN 索引。跨模态检索还需配置受信任的图文编码器。编码器只返回向量，应用在本地计算余弦相似度并核对证据。以下命令从 `examples/wiki` 运行，首次构建流程见 [README](../README.md)。
 
@@ -16,59 +16,46 @@ Wiki [选择 SQLite 或 PostgreSQL](../README.md#选择数据库) 保存原文�
 
 单段多个步骤时，Markdown 图片有行号，HTML 中的图片只有在图注可唯一对应一行时才确定该行。不清楚属于哪一步的图片可随原件预览，不推荐到具体步骤。仅由图片命中的原文不能替同段其他步骤加分。引用中的 `id@version#anchor` 均须与下载对象相符。同一内容挂到两处仍需分别授权，公开图片链接无法访问图注、其他图片或文档版面。
 
-同一批内，原文和 Wiki 可以引用完全相同的 PNG 帧。参考服务只在当前请求内复用相同输入的视觉编码，每次出现仍按原先的位置和次数参与计算。每批最多 8 个输入、每项最多 24 帧，复用表至多保留 192 条 512 维向量，不跨请求存储。挂载顺序、图注、上下文和正文的计算仍彼此独立。
-
 [建库脚本](../schema/sql/migrations/001_wiki/)定义证据反向索引和逐图向量表。来源变化后按完整证据组判断哪些条目仍能交付，检索排除受影响页的旧标题和联合向量。独立证据仍完整的条目由本地全文索引补充，交付前重新核对原文和引用。重建索引时保留原文及历史修订。
 
-## 2. 准备本地中文编码器
+## 2. 在本机运行 EmbeddingGemma 2 与 Google LiteRT-LM
 
-[参考服务](../retrieval/clip/server.py)使用 ONNX Runtime CPU 和本地 Chinese-CLIP ViT-B/16。锁文件面向 Linux x86-64 和 Python 3.12。仓库不含模型或词表，启动和查询均不会下载它们。
+不启用模型时，`task dev` 仍使用本地全文检索和图片相似度。需要中英文和图文召回时，可以选择 [Google EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2) 的 440M 图文版。[RetrievalService](../proto/api/retrieval/v1/retrieval.proto) 通过 [Effect 契约](../../../docs/effects.md)声明 `needs: { embeddings: true }`，生成的处理器调用本机 LiteRT-LM。
 
-使用已获授权的一套中文权重。可以按 [OFA-Sys 官方项目](https://github.com/OFA-Sys/Chinese-CLIP) 的部署环境，运行[官方转换程序](https://github.com/OFA-Sys/Chinese-CLIP/blob/31863c707501bf1605d36842f43deb78793dbc5d/cn_clip/deploy/pytorch_to_onnx.py)导出。例如，在已安装官方转换依赖的 Chinese-CLIP 项目中，`WEIGHTS` 指向已创建的绝对目录，`CHECKPOINT` 指向可信的原始权重。
-
-```sh
-export PYTHONPATH="$PWD:$PWD/cn_clip${PYTHONPATH:+:$PYTHONPATH}"
-python cn_clip/deploy/pytorch_to_onnx.py --model-arch ViT-B-16 --context-length 52 \
-  --pytorch-ckpt-path "$CHECKPOINT" --convert-text --convert-vision \
-  --save-onnx-path "$WEIGHTS/vit-b-16"
-cp cn_clip/clip/vocab.txt "$WEIGHTS/vocab.txt"
-```
-
-参考服务读取包含内嵌参数的两个 FP32 单文件和对应的 WordPiece 词表。自有导出由可信构建端生成并审核 `SHA256SUMS`，每行包含完整 SHA-256 和下表中的文件名。将清单保存在部署者可控的位置，通过 `--manifest /path/to/SHA256SUMS` 同时传给 `weights.py` 和 `server.py`。不要仅凭未验证下载物自行生成的摘要信任该下载。
-
-本地验收使用 [Filmroll 发布的 ONNX 导出](https://github.com/seanyao/filmroll-models/releases/tag/models-v1) 和 [OFA-Sys 词表](https://github.com/OFA-Sys/Chinese-CLIP/blob/31863c707501bf1605d36842f43deb78793dbc5d/cn_clip/clip/vocab.txt)。该组文件采用下列内置校验值，无需额外清单。OFA-Sys 仓库声明 [MIT 许可](https://github.com/OFA-Sys/Chinese-CLIP/blob/31863c707501bf1605d36842f43deb78793dbc5d/MIT-LICENSE.txt)，第三方导出仓库未单列权重许可。部署者应核对模型、词表和导出的使用及分发授权。校验值只能确认文件一致性。
-
-| 文件 | SHA-256 |
-| --- | --- |
-| `vit-b-16.img.fp32.onnx` | `2fa65b2a5e3f5c7c16a26a88d361f7ae42545e233cf53121c1bc81a1055b301f` |
-| `vit-b-16.txt.fp32.onnx` | `f466b51afffbc8a5677deb7013b512179b13494f0d595b17f519e87fa690ef3d` |
-| `vocab.txt` | `45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c` |
-
-在 Wiki 项目的 `retrieval/clip` 下使用 uv。示例把三份文件放到已忽略的 `weights/` 目录。
+在 Linux x86-64 上准备好 Task、uv、curl 和 sha256sum。首次执行 `model:serve` 会用 uv 获取 Python 3.12、[LiteRT-LM 0.21.0](https://pypi.org/project/litert-lm/0.21.0/) 及其依赖，用 curl 下载约 370 MiB 的[固定版图文权重](https://huggingface.co/litert-community/embeddinggemma-2-text-vision-440m-litert-lm/tree/538e6574db281b4fe17993a3212f10c73bd678c6)。[生成的任务模板](../../../templates/codegen/models/embeddinggemma2.yml.tmpl)在导入前和每次启动前检查 SHA-256。损坏文件不会被自动覆盖。常规生成、构建和查询均不会下载模型。
 
 ```sh
-cd retrieval/clip
-uv sync --frozen --no-install-project --python 3.12
-.venv/bin/python weights.py
-.venv/bin/python server.py --threads 2 --port 8765
+# 终端一，在 examples/wiki 下
+task generate
+task model:serve
 ```
-
-运行 `.venv/bin/python -m unittest -v test_server` 可先检查协议、图片输入与本机校验逻辑，测试无需权重。
-
-服务只监听回环地址，两路模型预热成功后 `GET /health` 才会返回模型标识和 512 维信息。另开终端，在 Wiki 目录运行以下命令。用实际健康检查的标识配置模型，避免跨权重复用向量。
 
 ```sh
-curl -fsS http://127.0.0.1:8765/health
-export WIKI_EMBED_URL=http://127.0.0.1:8765/embed
-export WIKI_EMBED_MODEL=cn-clip-b16-v1-1e714f39979de72da95299fb
-task dev
+# 终端二，也在 examples/wiki 下
+curl -fsS http://127.0.0.1:9379/v1/models
+task dev:gemma
 ```
 
-服务先将关键帧等比补白到 224×224，保留截图四周，再在统一向量空间内归一化并平均同一条目的代表帧。图文输入按视觉与文本 3∶1 合并并归一化，纯文本和纯图各自编码。文本投影使用前 50 个 WordPiece 和两个边界标记，超长内容仍保留原文和全文检索。模型预处理副本不会替换动画原件。阈值 `WIKI_EMBED_THRESHOLD` 接受 (0, 1] 内的余弦相似度，默认 0.25。上线前使用目标产品的问句、真实截图、动图和相似负例分别校准。模型、词表、预处理或融合算法变化均需要新的模型标识和重建。
+模型放在独立的 `SF_LITERT_HOME`，默认为 `${XDG_CACHE_HOME:-$HOME/.cache}/sf-litert-lm`。自定义端口时，在两个终端设置相同的 `SF_LITERT_PORT`。单独部署时，同时设置 `WIKI_EMBED_MODEL` 与 `WIKI_EMBED_URL` 才会启用模型。只允许受信任的 HTTP 或 HTTPS 端点，路径必须以 `/v1/embeddings` 结尾，不能包含用户信息、查询参数或片段。
+
+```sh
+export WIKI_EMBED_MODEL=eg2-tv-440m-92dcbea1-v1
+export WIKI_EMBED_URL=http://127.0.0.1:9379/v1/embeddings
+export WIKI_EMBED_QUERY_TIMEOUT=45s
+export WIKI_EMBED_BATCH_TIMEOUT=4m
+```
+
+这个版本把文字、图片或动画代表帧映射到同一 768 维空间。音频未接入。驱动采用 [LiteRT-LM 的多模态请求格式](https://github.com/google-ai-edge/LiteRT-LM/blob/v0.21.0/python/litert_lm_cli/commands/serve/openai_embeddings.py)，外层按样本分批，每个内层数组把一段文字与其图片放在一起编码。文档、搜索和相似度分别使用 `title: none | text: `、`task: search result | query: `、`task: sentence similarity | query: ` 前缀。应用校验返回的模型名、样本索引、数量与向量维度，只接受最多 4096 维的有限非零向量，归一化后按样本索引还原顺序。索引键加上 `litert-lm/eg2-v1/` 前缀，隔离不同版本的向量。更换权重、提示或预处理时也要换标识，等待后台重建。
+
+只在可信的隔离环境中运行推理服务。模板只绑定回环地址，并丢弃服务的标准输出和错误输出，避免断连错误记录正文或图片。应用端每批至多 8 个样本，每个样本至多 24 帧，只发送内联 PNG，拒绝本地路径、外部图片网址和端点重定向。不要把原生 CLI 服务公开给不受信任的客户端。CPU 处理多帧可能耗时数分钟，应按真实负载调整时限和并发。
+
+`WIKI_EMBED_THRESHOLD` 接受 (0, 1] 内的余弦相似度，默认 0.25。上线前使用目标产品的问句、真实截图、动图和相似负例分别校准。
 
 较慢的 CPU 部署可设置 `WIKI_EMBED_QUERY_TIMEOUT` 和 `WIKI_EMBED_BATCH_TIMEOUT`，分别限制用户查询和单批后台模型调用。两者使用 Go 时间格式，默认 `10s`、`1m`，接受不超过 `10m` 的正数。前台最多再花 5 秒追赶索引，仍受 HTTP / gRPC 请求的总时限约束。
 
 ## 3. 运行、降级与恢复
+
+通过 `POST /v1/retrieval/search` 验收时，用已登录的浏览器或已有检索授权的客户端。普通 `application/json` 按 Go 标签读取 `space_id`、`top_k`，结果字段为 `retrieval_mode`。采用 OpenAPI 中的 `spaceId`、`topK` 和 `retrievalMode` 时，把 `Content-Type` 与 `Accept` 均设为 `application/protojson`。空间字段必须传入当前成员有权访问的空间。
 
 - 原文分片和全文索引在同一事务中更新，正文检索无需等待 Wiki 编译或图文编码。后台任务补算向量。编码器不可用时仍可使用全文和图片相似度。
 - 检索在应用库内核对授权、修订、撤回状态和适用条件，分别对 Wiki 与原文候选进行排序。用已有图片查询时还会核对该资产的当前修订。交付前复查权限、输入与发布状态。
@@ -79,24 +66,40 @@ task dev
 | `fts5` / `postgresql` | SQLite / PostgreSQL 全文检索 |
 | `image-similarity` | 本机图片相似度信号，可以与原生模型并用 |
 | `multimodal-rrf` | 使用统一向量空间的语义信号参与融合排序 |
-| `encoder-offline` / `encoder-mismatch` | 模型地址与名称未配齐、模型不可用、响应无效或维度不兼容，本次禁用该语义信号 |
+| `encoder-offline` / `encoder-mismatch` | 配置不完整、模型不可用、初次建索引未在等待时间内产出向量、响应无效或维度不兼容，本次禁用该语义信号 |
 | `partial` | 编码仍在追赶，当前可用向量可能未覆盖所有分片 |
 | `fact` | 仅做结构化事实判定，不调用向量模型 |
 
-其他部署可实现相同的 HTTP 接口。`POST` 请求包含 `model` 和按顺序排列的 `inputs` 数组。每项提供 `text` 和可选的 `images`，图片为 `data:image/png;base64,...` 内联帧。响应 `vectors` 是顺序相同、维度固定、非零且有限的向量数组，最多 4096 维。服务端应拒绝未知模型标识。
-
 ## 4. 验收检索与编码器
 
-以下命令默认使用临时 SQLite。若要验证 PostgreSQL，在运行测试前按[选择数据库](../README.md#选择数据库)设置 `WIKI_TEST_DATABASE_URL`。真实模型测试需要先按第 2 节启动参考服务，并将模型标识替换为健康检查返回的值。未配置测试服务时，依赖模型的测试会跳过。
+以下命令默认使用临时 SQLite。若要验证 PostgreSQL，在运行测试前按[选择数据库](../README.md#选择数据库)设置 `WIKI_TEST_DATABASE_URL`。以下用例用本地数据和模拟的 LiteRT-LM 服务验证协议、权限和降级，无需模型权重。
 
 ```sh
-go -C src test -count=1 -p 2 -v ./integration -run '^Test(SearchLifecycle|CurrentLexicalTerms|OfflineEncoder|NativeMultiAttachment|MixedPageIndependentRecall|IdentifierRecall|JointImageRetrieval|MediaAttachmentsNeedUniqueSteps|SemanticMediaOrderAndRemoval|VersionedFilePreview|WithdrawalDuringEncoding|WithdrawalOfQueryAsset|SearchStopsAfterSessionLogout)$'
-export WIKI_TEST_CLIP_URL=http://127.0.0.1:8765/embed
-export WIKI_TEST_CLIP_MODEL=cn-clip-b16-v1-1e714f39979de72da95299fb
-go -C src test -count=1 -p 1 -v ./integration -run 'NativeCLIP$'
+go -C src test -count=1 -p 2 -v ./integration -run '^Test(SearchLifecycle|CurrentLexicalTerms|OfflineEncoder|BackgroundIndexDrainsBacklogAfterRetry|MixedPageIndependentRecall|IdentifierRecall|JointImageRetrieval|MediaAttachmentsNeedUniqueSteps|SemanticMediaOrderAndRemoval|VersionedFilePreview|WithdrawalDuringEncoding|WithdrawalOfQueryAsset|SearchStopsAfterSessionLogout)$'
 ```
 
-`TestIdentifierRecall` 检查报错码与相邻字符的匹配边界。`TestWithdrawalDuringEncoding` 和 `TestWithdrawalOfQueryAsset` 覆盖编码期间的撤回。`TestSearchStopsAfterSessionLogout` 检查会话注销后的搜索、交付和下载权限。`TestNativeCLIP` 用中文描述、图片和图文联合输入查找截图与 GIF。其他真实模型用例检查语义路由和章节归属，实际召回率仍需在目标业务样本上评估。
+`TestIdentifierRecall` 检查报错码与相邻字符的匹配边界。`TestWithdrawalDuringEncoding` 和 `TestWithdrawalOfQueryAsset` 覆盖编码期间的撤回。`TestSearchStopsAfterSessionLogout` 检查会话注销后的搜索、交付和下载权限。
+
+### 用真实的 EmbeddingGemma 2 验收
+
+按第 2 节启动服务后，在测试终端显式设置 `WIKI_TEST_LITERT_URL`。使用自定义模型标识时设置 `WIKI_TEST_LITERT_MODEL`。未配置测试端点时，依赖模型的测试会跳过。测试不会读取应用部署端点。
+
+```sh
+export WIKI_TEST_LITERT_URL=http://127.0.0.1:9379/v1/embeddings
+go -C src test -count=1 -timeout=30m -v -run '^TestNativeEmbeddingGemma2$' ./integration
+go -C src test -run '^$' -bench '^BenchmarkEmbeddingRetrieval$' \
+  -benchtime=1x -count=3 -timeout=45m ./integration
+```
+
+`TestNativeEmbeddingGemma2` 用中文描述、图片和图文联合输入查找截图与 GIF，并验证多附件证据定位、语义归类和段落归位。另有[固定对照集](../src/integration/embedding_bench_test.go)，在六条中文知识和两张几何图中取向量相似度第一名。每组先预热，然后编码 8 项候选，再分两批查询共 16 次。该测试隔离向量信号，不含全文检索、图片哈希、授权和融合排序。
+
+### EmbeddingGemma 2 图文 440M 实测结果
+
+| 中文改写 | 英文查中文 | 中英文查图形 | 合计首位命中 | 编码 8 项候选 | 两批共 16 个查询及打分 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 5/6 | 6/6 | 4/4 | 15/16 | 10.99 s | 3.38 s |
+
+测试环境为 Linux x86-64、Xeon Platinum 8370C，Go 基准使用 `GOMAXPROCS=2`。三轮首位命中数一致，耗时取各项中位数。批量耗时会随机器负载变化，不能代表单次交互延迟。合成小样本的命中率也不能直接外推到实际知识库。
 
 ## 5. 独立复测目录、检索和演进预览的开销
 
@@ -113,7 +116,7 @@ go -C src test -p 1 ./integration -run '^$' \
 
 独立 SQL 对照在同一空间使用 10,000 个主题，每个主题各有一行 Wiki 和一行原文，共 20,000 个分片。正文都含 `common`、`err` 和 `demo`，每个主题有一个独有的编号，正文示例为 `common lookupitem00002 ERR_DEMO_item00002`。查询 `ERR_DEMO_item00002` 时，原先对 `err`、`demo` 和 `item00002` 取并集会返回全部 20,000 行。当前 SQLite 必需词段及词序初筛返回 2 行，分别是这一主题的原文和 Wiki。查询公共词 `common` 仍然可召回全部分片。
 
-这两个数字只表示这组固定数据中进入后续处理的词法候选数，不能推出普遍加速倍数或召回率。真实 512 维中文模型的图文验收见第 4 节，未把这 20,000 行作为真实模型吞吐样本。
+这两个数字只表示这组固定数据中进入后续处理的词法候选数，不能推出普遍加速倍数或召回率。真实图文模型的验收见第 4 节，未把这 20,000 行作为真实模型吞吐样本。
 
 ### 规模边界
 

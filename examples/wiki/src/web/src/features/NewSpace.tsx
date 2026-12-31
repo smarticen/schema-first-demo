@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation } from "@connectrpc/connect-query";
 import { Tabs } from "radix-ui";
 import type { MetaSchema } from "@gen/metaschema/v1/metaschema_pb";
-import { starterTemplates as templates } from "../data/starterTemplates";
+import { starterTemplates as templates } from "@gen/wiki/starters";
 import { Published } from "./BlueprintFields";
 import "../styles/new-space.css";
 import { SpaceForm } from "@gen/pages/Space";
@@ -15,7 +15,9 @@ import { useViewDelivery } from "../app/useViewDelivery";
 function TemplatePages({ pages }: { pages: readonly MetaSchema[] }) {
   if (!pages[0])
     return (
-      <p className="empty-template">从空白页开始，创建后再添加页面类型。</p>
+      <p className="self-center text-center text-quiet">
+        从空白页开始，创建后再添加页面类型。
+      </p>
     );
   return (
     <Tabs.Root className="template-pages" defaultValue={pages[0].schemaKey}>

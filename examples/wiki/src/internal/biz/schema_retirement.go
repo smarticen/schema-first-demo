@@ -1,13 +1,28 @@
 package biz
 
 import (
-	"context"
 	"maps"
 	"slices"
 
-	gen "example.com/wiki/internal/biz"
-	queries "example.com/wiki/internal/queries"
+	"github.com/samber/lo"
 )
+
+func localIdentities(t *blueprint) [][3]string {
+	keys := make([][3]string, 0, len(t.Properties)+len(t.Blocks))
+	for _, f := range t.Properties {
+		keys = append(keys, [3]string{t.Id, "property", f.Key})
+	}
+	for _, b := range t.Blocks {
+		keys = append(keys, [3]string{t.Id, "section", b.Key})
+	}
+	return keys
+}
+
+func (types definitions) criteriaKeys() [][3]string {
+	return lo.FlatMap(slices.Sorted(maps.Keys(types)), func(id string, _ int) [][3]string {
+		return criteriaIdentities(types[id])
+	})
+}
 
 // A question belongs to the space. A branch/member belongs to its full owner
 // path. The existing retired_keys ledger also covers these namespaces. Tuple
@@ -15,56 +30,21 @@ import (
 func criteriaIdentities(t *blueprint) [][3]string {
 	var identities [][3]string
 	add := func(kind string, path ...string) {
-		identities = append(identities, [3]string{"@space", kind, string(definitionJSON(path))})
+		identities = append(identities, [3]string{"@space", kind, definitionText(path)})
 	}
-	for _, q := range t.Questions {
-		if q != nil {
-			add("question", q.Id)
-		}
+	for _, q := range lo.Compact(t.Questions) {
+		add("question", q.Id)
 	}
-	for _, set := range t.OrderedSets {
-		if set == nil {
-			continue
-		}
+	for _, set := range lo.Compact(t.OrderedSets) {
 		add("ordered_set", set.OwnerId, set.Id)
-		for _, b := range set.Branches {
-			if b == nil {
-				continue
-			}
+		for _, b := range lo.Compact(set.Branches) {
 			add("branch", set.OwnerId, set.Id, b.Id)
-			for _, m := range b.Members {
-				if m != nil {
-					add("member", set.OwnerId, set.Id, b.Id, m.Id)
-				}
+			for _, m := range lo.Compact(b.Members) {
+				add("member", set.OwnerId, set.Id, b.Id, m.Id)
 			}
 		}
 	}
 	return identities
-}
-
-func (e *evolution) persistRetiredCriteria(ctx context.Context, db gen.Statements, space string) error {
-	kept := map[[3]string]bool{}
-	for _, t := range e.queued {
-		for _, key := range criteriaIdentities(t) {
-			kept[key] = true
-		}
-	}
-	for _, id := range slices.Sorted(maps.Keys(e.published)) {
-		for _, key := range criteriaIdentities(e.published[id]) {
-			if kept[key] {
-				continue
-			}
-			if err := db.Q(ctx).MarkRetiredKey(ctx, queries.MarkRetiredKeyParams{
-				SpaceID:  space,
-				SchemaID: key[0],
-				Kind:     key[1],
-				ItemKey:  key[2],
-			}); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }
 
 // A missing row is never an instruction to archive. A failed read or a

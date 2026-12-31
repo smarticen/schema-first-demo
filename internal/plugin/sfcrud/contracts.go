@@ -61,13 +61,13 @@ func RenderContracts(r *codegen.ResourceSpec, override string, exists func(strin
 	if exists != nil && exists(service) {
 		return nil, fmt.Errorf("resource proto already exists: %s", service)
 	}
-	body, err := codegen.RenderTemplate(override, "resource.proto.tmpl", r)
+	body, err := codegen.RenderTemplate(override, "proto/resource.proto.tmpl", r)
 	if err != nil {
 		return nil, err
 	}
 	files := []Contract{{service, body}}
 	if exists == nil || !exists(reasons) {
-		body, err = codegen.RenderTemplate(override, "resource_error.proto.tmpl", r)
+		body, err = codegen.RenderTemplate(override, "proto/resource_error.proto.tmpl", r)
 		if err != nil {
 			return nil, err
 		}

@@ -1,0 +1,44 @@
+package biz
+
+import (
+	"context"
+	"errors"
+	{{- range .Packages}}
+	{{.PkgAlias}} "{{.PkgImportPath}}"
+	{{- end}}
+)
+
+type transactionHandlers interface {
+	{{- range .Methods}}
+	Apply{{.Name}}(context.Context, *{{.Input}}, *{{.Output}}) error
+	{{- end}}
+}
+
+// TransactionEffects supplies the selected RPCs to an embedding application.
+type TransactionEffects struct {
+	tx Transaction
+	app transactionHandlers
+}
+
+func BindTransactionEffects(tx Transaction, app transactionHandlers) TransactionEffects {
+	return TransactionEffects{tx: tx, app: app}
+}
+
+// Commit can fail after the application has populated the reply.
+func applyTransaction[I,O any](ctx context.Context, tx Transaction, req *I, apply func(context.Context,*I,*O) error) (*O,error) {
+	if err := ctx.Err(); err != nil { return nil, err }
+	if req == nil { return nil, errors.New("missing transaction request") }
+	out := new(O)
+	err := tx.InTx(ctx, func(ctx context.Context) error {
+		if err := apply(ctx, req, out); err != nil { return err }
+		return ctx.Err()
+	})
+	if err != nil { return nil, err }
+	return out, nil
+}
+{{range .Methods}}
+func (e TransactionEffects) {{.Name}}(ctx context.Context, req *{{.Input}}) (*{{.Output}}, error) {
+	if e.tx == nil || e.app == nil { return nil, ErrEffectUnavailable }
+	return applyTransaction(ctx,e.tx,req,e.app.Apply{{.Name}})
+}
+{{end}}

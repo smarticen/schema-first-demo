@@ -79,7 +79,7 @@ func renderGo(root string, cfg Config, api *descriptorpb.FileDescriptorSet, inpu
 	if err := renderGoLayout(root, cfg, plan.Resources, sqlInputs); err != nil {
 		return err
 	}
-	if err := renderGoBindings(root, cfg.GoModule, api, inputs); err != nil {
+	if err := renderGoBindings(root, cfg.GoModule, cfg.TemplateDir, api, inputs); err != nil {
 		return err
 	}
 	if cfg.Source != "" {
@@ -87,8 +87,7 @@ func renderGo(root string, cfg Config, api *descriptorpb.FileDescriptorSet, inpu
 			return err
 		}
 	} else {
-		inline := cfg.splitHandlers("", "service_noncrud.go.tmpl", "service.go.tmpl")
-		if err := plan.EmitWithStubs(inline, func(name string, body []byte) error {
+		if err := plan.Emit(cfg.splitHandlers(), func(name string, body []byte) error {
 			return writeFile(root, name, body)
 		}); err != nil {
 			return err
@@ -174,7 +173,7 @@ func goBindingInputs(module string, api *descriptorpb.FileDescriptorSet, inputs 
 	return local
 }
 
-func renderGoBindings(root, module string, api *descriptorpb.FileDescriptorSet, inputs []string) error {
+func renderGoBindings(root, module, overrideDir string, api *descriptorpb.FileDescriptorSet, inputs []string) error {
 	const relative = "paths=source_relative"
 	bind := func(name, prefix string, fds *descriptorpb.FileDescriptorSet, files []string, parameter string) error {
 		resp, err := runPlugin(name, &pluginpb.CodeGeneratorRequest{
@@ -207,7 +206,7 @@ func renderGoBindings(root, module string, api *descriptorpb.FileDescriptorSet, 
 	if err := sferrors.Generate(gen); err != nil {
 		return err
 	}
-	if err := sfpolicy.Generate(gen); err != nil {
+	if err := sfpolicy.Generate(gen, overrideDir); err != nil {
 		return err
 	}
 	if err := writeFiles(root, "api", gen.Response()); err != nil {

@@ -1,5 +1,8 @@
+import { guarded, ui } from "@gen/pages/actions";
 import {
   CheckField,
+  InputField,
+  submitForm,
   ConfirmDelete,
   ConfirmModal,
   NamedOptions,
@@ -17,14 +20,12 @@ import { CaseInbox } from "./CaseInbox";
 import { useAppNavigation } from "@gen/pages/App";
 import { SpaceForm, updateSpaceInput } from "@gen/pages/Space";
 import {
-  AcceptInvitationForm,
-  InviteMemberForm,
-} from "../components/AccountForms";
+  AcceptInvitationAction,
+  InviteMemberAction,
+} from "@gen/pages/views/accounts";
 import {
-  acceptInvitation,
   deleteSpace,
   updateSpace,
-  inviteMember,
   issueAgentToken,
   listAgentTokens,
   revokeAgentToken,
@@ -35,11 +36,13 @@ import {
 } from "@gen/refresh/v1/refresh-RefreshService_connectquery";
 import {
   message,
+  groupByKey,
   settingsTabs,
   type EditorDialog,
   type WorkspaceProps,
 } from "../app/workspace";
 import { Members } from "./Accounts";
+import { invitationRoles } from "../components/AccountForms";
 import Blueprints, {
   Impact,
   pendingStatus,
@@ -68,17 +71,17 @@ function Schedule({ space, info, refresh }: WorkspaceProps) {
   const [value, change] = useState(space.refreshSchedule || "manual");
   const update = useMutation(updateSpace, { onSuccess: refresh });
   if (!info.can(updateSpace)) return null;
+  const custom = !Object.hasOwn(schedules, value);
   return (
     <form
       className="stack"
-      onSubmit={(e) => {
-        e.preventDefault();
-        update.mutate(updateSpaceInput(space, { refreshSchedule: value }));
-      }}
+      onSubmit={submitForm(() =>
+        update.mutate(updateSpaceInput(space, { refreshSchedule: value })),
+      )}
     >
       <SelectField
         label="全局更新计划（服务器时区）"
-        value={Object.hasOwn(schedules, value) ? value : "custom"}
+        value={custom ? "custom" : value}
         onChange={(e) =>
           change(e.target.value === "custom" ? "" : e.target.value)
         }
@@ -86,7 +89,7 @@ function Schedule({ space, info, refresh }: WorkspaceProps) {
         <Options items={schedules} />
         <option value="custom">自定义时间</option>
       </SelectField>
-      {!Object.hasOwn(schedules, value) && (
+      {custom && (
         <input
           className="input"
           value={value}
@@ -96,92 +99,64 @@ function Schedule({ space, info, refresh }: WorkspaceProps) {
           onChange={(e) => change(e.target.value)}
         />
       )}
-      {value !== space.refreshSchedule && (
-        <button className="btn btn-outline" disabled={update.isPending}>
-          保存计划
-        </button>
-      )}
+      {value !== space.refreshSchedule &&
+        ui.outline("保存计划", "submit", { disabled: update.isPending })}
       {update.error && <p role="alert">{message(update.error)}</p>}
     </form>
   );
 }
 function Updates(props: WorkspaceProps) {
   const { info, refresh, notify, go } = props;
-  const onError = (e: unknown) => {
-    refresh();
-    notify(problemText(e, "refresh"));
+  const feedback = {
+    onError: (e: unknown) => notify(problemText(e, "refresh")),
+    onSettled: () => refresh(),
   };
   const retry = useMutation(retryFailedItems, {
-    onError,
-    onSuccess: ({ queuedCount }) => {
-      notify("已提交 " + queuedCount + " 项重试");
-      refresh();
-    },
+    ...feedback,
+    onSuccess: ({ queuedCount }) => notify("已提交 " + queuedCount + " 项重试"),
   });
   const trigger = useMutation(triggerRefresh, {
-    onError,
-    onSuccess: ({ state }) => {
+    ...feedback,
+    onSuccess: ({ state }) =>
       notify(
         state === "running" ? "已提交更新，可以离开此页" : "更新记录已写入",
-      );
-      refresh();
-    },
+      ),
   });
-  const busy = retry.isPending || trigger.isPending;
+  const disabled = retry.isPending || trigger.isPending;
+  const start = (fullRebuild = false) =>
+    trigger.mutate({ spaceId: info.id, background: true, fullRebuild });
+  const { pending, recentChanges } = info.governance;
+  const byRun = groupByKey(recentChanges, (change) => change.runId);
+  const titles = new Map(info.pages.map((page) => [page.pageKey, page.title]));
   return (
     <>
       <div className="bar">
         <Schedule {...props} />
         <div className="row">
-          <button
-            className="btn btn-outline"
-            disabled={busy}
-            onClick={() =>
-              trigger.mutate({
-                spaceId: info.id,
-                fullRebuild: true,
-                background: true,
-              })
-            }
-          >
-            全量重建
-          </button>
-          <button
-            className="btn btn-primary"
-            disabled={busy}
-            onClick={() =>
-              trigger.mutate({ spaceId: info.id, background: true })
-            }
-          >
-            <RefreshCw size={15} />
-            {busy ? "正在提交…" : "立即更新"}
-          </button>
+          {ui.outline("全量重建", () => start(true), { disabled })}
+          {ui.primary(disabled ? "正在提交…" : "立即更新", () => start(), {
+            icon: RefreshCw,
+            disabled,
+          })}
         </div>
       </div>
-      {info.governance.pending.length > 0 && (
+      {pending.length > 0 && (
         <section>
-          <h2>结构变更 · {pendingSummary(info.governance.pending)}</h2>
-          {info.governance.pending.map((report) => (
+          <h2>结构变更 · {pendingSummary(pending)}</h2>
+          {pending.map((report) => (
             <details key={report.schemaId} className="history-line">
               <summary>
                 {report.title} · {report.pageCount} 页 · {pendingStatus(report)}
               </summary>
               <Impact report={report} types={info.schemas} pages={info.pages} />
-              <button
-                className="plain-action"
-                onClick={() => go("blueprints", report.schemaId)}
-              >
-                打开蓝图
-              </button>
+              {ui.plain("打开蓝图", () => go("blueprints", report.schemaId))}
             </details>
           ))}
         </section>
       )}
       <div className="section-title bar">
         <h2>更新记录</h2>
-        <button className="plain-action" onClick={refresh}>
-          重新加载
-        </button>
+        {ui.plain("重新加载", refresh)}
       </div>
       {!!info.progressError && (
         <p role="alert">更新记录暂时无法同步。请重新加载以核对进度。</p>
@@ -190,9 +165,7 @@ function Updates(props: WorkspaceProps) {
         <p className="muted">还没有刷新记录</p>
       )}
       {info.runs.map((run) => {
-        const changes = info.governance.recentChanges.filter(
-          (c) => c.runId === run.id,
-        );
+        const changes = byRun.get(run.id);
         return (
           <section className="history-line" key={run.id}>
             <div className="bar">
@@ -207,17 +180,12 @@ function Updates(props: WorkspaceProps) {
                 {run.publicationCount > 1 &&
                   " · 已发布 " + run.publicationCount + " 批"}
               </span>
-              {!!run.failedCount && info.can(retryFailedItems) && (
-                <button
-                  className="btn btn-outline"
-                  disabled={busy}
-                  onClick={() =>
-                    retry.mutate({ runId: run.id, background: true })
-                  }
-                >
-                  重试失败项
-                </button>
-              )}
+              {!!run.failedCount &&
+                guarded.retry(
+                  info,
+                  () => retry.mutate({ runId: run.id, background: true }),
+                  { disabled },
+                )}
             </div>
             <RunProgress run={run} info={info} />
             {run.errorSummary && (
@@ -228,7 +196,7 @@ function Updates(props: WorkspaceProps) {
                 本轮没有发布新蓝图。已保存的目标仍保留，请先核对上方的变更和失败原因，再重试。
               </p>
             )}
-            {!!changes.length && (
+            {changes && (
               <details>
                 <summary>查看近期变更</summary>
                 {changes.map((c, i) => (
@@ -236,13 +204,9 @@ function Updates(props: WorkspaceProps) {
                     {c.operation === "retract" ? (
                       <span>{c.pageKey}</span>
                     ) : (
-                      <button
-                        className="text-link"
-                        onClick={() => go("WikiPage", c.pageKey)}
-                      >
-                        {info.pages.find((p) => p.pageKey === c.pageKey)
-                          ?.title || c.pageKey}
-                      </button>
+                      ui.link(titles.get(c.pageKey) || c.pageKey, () =>
+                        go("WikiPage", c.pageKey),
+                      )
                     )}
                     {c.reason}
                   </div>
@@ -259,10 +223,10 @@ function Tokens(props: WorkspaceProps) {
   const { space, info, open } = props;
   const list = useQuery(listAgentTokens, { spaceId: space.id }, activeRead);
   const data = visibleData(list);
-  const { error, refetch } = list;
   const revoke = useMutation(revokeAgentToken, {
-    onSuccess: () => void refetch(),
+    onSuccess: () => void list.refetch(),
   });
+  const error = list.error || revoke.error;
   return (
     <>
       <div className="bar">
@@ -274,20 +238,14 @@ function Tokens(props: WorkspaceProps) {
         >
           查看工具目录 ↗
         </a>
-        <button
-          className="btn btn-primary"
-          disabled={!data}
-          onClick={() => open({ kind: "创建接入凭证" })}
-        >
-          创建接入凭证
-        </button>
+        {ui.primary("创建接入凭证", () => open({ kind: "创建接入凭证" }), {
+          disabled: !data,
+        })}
       </div>
       <p className="muted">
         默认仅允许读取当前空间。案例写入单独授权，限指定文档目录。
       </p>
-      {(error || revoke.error) && (
-        <p role="alert">{message(error || revoke.error)}</p>
-      )}
+      {error && <p role="alert">{message(error)}</p>}
       {data?.tokens.map((t) => (
         <div key={t.id} className="history-line bar">
           <div>
@@ -312,13 +270,12 @@ function Tokens(props: WorkspaceProps) {
           <ConfirmDelete
             label="撤销"
             name={t.label}
-            className="btn btn-danger"
             disabled={revoke.isPending}
             onDelete={() => revoke.mutate({ spaceId: space.id, tokenId: t.id })}
           />
         </div>
       ))}
-      {data && !error && (
+      {data && (
         <CaseInbox
           {...props}
           key={space.id + data.tokens.map((t) => t.id).join(",")}
@@ -327,6 +284,7 @@ function Tokens(props: WorkspaceProps) {
     </>
   );
 }
+const spaceFields = ["name", "description"] as const;
 function SpaceDetails({
   space,
   refresh,
@@ -350,9 +308,9 @@ function SpaceDetails({
         const form = event.currentTarget.querySelector("form");
         if (!form) return;
         const values = new FormData(form);
-        const changed =
-          values.get("name") !== initial.name ||
-          values.get("description") !== initial.description;
+        const changed = spaceFields.some(
+          (field) => values.get(field) !== initial[field],
+        );
         remember(changed ? initial : undefined);
       }}
     >
@@ -360,7 +318,7 @@ function SpaceDetails({
         key={JSON.stringify([reset, initial.id, String(initial.version)])}
         value={initial}
         className="space-paper"
-        fields={["name", "description"]}
+        fields={spaceFields}
         labels={{ name: "空间名称", description: "空间介绍" }}
         placeholders={{ name: "空间名称", description: "添加空间介绍…" }}
         onCancel={discard}
@@ -417,7 +375,6 @@ function Settings({ space, info, refresh, switchSpace }: WorkspaceProps) {
       <div className="row">
         {info.can(deleteSpace) && (
           <ConfirmDelete
-            className="btn btn-danger"
             name={space.name}
             label="删除空间"
             disabled={remove.isPending}
@@ -463,18 +420,15 @@ export function Preferences(props: WorkspaceProps) {
 }
 
 function Grant({ info, open, refresh }: WorkspaceProps) {
-  const [write, select] = useState(false);
-  const [trusted, trust] = useState(false);
+  const [mode, select] = useState<"read" | "review" | "external">("read");
+  const write = mode !== "read";
   const folders = info.libraryDocs.filter((i) => i.kind === "folder");
   // Observe the same list as the parent. A revoked key and a departed
   // administrator must not continue seeing a one-time plaintext result.
   const list = useQuery(
     listAgentTokens,
     { spaceId: info.id },
-    {
-      ...activeRead,
-      enabled: false,
-    },
+    { ...activeRead, enabled: false },
   );
   const issue = useMutation(issueAgentToken, {
     gcTime: 0,
@@ -502,7 +456,7 @@ function Grant({ info, open, refresh }: WorkspaceProps) {
     ) : (
       <p role="alert">凭证已失效或当前不可见。</p>
     );
-  if (issue.data)
+  if (issued)
     return (
       <div className="stack">
         <strong>请妥善保存，凭证只显示一次</strong>
@@ -510,45 +464,33 @@ function Grant({ info, open, refresh }: WorkspaceProps) {
           className="input"
           aria-label="接入凭证"
           rows={3}
-          value={issue.data.token}
+          value={issued.token}
           readOnly
           onFocus={(e) => e.target.select()}
         />
-        <button className="btn btn-primary" onClick={() => open(null)}>
-          <Check size={15} />
-          完成
-        </button>
+        {ui.primary("完成", () => open(null), { icon: Check })}
       </div>
     );
   return (
     <form
       className="stack"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const f = new FormData(e.currentTarget);
+      onSubmit={submitForm((f) => {
+        const scopes = f.getAll("scope").map(String);
+        if (mode === "review") scopes.push(caseReviewScope);
         issue.mutate({
           spaceId: info.id,
           label: String(f.get("label")),
           folderId: String(f.get("folder") || ""),
-          scopes: [
-            ...f.getAll("scope").map(String),
-            ...(write && !trusted ? [caseReviewScope] : []),
-          ],
+          scopes,
         });
-      }}
+      })}
     >
-      <label className="control">
-        凭证名称
-        <input className="input" name="label" required autoComplete="off" />
-      </label>
+      <InputField label="凭证名称" name="label" required autoComplete="off" />
       <select
         className="input"
         aria-label="授权类型"
         value={write ? "write" : "read"}
-        onChange={(e) => {
-          select(e.target.value === "write");
-          trust(false);
-        }}
+        onChange={(e) => select(e.target.value === "write" ? "review" : "read")}
       >
         <option value="read">只读访问</option>
         <option value="write">指定目录写入案例</option>
@@ -572,17 +514,18 @@ function Grant({ info, open, refresh }: WorkspaceProps) {
         <>
           <SelectField
             label="核实方式"
-            value={trusted ? "external" : "review"}
-            onChange={(e) => trust(e.target.value === "external")}
+            value={mode}
+            onChange={(e) =>
+              select(e.target.value === "external" ? "external" : "review")
+            }
           >
             <option value="review">管理员逐条核实 · 适合 AI 助手</option>
             <option value="external">由受托业务系统核实</option>
           </SelectField>
-          {trusted ? (
-            <label className="check">
-              <input type="checkbox" required />
+          {mode === "external" ? (
+            <CheckField required>
               该系统会独立核实解决方案和原件。请勿把此凭证交给生成模型。
-            </label>
+            </CheckField>
           ) : (
             <small className="muted">
               提案会出现在待核实案例中。确认前不会进入文档库或搜索结果。
@@ -591,70 +534,26 @@ function Grant({ info, open, refresh }: WorkspaceProps) {
         </>
       )}
       {issue.error && <small role="alert">{message(issue.error)}</small>}
-      <button className="btn btn-primary" disabled={issue.isPending}>
-        生成凭证
-      </button>
+      {ui.primary("生成凭证", "submit", { disabled: issue.isPending })}
     </form>
   );
 }
 
-function Invitation({
-  info,
-  dialog,
-  open,
-  refresh,
-  switchSpace,
-  notify,
-}: WorkspaceProps & { dialog: EditorDialog }) {
-  const accept = useMutation(acceptInvitation, {
-    onSuccess: ({ spaceId }) => {
-      open(null);
-      refresh();
-      switchSpace(spaceId);
-    },
-  });
-  const invite = useMutation(inviteMember, {
-    onSuccess: () => {
-      open(null);
-      refresh();
-      notify("已创建邀请");
-    },
-  });
-  const busy = accept.isPending || invite.isPending;
-  const error = (accept.error || invite.error) && (
-    <p role="alert">{message(accept.error || invite.error)}</p>
-  );
-  if (dialog.kind === "接受邀请") {
-    return (
-      <AcceptInvitationForm
-        busy={busy}
-        error={error}
-        onSubmit={accept.mutate}
-      />
-    );
-  }
-  return (
-    <InviteMemberForm
-      busy={busy}
-      error={error}
-      owner={info.role === "owner"}
-      onSubmit={(values) => invite.mutate({ spaceId: info.id, ...values })}
-    />
-  );
-}
 export function Editor(props: WorkspaceProps & { dialog: EditorDialog }) {
-  const { dialog, open, refresh } = props;
+  const { dialog, info, open, refresh, switchSpace, notify } = props;
+  const renderError = (error: unknown) => <p role="alert">{message(error)}</p>;
+  function close() {
+    open(null);
+    refresh();
+  }
   switch (dialog.kind) {
     case "编辑空间":
       return (
         <SpaceForm
           value={dialog.item}
-          fields={["name", "description"]}
+          fields={spaceFields}
           submitLabel="保存"
-          onSaved={() => {
-            refresh();
-            open(null);
-          }}
+          onSaved={close}
         />
       );
     case "来源":
@@ -669,7 +568,27 @@ export function Editor(props: WorkspaceProps & { dialog: EditorDialog }) {
       return <SourceEditor {...props} item={dialog.item} />;
     case "创建接入凭证":
       return <Grant {...props} />;
-    default:
-      return <Invitation {...props} />;
+    case "接受邀请":
+      return (
+        <AcceptInvitationAction
+          renderError={renderError}
+          onSaved={({ spaceId }) => {
+            close();
+            switchSpace(spaceId);
+          }}
+        />
+      );
+    case "邀请成员":
+      return (
+        <InviteMemberAction
+          roles={invitationRoles(info.role)}
+          input={{ spaceId: info.id }}
+          renderError={renderError}
+          onSaved={() => {
+            close();
+            notify("已创建邀请");
+          }}
+        />
+      );
   }
 }

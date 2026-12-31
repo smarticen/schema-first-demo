@@ -12,16 +12,6 @@ import (
 	"schema-first-demo/internal/migration"
 )
 
-type crudSchema migration.Model
-
-func modelSchema(driver string, resources []*resourceSpec) crudSchema {
-	return crudSchema(migration.Project(driver, resources))
-}
-
-func (s crudSchema) compatibleWith(old crudSchema) error {
-	return migration.Model(s).Check(migration.Model(old), false)
-}
-
 var unsafeAtlasDDL = migration.UnsafeDDL
 
 func planServerHistory(root string, cfg *ProjectConfig, resources []*resourceSpec, publish, preview bool) ([]byte, []byte, error) {
@@ -30,43 +20,24 @@ func planServerHistory(root string, cfg *ProjectConfig, resources []*resourceSpe
 		return nil, nil, err
 	}
 	dir := cfg.migrationDir(root)
-	model := modelSchema(cfg.DB, resources)
+	model := migration.Project(cfg.DB, resources)
 	manifest := filepath.Join(filepath.Dir(dir), "crud-model.json")
 	raw, err := os.ReadFile(manifest)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, nil, err
 	}
-	var previous crudSchema
-	var evolution *migration.Evolution
-	if raw != nil {
-		if err = json.Unmarshal(raw, &previous); err != nil || previous.Tables == nil {
-			return nil, nil, fmt.Errorf("invalid %s, restore the reviewed model", manifest)
-		}
-		// Old CLI manifests did not record field numbers. Only bind those
-		// inputs by name after checking the original physical projection.
-		if len(previous.Resources) == 0 {
-			if err := model.compatibleWith(previous); err != nil {
-				if !preview {
-					return nil, nil, fmt.Errorf("restore the original model to record field numbers: %w", err)
-				}
-				fmt.Fprintln(os.Stderr, "Review required:", err)
-			} else {
-				for table, fields := range previous.Tables {
-					for name, c := range fields {
-						c.Number = model.Tables[table][name].Number
-						c.Composite = model.Tables[table][name].Composite
-						fields[name] = c
-					}
-				}
-			}
-		}
-		evolution, err = migration.Evolve(migration.Model(previous), (*migration.Model)(&model), resources)
-		if err != nil {
-			return nil, nil, err
-		}
-		if evolution.Review != "" && !preview {
-			return nil, nil, fmt.Errorf("%s. Inspect with sf migrate diff --dry-run", evolution.Review)
-		}
+	var previous migration.Model
+	if raw == nil {
+		previous.Driver = cfg.DB
+	} else if err = json.Unmarshal(raw, &previous); err != nil || previous.Tables == nil || previous.Driver == "" {
+		return nil, nil, fmt.Errorf("invalid %s, restore the reviewed model", manifest)
+	}
+	evolution, err := migration.Evolve(previous, &model, resources)
+	if err != nil {
+		return nil, nil, fmt.Errorf("plan %s: %w", manifest, err)
+	}
+	if evolution.Review != "" && !preview {
+		return nil, nil, fmt.Errorf("%s. Inspect with sf migrate diff --dry-run", evolution.Review)
 	}
 	stage, err := os.MkdirTemp(root, ".sf-atlas-*")
 	if err != nil {
@@ -100,7 +71,7 @@ func planServerHistory(root string, cfg *ProjectConfig, resources []*resourceSpe
 		name = "create_resources"
 	}
 	args := []string{"migrate", "diff", name, "--dir", migrationURL(work), "--dev-url", atlasDevURL(cfg.DB), "--to", "file://desired.sql"}
-	if evolution != nil && evolution.HasSteps() {
+	if evolution.HasSteps() {
 		err = evolution.StageServerChange(stage, cfg.DB, "desired.sql")
 	} else {
 		_, err = atlas(stage, args...)

@@ -1,4 +1,6 @@
+import { groupByKey } from "./groupBy";
 import { propertyControl } from "@gen/wiki/rules";
+import { repeated } from "./questionTitle";
 import { create } from "@bufbuild/protobuf";
 import {
   OrderedBranchSchema,
@@ -108,35 +110,33 @@ export function collectionTitles(
   sets: OrderedSet[],
   owners: ReadonlyMap<string, PageListing>,
 ) {
-  const labels = new Map<string, Set<string>>();
-  const subjects = new Map<string, Set<string>>();
-  for (const set of sets) {
-    if (!labels.has(set.id)) labels.set(set.id, new Set());
-    labels.get(set.id)!.add(set.label);
-    if (!subjects.has(set.id)) subjects.set(set.id, new Set());
-    subjects.get(set.id)!.add(owners.get(set.ownerId)?.title || "对象待核对");
+  const families = groupByKey(sets, (s) => s.id);
+  const names = (values: string[]) => [...new Set(values)].join(" / ");
+  const titles = new Map<string, string>();
+  for (const [id, sets] of families)
+    titles.set(id, names(sets.map((s) => s.label)) || "未命名清单");
+  function disambiguate(suffix: (id: string) => string) {
+    const same = duplicateLabels(
+      [...titles.values()].map((label) => ({ label })),
+    );
+    for (const [id, label] of titles)
+      if (same.has(label)) titles.set(id, label + " · " + suffix(id));
   }
-  const titles = new Map(
-    Array.from(
-      labels,
-      ([id, names]) => [id, [...names].join(" / ") || "未命名清单"] as const,
+  disambiguate((id) =>
+    names(
+      families
+        .get(id)!
+        .map((s) => owners.get(s.ownerId)?.title || "对象待核对"),
     ),
   );
-  const repeated = () =>
-    duplicateLabels([...titles.values()].map((label) => ({ label })));
-  const same = repeated();
-  for (const [id, label] of titles) {
-    if (same.has(label))
-      titles.set(id, label + " · " + [...subjects.get(id)!].join(" / "));
-  }
-  const ambiguous = repeated();
-  for (const [id, label] of titles) {
-    if (ambiguous.has(label)) titles.set(id, label + " · 编号 " + id);
-  }
+  disambiguate((id) => "编号 " + id);
   return titles;
 }
 
-export function ownerType(field: PropertyDef, model: MetaSchema) {
+export function ownerType(
+  field: Pick<PropertyDef, "ownerRelation">,
+  model: MetaSchema,
+) {
   if (!field.ownerRelation) return model.id;
   return (
     model.properties.find(
@@ -169,15 +169,7 @@ export function ownerCollections(
 export const freshKey = () => "k_" + crypto.randomUUID().replaceAll("-", "");
 
 export function duplicateLabels(items: { label: string }[]) {
-  const used = new Set<string>(),
-    repeated = new Set<string>();
-  for (const { label } of items) {
-    const name = label.trim();
-    if (!name) continue;
-    if (used.has(name)) repeated.add(name);
-    used.add(name);
-  }
-  return repeated;
+  return repeated(items.map((item) => item.label.trim()).filter(Boolean));
 }
 
 export function draftMember() {

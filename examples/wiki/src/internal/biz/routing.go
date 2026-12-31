@@ -1,7 +1,7 @@
 package biz
 
 import (
-	"encoding/json"
+	"cmp"
 	"fmt"
 	"maps"
 	"regexp"
@@ -10,6 +10,8 @@ import (
 
 	gen "example.com/wiki/internal/biz"
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
+	"github.com/samber/lo"
+	"github.com/samber/lo/it"
 )
 
 var slugSeparators = regexp.MustCompile(`[^\p{L}\d_-]+`)
@@ -87,10 +89,7 @@ func (p *publicationPlan) mayClassify(snap Snapshot, pub Publication, t *bluepri
 	if p.inventory == nil || p.inventory.prior == nil {
 		return true
 	}
-	old := p.inventory.prior.Sources[snap.ID]
-	if old == "" {
-		old = pub.Cursor
-	}
+	old := cmp.Or(p.inventory.prior.Sources[snap.ID], pub.Cursor)
 	if old != snap.Cursor {
 		return true
 	}
@@ -102,10 +101,7 @@ func (p *publicationPlan) mayClassify(snap Snapshot, pub Publication, t *bluepri
 }
 
 func topic(snap Snapshot) string {
-	if value := strings.TrimSpace(snap.Attributes["topic"]); value != "" {
-		return value
-	}
-	return strings.TrimSpace(snap.Name)
+	return cmp.Or(strings.TrimSpace(snap.Attributes["topic"]), strings.TrimSpace(snap.Name))
 }
 
 func (p *publicationPlan) identify(schema *blueprint, snap Snapshot) (identity, string, bool) {
@@ -182,10 +178,7 @@ func (p *publicationPlan) successors() map[string]*candidate {
 }
 
 func compareIdentity(a, b identity) int {
-	if a.schema != b.schema {
-		return strings.Compare(a.schema, b.schema)
-	}
-	return strings.Compare(a.name, b.name)
+	return cmp.Or(strings.Compare(a.schema, b.schema), strings.Compare(a.name, b.name))
 }
 
 // Exact identity has priority. A new canonical name can inherit the
@@ -205,15 +198,12 @@ func (p *publicationPlan) continuation(c *candidate, prior *gen.WikiPage) bool {
 }
 
 func (p *publicationPlan) pageKey(id identity, c *candidate, heirs map[*candidate]string) string {
-	if old := p.byIdentity[id]; old != "" {
+	if old := cmp.Or(p.byIdentity[id], heirs[c]); old != "" {
 		return old
-	}
-	if key := heirs[c]; key != "" {
-		return key
 	}
 	if c.schema == nil {
 		key := "sources/" + id.name
-		if _, reserved := p.redirects[key]; !reserved && p.old[key] == nil {
+		if !lo.HasKey(p.redirects, key) && p.old[key] == nil {
 			return key
 		}
 		return p.unused(key, "", id.name)
@@ -335,16 +325,11 @@ func (p *publicationPlan) dropUnrouted(old *gen.WikiPage, r retirement) bool {
 	if r.strategy == "archive" || old.Archived {
 		return false
 	}
-	for _, ref := range old.SourceRefs {
+	return slices.ContainsFunc(old.SourceRefs, func(ref string) bool {
 		id, _, _ := strings.Cut(ref, "@")
-		if p.frozen[id].Attributes["@targets"] != "" {
-			return true
-		}
-		if p.skipped[id] && p.frozen[id].SourceType != "reference" {
-			return true
-		}
-	}
-	return false
+		snap := p.frozen[id]
+		return snap.Attributes["@targets"] != "" || p.skipped[id] && snap.SourceType != "reference"
+	})
 }
 
 func (p *publicationPlan) redirect(key string) string {
@@ -357,20 +342,27 @@ func (p *publicationPlan) redirect(key string) string {
 	return key
 }
 
+func versionKey(ref string) string {
+	key, _, _ := strings.Cut(ref, "#")
+	return key
+}
+
+// The iterator preserves first appearance. Citation order breaks ties between identical paragraphs.
+func versionsInOrder(refs []string) []string {
+	return slices.Collect(it.UniqMap(slices.Values(refs), versionKey))
+}
+
 func distinctVersions(refs []string) []string {
-	seen := map[string]bool{}
-	for _, ref := range refs {
-		key, _, _ := strings.Cut(ref, "#")
-		seen[key] = true
-	}
-	return slices.Sorted(maps.Keys(seen))
+	keys := versionsInOrder(refs)
+	slices.Sort(keys)
+	return keys
 }
 
 func (c *candidate) decodePrior() error {
-	if c.previous == nil || len(c.previous.Entries) == 0 {
+	if c.previous == nil {
 		return nil
 	}
-	return json.Unmarshal(c.previous.Entries, &c.oldEntries)
+	return decodeProjection(c.previous.Entries, &c.oldEntries)
 }
 
 // A partially committed import already selected a type. A model change

@@ -1,3 +1,4 @@
+import { ui } from "@gen/pages/actions";
 import {
   useMemo,
   useRef,
@@ -219,9 +220,7 @@ export default function Graph({ info, selected, groups, go }: WorkspaceProps) {
     <article className="wide-container flex min-w-0 flex-col gap-4">
       <div className="bar">
         <h1>{focus ? "局部关系图" : "空间关系图"}</h1>
-        <button className="btn btn-outline" onClick={() => go("overview")}>
-          列表
-        </button>
+        {ui.outline("列表", () => go("overview"))}
       </div>
       <div className="row">
         <input
@@ -268,15 +267,10 @@ export default function Graph({ info, selected, groups, go }: WorkspaceProps) {
         </Toggle.Root>
         {focus && (
           <>
-            <button
-              className="btn btn-outline"
-              onClick={() => {
-                setFocus("");
-                reset();
-              }}
-            >
-              全局
-            </button>
+            {ui.outline("全局", () => {
+              setFocus("");
+              reset();
+            })}
             {[1, 2].map((level) => (
               <button
                 className={
@@ -306,7 +300,7 @@ export default function Graph({ info, selected, groups, go }: WorkspaceProps) {
             }
           >
             <i
-              className="graph-dot"
+              className="w-item h-item rounded-[50%]"
               style={{ background: colors.get(group.id) }}
             />
             {group.name}
@@ -330,16 +324,19 @@ export default function Graph({ info, selected, groups, go }: WorkspaceProps) {
         )}
         {nodes.length < matching &&
           (req.limit < 300 ? (
-            <button className="plain-action" onClick={() => expand(more + 30)}>
-              再展开 {Math.min(30, matching - nodes.length)} 页
-            </button>
+            ui.plain(`再展开 ${Math.min(30, matching - nodes.length)} 页`, () =>
+              expand(more + 30),
+            )
           ) : (
             <small>请搜索节点或聚焦某页，查看其余关联。</small>
           ))}
       </div>
-      <div className="graph-stage">
+      <div className="min-w-zero relative rounded-panel overflow-hidden surface-subtle rule-box h-[clamp(350px,58vh,650px)]">
         {!nodes.length && (
-          <div className="graph-empty" role={error ? "alert" : "status"}>
+          <div
+            className="absolute inset-zero pointer-events-none text-quiet grid-center"
+            role={error ? "alert" : "status"}
+          >
             {error
               ? message(error)
               : loading
@@ -482,16 +479,12 @@ export default function Graph({ info, selected, groups, go }: WorkspaceProps) {
             ))}
           </g>
         </svg>
-        <div className="graph-zoom-bar">
-          {zoomLevels.map(([label, value]) => (
-            <button
-              className="btn btn-outline"
-              key={label}
-              onClick={() => (value ? scale(zoom * value) : reset())}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="absolute bottom-section-sm right-section-sm flex gap-tight">
+          {zoomLevels.map(([label, value]) =>
+            ui.outline(label, () => (value ? scale(zoom * value) : reset()), {
+              key: label,
+            }),
+          )}
         </div>
       </div>
       {current && (
@@ -510,12 +503,7 @@ export default function Graph({ info, selected, groups, go }: WorkspaceProps) {
             >
               聚焦此页
             </button>
-            <button
-              className="btn btn-primary"
-              onClick={() => go("WikiPage", current.pageKey)}
-            >
-              打开页面
-            </button>
+            {ui.primary("打开页面", () => go("WikiPage", current.pageKey))}
           </div>
           {related.slice(0, 30 + more).map(([from, to], index) => {
             const id = from === inspect ? to : from;
@@ -539,11 +527,8 @@ export default function Graph({ info, selected, groups, go }: WorkspaceProps) {
               </button>
             );
           })}
-          {related.length > 30 + more && (
-            <button className="plain-action" onClick={() => expand(more + 30)}>
-              展开更多关联
-            </button>
-          )}
+          {related.length > 30 + more &&
+            ui.plain("展开更多关联", () => expand(more + 30))}
         </section>
       )}
     </article>

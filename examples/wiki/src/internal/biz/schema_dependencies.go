@@ -1,9 +1,12 @@
 package biz
 
 import (
+	"cmp"
 	"maps"
 	"reflect"
 	"slices"
+
+	"github.com/samber/lo"
 
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 )
@@ -13,23 +16,16 @@ import (
 // stays intact and unusable until its own editor explicitly reviews it.
 // A missing collection/branch, or any invalid interval in the type being
 // edited, is always a blocking error. This view is only for validating a save.
-type rangeDependencies map[string]map[string]bool
+type rangeDependencies map[string][]int
 
 func (types definitions) pendingRanges() rangeDependencies {
-	lookup := make(map[branchKey]*meta.OrderedBranch)
-	for _, t := range types {
-		maps.Copy(lookup, branches(t))
-	}
+	lookup := types.branches()
 	pending := rangeDependencies{}
 	for id, t := range types {
-		for _, f := range t.Properties {
-			if f == nil || propertyControl(f) != "range" || !awaitsRevision(f, lookup) {
-				continue
+		for i, f := range t.Properties {
+			if f != nil && propertyControl(f) == "range" && awaitsRevision(f, lookup) {
+				pending[id] = append(pending[id], i)
 			}
-			if pending[id] == nil {
-				pending[id] = map[string]bool{}
-			}
-			pending[id][f.Key] = true
 		}
 	}
 	return pending
@@ -61,10 +57,8 @@ func (pending rangeDependencies) preview(types definitions, change *meta.SchemaC
 		}
 		copy := *types[id]
 		copy.Properties = slices.Clone(copy.Properties)
-		for i, f := range copy.Properties {
-			if !pending[id][f.Key] {
-				continue
-			}
+		for _, i := range pending[id] {
+			f := copy.Properties[i]
 			change.Warnings = append(change.Warnings, "「"+copy.Title+"」中的「"+f.Label+"」仍引用旧顺序。请先保存，再到该类型核对区间，全部确认后方可刷新")
 			check := *f
 			check.ValueType, check.Ranges = "ordered_set", nil
@@ -79,21 +73,12 @@ func (pending rangeDependencies) preview(types definitions, change *meta.SchemaC
 // ordered list or range binding is all candidates. This grants no authority
 // to rewrite otherwise unchanged page bodies.
 func criteriaChanged(a, b *blueprint) bool {
-	if a == nil {
-		a = &blueprint{}
-	}
-	if b == nil {
-		b = &blueprint{}
-	}
+	a, b = cmp.Or(a, &blueprint{}), cmp.Or(b, &blueprint{})
 	return !reflect.DeepEqual(a.Questions, b.Questions) || !reflect.DeepEqual(a.OrderedSets, b.OrderedSets) || !reflect.DeepEqual(bindings(a), bindings(b))
 }
 
 func bindings(item *blueprint) map[string]*property {
-	result := map[string]*property{}
-	for _, f := range item.Properties {
-		if f != nil && orderedProperty(f) {
-			result[f.Key] = f
-		}
-	}
-	return result
+	return lo.FilterSliceToMap(lo.Compact(item.Properties), func(f *property) (string, *property, bool) {
+		return f.Key, f, orderedProperty(f)
+	})
 }

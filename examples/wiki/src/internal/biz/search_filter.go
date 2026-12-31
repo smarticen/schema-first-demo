@@ -21,31 +21,6 @@ func (q *searchSet) canonical(name string) string {
 func matchesKind(kind string, t *blueprint, id string) bool {
 	return kind == "" || kind == id || id == "" && kind == "sources" || t != nil && kind == t.SchemaKey
 }
-func (q *searchSet) accepts(t *blueprint, id string, fields map[string]string) bool {
-	if !matchesKind(q.req.NodeType, t, id) {
-		return false
-	}
-	for key, wanted := range q.req.Filters {
-		field := propertyByKey(t, key)
-		if field == nil {
-			return false
-		}
-		if field.Applicability {
-			continue
-		}
-		if propertyControl(field) != "relation" {
-			if !filtersMatch(t, fields, map[string]string{key: wanted}) {
-				return false
-			}
-			continue
-		}
-		if !slices.ContainsFunc(choices(fields[key]), func(v string) bool { return q.sameSubject(v, wanted) }) {
-			return false
-		}
-	}
-	return q.pairedFilters(t, fields)
-}
-
 func (q *searchSet) allowed(ref string) bool {
 	key, _, _ := strings.Cut(ref, "#")
 	source := q.sources[key]

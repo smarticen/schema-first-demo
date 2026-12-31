@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -10,8 +11,8 @@ import (
 	"example.com/wiki/app/internal/connector"
 	"example.com/wiki/app/internal/ingest"
 	ops "example.com/wiki/gen/operations"
-	queries "example.com/wiki/internal/queries"
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 )
 
 // Network requests proceed in parallel. Only commits made by this batch
@@ -25,10 +26,7 @@ type syncBatch struct {
 
 func (work *Workspace) newBatch(ctx context.Context, space string) (*syncBatch, error) {
 	c, err := work.cut(ctx, space)
-	if err != nil {
-		return nil, err
-	}
-	return &syncBatch{work: work, space: space, base: c}, nil
+	return discardOnError(&syncBatch{work: work, space: space, base: c}, err)
 }
 
 func (b *syncBatch) commit(ctx context.Context, action func(context.Context) error) error {
@@ -58,11 +56,12 @@ func (b *syncBatch) commit(ctx context.Context, action func(context.Context) err
 	return err
 }
 
-func (r *importRun) begin(ctx context.Context, batch *syncBatch) error {
-	r.batch = batch
+func (r *importRun) begin(ctx context.Context) error {
+	r.seen = make(map[string]string, len(r.docs))
+	r.holding = map[[2]string]bool{}
 	r.attempt = uuid.NewString()
 	return r.transaction(ctx, func(ctx context.Context) error {
-		tasks, err := obligations(ctx, r.work.store, r.root.SpaceId)
+		tasks, err := r.work.store.Q(ctx).PendingEvidence(ctx, r.root.SpaceId)
 		if err != nil {
 			return err
 		}
@@ -78,16 +77,16 @@ func (r *importRun) begin(ctx context.Context, batch *syncBatch) error {
 func (r *importRun) restoreTasks(tasks []obligation) {
 	r.reusable = map[string]bool{}
 	for _, task := range tasks {
-		if task.source != r.id {
+		if task.SourceID != r.id {
 			continue
 		}
 		r.held = append(r.held, task)
-		key := task.document
+		key := task.DocumentID
 		if key == "" {
 			continue
 		}
-		ok, seen := r.reusable[key]
-		r.reusable[key] = (!seen || ok) && task.revision != "" && task.revision == r.known[key] && r.originals[key] != "" && !r.problems[key]
+		r.reusable[key] = lo.ValueOr(r.reusable, key, true) && task.Revision != "" && task.Revision == r.known[key] &&
+			r.originals[key] != "" && !r.problems[key]
 	}
 	for key := range r.reusable {
 		r.retry(key)
@@ -107,12 +106,9 @@ func (r *importRun) hold(ctx context.Context, id, revision, reason string) error
 	if r.holding[key] {
 		return nil
 	}
-	task := obligation{source: r.id, document: id, revision: revision, attempt: r.attempt, detail: reason}
-	if err := task.open(ctx, r.work.store, r.root.SpaceId); err != nil {
+	task := obligation{SourceID: r.id, DocumentID: id, Revision: revision, Attempt: r.attempt, Detail: reason}
+	if err := openObligation(ctx, r.work.store, r.root.SpaceId, task); err != nil {
 		return err
-	}
-	if r.holding == nil {
-		r.holding = map[[2]string]bool{}
 	}
 	r.holding[key] = true
 	r.held = append(r.held, task)
@@ -123,7 +119,7 @@ func (r *importRun) hold(ctx context.Context, id, revision, reason string) error
 // Only the terminal page can account for omissions or deleted documents.
 func (r *importRun) release(ctx context.Context) error {
 	for _, task := range r.held {
-		if err := task.close(ctx, r.work.store, r.root.SpaceId); err != nil {
+		if err := closeObligation(ctx, r.work.store, r.root.SpaceId, task); err != nil {
 			return err
 		}
 	}
@@ -137,8 +133,13 @@ func (r *importRun) release(ctx context.Context) error {
 func (r *importRun) observePage(ctx context.Context, items []connector.Item) error {
 	var keys [][2]string
 	for _, item := range items {
-		key, needed := r.pendingKey(item)
-		if needed && !r.holding[key] {
+		key := [2]string{item.Key, item.Revision}
+		if r.conflicts(item) {
+			key[1] = ""
+		} else if r.sameOpaqueBody(item) || r.sameVersion(item) {
+			continue
+		}
+		if !r.holding[key] {
 			keys = append(keys, key)
 		}
 	}
@@ -153,18 +154,6 @@ func (r *importRun) observePage(ctx context.Context, items []connector.Item) err
 		}
 		return nil
 	})
-}
-
-func (r *importRun) pendingKey(item connector.Item) ([2]string, bool) {
-	key := [2]string{item.Key, item.Revision}
-	if r.conflicts(item) {
-		return [2]string{item.Key, ""}, true
-	}
-	if r.sameOpaqueBody(item) {
-		return key, false
-	}
-	old := r.docs[item.Key]
-	return key, old == nil || old.Version != item.Revision
 }
 
 func (r *importRun) sameOpaqueBody(item connector.Item) bool {
@@ -187,11 +176,7 @@ func (r *importRun) observe(ctx context.Context, item connector.Item) error {
 }
 
 func (r *importRun) changed(ctx context.Context, item connector.Item) error {
-	if r.holding[[2]string{item.Key, item.Revision}] {
-		return nil
-	}
-	old := r.docs[item.Key]
-	if old != nil && old.Version == item.Revision && item.Issue == nil {
+	if r.holding[[2]string{item.Key, item.Revision}] || r.sameVersion(item) && item.Issue == nil {
 		return nil
 	}
 	return r.transaction(ctx, func(ctx context.Context) error {
@@ -212,42 +197,22 @@ func (r *importRun) checkRevision(ctx context.Context, item connector.Item, f or
 		media[i].ID = ""
 	}
 	// A provider may rotate its locator without changing the original.
-	fingerprint := digest(string(definitionJSON([]any{f.SHA, f.MIME, f.Content, media, f.Locations})))
+	fingerprint := digestJSON([]any{f.SHA, f.MIME, f.Content, media, f.Locations})
 	db := r.work.store
-	if err := db.Q(ctx).NoteRemote(ctx, queries.NoteRemoteParams{
-		SourceID:       r.id,
-		ExternalID:     item.Key,
-		Revision:       item.Revision,
-		OriginalDigest: f.SHA,
-		Ordinal:        item.Ordinal,
-	}); err != nil {
+	if err := ops.SourceID(r.id).ExternalID(item.Key).Ordinal(item.Ordinal).
+		OriginalDigest(f.SHA).Revision(item.Revision).NoteRemote(ctx, db.Q(ctx)); err != nil {
 		return err
 	}
-	if err := db.Q(ctx).NoteParse(ctx, queries.NoteParseParams{
-		SourceID:   r.id,
-		ExternalID: item.Key,
-		Revision:   item.Revision,
-		Parser:     ingest.Revision,
-		Digest:     fingerprint,
-	}); err != nil {
+	if err := ops.Digest(fingerprint).ExternalID(item.Key).Parser(ingest.Revision).
+		Revision(item.Revision).SourceID(r.id).NoteParse(ctx, db.Q(ctx)); err != nil {
 		return err
 	}
-	var originalSHA, observed string
-	var ordinal, latest int64
-	remoteDigestRow, err := db.Q(ctx).RemoteDigest(ctx, queries.RemoteDigestParams{
-		SourceID:   r.id,
-		ExternalID: item.Key,
-		Revision:   item.Revision,
-		Parser:     ingest.Revision,
-	})
+	row, err := ops.SourceID(r.id).ExternalID(item.Key).
+		Parser(ingest.Revision).Revision(item.Revision).RemoteDigest(ctx, db.Q(ctx))
 	if err != nil {
 		return err
 	}
-	originalSHA = remoteDigestRow.OriginalDigest
-	observed = remoteDigestRow.Digest
-	ordinal = remoteDigestRow.Ordinal
-	latest = remoteDigestRow.LatestOrdinal
-	if originalSHA != f.SHA || observed != fingerprint || ordinal != item.Ordinal || item.Ordinal < latest {
+	if row.OriginalDigest != f.SHA || row.Digest != fingerprint || row.Ordinal != item.Ordinal || item.Ordinal < row.LatestOrdinal {
 		return errRevisionConflict
 	}
 	return nil
@@ -266,59 +231,35 @@ func (r *importRun) confirm(ctx context.Context, client connector.Connector) err
 		return nil
 	}
 	pending := maps.Clone(r.seen)
-	err := client.Walk(ctx, maps.Clone(r.seen), connector.Sink{
-		ObservePage: func(items []connector.Item) error { return r.observePage(ctx, items) },
-		Accept: func(item connector.Item) error {
-			return r.confirmItem(ctx, pending, item)
-		},
-		Suspend:        func(parent string) error { return r.suspendBranch(ctx, parent) },
-		SuspendMissing: func(confirmed map[string]bool) error { return r.suspendMissing(ctx, confirmed) },
-	})
-	if err != nil {
+	sink := r.sink(ctx)
+	sink.Accept = func(item connector.Item) error { return r.confirmItem(ctx, pending, item) }
+	if err := client.Walk(ctx, maps.Clone(r.seen), sink); err != nil || len(pending) == 0 {
 		return err
-	}
-	if len(pending) == 0 {
-		return nil
 	}
 	// A second complete enumeration can confirm a removal but can never
 	// grant access based on a stale result from the first one.
 	for k := range pending {
-		if err = r.problem(ctx, connector.Item{Key: k, Issue: connector.ErrLost}); err != nil {
+		if err := r.problem(ctx, connector.Item{Key: k, Issue: connector.ErrLost}); err != nil {
 			return err
 		}
-	}
-	return connector.ErrIncomplete
-}
-
-func (r *importRun) confirmProblem(ctx context.Context, item connector.Item) error {
-	if err := r.problem(ctx, item); err != nil {
-		return err
 	}
 	return connector.ErrIncomplete
 }
 
 func (r *importRun) confirmItem(ctx context.Context, pending map[string]string, item connector.Item) error {
 	rev, ok := pending[item.Key]
-	if errors.Is(item.Issue, connector.ErrLost) {
-		if !ok {
-			return nil
-		}
-		return r.confirmProblem(ctx, item)
-	}
-	// The confirmation pass may be the first to receive a new original.
-	if receivedUnparsed(item) {
-		return r.confirmProblem(ctx, item)
-	}
-	if !ok {
+	lost := errors.Is(item.Issue, connector.ErrLost)
+	switch {
+	case lost && !ok:
+		return nil
+	case lost || receivedUnparsed(item):
+		// Confirmation may be the first pass to receive a new original.
+		return cmp.Or(r.problem(ctx, item), connector.ErrIncomplete)
+	case !ok:
 		return connector.ErrIncomplete
-	}
-	if r.conflicts(item) || item.Revision != "" && item.Revision != rev {
-		if err := r.quarantine(ctx, item.Key); err != nil {
-			return err
-		}
-		return connector.ErrIncomplete
-	}
-	if item.Issue != nil || !item.Unchanged && item.Revision == "" {
+	case r.conflicts(item) || item.Revision != "" && item.Revision != rev:
+		return cmp.Or(r.quarantine(ctx, item.Key), connector.ErrIncomplete)
+	case item.Issue != nil || !item.Unchanged && item.Revision == "":
 		return connector.ErrIncomplete
 	}
 	delete(pending, item.Key)
@@ -335,5 +276,5 @@ func (r *importRun) incomplete(ctx context.Context, walkErr error) error {
 			return err
 		}
 	}
-	return ops.ParentID(r.id).ExternalID("").ParentIssue(ctx, r.work.store.Q(ctx), encodeProblem(walkErr))
+	return r.parentIssue(ctx, "", walkErr)
 }

@@ -1,4 +1,5 @@
-import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
+import { ui } from "@gen/pages/actions";
+import { useEffect, useRef, useMemo } from "react";
 import { CornerUpLeft, X } from "lucide-react";
 import { focusBlock } from "./LiveText";
 import type * as Y from "yjs";
@@ -17,7 +18,7 @@ type Props = {
   author: string;
   writable: boolean;
   draft: CommentDraft;
-  setDraft: Dispatch<SetStateAction<CommentDraft>>;
+  setDraft: (draft: CommentDraft) => void;
   close: () => void;
 };
 
@@ -45,10 +46,13 @@ export default function DocumentComments({
     return () => cancelAnimationFrame(pending);
   }, [draft.anchor]);
 
-  const blocks = new Map<string, { index: number; text: Y.Text }>();
-  entries.forEach((entry, index) => {
-    if (entry) blocks.set(entry.id, { index, text: entry.text });
-  });
+  const blocks = useMemo(() => {
+    const positions = new Map<string, { index: number; text: Y.Text }>();
+    entries.forEach((row, index) => {
+      if (row) positions.set(row.id, { index, text: row.text });
+    });
+    return positions;
+  }, [entries]);
   function locate(anchor: CommentAnchor) {
     const block = blocks.get(anchor.block);
     if (!block) return;
@@ -60,28 +64,28 @@ export default function DocumentComments({
     const target = locate(anchor);
     const control = document.getElementById("block-" + anchor.block);
     if (!target || !control) return;
-    const cells = control
-      .closest("tr")
-      ?.querySelectorAll<HTMLTextAreaElement>("textarea[data-cell-start]");
-    if (cells?.length) {
-      const selected = Array.from(cells).find(
-        (c) =>
-          Number(c.dataset.cellStart) <= target.start &&
-          Number(c.dataset.cellEnd) >= target.end,
+    const { start, end, text } = target;
+    const row = control.closest("tr");
+    if (row) {
+      const cells = row.querySelectorAll<HTMLTextAreaElement>(
+        "textarea[data-cell-start]",
       );
-      if (selected) {
-        const offset = Number(selected.dataset.cellStart);
-        focusBlock(selected, target.start - offset, target.end - offset);
-      } else control.focus();
-    } else if (control instanceof HTMLInputElement) {
-      control.focus();
-    } else {
+      const cell = Array.from(cells).find(
+        (c) =>
+          Number(c.dataset.cellStart) <= start &&
+          Number(c.dataset.cellEnd) >= end,
+      );
+      const offset = Number(cell?.dataset.cellStart);
+      if (cell) focusBlock(cell, start - offset, end - offset);
+      else control.focus();
+    } else if (control instanceof HTMLInputElement) control.focus();
+    else {
       if (
         control instanceof HTMLTextAreaElement &&
-        control.value !== target.text.toString()
+        control.value !== text.toString()
       )
         return;
-      focusBlock(control, target.start, target.end);
+      focusBlock(control, start, end);
     }
     control.scrollIntoView({ block: "center", inline: "nearest" });
   }
@@ -108,9 +112,11 @@ export default function DocumentComments({
       </button>
     );
   }
+  const text = draft.text.trim();
+  const canSend = () =>
+    writable && !!text && (!draft.anchor || !!locate(draft.anchor));
   function send() {
-    const text = draft.text.trim();
-    if (!writable || !text || (draft.anchor && !locate(draft.anchor))) return;
+    if (!canSend()) return;
     const comment: LiveComment = {
       id: crypto.randomUUID(),
       author,
@@ -136,14 +142,10 @@ export default function DocumentComments({
     >
       <div className="bar">
         <h3>评论</h3>
-        <button
-          ref={dismiss}
-          className="icon-btn"
-          onClick={close}
-          aria-label="关闭评论"
-        >
-          <X size={15} />
-        </button>
+        {ui.icon(<X size={15} />, close, {
+          ref: dismiss,
+          "aria-label": "关闭评论",
+        })}
       </div>
       {discussion.length === 0 && (
         <p className="comment-help">
@@ -171,14 +173,9 @@ export default function DocumentComments({
           {draft.anchor && (
             <div className="comment-target">
               {reference(draft.anchor)}
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="取消批注定位"
-                onClick={() => setDraft({ text: draft.text })}
-              >
-                <X size={14} />
-              </button>
+              {ui.icon(<X size={14} />, () => setDraft({ text: draft.text }), {
+                "aria-label": "取消批注定位",
+              })}
             </div>
           )}
           <textarea
@@ -202,15 +199,7 @@ export default function DocumentComments({
               }
             }}
           />
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={
-              !draft.text.trim() || (!!draft.anchor && !locate(draft.anchor))
-            }
-          >
-            发送
-          </button>
+          {ui.primary("发送", "submit", { disabled: !canSend() })}
         </form>
       )}
     </aside>

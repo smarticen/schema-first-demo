@@ -170,7 +170,10 @@ func verifyGoBuild(source, generated string, env []string, cfg *ProjectConfig, o
 func checkGenerated(dir, webDir string) error {
 	args := []string{"status", "--porcelain=v1", "--untracked-files=all", "--",
 		"api/", "internal/conf/", "internal/data/db/", "internal/data/aip_sql_gen.go",
-		"internal/data/provider_gen.go", "internal/biz/provider_gen.go",
+		"internal/data/provider_gen.go", "internal/biz/provider_gen.go", "internal/biz/statements_gen.go", "internal/queries/",
+		"internal/biz/arch_dispatch_gen.go", "internal/biz/arch_behavior_gen.go", "internal/biz/arch_behavior_gen_test.go",
+		"internal/biz/arch_effects_gen.go", "internal/biz/arch_effects_gen_test.go",
+		"internal/biz/embedding_effect_gen.go", "internal/biz/transaction_effects_gen.go",
 		"internal/biz/arch_runtime_gen.go", "internal/biz/arch_lifecycle_gen.go", "internal/biz/arch_contract_gen_test.go",
 		"internal/service/provider_gen.go", "internal/service/crud_helpers_gen.go", "internal/server/register_gen.go",
 		"cmd/server/wire_gen.go", "openapi.yaml", "topology.mmd", "topology.json", "topology.c4",
@@ -194,7 +197,7 @@ func checkGenerated(dir, webDir string) error {
 			return err
 		}
 		args = append(args, crudContracts)
-		api := protoPaths(dir).api
+		api := standardProto.api
 		for file := range files {
 			if !filepath.IsLocal(file) {
 				return fmt.Errorf("invalid generated contract path %q", file)

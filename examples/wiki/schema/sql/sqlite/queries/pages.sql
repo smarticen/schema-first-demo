@@ -13,8 +13,8 @@ ORDER BY page_key LIMIT 30;
 
 -- name: MarkOutdated :exec
 WITH RECURSIVE affected(space_id,k) AS (
-  SELECT space_id,page_key FROM wiki_pages w WHERE w.status=1 AND w.space_id=? AND EXISTS(
-    SELECT 1 FROM json_each(w.source_refs) WHERE instr(value,sqlc.arg(source_id)||'@')=1 AND instr(value,sqlc.arg(current_source)||'@'||sqlc.arg(current_revision)||'#')=0
+  SELECT space_id,page_key FROM wiki_pages w WHERE w.status=1 AND w.space_id=sqlc.arg(space_id) AND EXISTS(
+    SELECT 1 FROM json_each(w.source_refs) WHERE instr(value,CAST(sqlc.arg(source_id) AS TEXT)||'@')=1 AND instr(value,CAST(sqlc.arg(source_id) AS TEXT)||'@'||CAST(sqlc.arg(current_revision) AS TEXT)||'#')=0
   )
   UNION SELECT l.space_id,l.from_key FROM page_links l JOIN affected a ON a.space_id=l.space_id AND a.k=l.to_key
     WHERE l.kind='relation'
@@ -22,7 +22,7 @@ WITH RECURSIVE affected(space_id,k) AS (
 UPDATE wiki_pages SET quality='pending' WHERE status=1 AND (space_id,page_key) IN (SELECT space_id,k FROM affected);
 
 -- name: DeleteIssues :exec
-DELETE FROM governance_issues WHERE space_id=? AND (source_id=? OR EXISTS (SELECT 1 FROM json_each(evidence) WHERE instr(value,sqlc.arg(evidence_source)||'@')=1));
+DELETE FROM governance_issues WHERE space_id=sqlc.arg(space_id) AND (source_id=sqlc.arg(source_id) OR EXISTS (SELECT 1 FROM json_each(evidence) WHERE instr(value,CAST(sqlc.arg(source_id) AS TEXT)||'@')=1));
 
 -- name: CandidateCopies :many
 SELECT source_id FROM library_case_heads WHERE space_id=? AND source_id IN (SELECT value FROM json_each(CAST(sqlc.arg(source_ids) AS TEXT)));

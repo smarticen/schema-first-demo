@@ -9,22 +9,14 @@ import (
 	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	queries "example.com/wiki/internal/queries"
+	"github.com/samber/lo"
 )
 
 // Check historical copies too. A current document may have a new set of
 // references, which says nothing about the requested historical revision.
 func (work *Workspace) checkLineage(ctx context.Context, snap Snapshot, historical bool) error {
-	refs, err := upstreamRefs(snap)
-	if err != nil {
-		return err
-	}
 	chain := caseChain{work: work, space: snap.Space, target: snap.ID, historical: historical, seen: map[string]bool{}}
-	for _, ref := range refs {
-		if err = chain.check(ctx, ref); err != nil {
-			return err
-		}
-	}
-	return nil
+	return readRows(upstreamRefs(snap)).each(func(ref string) error { return chain.check(ctx, ref) })
 }
 
 func (data *State) invalidateCopies(ctx context.Context, snap Snapshot) error {
@@ -51,10 +43,7 @@ func (work *Workspace) invalidateCopies(ctx context.Context, snap Snapshot) erro
 // An edit has already advanced the original's cursor. Deletion and preview
 // instead evaluate the same inventory with the departing family removed.
 func (work *Workspace) lostSources(ctx context.Context, space string, docs []*gen.Source) (map[string]bool, error) {
-	lost := make(map[string]bool, len(docs))
-	for _, doc := range docs {
-		lost[doc.ID.String()] = true
-	}
+	lost := lo.SliceToMap(docs, func(doc *gen.Source) (string, bool) { return doc.ID.String(), true })
 	present, err := work.hasCopies(ctx, space)
 	if err != nil || !present {
 		return lost, err
@@ -109,7 +98,7 @@ func (work *Workspace) checkSearchCopies(ctx context.Context, q *searchSet) erro
 	if len(q.latest) == 0 {
 		return nil
 	}
-	ids, err := ops.SpaceID(q.req.SpaceId).CandidateCopies(ctx, q.db.Q(ctx), string(definitionJSON(slices.Collect(maps.Keys(q.latest)))))
+	ids, err := ops.SpaceID(q.req.SpaceId).CandidateCopies(ctx, q.db.Q(ctx), definitionText(slices.Collect(maps.Keys(q.latest))))
 	if err != nil {
 		return err
 	}

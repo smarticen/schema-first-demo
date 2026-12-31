@@ -1,3 +1,4 @@
+import { groupByKey } from "../data/groupBy";
 import { settings } from "@gen/pages/views/workspace";
 import { create, type DescMethod } from "@bufbuild/protobuf";
 import type { NavigationEntry, ResourceName } from "@gen/pages/App";
@@ -17,6 +18,7 @@ export type WorkspaceInfo = Extract<
   { id: string }
 > & {
   user: Account;
+  library: ReturnType<typeof libraryIndex>;
   progressError?: unknown;
   can(method: DescMethod): boolean;
 };
@@ -28,13 +30,6 @@ export function settingsTabs(navigation: readonly NavigationEntry[]) {
     navigation.filter((entry) => entry.name === name),
   );
 }
-export type Group = {
-  id: string;
-  key: string;
-  count: number;
-  name: string;
-  items: WorkspaceInfo["pages"];
-};
 export type EditorDialog =
   | { kind: "编辑空间"; item: Space }
   | { kind: "编辑来源"; item: Source }
@@ -54,7 +49,7 @@ export type WorkspaceProps = {
   spaces: Space[];
   info: WorkspaceInfo;
   page: WikiPage | undefined;
-  groups: Group[];
+  groups: ReturnType<typeof directoryGroups>;
   selected: string;
   view: string;
   personal?: boolean;
@@ -74,16 +69,7 @@ export function message(error: unknown) {
       : String(error);
 }
 
-export function groupByKey<T>(items: Iterable<T>, key: (item: T) => string) {
-  const groups = new Map<string, T[]>();
-  for (const item of items) {
-    const id = key(item);
-    const group = groups.get(id);
-    if (group) group.push(item);
-    else groups.set(id, [item]);
-  }
-  return groups;
-}
+export { groupByKey };
 
 export function addLibraryEntry(
   { info, open }: WorkspaceProps,
@@ -96,28 +82,34 @@ export function addLibraryEntry(
   });
 }
 
-export function libraryPaths(items: LibraryItem[]) {
+export function directoryGroups({ groups }: WorkspaceInfo["directory"]) {
+  return groups
+    .map(({ schemaId, schemaKey, title, count, recent }) => ({
+      id: schemaId || "sources",
+      key: schemaKey,
+      name: title,
+      count,
+      recent,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
+}
+
+// Build one index per inventory. Qualify homonyms before slicing any list
+// so a search result, its menu and the sidebar name the same item.
+export function libraryIndex(items: LibraryItem[] = []) {
   const byId = new Map(items.map((item) => [item.id, item]));
-  return (parent: string) => {
+  const folders = groupByKey(items, (item) => item.parent);
+  function paths(parent: string) {
     const path: LibraryItem[] = [];
     let node = byId.get(parent);
     const visited = new Set<string>();
     while (node && !visited.has(node.id)) {
       visited.add(node.id);
       path.push(node);
-      const next = node.parent;
-      node = byId.get(next);
+      node = byId.get(node.parent);
     }
     return path.reverse();
-  };
-}
-
-// Keep navigation keyed by identity. Qualify homonyms before slicing any
-// list so that a search result, its menu and the sidebar name the same item.
-export function libraryLabels(
-  items: LibraryItem[],
-  paths = libraryPaths(items),
-) {
+  }
   const titles = groupByKey(items, (item) => item.title);
   const nameById = new Map<string, string>();
   const counts = new Map<string, number>();
@@ -131,11 +123,12 @@ export function libraryLabels(
     nameById.set(item.id, name);
     counts.set(name, (counts.get(name) || 0) + 1);
   }
-  return (item: LibraryItem) => {
+  function label(item: LibraryItem) {
     const name = nameById.get(item.id);
     if (!name) return item.title;
     return counts.get(name) === 1 && !titles.has(name)
       ? name
       : name + " · " + item.id;
-  };
+  }
+  return { byId, folders, paths, label };
 }

@@ -70,13 +70,17 @@ func TestEvolutionRejectsAmbiguityAndUnsafeTypes(t *testing.T) {
 			t.Errorf("%s -> %s: %v", tc.from, tc.to, err)
 		}
 	}
-	for _, which := range []string{"renumber", "duplicate", "reserved", "reuse alias", "resource change", "copy cycle", "required"} {
+	for _, which := range []string{"renumber", "unnumbered", "missing identity", "duplicate", "reserved", "reuse alias", "resource change", "copy cycle", "required"} {
 		t.Run(which, func(t *testing.T) {
 			prev := Project("postgres", []*codegen.ResourceSpec{numberedResource("tasks", numberedField("title", "string", 1))})
 			r := numberedResource("tasks", numberedField("title", "string", 1), numberedField("copy", "string", 2))
 			switch which {
 			case "renumber":
 				r.Fields[0].Number = 3
+			case "unnumbered":
+				r.Fields[1].Number = 0
+			case "missing identity":
+				r.ResourceType = ""
 			case "duplicate":
 				r.Fields[1].Number = 1
 			case "reserved":

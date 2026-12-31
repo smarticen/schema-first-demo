@@ -8,15 +8,16 @@ import (
 
 	kerrors "schema-first-demo/gen/go/errors"
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
-	sfv1 "schema-first-demo/gen/go/sf/v1"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
 func TestModelUsesOnlyAvailableErrorConstructors(t *testing.T) {
-	v1 := new(descriptorpb.EnumValueOptions)
-	proto.SetExtension(v1, sfv1.E_Error, &sfv1.ErrorOptions{Message: "missing"})
+	missing := new(descriptorpb.EnumValueOptions)
+	proto.SetExtension(missing, v2.E_ErrorContract, &v2.ErrorContractOptions{Message: "missing", StatusCode: 404})
+	metadata := new(descriptorpb.EnumValueOptions)
+	proto.SetExtension(metadata, v2.E_ErrorContract, &v2.ErrorContractOptions{Message: "metadata alone cannot provide a constructor"})
 	contract := new(descriptorpb.EnumValueOptions)
 	proto.SetExtension(contract, v2.E_ErrorContract, &v2.ErrorContractOptions{
 		Message: "invalid", StatusCode: 400, I18NKey: "url", Retryable: true, FaultClass: v2.FaultClass_FAULT_CLASS_TRANSIENT,
@@ -31,11 +32,11 @@ func TestModelUsesOnlyAvailableErrorConstructors(t *testing.T) {
 		EnumType: []*descriptorpb.EnumDescriptorProto{
 			{Name: proto.String("ErrorReason"), Value: []*descriptorpb.EnumValueDescriptorProto{
 				{Name: proto.String("NONE"), Number: proto.Int32(0)},
-				{Name: proto.String("ARTICLE_INVALID_ARGUMENT"), Number: proto.Int32(1)},
+				{Name: proto.String("ARTICLE_INVALID_ARGUMENT"), Number: proto.Int32(1), Options: metadata},
 			}},
 			{Name: proto.String("Fault"), Value: []*descriptorpb.EnumValueDescriptorProto{
 				{Name: proto.String("UNSPECIFIED"), Number: proto.Int32(0)},
-				{Name: proto.String("ARTICLE_NOT_FOUND"), Number: proto.Int32(1), Options: v1},
+				{Name: proto.String("ARTICLE_NOT_FOUND"), Number: proto.Int32(1), Options: missing},
 				{Name: proto.String("InvalidURL"), Number: proto.Int32(2), Options: contract},
 				{Name: proto.String("USER_2FA_MessageID"), Number: proto.Int32(3), Options: official},
 			}},
@@ -60,7 +61,7 @@ func TestResourceBusinessErrors(t *testing.T) {
 	svc := &ServiceModel{Resource: "Book", ResourcePlural: "Books", Slug: "book", PkgAlias: "bookv1", PkgImportPath: "example.org/book"}
 	render := func() string {
 		t.Helper()
-		src, err := RenderTemplate("", "biz.go.tmpl", serviceRenderCtx{Service: svc})
+		src, err := RenderTemplate("", "go/biz.go.tmpl", serviceRenderCtx{Service: svc})
 		if err != nil {
 			t.Fatal(err)
 		}

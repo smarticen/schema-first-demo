@@ -168,4 +168,40 @@ test("筛选即时检索、更新时收起旧命中、输入法组字过程中�
   await query.dispatchEvent("compositionend", { data: pageTitle });
   await expect(original(p)).toHaveCount(1);
   expect(requests.at(-1)).toBe(pageTitle);
+
+  await test.step("替换截图时移除图片，迟到的读取不能恢复图片或自动检索", async () => {
+    const count = requests.length;
+    const input = p.getByLabel("添加截图");
+    const file = {
+      name: "guide.png",
+      mimeType: "image/png",
+      buffer: await query.screenshot(),
+    };
+    await input.setInputFiles(file);
+    const preview = p.getByAltText("用于检索的截图");
+    await expect(preview).toBeVisible();
+    await expect(p.locator(".result-item")).toHaveCount(0);
+
+    // Hold only the next FileReader. Complete its actual read after removal.
+    const release = await p.evaluateHandle(() => {
+      const read = FileReader.prototype.readAsDataURL;
+      let resume!: () => Promise<void>;
+      FileReader.prototype.readAsDataURL = function (file) {
+        FileReader.prototype.readAsDataURL = read;
+        resume = () =>
+          new Promise<void>((resolve) => {
+            this.onloadend = () => requestAnimationFrame(() => resolve());
+            read.call(this, file);
+          });
+      };
+      return () => resume();
+    });
+    await input.setInputFiles(file);
+    await expect(p.getByText("正在读取截图…")).toBeVisible();
+    await button(p, "移除图片").click();
+    await release.evaluate((resume) => resume());
+    await expect(preview).toHaveCount(0);
+    await expect(button(p, "搜索")).toBeEnabled();
+    expect(requests).toHaveLength(count);
+  });
 });

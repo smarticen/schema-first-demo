@@ -3,7 +3,6 @@ import type { Block, Editing } from "./blockEditing";
 
 // Yjs supplies the merged command order and the active flags. No entry
 // contains a second copy of a block, its text, or its comments.
-type Slot = { id: string; next?: Slot; prior?: Slot };
 const log = (doc: Y.Doc) => doc.getArray<string[]>("order-v1");
 const flags = (doc: Y.Doc) => doc.getMap<boolean>("moved-v1");
 const id = (node: Block) => String(node.get("id"));
@@ -16,89 +15,63 @@ export function hasOrder(blocks: Y.Array<Block>) {
   return log(blocks.doc!).length > 0;
 }
 
-class Layout {
-  private head: Slot = { id: "" };
-  private tail = this.head;
-  private slots = new Map<string, Slot>([["", this.head]]);
-  private place(slot: Slot, left: Slot) {
-    slot.prior = left;
-    slot.next = left.next;
-    if (slot.next) slot.next.prior = slot;
-    else this.tail = slot;
-    left.next = slot;
-  }
-  private add(left: Slot, ids: string[]) {
-    for (const key of ids) {
-      let slot = this.slots.get(key);
-      if (!slot) {
-        slot = { id: key };
-        this.slots.set(key, slot);
-        this.place(slot, left);
-      }
-      left = slot;
-    }
-  }
-  replay(doc: Y.Doc) {
-    const enabled = flags(doc);
-    for (const cmd of log(doc).toArray()) {
-      if (!Array.isArray(cmd)) return false;
-      const [kind, after] = cmd;
-      const left = this.slots.get(after!);
-      if (!left) return false;
-      if (kind === "add") this.add(left, cmd.slice(2));
-      else if (kind === "move" && cmd.length === 4) {
-        const slot = this.slots.get(cmd[2]!);
-        if (!slot?.prior || slot === left) return false;
-        if (enabled.get(cmd[3]!) !== true) continue;
-        slot.prior.next = slot.next;
-        if (slot.next) slot.next.prior = slot.prior;
-        else this.tail = slot.prior;
-        this.place(slot, left);
-      } else return false;
-    }
-    return true;
-  }
-  // An old client can insert an unregistered run. Follow the previous
-  // physical row, or append a trailing run after all current slots.
-  fill(ids: string[]) {
-    const pending: string[][] = [];
-    for (let i = 0; i < ids.length;) {
-      if (this.slots.has(ids[i]!)) {
-        i++;
-        continue;
-      }
-      const start = i;
-      while (i < ids.length && !this.slots.has(ids[i]!)) i++;
-      const left =
-        i === ids.length ? this.tail : this.slots.get(ids[start - 1] ?? "")!;
-      const unknown = ids.slice(start, i);
-      this.add(left, unknown);
-      pending.push(["add", left.id, ...unknown]);
-    }
-    return pending;
-  }
-  visible(physical: Block[]) {
-    const live = new Map(physical.map((node) => [id(node), node]));
-    const result: Block[] = [];
-    for (let slot = this.head.next; slot; slot = slot.next) {
-      const node = live.get(slot.id);
-      if (node) result.push(node);
-    }
-    return result;
-  }
-}
-
+// The empty ID joins the two ends. Keep links by ID so moving or
+// registering a node is constant time even in a long shared command log.
 function projection(blocks: Y.Array<Block>) {
+  const doc = blocks.doc!,
+    enabled = flags(doc);
+  const next = new Map([["", ""]]),
+    prev = new Map(next);
+  function link(left: string, right: string) {
+    next.set(left, right);
+    prev.set(right, left);
+  }
+  function add(left: string, ids: string[]) {
+    for (const id of ids) {
+      if (!next.has(id)) {
+        link(id, next.get(left)!);
+        link(left, id);
+      }
+      left = id;
+    }
+  }
+  for (const cmd of log(doc)) {
+    if (!Array.isArray(cmd)) return;
+    const [kind, left, source, token] = cmd;
+    if (left === undefined || !next.has(left)) return;
+    if (kind === "add") add(left, cmd.slice(2));
+    else if (kind === "move" && cmd.length === 4) {
+      if (!source || source === left || !prev.has(source)) return;
+      if (enabled.get(token!) !== true) continue;
+      link(prev.get(source)!, next.get(source)!);
+      link(source, next.get(left)!);
+      link(left, source);
+    } else return;
+  }
+  // Legacy inserts follow the previous physical row, except a trailing
+  // run which follows the last visible slot in the shared order.
   const physical = blocks.toArray();
-  const layout = new Layout();
-  if (!layout.replay(blocks.doc!)) return;
-  const pending = layout.fill(physical.map(id));
-  const rows = layout.visible(physical);
-  return rows.length === physical.length
-    ? { rows, physical, pending }
-    : undefined;
+  const ids = physical.map(id);
+  const pending: string[][] = [];
+  for (let i = 0; i < ids.length;) {
+    const start = i;
+    while (i < ids.length && !next.has(ids[i]!)) i++;
+    if (start < i) {
+      const left = i === ids.length ? prev.get("")! : (ids[start - 1] ?? "");
+      const unknown = ids.slice(start, i);
+      add(left, unknown);
+      pending.push(["add", left, ...unknown]);
+    }
+    i++;
+  }
+  const live = new Map(physical.map((node) => [id(node), node]));
+  const rows: Block[] = [];
+  for (let key = next.get(""); key; key = next.get(key)) {
+    const node = live.get(key);
+    if (node) rows.push(node);
+  }
+  if (rows.length === physical.length) return { rows, physical, pending };
 }
-
 export function orderedBlocks(blocks: Y.Array<Block>) {
   return hasOrder(blocks)
     ? (projection(blocks)?.rows ?? blocks.toArray())
@@ -106,6 +79,7 @@ export function orderedBlocks(blocks: Y.Array<Block>) {
 }
 
 export function atBlock(blocks: Y.Array<Block>, index: number) {
+  if (index < 0 || index >= blocks.length) return;
   return hasOrder(blocks) ? orderedBlocks(blocks)[index] : blocks.get(index);
 }
 

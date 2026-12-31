@@ -1,19 +1,14 @@
 /* Application frame and navigation */
 .shell {
-  display: flex;
+  @apply flex w-full;
   min-height: 100dvh;
-  width: 100%;
 }
 .sidebar {
-  position: sticky;
-  top: 0;
-  @apply control-stack flex-none min-w-zero text-subtitle;
+  @apply sticky top-zero control-stack flex-none min-w-zero text-subtitle surface-sidebar z-32;
   width: 244px;
   height: 100dvh;
-  background: var(--bg-sidebar);
   box-shadow: inset -1px 0 var(--border);
   user-select: none;
-  z-index: 32;
 }
 .sidebar-top {
   padding: 7px 9px 0;
@@ -28,14 +23,10 @@
   @apply control-row min-w-zero;
 }
 .space-row {
-  gap: 2px;
-  margin-bottom: 9px;
+  @apply gap-xs mb-item;
 }
 .space-picker {
-  font-weight: 600;
-  padding: 6px;
-  border-radius: 5px;
-  @apply gap-control flex-1 text-ink;
+  @apply weight-emphasis p-compact rounded-chip gap-control flex-1 text-ink;
 }
 .space-avatar,
 .space-glyph {
@@ -47,8 +38,7 @@
   border-radius: 5px;
 }
 .space-picker svg {
-  color: var(--fg-muted);
-  margin-left: auto;
+  @apply text-quiet ml-auto;
 }
 .space-menu {
   width: 262px;
@@ -63,22 +53,15 @@
 .nav-btn,
 .tree-row,
 .tree-link {
-  @apply w-full text-subtitle text-control;
-  min-height: 32px;
-  text-align: left;
+  @apply w-full text-subtitle text-control min-h-bar text-left gap-item rounded-chip cursor-pointer pad-item;
   line-height: 1.3;
-  gap: 9px;
-  border-radius: 5px;
-  cursor: pointer;
-  padding: 6px 9px;
 }
 .nav-btn {
   font-weight: 500;
 }
 .nav-btn.secondary,
 .tree-link.more {
-  @apply text-quiet text-detail;
-  font-weight: 400;
+  @apply weight-regular quiet-detail;
 }
 .nav-btn svg,
 .tree-row svg,
@@ -99,19 +82,16 @@
 .nav-btn[aria-current],
 .tree-link[aria-current],
 .tree-row[aria-current] {
-  @apply item-active;
-  font-weight: 600;
+  @apply item-active weight-emphasis;
 }
 .sidebar-tree {
-  flex: 1;
-  overflow: auto;
+  @apply flex-1 overflow-auto;
   scrollbar-width: thin;
   padding: 0 9px 18px;
 }
 .sidebar-tree h2,
 .blueprints > aside h3 {
-  @apply text-caption text-quiet;
-  font-weight: 500;
+  @apply weight-medium quiet-caption;
   margin: 23px 9px 7px;
 }
 .tree-row {
@@ -119,21 +99,16 @@
   gap: 2px;
 }
 .tree-row > a {
-  flex: 1;
-  gap: 7px;
+  @apply flex-1 gap-row min-h-bar;
   padding: 6px 9px 6px 0;
-  min-height: 32px;
 }
 .tree-row small {
-  margin-left: auto;
-  color: var(--fg-muted);
-  font-size: 11px;
+  @apply ml-auto text-quiet text-tiny;
 }
 .caret {
-  @apply grid place-items-center flex-none;
+  @apply flex-none rounded-tag grid-center;
   width: 19px;
   height: 21px;
-  border-radius: 4px;
 }
 .caret:hover {
   background: var(--bg-active);
@@ -156,18 +131,13 @@
 }
 .sidebar-footer {
   padding: 6px 10px;
-  border-top: 1px solid var(--border);
-  justify-content: space-between;
+  @apply rule-top justify-between;
 }
 .profile {
   min-width: 0;
 }
 .profile .nav-btn {
-  @apply truncate block;
-  font-weight: 500;
-}
-.canvas {
-  @apply control-stack flex-1 min-w-zero;
+  @apply truncate block weight-medium;
 }
 .topbar,
 .topbar-actions,
@@ -177,22 +147,15 @@
   @apply control-row min-w-zero;
 }
 .topbar {
-  position: sticky;
-  top: 0;
+  @apply sticky top-zero surface-base z-25 gap-item;
   padding: 6px 12px;
   min-height: var(--bar-height);
-  background: var(--bg);
-  z-index: 25;
-  gap: 9px;
 }
 .topbar-actions {
-  margin-left: auto;
-  flex: none;
-  gap: 3px;
+  @apply ml-auto flex-none gap-inset;
 }
 .crumbs {
-  @apply text-ink text-control;
-  gap: 3px;
+  @apply text-ink text-control gap-inset;
   line-height: 20px;
 }
 .crumbs span {
@@ -200,16 +163,12 @@
   opacity: 0.6;
 }
 .crumbs .parent-folder {
-  color: inherit;
-  gap: 3px;
-  opacity: 1;
+  @apply text-inherit gap-inset opacity-100;
 }
 .crumbs button,
 .crumbs strong {
-  padding: 4px 6px;
-  border-radius: 4px;
+  @apply pad-compact rounded-tag whitespace-nowrap;
   font-weight: var(--body-weight);
-  white-space: nowrap;
 }
 .crumbs button {
   flex: 0 2 auto;
@@ -253,10 +212,8 @@
 .finder-input input,
 .shelf-find input,
 .search-field input[type="search"] {
-  outline: none;
-  border: 0;
+  @apply reset-outline reset-border flex-fill;
   padding: 3px 0;
-  @apply flex-1 min-w-zero;
   background: none;
   box-shadow: none;
 }
@@ -264,8 +221,7 @@
   font-size: 17px;
 }
 .finder-input .kbd {
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  @apply rule-box rounded-tag;
   padding: 2px 5px;
 }
 .finder .muted,
@@ -276,14 +232,12 @@
   padding: 6px;
 }
 .finder-list [role="option"] {
-  width: 100%;
+  @apply w-full rounded-control;
   min-height: 40px;
-  border-radius: 6px;
   padding: 7px 12px;
 }
 .finder-list [role="option"] small {
-  margin-left: auto;
-  white-space: nowrap;
+  @apply ml-auto whitespace-nowrap;
 }
 .finder svg,
 .finder-list [role="option"] small,
@@ -291,9 +245,6 @@
   color: var(--fg-muted);
 }
 /* Private landing page */
-.shelf {
-  min-height: 100dvh;
-}
 .shelf-bar,
 .brand,
 .space-entry,
@@ -306,10 +257,9 @@
   padding: 11px clamp(16px, 3vw, 44px);
 }
 .brand {
-  margin-right: auto;
+  @apply mr-auto text-body;
   letter-spacing: -0.02em;
   font-weight: 650;
-  font-size: 16px;
 }
 .shelf-main {
   max-width: 814px;
@@ -317,12 +267,9 @@
   padding: 0 36px;
 }
 .shelf-find {
-  border: 1px solid var(--border-strong);
+  @apply rule-strong gap-control text-control rounded-control surface-base;
   padding: 3px 9px;
-  @apply gap-control text-control;
   min-height: 33px;
-  border-radius: 6px;
-  background: var(--bg);
 }
 .shelf-find input {
   width: 100%;
@@ -330,22 +277,14 @@
 .shelf-main > .shelf-find {
   margin: 26px 0 10px;
   min-height: 38px;
-  background: var(--bg-subtle);
-  border-color: var(--border);
+  @apply surface-subtle border-rule;
   padding-left: 13px;
-}
-.space-list {
-  list-style: none;
-  padding: 0;
 }
 .space-entry,
 .invite-line {
-  position: relative;
-  flex: 1;
-  border-radius: 6px;
+  @apply relative flex-1 rounded-control text-left;
   gap: 15px;
   padding: 14px 12px;
-  text-align: left;
 }
 .space-line {
   border-bottom: 1px solid var(--border);
@@ -359,16 +298,12 @@
 }
 .space-name,
 .invite-line span {
-  @apply control-stack min-w-zero wrap-anywhere;
-  gap: 3px;
-  font-size: 16px;
-  font-weight: 550;
+  @apply control-stack min-w-zero wrap-anywhere gap-inset text-body weight-label;
 }
 .space-name small,
 .space-date,
 .invite-line small {
-  font-weight: 400;
-  color: var(--fg-muted);
+  @apply weight-regular text-quiet;
 }
 .space-date {
   white-space: nowrap;
@@ -381,19 +316,15 @@
   color: var(--fg-muted);
 }
 .invite-line {
-  margin-top: 18px;
-  background: var(--accent-soft);
+  @apply mt-paper surface-accent-soft;
 }
 .sign-in {
   min-height: 100dvh;
-  @apply grid place-items-center;
-  background: var(--bg);
+  @apply surface-base grid-center;
 }
 .sign-in > .panel {
   width: min(92vw, 390px);
-  background: var(--bg);
-  padding: 28px;
-  border: 0;
+  @apply surface-base p-tool reset-border;
 }
 .sign-in h1 {
   font-size: 31px;
@@ -407,22 +338,19 @@
   @apply text-detail text-subtitle;
 }
 .sign-in .input {
-  margin-top: 5px;
+  @apply mt-chip text-section text-ink;
   min-height: 39px;
-  @apply text-section text-ink;
 }
 .sign-in .btn {
   @apply w-full text-control;
   min-height: 37px;
 }
 .sign-in .row {
-  @apply text-detail justify-between;
-  color: var(--accent);
+  @apply text-detail justify-between text-accent;
 }
 .mail-preview {
   max-height: 220px;
-  overflow: auto;
-  @apply text-caption text-quiet;
+  @apply overflow-auto quiet-caption;
 }
 .mail-preview summary {
   @apply text-caption;
@@ -454,9 +382,7 @@
     display: none;
   }
   .sidebar {
-    display: none;
-    position: fixed;
-    left: 0;
+    @apply hidden fixed left-zero;
     width: min(300px, 86vw);
   }
   .sidebar.open {
@@ -464,10 +390,7 @@
     box-shadow: var(--shadow-modal);
   }
   .mobile-backdrop.open {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 31;
+    @apply block fixed inset-zero z-31;
     background: #0003;
   }
   .sidebar-top .space-row > .icon-btn {
@@ -487,8 +410,7 @@
    navigation as one list so both the tree and account remain reachable. */
 @media (max-height: 440px) {
   .sidebar {
-    overflow-y: auto;
-    overflow-x: hidden;
+    @apply overflow-y-auto overflow-x-hidden;
     overscroll-behavior: contain;
     scrollbar-width: thin;
   }
@@ -548,14 +470,10 @@
 .tree-row > a {
   min-width: 0;
 }
-.tree-home {
-  padding-left: 8px;
-}
 .tree-row .tree-add {
   width: 23px;
   height: 23px;
-  @apply flex-none text-quiet;
-  margin-right: 5px;
+  @apply flex-none text-quiet mr-chip;
 }
 .tree-row .tree-add:hover,
 .tree-row .tree-add[data-state="open"] {
@@ -568,8 +486,7 @@
 }
 @media (pointer: coarse) {
   .tree-row .caret {
-    width: 32px;
-    height: 32px;
+    @apply w-bar h-bar;
   }
   .tree-row .tree-add {
     height: 34px;
@@ -579,18 +496,12 @@
 
 .view-switch {
   margin: 4px 6px 8px;
-  padding: 3px;
-  display: flex;
-  align-items: stretch;
-  gap: 2px;
-  background: var(--bg-hover);
+  @apply p-inset flex items-stretch gap-xs surface-hover;
   border-radius: 7px;
 }
 .view-switch .nav-btn {
-  @apply flex-1 justify-center text-detail gap-compact;
+  @apply flex-1 justify-center text-detail gap-compact pad-compact rounded-chip;
   min-height: 29px;
-  padding: 4px 6px;
-  border-radius: 5px;
 }
 .view-switch .nav-btn[aria-current] {
   background: var(--bg-card);

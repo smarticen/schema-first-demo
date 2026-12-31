@@ -286,3 +286,24 @@ func TestCaseReceiptStillRequiresFolderAndActorAtDelivery(t *testing.T) {
 		t.Fatal("receipt outlived the credential")
 	}
 }
+
+func TestCaseGrantAuditFailureRollsBackToken(t *testing.T) {
+	s := example(t)
+	ctx := t.Context()
+	folder, err := s.work.SaveItem(ctx, s.space, biz.LibraryItem{Kind: "folder", Title: "交接目录"}, false, nil)
+	checkCall(t, err)
+	checkCall(t, s.rejectWrite(ctx, "reject_grant", "INSERT", "audit_log", "NEW.action='agent.grant'", "grant audit unavailable"))
+	req := &space.IssueAgentTokenRequest{SpaceId: s.space, FolderId: folder, Label: "交接", Scopes: []string{"case:create"}}
+	issued, err := s.work.IssueAgentToken(ctx, req)
+	if err == nil || issued.Token != "" || issued.TokenId != "" || issued.TokenPreview != "" {
+		t.Fatal("failed grant exposed a credential")
+	}
+	var tokens, grants int
+	checkCall(t, s.db.QueryRowContext(ctx, "SELECT (SELECT COUNT(*) FROM agent_tokens),(SELECT COUNT(*) FROM case_grants)").Scan(&tokens, &grants))
+	if tokens != 0 || grants != 0 {
+		t.Fatalf("failed audit left %d tokens and %d folder grants", tokens, grants)
+	}
+	checkCall(t, s.dropTrigger(ctx, "reject_grant", "audit_log"))
+	_, err = s.work.IssueAgentToken(ctx, req)
+	checkCall(t, err)
+}

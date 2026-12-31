@@ -3,6 +3,7 @@ package codegen
 import (
 	"fmt"
 	"go/token"
+	"maps"
 	"path"
 	"reflect"
 	"slices"
@@ -24,6 +25,9 @@ import (
 
 // ProjectModel is the parsed representation of all services under api/.
 type ProjectModel struct {
+	components  bool
+	dataCodec   func() (*dataCodec, error)
+	effectFiles map[string]*protogen.File
 	// Bound only while rendering, so fixture templates share a single graph.
 	renderTables          map[string]*ResourceSpec
 	PipelineWarnings      []string
@@ -39,7 +43,11 @@ type ProjectModel struct {
 	Operations            []archir.Operation
 	Services              []*ServiceModel
 	LocalPipelines        []GoPipeline
-	LocalActors           []GoActor
+	LocalDispatches       []PipelineDispatch
+	LocalActors           []ActorBinding
+	LocalWriters          []GoWriter
+	LocalSubscribers      []GoSubscriber
+	LocalPollers          []*ServiceModel
 	LocalStages           []GoStage
 	PipelineImports       []RequestPackageModel
 	PipelineFieldBehavior bool
@@ -51,11 +59,11 @@ type ProjectModel struct {
 type ServiceModel struct {
 	GoName            string // e.g., "ArticleService"
 	FullName          string // e.g., "article.v1.ArticleService"
-	Domain            string // from (sf.v1.service).domain
-	Owner             string // from (sf.v1.service).owner
-	Summary           string // from (sf.v1.service).summary
-	DeploymentUnit    string // from (sf.v1.service).deployment_unit
-	Internal          bool   // from (sf.v1.service).internal
+	Domain            string // from (sf.arch.v2.cell).domain
+	Owner             string // from (sf.arch.v2.cell).owner
+	Summary           string // from (sf.arch.v2.cell).summary
+	DeploymentUnit    string // from (sf.arch.v2.cell).deployment.unit
+	Internal          bool   // from (sf.arch.v2.cell).internal
 	DependsOn         []string
 	ServiceDeps       []*ServiceModel
 	DBDeps            []string
@@ -63,8 +71,8 @@ type ServiceModel struct {
 	EmitsEvents       []string
 	ConsumesEvents    []string
 	Meta              map[string]string
-	ScopeField        string // from (sf.v1.service).resource.scope_field
-	VersionField      string // from (sf.v1.service).resource.version_field
+	ScopeField        string // from (sf.arch.v2.cell).state.scope_field
+	VersionField      string // from (sf.arch.v2.cell).state.version_field
 	ListHasScopeField bool
 	ScopeFieldGoName  string
 	Resource          string // e.g., "Article"
@@ -155,6 +163,7 @@ type FieldModel struct {
 
 // MethodFieldModel exposes request field details to custom templates.
 type MethodFieldModel struct {
+	Facts     sfopts.FieldFacts
 	ProtoName string
 	GoName    string
 	Type      string
@@ -163,8 +172,9 @@ type MethodFieldModel struct {
 	Required  bool
 }
 
-// MethodModel describes a single RPC method and its decoded sf.v1/http options.
+// MethodModel describes a single RPC method and its decoded sf.arch.v2/http options.
 type MethodModel struct {
+	Composition  *archir.QueryPlan
 	ProtoName    string
 	GoName       string
 	Comment      string
@@ -194,7 +204,7 @@ type MethodModel struct {
 }
 
 // AuthPolicy, RateLimitPolicy, and CachePolicy are the stable template-facing
-// projections of sf.v1 options.
+// projections of sf.arch.v2 options.
 type AuthPolicy struct {
 	Public      bool
 	Permissions []string
@@ -212,7 +222,7 @@ type CachePolicy struct {
 	KeyFields  []string
 }
 
-func projectAuthPolicy(in *sfopts.AuthPolicy) *AuthPolicy {
+func projectAuthPolicy(in *sfarchv2.AuthPolicySpec) *AuthPolicy {
 	if in == nil {
 		return nil
 	}
@@ -224,14 +234,14 @@ func projectAuthPolicy(in *sfopts.AuthPolicy) *AuthPolicy {
 	}
 }
 
-func projectRateLimitPolicy(in *sfopts.RateLimitPolicy) *RateLimitPolicy {
+func projectRateLimitPolicy(in *sfarchv2.RateLimitPolicySpec) *RateLimitPolicy {
 	if in == nil {
 		return nil
 	}
 	return &RateLimitPolicy{RequestsPerMinute: in.RequestsPerMinute, Scope: in.Scope}
 }
 
-func projectCachePolicy(in *sfopts.CachePolicy) *CachePolicy {
+func projectCachePolicy(in *sfarchv2.CachePolicySpec) *CachePolicy {
 	if in == nil {
 		return nil
 	}
@@ -267,9 +277,8 @@ func (s *ServiceModel) DomainFields() []*FieldModel {
 }
 
 // StorageUpdateFields includes values derived by the application after a
-// masked update has merged client changes with the stored record. A legacy
-// unmasked update passes the request directly through, so it cannot safely
-// replace server-owned values.
+// masked update has merged client changes with the stored record. Unmasked
+// updates pass through the request and must preserve server-owned values.
 func (s *ServiceModel) StorageUpdateFields() []*FieldModel {
 	return slices.DeleteFunc(s.DomainFields(), func(f *FieldModel) bool {
 		version := s.VersionField != "" && f.ProtoName == s.VersionField
@@ -611,8 +620,8 @@ func (p *ProjectModel) RingBufferChannels() []*archir.Channel {
 	return out
 }
 
-// NeedsSuture reports whether generated code needs github.com/thejerf/suture/v4.
-func (p *ProjectModel) NeedsSuture() bool {
+// NeedsActors reports whether generated code needs github.com/asynkron/protoactor-go/actor.
+func (p *ProjectModel) NeedsActors() bool {
 	return len(p.SingleWriterCells()) > 0 || len(p.ShardedCells()) > 0
 }
 
@@ -633,7 +642,7 @@ func (p *ProjectModel) NeedsCRDT() bool {
 
 // HasArchRuntime reports whether any SF-Core runtime wrapper should be generated.
 func (p *ProjectModel) HasArchRuntime() bool {
-	return p.NeedsSuture() || p.NeedsDisruptor() || p.NeedsStreams() || p.NeedsCRDT()
+	return p.NeedsActors() || p.NeedsDisruptor() || p.NeedsStreams() || p.NeedsCRDT()
 }
 
 // RingBufferWriterCount returns 1 for SPSC or 2 for MPSC channels.
@@ -662,16 +671,16 @@ func (s *ServiceModel) ShardCount() uint32 {
 	return archir.ConcurrencySpec{}.EffectiveShardCount()
 }
 
-// FailureThreshold returns a positive suture FailureThreshold (defaulting to 5).
-func (s *ServiceModel) FailureThreshold() uint32 {
+// MaxRestarts returns the Proto.Actor restart budget (defaulting to 5).
+func (s *ServiceModel) MaxRestarts() uint32 {
 	if s.Cell != nil && s.Cell.Supervision.MaxRestarts > 0 {
 		return s.Cell.Supervision.MaxRestarts
 	}
 	return 5
 }
 
-// FailureDecay returns a positive suture FailureDecay window in seconds (defaulting to 60).
-func (s *ServiceModel) FailureDecay() uint32 {
+// WindowSeconds returns the Proto.Actor retry window in seconds (defaulting to 60).
+func (s *ServiceModel) WindowSeconds() uint32 {
 	if s.Cell != nil && s.Cell.Supervision.WindowSeconds > 0 {
 		return s.Cell.Supervision.WindowSeconds
 	}
@@ -870,13 +879,14 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 			sm.Domain, sm.Owner, sm.Summary = cell.Domain, cell.Owner, cell.Summary
 			sm.DeploymentUnit, sm.Internal = cell.Deployment.Unit, cell.Internal
 			sm.DependsOn, sm.ConsumesEvents, sm.Meta = cell.DependsOn, cell.ConsumesEvents, cell.Meta
-			sm.NeedsEventBus = len(cell.ConsumesEvents) > 0
+			sm.EmitsEvents = cell.EmitsEvents
+			sm.NeedsEventBus = len(cell.ConsumesEvents) > 0 || len(cell.EmitsEvents) > 0
 			sm.ScopeField, sm.VersionField = cell.State.ScopeField, cell.State.VersionField
-			emittedSet := map[string]bool{}
 
 			for _, m := range svc.Methods {
 				mm := &MethodModel{
-					ProtoName: string(m.Desc.Name()), GoName: m.GoName,
+					Composition: cell.Queries[string(m.Desc.Name())],
+					ProtoName:   string(m.Desc.Name()), GoName: m.GoName,
 					Comment: strings.Join(strings.Fields(string(m.Comments.Leading)), " "),
 					Input:   m.Input, Output: m.Output, InputGoName: m.Input.GoIdent.GoName,
 					OutputGoName: m.Output.GoIdent.GoName,
@@ -890,7 +900,8 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 					mm.HTTPMethod = hr.Method
 					mm.HTTPPath = hr.Path
 				}
-				if mo, ok := sfopts.EffectiveMethodOptions(m.Desc); ok {
+				port, _ := sfopts.GetPortOptions(m.Desc)
+				if mo := port.GetPolicy(); mo != nil {
 					sm.HasPolicy = true
 					mm.Auth = projectAuthPolicy(mo.Auth)
 					mm.RateLimit = projectRateLimitPolicy(mo.RateLimit)
@@ -899,19 +910,12 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 					mm.AuditLog = mo.AuditLog
 					mm.TimeoutMS = mo.TimeoutMs
 					mm.Transaction = mo.Transaction
-					mm.Meta = mo.Meta
 					if mo.Transaction != "" {
 						sm.NeedsTx = true
 					}
-					mm.EmitsEvents = append([]string(nil), mo.EmitsEvents...)
-					for _, ev := range mo.EmitsEvents {
-						sm.NeedsEventBus = true
-						if !emittedSet[ev] {
-							emittedSet[ev] = true
-							sm.EmitsEvents = append(sm.EmitsEvents, ev)
-						}
-					}
 				}
+				mm.Meta = maps.Clone(port.GetMeta())
+				mm.EmitsEvents = slices.Clone(port.GetEmitsEvents())
 				if !mm.ClientStream && !mm.ServerStream {
 					switch m.GoName {
 					case "Create" + resource:
@@ -1010,7 +1014,7 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 					s.ExternalDeps = append(s.ExternalDeps, dep)
 					continue
 				}
-				if target, ok := byFull[dep]; ok && target != s {
+				if target, ok := byFull[dep]; ok && target != s && !s.Cell.EffectOnly(dep) {
 					s.ServiceDeps = append(s.ServiceDeps, target)
 				}
 			}
@@ -1037,39 +1041,49 @@ func ParsePlugin(opts Options, gen *protogen.Plugin) (*ProjectModel, error) {
 	}
 
 	model := &ProjectModel{
-		GoModule:   opts.GoModule,
-		Connect:    opts.Connect,
-		GoOnly:     opts.GoOnly,
-		RemoteRPCs: remote,
-		DB:         opts.DB,
-		Arch:       archModel,
-		Operations: archModel.InputOperations(),
-		Services:   ordered,
+		dataCodec:   newDataCodec(fdsFiles),
+		effectFiles: gen.FilesByPath,
+		GoModule:    opts.GoModule,
+		Connect:     opts.Connect,
+		GoOnly:      opts.GoOnly,
+		RemoteRPCs:  remote,
+		DB:          opts.DB,
+		Arch:        archModel,
+		Operations:  archModel.InputOperations(),
+		Services:    ordered,
 	}
 	if opts.GoOnly {
-		// The AIP runtime imports the official binding. Linking a second
-		// implementation panics at init, before the first validation.
-		for _, f := range gen.Files {
-			behavior := sfopts.FieldBehavior(f.Desc)
-			if behavior == nil {
-				continue
-			}
-			official := reflect.TypeFor[annotations.FieldBehavior]().PkgPath()
-			for _, file := range []protoreflect.FileDescriptor{f.Desc, behavior.Enum().ParentFile()} {
-				binding := gen.FilesByPath[file.Path()]
-				if binding == nil || string(binding.GoImportPath) != official {
-					return nil, fmt.Errorf("google.api.field_behavior requires the official Go binding for %s to avoid duplicate Protobuf registration, set M%s=%s", file.Path(), file.Path(), official)
-				}
-			}
-			model.PipelineFieldBehavior = true
+		if err := model.bindFieldBehavior(); err != nil {
+			return nil, err
 		}
 	}
-	if opts.GoOnly && (model.NeedsStreams() || model.NeedsSuture()) {
+	if opts.GoOnly && (model.NeedsStreams() || model.NeedsActors()) {
 		if err := model.projectLocalWorkers(gen.Files); err != nil {
 			return nil, err
 		}
 	}
 	return model, nil
+}
+
+// The AIP runtime imports the official binding. Linking a second
+// implementation panics at init, before the first validation.
+func (p *ProjectModel) bindFieldBehavior() error {
+	for _, path := range slices.Sorted(maps.Keys(p.effectFiles)) {
+		f := p.effectFiles[path]
+		behavior := sfopts.FieldBehavior(f.Desc)
+		if behavior == nil {
+			continue
+		}
+		official := reflect.TypeFor[annotations.FieldBehavior]().PkgPath()
+		for _, file := range []protoreflect.FileDescriptor{f.Desc, behavior.Enum().ParentFile()} {
+			binding := p.effectFiles[file.Path()]
+			if binding == nil || string(binding.GoImportPath) != official {
+				return fmt.Errorf("google.api.field_behavior requires the official Go binding for %s to avoid duplicate Protobuf registration, set M%s=%s", file.Path(), file.Path(), official)
+			}
+		}
+		p.PipelineFieldBehavior = true
+	}
+	return nil
 }
 
 func buildMethodFields(m *protogen.Message) []MethodFieldModel {
@@ -1103,9 +1117,11 @@ func buildMethodFields(m *protogen.Message) []MethodFieldModel {
 			jsonTyp = "array"
 			typ = "repeated " + typ
 		}
+		facts := sfopts.InspectField(f.Desc)
 		out = append(out, MethodFieldModel{
+			Facts:     facts,
 			ProtoName: string(f.Desc.Name()),
-			Required:  fieldbehavior.Has(f.Desc, annotations.FieldBehavior_REQUIRED),
+			Required:  facts.Required,
 			GoName:    f.GoName,
 			Type:      typ,
 			JSONType:  jsonTyp,
@@ -1171,7 +1187,7 @@ func buildMessageModel(m *protogen.Message) *MessageModel {
 			fm.MsgGoName = f.Message.GoIdent.GoName
 		}
 		explicitJSON := false
-		if fo, ok := sfopts.EffectiveFieldOptions(f.Desc); ok {
+		if fo, ok := sfopts.GetFieldContractOptions(f.Desc); ok {
 			fm.PII = fo.Pii
 			fm.Filterable = fo.Filterable
 			fm.Sortable = fo.Sortable

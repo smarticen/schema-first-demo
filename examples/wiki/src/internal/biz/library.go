@@ -6,6 +6,7 @@ import (
 
 	ops "example.com/wiki/gen/operations"
 	"example.com/wiki/gen/wikirules"
+	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
 	queries "example.com/wiki/internal/queries"
 	"github.com/google/uuid"
 
@@ -19,7 +20,7 @@ type LibraryItem struct {
 	basis                                                       *caseBasis
 }
 
-type Presence struct{ Client, Author, Focus string }
+type Presence = wiki.Collaborator
 type Mutation struct {
 	ID, Space, Key string
 	After          int64
@@ -28,11 +29,8 @@ type Mutation struct {
 	currentOnly    bool
 	basis          *caseBasis
 }
-type Batch struct {
-	Cursor  int64
-	Updates [][]byte
-	Peers   []Presence
-}
+type Batch = wiki.SyncDocumentResponse
+
 type LibraryStore interface {
 	realtime.Store
 	documentDraft(context.Context, realtime.Key) (draft, error)
@@ -144,12 +142,9 @@ func (work *Workspace) GraphEdges(ctx context.Context, space string) ([]Edge, er
 	if err := work.check(ctx, space); err != nil {
 		return nil, err
 	}
-	var edges []Edge
-	err := readRows(work.store.Q(ctx).Edges(ctx, space)).each(func(record queries.EdgesRow) error {
-		var edge Edge
-		edge.From, edge.To, edge.Kind = record.FromKey, record.ToKey, record.Kind
-		edges = append(edges, edge)
-		return nil
-	})
-	return edges, err
+	return collect(readRows(work.store.Q(ctx).Edges(ctx, space)), graphEdge)
+}
+
+func graphEdge(row queries.EdgesRow) (Edge, error) {
+	return Edge{From: row.FromKey, To: row.ToKey, Kind: row.Kind}, nil
 }

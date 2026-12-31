@@ -64,17 +64,17 @@ func TestProjectSettings(t *testing.T) {
 }
 
 func TestBootstrapPreservesApplicationHooks(t *testing.T) {
-	old := fixtureContent(t, "testdata/hooks_v1.go.txt")
+	const original = "package server\n\ntype ServerOptions struct{}\n"
 	for _, edit := range []string{"", "\n// application-specific identity\n"} {
 		d := t.TempDir()
-		putFixture(t, d, "api/todo/v1/todo.proto", "")
-		hook := putFixture(t, d, "internal/server/hooks.go", old+edit)
+		putFixture(t, d, "proto/api/todo/v1/todo.proto", "")
+		hook := putFixture(t, d, "internal/server/hooks.go", original+edit)
 		cfg := &ProjectConfig{Name: "demo", GoModule: "example.org/demo", DB: "sqlite"}
 		if err := BootstrapSkeleton(d, cfg); err != nil {
 			t.Fatal(err)
 		}
 		got := fixtureContent(t, hook)
-		if got != old+edit {
+		if got != original+edit {
 			t.Fatal("bootstrap overwrote application hooks")
 		}
 	}
@@ -111,7 +111,7 @@ func TestSchemaInputOwnership(t *testing.T) {
 	src, out := t.TempDir(), t.TempDir()
 	a := putFixture(t, src, "a/v1/service.proto", "message A {}")
 	putFixture(t, src, "b/v1/service.proto", "message B {}")
-	if err := syncSchemaAPI(src, out); err != nil {
+	if err := syncModelInputs(src, out); err != nil {
 		t.Fatal(err)
 	}
 	manual := putFixture(t, out, "proto/api/other/v1/types.proto", "message Extra {}")
@@ -121,7 +121,7 @@ func TestSchemaInputOwnership(t *testing.T) {
 	}
 	putFixture(t, src, "b/v1/service.proto", "message NewB {}")
 	old := putFixture(t, out, "proto/api/a/v1/service.proto", "message Edited {}")
-	if err := syncSchemaAPI(src, out); err == nil || !strings.Contains(err.Error(), "local edits") {
+	if err := syncModelInputs(src, out); err == nil || !strings.Contains(err.Error(), "local edits") {
 		t.Fatalf("local edits must be reported: %v", err)
 	}
 	b := filepath.Join(out, "proto/api/b/v1/service.proto")
@@ -130,7 +130,7 @@ func TestSchemaInputOwnership(t *testing.T) {
 	}
 	putFixture(t, out, "proto/api/a/v1/service.proto", "message A {}")
 	for i := 0; i < 2; i++ {
-		if err := syncSchemaAPI(src, out); err != nil {
+		if err := syncModelInputs(src, out); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -153,8 +153,8 @@ func TestSDKRefusesLinkedOutput(t *testing.T) {
 
 func TestApplicationBufPlan(t *testing.T) {
 	root := t.TempDir()
-	putFixture(t, root, "api/test/v1/service.proto", "")
-	putFixture(t, root, "api/shared.proto", "")
+	putFixture(t, root, "proto/api/test/v1/service.proto", "")
+	putFixture(t, root, "proto/api/shared.proto", "")
 	putFixture(t, root, "buf.gen.yaml", `version: v2
 plugins:
   - local: protoc-gen-go
@@ -176,7 +176,7 @@ plugins:
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := appPlan.render(root, "/bin/my-sf", "example.org/demo", fds)
+	b, err := appPlan.render(root, "/bin/my-sf", "example.org/demo", "overrides", fds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,8 @@ plugins:
 		t.Fatal(err)
 	}
 	s := string(b)
-	if len(plan.Plugins) != 4 || plan.Plugins[2].Out != "special" || plan.Plugins[2].Opt != "mode=fast" || !strings.Contains(s, "/bin/my-sf") ||
+	if len(plan.Plugins) != 4 || strings.Count(s, "dir=overrides") != 1 || !hasPluginOption(pluginOptions(plan.Plugins[1].Opt), "dir") ||
+		plan.Plugins[2].Out != "special" || plan.Plugins[2].Opt != "mode=fast" || !strings.Contains(s, "/bin/my-sf") ||
 		strings.Count(s, "Mtest/v1/service.proto=example.org/demo/api/test/v1;v1") != 3 ||
 		strings.Count(s, "Mshared.proto=example.org/custom") != 3 ||
 		strings.Contains(s, "Mshared.proto=example.org/demo/api") || strings.Contains(s, "unowned/external.proto") {
@@ -202,7 +203,7 @@ plugins:
 func TestCellScaffolds(t *testing.T) {
 	d := t.TempDir()
 	putFixture(t, d, "sf.yaml", "name: cells\ngo_module: example.org/cells\n")
-	if err := os.MkdirAll(filepath.Join(d, "schema", "api"), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Join(d, "proto", "api"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	run := func(args ...string) error {
@@ -230,15 +231,17 @@ func TestCellScaffolds(t *testing.T) {
 }
 
 func TestOverrideResourceContractTemplates(t *testing.T) {
-	for _, schema := range []bool{false, true} {
+	for _, dir := range []string{".sf/templates", "custom"} {
 		root := t.TempDir()
-		putFixture(t, root, "sf.yaml", "name: test\ntarget: typescript\ncodegen:\n  template_dir: custom\n")
-		dir := "custom"
-		if schema {
-			dir = "schema/templates"
+		config := "name: test\ntarget: typescript\n"
+		if dir == "custom" {
+			config += "codegen:\n  template_dir: custom\n"
+			putFixture(t, root, ".sf/templates/proto/resource.proto.tmpl", "{{fail \"ignored explicit directory\"}}")
 		}
-		putFixture(t, root, dir+"/resource.proto.tmpl", "{{.Type}} {{.Collection}} {{.Target}} {{range .Fields}}{{.Name}} {{.ProtoType}}{{end}}")
-		putFixture(t, root, dir+"/resource_error.proto.tmpl", "Errors for {{.Table}}")
+		putFixture(t, root, "sf.yaml", config)
+		putFixture(t, root, "schema/templates/proto/resource.proto.tmpl", "{{fail \"implicit secondary directory\"}}")
+		putFixture(t, root, dir+"/proto/resource.proto.tmpl", "{{.Type}} {{.Collection}} {{.Target}} {{range .Fields}}{{.Name}} {{.ProtoType}}{{end}}")
+		putFixture(t, root, dir+"/proto/resource_error.proto.tmpl", "Errors for {{.Table}}")
 		if err := AddResource(root, "story", "title:string", false); err != nil {
 			t.Fatal(err)
 		}

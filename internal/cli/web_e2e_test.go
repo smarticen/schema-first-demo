@@ -24,7 +24,7 @@ func TestTypeScriptFromSchema(t *testing.T) {
 	}
 	writeEchoFile(t, root, "sf.yaml", "name: fixture\ntarget: typescript\ncodegen:\n  custom:\n    - name: view\n      template_dir: schema/custom_templates/view\n      out: web/src/catalog\n")
 	writeEchoFile(t, root, "schema/custom_templates/view/__service__.ts.tmpl", "export const language = \"{{.Service.Cell.Deployment.Language}}\";\n")
-	writeEchoFile(t, root, "schema/api/stock/v1/stock.proto", read("../../proto/testdata/stock/v1/stock.proto"))
+	writeEchoFile(t, root, "proto/api/stock/v1/stock.proto", read("../../proto/testdata/stock/v1/stock.proto"))
 	mustRunSF(t, root, sf, "verify", "--out", dir)
 	for _, file := range []string{"web", "api", "third_party", "buf.lock", ".sf"} {
 		if _, err := os.Stat(filepath.Join(root, file)); !os.IsNotExist(err) {

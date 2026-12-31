@@ -2,12 +2,14 @@ package biz
 
 import (
 	"context"
-	"encoding/json"
 	"maps"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	gen "example.com/wiki/internal/biz"
+	"github.com/samber/lo"
 )
 
 // The selector returns a local block key only. A model cannot submit a
@@ -19,11 +21,12 @@ type sectionTask struct {
 }
 
 type sectionGuide struct {
-	selector *typeSelector
-	pending  []sectionTask
-	profiles map[string][]float64
-	blocks   map[string]*section
-	prior    map[string]map[string]storedSection
+	selector   *typeSelector
+	instructed bool
+	pending    []sectionTask
+	profiles   map[string][]float64
+	blocks     map[string]*section
+	prior      map[string]map[string]storedSection
 }
 
 type storedSection struct{ key, rule string }
@@ -44,10 +47,8 @@ func (p *publicationPlan) plainParagraphs(s Snapshot) []string {
 		return nil
 	}
 	parts := paragraphs(s.Content)
-	for _, part := range parts {
-		if isDeclaration(part) || containsMarkup(part) {
-			return nil
-		}
+	if slices.ContainsFunc(parts, func(s string) bool { return isDeclaration(s) || containsMarkup(s) }) {
+		return nil
 	}
 	return parts
 }
@@ -69,12 +70,10 @@ func (s Snapshot) plainLayout() bool {
 }
 
 func containsMarkup(paragraph string) bool {
-	for _, line := range strings.Split(paragraph, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "#") || strings.HasPrefix(strings.TrimSpace(line), "~~~") || strings.Contains(line, "```") {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(strings.Split(paragraph, "\n"), func(line string) bool {
+		line = strings.TrimSpace(line)
+		return strings.HasPrefix(line, "#") || strings.HasPrefix(line, "~~~") || strings.Contains(line, "```")
+	})
 }
 
 var numberedInstruction = regexp.MustCompile(`^\s*\d+[.、)]\s+\S`)
@@ -82,32 +81,22 @@ var numberedInstruction = regexp.MustCompile(`^\s*\d+[.、)]\s+\S`)
 // Only an explicit sequence of steps may become a procedure. Do not
 // convert a warning, qualification or free-form note into an instruction.
 func compatibleBlock(b *section, part string) bool {
-	if b.Rule == "summary" {
+	switch b.Rule {
+	case "summary":
 		return true
+	case "procedure":
+		return lo.EveryBy(strings.Split(part, "\n"), numberedInstruction.MatchString)
+	case "items":
+		return lo.EveryBy(strings.Split(part, "\n"), func(line string) bool {
+			return bullet.MatchString(line) && strings.TrimSpace(bullet.ReplaceAllString(line, "")) != ""
+		})
 	}
-	for _, line := range strings.Split(part, "\n") {
-		switch b.Rule {
-		case "procedure":
-			if !numberedInstruction.MatchString(line) {
-				return false
-			}
-		case "items":
-			if !bullet.MatchString(line) || strings.TrimSpace(bullet.ReplaceAllString(line, "")) == "" {
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	return true
+	return false
 }
 
 func newSectionGuide(t *blueprint, selector *typeSelector) *sectionGuide {
-	g := &sectionGuide{selector: selector, blocks: map[string]*section{}, prior: map[string]map[string]storedSection{}}
-	for _, b := range t.Blocks {
-		g.blocks[b.Key] = b
-	}
-	return g
+	blocks := lo.KeyBy(t.Blocks, func(b *section) string { return b.Key })
+	return &sectionGuide{selector: selector, instructed: instructed(t), blocks: blocks, prior: map[string]map[string]storedSection{}}
 }
 
 func (g *sectionGuide) previous(p *publicationPlan, t *blueprint, doc inputDocument) (map[string]storedSection, error) {
@@ -131,10 +120,8 @@ func (g *sectionGuide) previous(p *publicationPlan, t *blueprint, doc inputDocum
 
 func priorSections(raw []byte) (map[string]storedSection, error) {
 	var prior []*entry
-	if len(raw) != 0 {
-		if err := json.Unmarshal(raw, &prior); err != nil {
-			return nil, err
-		}
+	if err := decodeProjection(raw, &prior); err != nil {
+		return nil, err
 	}
 	known := map[string]storedSection{}
 	for _, e := range prior {
@@ -153,102 +140,66 @@ func priorSections(raw []byte) (map[string]storedSection, error) {
 }
 
 func (g *sectionGuide) task(ref, text string) sectionTask {
-	var eligible []string
-	for _, key := range slices.Sorted(maps.Keys(g.blocks)) {
-		if compatibleBlock(g.blocks[key], text) {
-			eligible = append(eligible, key)
-		}
-	}
+	eligible := lo.FilterKeys(g.blocks, func(_ string, b *section) bool { return compatibleBlock(b, text) })
+	slices.Sort(eligible)
 	return sectionTask{ref, text, eligible}
 }
 
-func (g *sectionGuide) collect(p *publicationPlan, t *blueprint, doc inputDocument) ([]sectionTask, error) {
+func (g *sectionGuide) collect(p *publicationPlan, t *blueprint, doc inputDocument) error {
 	parts := p.plainParagraphs(doc.snap)
 	if len(parts) == 0 {
-		return nil, nil
+		return nil
 	}
 	known, err := g.previous(p, t, doc)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var tasks []sectionTask
 	for i, text := range parts {
 		ref := doc.snap.ID + "@" + doc.snap.Cursor + "#p" + strconv.Itoa(i+1)
 		if old, ok := known[ref]; ok {
 			b := g.blocks[old.key]
 			if b == nil || b.Rule != old.rule {
-				if !instructed(t) && !instructed(p.schema.published[t.Id]) {
+				if !g.instructed && !instructed(p.schema.published[t.Id]) {
 					continue
 				}
 				b = nil
 			}
 			p.sectionChoices[ref] = b
-		} else if g.selector != nil && instructed(t) {
-			tasks = append(tasks, g.task(ref, text))
-		}
-	}
-	return tasks, nil
-}
-
-func (g *sectionGuide) vectors(ctx context.Context, work *Workspace, p *publicationPlan) error {
-	if g.selector.model == nil || g.selector.minimum == 0 || g.selector.gap == 0 {
-		return invalid("请配置板块归类模型、最低分和正数分差，或清空 WIKI_SECTION_MIN")
-	}
-	g.profiles = map[string][]float64{}
-	for keys := range slices.Chunk(slices.Sorted(maps.Keys(g.blocks)), 8) {
-		var inputs []sample
-		for _, key := range keys {
-			b := g.blocks[key]
-			inputs = append(inputs, sample{Text: b.Title + "\n" + routingExcerpt(b.Instructions)})
-		}
-		vectors, err := p.encodeChoices(ctx, work, g.selector.model, inputs)
-		if err != nil {
-			return err
-		}
-		for i, key := range keys {
-			g.profiles[key] = vectors[i]
+		} else if g.selector != nil && g.instructed {
+			g.pending = append(g.pending, g.task(ref, text))
 		}
 	}
 	return nil
 }
 
-func (g *sectionGuide) assign(ctx context.Context, work *Workspace, p *publicationPlan, tasks []sectionTask) error {
+func (g *sectionGuide) flush(ctx context.Context, work *Workspace, p *publicationPlan) error {
+	tasks := g.pending
 	if len(tasks) == 0 {
 		return nil
 	}
+	g.pending = nil
 	if g.profiles == nil {
-		if err := g.vectors(ctx, work, p); err != nil {
-			return err
+		if !g.selector.configured() {
+			return invalid("请配置板块归类模型、最低分和正数分差，或清空 WIKI_SECTION_MIN")
 		}
-	}
-	for batch := range slices.Chunk(tasks, 8) {
-		var inputs []sample
-		for _, task := range batch {
-			inputs = append(inputs, sample{Text: routingExcerpt(task.text)})
-		}
-		vectors, err := p.encodeChoices(ctx, work, g.selector.model, inputs)
+		var err error
+		g.profiles, err = encodeProfiles(ctx, work, p, g.selector.model, g.blocks, func(b *section) string {
+			return b.Title + "\n" + routingExcerpt(b.Instructions)
+		})
 		if err != nil {
 			return err
 		}
-		for i, task := range batch {
-			key, err := g.selector.choose(task.eligible, g.profiles, vectors[i])
-			if err != nil {
-				return err
-			}
-			p.sectionChoices[task.ref] = g.blocks[key]
+	}
+	return gen.BatchEmbeddings(ctx, tasks, func(task sectionTask) (sample, error) {
+		return sample{Text: routingExcerpt(task.text)}, nil
+	}, p.choices(ctx, work, g.selector.model), func(task sectionTask, v []float64, _ int) error {
+		key, err := g.selector.choose(task.eligible, g.profiles, v)
+		if err != nil {
+			return err
 		}
-	}
-	return nil
-}
-
-func (p *publicationPlan) needsSections(t *blueprint, r *typeSelector) bool {
-	if t == nil || len(t.Blocks) == 0 {
-		return false
-	}
-	// Recover the exact assignment on rebuild even when the model has
-	// subsequently been turned off or instructions have been removed.
-	prior := p.schema.published[t.Id]
-	return r != nil && instructed(t) || prior != nil && len(prior.Blocks) > 0
+		p.sectionChoices[task.ref] = g.blocks[key]
+		return nil
+	})
 }
 
 func (p *publicationPlan) applySectionHints(ctx context.Context, work *Workspace) error {
@@ -258,19 +209,23 @@ func (p *publicationPlan) applySectionHints(ctx context.Context, work *Workspace
 	for _, id := range slices.SortedFunc(maps.Keys(p.identity), compareIdentity) {
 		c := p.identity[id]
 		t := c.schema
-		if !p.needsSections(t, selector) {
+		if t == nil || len(t.Blocks) == 0 {
 			continue
 		}
 		if guides[t.Id] == nil {
+			// Keep previous assignments even when classification is disabled.
 			guides[t.Id] = newSectionGuide(t, selector)
 		}
-		if err := guides[t.Id].placeCandidate(ctx, work, p, c); err != nil {
+		g, prior := guides[t.Id], p.schema.published[t.Id]
+		if (selector == nil || !g.instructed) && (prior == nil || len(prior.Blocks) == 0) {
+			continue
+		}
+		if err := g.placeCandidate(ctx, work, p, c); err != nil {
 			return err
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(guides)) {
-		g := guides[id]
-		if err := g.assign(ctx, work, p, g.pending); err != nil {
+		if err := guides[id].flush(ctx, work, p); err != nil {
 			return err
 		}
 	}
@@ -279,19 +234,16 @@ func (p *publicationPlan) applySectionHints(ctx context.Context, work *Workspace
 
 func (g *sectionGuide) placeCandidate(ctx context.Context, work *Workspace, p *publicationPlan, c *candidate) error {
 	for _, doc := range c.documents {
-		if doc.previous.Cursor != doc.snap.Cursor && (g.selector == nil || !instructed(c.schema)) {
+		if doc.previous.Cursor != doc.snap.Cursor && (g.selector == nil || !g.instructed) {
 			continue
 		}
-		tasks, err := g.collect(p, c.schema, doc)
-		if err != nil {
+		if err := g.collect(p, c.schema, doc); err != nil {
 			return err
 		}
-		g.pending = append(g.pending, tasks...)
-		if len(g.pending) >= 8 {
-			if err = g.assign(ctx, work, p, g.pending); err != nil {
+		if len(g.pending) >= gen.EmbeddingBatchSize {
+			if err := g.flush(ctx, work, p); err != nil {
 				return err
 			}
-			g.pending = nil
 		}
 	}
 	return nil

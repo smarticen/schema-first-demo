@@ -1,3 +1,4 @@
+import { ui } from "@gen/pages/actions";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation } from "@connectrpc/connect-query";
 import { saveLibraryItem } from "@gen/wiki/v1/wiki-WikiService_connectquery";
@@ -97,17 +98,12 @@ function EditableName(props: Props) {
           {row.icon}
           <span className="truncate">{row.label}</span>
         </button>
-        {writable && (
-          <button
-            className="icon-btn rename-action"
-            aria-label={"重命名" + row.label}
-            title="重命名 (F2)"
-            type="button"
-            onClick={rename}
-          >
-            <Pencil size={14} />
-          </button>
-        )}
+        {writable &&
+          ui.icon(<Pencil size={14} />, rename, {
+            className: "icon-btn rename-action",
+            "aria-label": "重命名" + row.label,
+            title: "重命名 (F2)",
+          })}
       </>
     );
   if (!writable) return item.title;
@@ -126,21 +122,11 @@ function EditableName(props: Props) {
   );
 }
 
-function NameField({
-  base,
-  writable,
-  resume,
-  onDraft,
-  item,
-  info,
-  roomTitle,
-  row,
-  refresh,
-  onBusy,
-  onSaved,
-  close,
-}: Props & { base: LibraryItem; close: (focus: boolean) => void }) {
-  const [draft, setDraft] = useState(resume?.value ?? base.title);
+function NameField(
+  props: Props & { base: LibraryItem; close: (focus: boolean) => void },
+) {
+  const { base, item, info, roomTitle, onBusy, close } = props;
+  const [draft, setDraft] = useState(props.resume?.value ?? base.title);
   const ref = useRef<HTMLTextAreaElement>(null);
   const mutation = useDirectoryMutation(info.principal.id);
   const stale =
@@ -150,7 +136,7 @@ function NameField({
   const changed = title !== base.title;
   const invalid = !title || /[\r\n]/.test(title);
   const pending = mutation.isPending;
-  const locked = !writable || stale || pending;
+  const locked = !props.writable || stale || pending;
   useLayoutEffect(() => {
     ref.current?.focus({ preventScroll: true });
     ref.current?.select();
@@ -175,16 +161,16 @@ function NameField({
       {
         onSuccess() {
           close(false);
-          onSaved?.();
-          refresh();
+          props.onSaved?.();
         },
         onError(error) {
           if (lostAccess(error)) close(false);
-          refresh();
         },
+        onSettled: props.refresh,
       },
     );
   }
+  const label = item.kind === "folder" ? "文件夹名称" : "文档标题";
   const issue = stale
     ? "目录中的名称或位置已变化，请取消后重新编辑"
     : invalid
@@ -197,13 +183,7 @@ function NameField({
         rows={1}
         spellCheck={false}
         maxLength={160}
-        aria-label={
-          row
-            ? "目录项名称"
-            : item.kind === "folder"
-              ? "文件夹名称"
-              : "文档标题"
-        }
+        aria-label={props.row ? "目录项名称" : label}
         aria-invalid={!!issue}
         aria-keyshortcuts="Enter Escape"
         placeholder="未命名"
@@ -212,7 +192,7 @@ function NameField({
         onChange={(e) => {
           if (mutation.error) mutation.reset();
           if (locked) return;
-          onDraft?.({ base, value: e.currentTarget.value });
+          props.onDraft?.({ base, value: e.currentTarget.value });
           setDraft(e.currentTarget.value);
         }}
         onKeyDown={(e) => {
@@ -231,26 +211,16 @@ function NameField({
         }}
       />
       <span className="rename-controls">
-        <button
-          type="button"
-          className="icon-btn"
-          title="确认 (Enter)"
-          aria-label="确认重命名"
-          disabled={invalid || locked}
-          onClick={save}
-        >
-          <Check size={16} />
-        </button>
-        <button
-          type="button"
-          className="icon-btn"
-          title="取消 (Esc)"
-          aria-label="取消重命名"
-          disabled={pending}
-          onClick={() => close(true)}
-        >
-          <X size={16} />
-        </button>
+        {ui.icon(<Check size={16} />, save, {
+          title: "确认 (Enter)",
+          "aria-label": "确认重命名",
+          disabled: invalid || locked,
+        })}
+        {ui.icon(<X size={16} />, () => close(true), {
+          title: "取消 (Esc)",
+          "aria-label": "取消重命名",
+          disabled: pending,
+        })}
       </span>
       {issue && <small role="alert">{issue}</small>}
     </span>

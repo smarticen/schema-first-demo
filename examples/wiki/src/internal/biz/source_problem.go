@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	kratos "github.com/go-kratos/kratos/v3/errors"
+	"github.com/samber/lo"
 
 	"example.com/wiki/app/internal/connector"
 )
@@ -23,12 +24,8 @@ type sourceProblem struct {
 }
 
 func encodeProblem(err error) string {
-	kind := syncProblem
-	var parsed *connector.ParseError
-	if errors.As(err, &parsed) {
-		kind = parseProblem
-	}
-	return string(definitionJSON(sourceProblem{kind, problemMessage(err)}))
+	_, parsed := errors.AsType[*connector.ParseError](err)
+	return definitionText(sourceProblem{lo.Ternary(parsed, parseProblem, syncProblem), problemMessage(err)})
 }
 
 // Use the human description of a business error. The formatted Error()
@@ -37,8 +34,7 @@ func problemMessage(err error) string {
 	if err == nil {
 		return ""
 	}
-	var input *kratos.Error
-	if errors.As(err, &input) && input.Message != "" {
+	if input, ok := errors.AsType[*kratos.Error](err); ok && input.Message != "" {
 		return input.Message
 	}
 	return err.Error()
@@ -52,10 +48,7 @@ func storedProblem(external, value string) sourceProblem {
 	}
 	// Historical item records did not distinguish failed downloads from
 	// unreadable files. Avoid assigning an unobserved cause to those rows.
-	if external != "" {
-		return sourceProblem{"document_error", value}
-	}
-	return sourceProblem{syncProblem, value}
+	return sourceProblem{lo.Ternary(external != "", "document_error", syncProblem), value}
 }
 
 // Declaration registration predates typed failure storage. Its error text

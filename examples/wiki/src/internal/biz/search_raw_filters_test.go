@@ -24,7 +24,7 @@ func TestScopedEvidenceRawFiltersCheckOriginalAttributes(t *testing.T) {
 		q.req.Filters = map[string]string{test.key: test.value}
 		attrs := map[string]string{"item": "owner-a", test.key: test.value, "@scopes": `{"p1":[{"subject":"owner-a"}]}`}
 		item := &entry{}
-		fields, err := q.rawConditions(model, attrs, indexRow{item: "p1"}, item)
+		fields, err := q.rawConditions(model, attrs, indexRow{Item: "p1"}, item)
 		if (err == nil && q.accepts(model, model.Id, fields)) != test.ok {
 			t.Errorf("unexpected property check %+v: %v", test, err)
 		}
@@ -75,15 +75,17 @@ func TestScopedEvidenceMalformedOriginalRetainedOnlyAsUnknown(t *testing.T) {
 	q.typed = definitions{"guide": r.schema}
 	q.results = map[int64]*scored{}
 	q.signals = map[int64]*signals{}
-	index := indexRow{id: 1, channel: "raw", item: "p1"}
+	index := indexRow{ID: 1, Channel: "raw", Item: "p1"}
 	unit := fragment{Entry: &entry{Text: "原文", Evidence: []string{"source@1#p1"}}}
 	route := Snapshot{Attributes: map[string]string{"schema_id": "guide", "item": "owner-a", "@scopes": `{"p1":[{"subject":"unknown","unrestricted":["tier"]}]}`}}
-	if err := q.routeOriginal(index, unit, []Snapshot{route}); err != nil || q.results[1] == nil || q.results[1].hit.Coverage != "unknown" {
-		t.Fatal("malformed annotation erased the reference or authorized a hit", err, q.results)
+	q.routeOriginal(index, unit, []Snapshot{route})
+	if q.results[1] == nil || q.results[1].hit.Coverage != "unknown" {
+		t.Fatal("malformed annotation erased the reference or authorized a hit", q.results)
 	}
 	delete(q.results, 1)
 	q.req.Subject = "owner-a"
-	if err := q.routeOriginal(index, unit, []Snapshot{route}); err != nil || q.results[1] != nil {
-		t.Fatal("unknown material entered a constrained answer", err, q.results)
+	q.routeOriginal(index, unit, []Snapshot{route})
+	if q.results[1] != nil {
+		t.Fatal("unknown material entered a constrained answer", q.results)
 	}
 }

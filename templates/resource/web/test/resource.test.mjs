@@ -2,16 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { childrenOf, first, models, referenced } from "../.build/src/fields.js";
-import { ResourceSchema, ResourceService, resource, resources } from "../.build/src/gen/resource.js";
+import { resources } from "../.build/src/gen/resource.js";
 import { can, services } from "../.build/src/gen/sdk.js";
 import { accessFor, filterFor, href, routeFor } from "../.build/src/routes.js";
 
 const id = "8ab1126c-9544-411b-9c0b-a11a8de728ff";
 
-test("the initial route and the single-resource client use the first contract", () => {
-  assert.equal(resource.name, first.name);
-  assert.equal(ResourceSchema, first.schema);
-  assert.equal(ResourceService, first.service);
+test("the initial route follows the registered resource order", () => {
+  assert.equal(first.schema, resources[0].schema);
+  assert.equal(first.service, resources[0].service);
   assert.equal(routeFor("").model, first);
   assert.deepEqual(
     models.map((m) => m.name),

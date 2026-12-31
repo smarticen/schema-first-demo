@@ -1,8 +1,10 @@
 package biz
 
 import (
-	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
+	"slices"
 	"testing"
+
+	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
 )
 
 func TestOldStepProjectionCannotReuseUnlocatedIllustration(t *testing.T) {
@@ -22,5 +24,17 @@ func TestOldStepProjectionCannotReuseUnlocatedIllustration(t *testing.T) {
 		if len(row.hit.AssetIds) != 1 || row.hit.AssetIds[0] != "a~2@v1#p2" || row.semantic != 0.7 {
 			t.Fatal(row)
 		}
+	}
+}
+
+func TestLineMountsUseTheOriginalHeadingAndPosition(t *testing.T) {
+	s := Snapshot{Cursor: "v", Content: "## 步骤\n1. 登录\n2. 保存", Media: []mediaObject{
+		{Anchor: "p1", Line: 1, ID: "heading"}, {Anchor: "p1", Line: 3, ID: "a"},
+		{Anchor: "p1", Line: 2, ID: "b"}, {Anchor: "p1", Line: 3, ID: "c"},
+	}}
+	entries := []*entry{{Text: "已改写"}, {Text: "保存"}}
+	s.attachMedia("p1", entries)
+	if len(entries[0].MediaRefs) != 0 || !slices.Equal(entries[1].MediaRefs, []string{"a@v#p1", "c@v#p1"}) {
+		t.Fatal("wrong text, heading or image order", entries[0].MediaRefs, entries[1].MediaRefs)
 	}
 }

@@ -336,8 +336,8 @@ func ProjectResourceField(f protoreflect.FieldDescriptor) (ResourceField, error)
 		return ResourceField{}, fmt.Errorf("unsupported starter field %s (expected a singular scalar or google.protobuf.Timestamp)", f.FullName())
 	}
 	field.Number = int32(f.Number())
-	contract, _ := sfopts.GetFieldContractOptions(f)
-	if backfill := contract.GetBackfill(); backfill != nil {
+	opts, _ := sfopts.GetFieldContractOptions(f)
+	if backfill := opts.GetBackfill(); backfill != nil {
 		switch value := backfill.GetValue().(type) {
 		case *v2.FieldBackfill_Literal:
 			// The migration planner parses the target type, including empty strings.
@@ -355,7 +355,6 @@ func ProjectResourceField(f protoreflect.FieldDescriptor) (ResourceField, error)
 		}
 		field.Backfill = proto.CloneOf(backfill)
 	}
-	opts, _ := sfopts.EffectiveFieldOptions(f)
 	if column := opts.GetColumn(); column != "" {
 		field.Column.ColumnName = column
 	}

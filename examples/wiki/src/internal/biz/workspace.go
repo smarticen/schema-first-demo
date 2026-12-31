@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-kratos/kratos/v3/errors"
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 
 	"example.com/wiki/gen/wikirules"
 	gen "example.com/wiki/internal/biz"
@@ -57,13 +58,14 @@ type Store interface {
 	Failures(context.Context, string) (string, []string, error)
 }
 type Workspace struct {
+	gen.TransactionEffects
 	indexer      *indexWorker
 	store        Store
 	spaces       gen.SpaceActions
 	sources      gen.SourceActions
 	pages        gen.WikiPageActions
 	schemas      gen.MetaSchemaActions
-	auditWriter  *gen.ActorRuntime[struct{}, auditRequest]
+	compiler     gen.CompilerEffects
 	compilations *gen.PipelineStage[refreshJob, refreshResult]
 	mu           sync.Mutex
 	active       map[string]*refreshLease
@@ -83,12 +85,15 @@ func Build(d gen.Dependencies) gen.Application {
 		active:  make(map[string]*refreshLease),
 	}
 	work.store = &State{Statements: d.Statements, afterChange: work.invalidateCopies}
+	work.TransactionEffects = gen.BindTransactionEffects(work.store, work)
 	work.live = realtime.New(gen.CollaborationPrefix, gen.SessionCookieName, work.store)
 	return work
 }
 
 func invalid(message string) error { return errors.BadRequest("INVALID_INPUT", message) }
 func digest(text string) string    { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
+
+func digestJSON(value any) string { return digest(definitionText(value)) }
 
 // Check access on the transaction snapshot used by the protected operation.
 // Refresh admission and publication start each require a fresh check.
@@ -138,22 +143,10 @@ func (work *Workspace) Issue(ctx context.Context, space, label string, scopes []
 	if len(scopes) == 0 || strings.TrimSpace(label) == "" {
 		return "", "", invalid("请输入名称并选择只读权限")
 	}
-	for _, scope := range scopes {
-		if wikirules.ScopeKind(scope) != "read" {
-			return "", "", invalid("仅允许只读权限")
-		}
+	if !lo.EveryBy(scopes, func(scope string) bool { return wikirules.ScopeKind(scope) == "read" }) {
+		return "", "", invalid("仅允许只读权限")
 	}
-	id, token := uuid.NewString(), "wiki_"+rand.Text()
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.checkRequestPermission(ctx, space, "space:token"); err != nil {
-			return err
-		}
-		return work.store.Issue(ctx, id, space, label, strings.Join(scopes, ","), digest(token))
-	})
-	if err != nil {
-		return "", "", err
-	}
-	return id, token, nil
+	return work.issueToken(ctx, space, label, scopes, "")
 }
 func (work *Workspace) Authorize(ctx context.Context, token, space, scope string) error {
 	return work.store.Authorize(ctx, digest(token), space, scope)

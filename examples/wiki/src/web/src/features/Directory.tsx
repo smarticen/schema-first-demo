@@ -1,5 +1,6 @@
-import { propertyControl, orderedProperty } from "@gen/wiki/rules";
-import { PageTurns } from "../components/controls";
+import { ui } from "@gen/pages/actions";
+import { catalog, propertyControl, orderedProperty } from "@gen/wiki/rules";
+import { InputField, PageTurns } from "../components/controls";
 import { useState } from "react";
 import { Link } from "react-router";
 import { useQuery } from "@connectrpc/connect-query";
@@ -31,21 +32,13 @@ import { stamp } from "../data/api";
 import { formatSummary } from "../data/summary";
 import { usePageTitleLookup } from "../data/pageTitles";
 import { attributeRows } from "../data/attributeValues";
+import { bind, suggestions } from "./draftFields";
 import { MemberField } from "./MemberField";
 import { OwnerLabel, OwnerPicker } from "./OrderedSets";
 import { ownerCaption } from "../data/orderDraft";
 import { completeChoices, linkedTopic } from "../data/relationKeys";
 
-export const states: Record<string, string> = {
-  quoted: "据原文整理",
-  current: "当前发布",
-  verified: "当前发布",
-  conflict: "有冲突",
-  pending: "原稿有更新",
-  questioned: "有异议",
-  limited: "需核对适用条件与证据",
-  raw: "原文",
-};
+export const states = catalog.quality;
 export function Quality({ status }: { status: string }) {
   return (
     <span className={"status-label status-" + status}>
@@ -79,28 +72,24 @@ function Relation({ info, field, value, onChange, buttons }: FilterProps) {
     complete &&
     (!value || recent.some((page) => page.topicId === selected))
   ) {
+    function chip(id: string, label: string) {
+      const active = id ? selected === id : !value;
+      return (
+        <button
+          key={id}
+          type="button"
+          aria-pressed={active}
+          onClick={() => onChange(active ? "" : id)}
+        >
+          {label}
+        </button>
+      );
+    }
     return (
       <div className="chips" aria-label={field.label} role="group">
         <span>{field.label}</span>
-        <button
-          type="button"
-          aria-pressed={!value}
-          onClick={() => onChange("")}
-        >
-          全部
-        </button>
-        {recent.map((page) => (
-          <button
-            key={page.topicId}
-            type="button"
-            aria-pressed={selected === page.topicId}
-            onClick={() =>
-              onChange(selected === page.topicId ? "" : page.topicId)
-            }
-          >
-            {ownerCaption(page, recent)}
-          </button>
-        ))}
+        {chip("", "全部")}
+        {recent.map((page) => chip(page.topicId, ownerCaption(page, recent)))}
       </div>
     );
   }
@@ -120,16 +109,10 @@ function Relation({ info, field, value, onChange, buttons }: FilterProps) {
           pick={onChange}
           locked={false}
         />
-        {value && (
-          <button
-            type="button"
-            className="plain-action muted"
-            aria-label={"清除" + field.label}
-            onClick={() => onChange("")}
-          >
-            清除
-          </button>
-        )}
+        {value &&
+          ui.muted("清除", () => onChange(""), {
+            "aria-label": "清除" + field.label,
+          })}
       </div>
     </div>
   );
@@ -172,25 +155,16 @@ export function Facets({ info, schema, value, onChange }: FacetsProps) {
         />
       </div>
     ) : (
-      <label key={p.key} className="control">
-        {p.label}
-        <input
-          type={control === "date" ? "date" : "search"}
-          className="input"
-          placeholder={p.applicability ? "适用条件" : "筛选"}
-          list={"opts-" + p.key}
-          value={raw}
-          onChange={(e) => change(e.target.value)}
-        />
-        <datalist id={"opts-" + p.key}>
-          {p.options
-            .split("\n")
-            .filter(Boolean)
-            .map((v) => (
-              <option key={v} value={v} />
-            ))}
-        </datalist>
-      </label>
+      <InputField
+        key={p.key}
+        label={p.label}
+        type={control === "date" ? "date" : "search"}
+        placeholder={p.applicability ? "适用条件" : "筛选"}
+        list={"opts-" + p.key}
+        {...bind(raw, change)}
+      >
+        {suggestions("opts-" + p.key, p.options.split("\n").filter(Boolean))}
+      </InputField>
     );
   });
 }
@@ -202,10 +176,10 @@ export function AttributeDisplay({
   raw: string;
   info: WorkspaceInfo;
 }) {
-  const rows = attributeRows(raw);
-  return rows.map(({ owner, value, point }, i) => {
+  const types = info.governance.published;
+  return attributeRows(raw).map(({ owner, value, point }, i) => {
     const set = point
-      ? info.governance.published
+      ? types
           .flatMap((t) => t.orderedSets)
           .find((s) => s.ownerId === owner && s.id === point.set_id)
       : undefined;
@@ -233,14 +207,7 @@ export function AttributeDisplay({
   });
 }
 
-function ScopedSummary({
-  info,
-  page,
-}: {
-  info?: WorkspaceInfo;
-  page: PageListing;
-}) {
-  if (!info) return <>{formatSummary(page.summary)}</>;
+function scopedSummary(page: PageListing, info: WorkspaceInfo) {
   const type = info.governance.published.find((t) => t.id === page.schemaId);
   const fields = type?.properties.filter(
     (f) => page.attributes[f.key] && (f.orderedSetId || f.refRelationProp),
@@ -260,26 +227,22 @@ function ScopedSummary({
 
 export function PageLinks({
   pages,
-  spaceId,
   info,
 }: {
-  info?: WorkspaceInfo;
+  info: WorkspaceInfo;
   pages: PageListing[];
-  spaceId: string;
 }) {
   return (
     <div className="page-links">
       {pages.map((p) => (
         <Link
           className="page-row"
-          to={pageLink("WikiPage", p.pageKey, spaceId)}
+          to={pageLink("WikiPage", p.pageKey, info.id)}
           key={p.id}
         >
           <FileText size={17} />
           <span className="truncate">{p.title}</span>
-          <small className="truncate">
-            <ScopedSummary page={p} info={info} />
-          </small>
+          <small className="truncate">{scopedSummary(p, info)}</small>
           {p.quality && p.quality !== "current" && p.quality !== "verified" && (
             <Quality status={p.quality} />
           )}
@@ -302,12 +265,16 @@ function Collection({ info, selected, groups, go }: WorkspaceProps) {
   const [text, setText] = useState("");
   const [fields, set] = useState<Record<string, string>>({});
   const [cursors, turn] = useState<string[]>([]);
+  function resetPage<T>(change: (value: T) => void) {
+    return (next: T) => {
+      change(next);
+      turn([]);
+    };
+  }
   const [composing, compose] = useState(false);
   const query = useDelayed(text.trim());
-  const serialized = JSON.stringify(fields);
-  const stable = useDelayed(serialized);
-  const typing = composing || text.trim() !== query || serialized !== stable;
-  const filters: Record<string, string> = JSON.parse(stable);
+  const filters = useDelayed(fields);
+  const typing = composing || text.trim() !== query || fields !== filters;
   const result = useQuery(
     browseDirectory,
     {
@@ -343,12 +310,7 @@ function Collection({ info, selected, groups, go }: WorkspaceProps) {
       {target && linked && (
         <p>
           {!outgoing && "引用 "}
-          <button
-            className="text-link"
-            onClick={() => go("WikiPage", linked.pageKey)}
-          >
-            {linked.title}
-          </button>
+          {ui.link(linked.title, () => go("WikiPage", linked.pageKey))}
           {outgoing ? " 引用的页面" : " 的页面"}
         </p>
       )}
@@ -357,29 +319,18 @@ function Collection({ info, selected, groups, go }: WorkspaceProps) {
         onCompositionStartCapture={() => compose(true)}
         onCompositionEndCapture={() => compose(false)}
       >
-        <label className="control">
-          查找
-          <input
-            type="search"
-            className="input"
-            placeholder="标题或摘要"
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              turn([]);
-            }}
-          />
-        </label>
+        <InputField
+          label="查找"
+          type="search"
+          placeholder="标题或摘要"
+          {...bind(text, resetPage(setText))}
+        />
         {schema && (
           <Facets
             key={schema.id}
-            info={info}
-            schema={schema}
+            {...{ info, schema }}
             value={fields}
-            onChange={(v) => {
-              set(v);
-              turn([]);
-            }}
+            onChange={resetPage(set)}
           />
         )}
       </div>
@@ -389,7 +340,7 @@ function Collection({ info, selected, groups, go }: WorkspaceProps) {
         </span>
         <span>最近更新</span>
       </div>
-      {data && <PageLinks info={info} pages={data.items} spaceId={info.id} />}
+      {data && <PageLinks info={info} pages={data.items} />}
       {data && !data.items.length && (
         <p className="empty-box">
           {archived ? "暂时没有归档页面" : "暂无匹配页面"}
@@ -397,7 +348,7 @@ function Collection({ info, selected, groups, go }: WorkspaceProps) {
       )}
       {error && <p role="alert">{message(error)}</p>}
       {(!!cursors.length || data?.nextCursor) && (
-        <div className="row pager">
+        <div className="row justify-center mt-paper">
           <PageTurns
             mode="text"
             previous={
@@ -429,47 +380,44 @@ export function Overview(props: WorkspaceProps) {
     .slice(0, 8);
   return (
     <article className="wide-container overview">
-      <header className="workspace-title">
+      <header className="mb-[29px]">
         <div className="title-mark">
           <Library size={36} strokeWidth={1.45} />
         </div>
         <h1 className="doc-title">{space.name}</h1>
-        {space.description && <p>{space.description}</p>}
+        {space.description && (
+          <p className="text-section text-quiet mt-group leading-[1.7]">
+            {space.description}
+          </p>
+        )}
       </header>
       <div className="bar view-tabs">
-        <button className="plain-action" aria-pressed>
-          <List size={16} />
-          页面目录
-        </button>
-        {info.can(spaceGraph) && (
-          <button className="plain-action" onClick={() => go("graph")}>
-            <Network size={16} />
-            关系图谱
-          </button>
-        )}
-        <button className="plain-action push" onClick={() => go("ask")}>
-          <Search size={16} />
-          检索知识
-        </button>
+        {ui.plain("页面目录", undefined, {
+          icon: List,
+          size: 16,
+          "aria-pressed": true,
+        })}
+        {info.can(spaceGraph) &&
+          ui.plain("关系图谱", () => go("graph"), { icon: Network, size: 16 })}
+        {ui.plain("检索知识", () => go("ask"), {
+          icon: Search,
+          size: 16,
+          className: "plain-action push",
+        })}
       </div>
       {!total && (
-        <div className="intro">
+        <div className="py-[38px] px-zero control-stack gap-section-sm">
           <h2>这里将展示整理好的知识</h2>
-          <p>在文档库准备原稿，设置页面类型并刷新后，内容会按类型归入目录。</p>
+          <p className="text-quiet">
+            在文档库准备原稿，设置页面类型并刷新后，内容会按类型归入目录。
+          </p>
           <div className="row">
-            <button className="btn btn-outline" onClick={() => go("library")}>
-              打开文档库
-            </button>
-            {info.can(createMetaSchema) && (
-              <button
-                className="btn btn-primary"
-                onClick={() =>
-                  go(info.schemas.length ? "refresh" : "blueprints")
-                }
-              >
-                {info.schemas.length ? "查看刷新设置" : "设置页面类型"}
-              </button>
-            )}
+            {ui.outline("打开文档库", () => go("library"))}
+            {info.can(createMetaSchema) &&
+              ui.primary(
+                info.schemas.length ? "查看刷新设置" : "设置页面类型",
+                () => go(info.schemas.length ? "refresh" : "blueprints"),
+              )}
           </div>
         </div>
       )}
@@ -490,11 +438,14 @@ export function Overview(props: WorkspaceProps) {
         </div>
       )}
       {!!info.directory.frequentEntities.length && (
-        <section className="popular-links" aria-label="常被引用的页面">
-          <h2>常被引用</h2>
+        <section
+          className="gap-tight py-control px-zero row-wrap"
+          aria-label="常被引用的页面"
+        >
+          <h2 className="weight-medium mr-compact quiet-detail">常被引用</h2>
           {info.directory.frequentEntities.map((entity) => (
             <Link
-              className="plain-action"
+              className="plain-action text-detail max-w-[min(240px,100%)]"
               key={entity.topicId}
               to={pageLink("WikiPage", entity.pageKey, space.id)}
               title={
@@ -502,7 +453,7 @@ export function Overview(props: WorkspaceProps) {
               }
             >
               <span className="truncate">{entity.title}</span>
-              <small>{entity.referringPages}</small>
+              <small className="quiet-caption">{entity.referringPages}</small>
             </Link>
           ))}
         </section>
@@ -511,14 +462,14 @@ export function Overview(props: WorkspaceProps) {
         <>
           <div className="bar section-title">
             <h2>最近更新</h2>
-            <button
-              className="plain-action secondary"
-              onClick={() => go("overview", "~all")}
-            >
-              全部 {total} 篇 <ChevronRight size={14} />
-            </button>
+            {ui.secondary(
+              <>
+                全部 {total} 篇 <ChevronRight size={14} />
+              </>,
+              () => go("overview", "~all"),
+            )}
           </div>
-          <PageLinks info={props.info} pages={recent} spaceId={space.id} />
+          <PageLinks info={info} pages={recent} />
         </>
       )}
     </article>

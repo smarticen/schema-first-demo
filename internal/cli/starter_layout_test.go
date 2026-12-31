@@ -30,13 +30,13 @@ func TestResourceLayoutIndependentOfFirstResource(t *testing.T) {
 	}
 }
 
-func TestCustomLayoutLegacyResourceKeys(t *testing.T) {
+func TestCustomLayoutResources(t *testing.T) {
 	layout, root := t.TempDir(), t.TempDir()
-	putFixture(t, layout, "layout.txt.tmpl", "{{.Name}}|{{.Resource}}|{{.ResourceType}}|{{len .Resources}}")
+	putFixture(t, layout, "layout.txt.tmpl", "{{.Name}}|{{len .Resources}}")
 	if err := NewWithOptions(NewOptions{Name: "demo", TargetDir: root, Repo: layout}); err != nil {
 		t.Fatal(err)
 	}
-	if got := fixtureContent(t, filepath.Join(root, "layout.txt")); got != "demo|||0" {
+	if got := fixtureContent(t, filepath.Join(root, "layout.txt")); got != "demo|0" {
 		t.Fatalf("custom layout saw unexpected resource values %q", got)
 	}
 }

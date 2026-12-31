@@ -2,6 +2,7 @@ package integration
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -10,7 +11,6 @@ import (
 	"image/gif"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -139,39 +139,20 @@ func TestJointImageRetrieval(t *testing.T) {
 func testEmbedding(t *testing.T, s scenario, media string) {
 	t.Helper()
 	var queries, frames, joint atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request struct {
-			Model  string
-			Inputs []struct {
-				Text   string
-				Images []string
+	useLiteRTStub(t, "test-vision", func(_ context.Context, text string, images int) []float64 {
+		if text == "显示开关在哪里" || text == "开关 switch" {
+			if text == "开关 switch" && images >= 2 {
+				joint.Add(1)
 			}
+			queries.Add(1)
+			return []float64{1, 0}
 		}
-		if json.NewDecoder(r.Body).Decode(&request) != nil || request.Model != "test-vision" {
-			http.Error(w, "bad input", 400)
-			return
+		if images >= 2 && strings.Contains(text, "控制面板") {
+			frames.Add(1)
+			return []float64{1, 0}
 		}
-		vectors := [][]float64{}
-		for _, sample := range request.Inputs {
-			vector := []float64{0, 1}
-			if sample.Text == "显示开关在哪里" || sample.Text == "开关 switch" {
-				if sample.Text == "开关 switch" && len(sample.Images) >= 2 {
-					joint.Add(1)
-				}
-				queries.Add(1)
-				vector = []float64{1, 0}
-			}
-			if len(sample.Images) >= 2 && strings.Contains(sample.Text, "控制面板") {
-				frames.Add(1)
-				vector = []float64{1, 0}
-			}
-			vectors = append(vectors, vector)
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"vectors": vectors})
-	}))
-	defer server.Close()
-	t.Setenv("WIKI_EMBED_URL", server.URL)
-	t.Setenv("WIKI_EMBED_MODEL", "test-vision")
+		return []float64{0, 1}
+	})
 	for _, input := range [][2]string{{"显示开关在哪里", ""}, {"显示开关在哪里", ""}, {"开关 switch", media}} {
 		h := s.query(&retrieve.SearchKnowledgeRequest{Subject: "FineReport", Query: input[0], ImageData: input[1], Conditions: map[string]string{"channel": "11.0"}})
 		if len(h.WikiHits) != 1 || h.WikiHits[0].StepNo != 2 || !strings.Contains(h.RetrievalMode, "multimodal-rrf") {

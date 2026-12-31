@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/samber/lo"
+
 	"example.com/wiki/app/internal/criteria"
 	"example.com/wiki/app/internal/vocabulary"
 	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
@@ -11,16 +13,14 @@ import (
 
 func (q *searchSet) entity(f *property, label string) (string, error) {
 	if key, exact := q.exactSubject(label); exact {
-		target := q.entities[key]
-		if target == nil || target.schema == nil || target.schema.Id != f.TargetType {
+		if !q.entities[key].belongsTo(f) {
 			return "", invalid("关联对象不可用，请核对类型和对象")
 		}
 		return key, nil
 	}
 	var target string
 	for _, key := range q.aliases[normalized(label)] {
-		v := q.entities[key]
-		if v == nil || v.schema == nil || v.schema.Id != f.TargetType {
+		if !q.entities[key].belongsTo(f) {
 			continue
 		}
 		if target != "" {
@@ -51,7 +51,7 @@ func (q *searchSet) rawConditions(t *blueprint, meta map[string]string, r indexR
 	}
 	// The raw chunk is already bound to an immutable source and anchor.
 	// Validate the matching tuple here, other anchors during compilation.
-	item.Scopes, err = resolver.conditions(s, fields, r.item)
+	item.Scopes, err = resolver.conditions(s, fields, r.Item)
 	if err != nil {
 		return nil, err
 	}
@@ -80,18 +80,14 @@ func (q *searchSet) subjectMatches(owner *property, value string) bool {
 	if q.req.Subject != "" && !q.sameSubject(q.req.Subject, value) {
 		return false
 	}
-	if owner != nil {
-		if value != "" && q.topicKeys != nil {
-			v := q.entities[value]
-			if v == nil || v.schema == nil || v.schema.Id != owner.TargetType {
-				return false
-			}
-		}
-		if want := q.req.Filters[owner.Key]; want != "" && !q.sameSubject(want, value) {
-			return false
-		}
+	if owner == nil {
+		return true
 	}
-	return true
+	if value != "" && q.topicKeys != nil && !q.entities[value].belongsTo(owner) {
+		return false
+	}
+	want := q.req.Filters[owner.Key]
+	return want == "" || q.sameSubject(want, value)
 }
 
 func (q *searchSet) matchRow(t *blueprint, row *scope) vocabulary.Match {
@@ -99,15 +95,17 @@ func (q *searchSet) matchRow(t *blueprint, row *scope) vocabulary.Match {
 	if t == nil || !typedScope(shape, row) {
 		return vocabulary.Unknown
 	}
-	if !q.matchesFilters(shape, row) {
+	filters := q.axisFilters(shape)
+	if !filters.match(shape, row) {
 		return vocabulary.Excluded
 	}
-	wanted := q.wanted(shape)
-	result := q.ownerCoverage(t, row)
-	for k := range shape.axes {
-		if row.Values[k] == "" && !slices.Contains(row.Unrestricted, k) {
-			result = min(result, vocabulary.Unknown)
-		}
+	// Requested conditions keep their field IDs even when absent on this type.
+	wanted := lo.Assign(q.req.Conditions, filters)
+	result := q.ownerCoverage(shape.owner, row)
+	// Typed rows partition the known axes into values, unrestricted and
+	// unknown or omitted keys. Neither of the latter establishes coverage.
+	if len(row.Values)+len(row.Unrestricted) < len(shape.axes) {
+		result = min(result, vocabulary.Unknown)
 	}
 	for key, value := range wanted {
 		result = min(result, matchDimension(shape, row, key, value))
@@ -116,9 +114,6 @@ func (q *searchSet) matchRow(t *blueprint, row *scope) vocabulary.Match {
 		if wanted[key] == "" {
 			result = min(result, vocabulary.Partial)
 		}
-	}
-	if len(row.Unknown) > 0 {
-		result = min(result, vocabulary.Unknown)
 	}
 	return result
 }
@@ -130,18 +125,11 @@ func typedScope(shape scopeShape, row *scope) bool {
 	if row.Subject != "" && shape.owner == nil || !validFlags(shape, row, &scope{}) {
 		return false
 	}
-	for key, value := range row.Values {
+	return lo.EveryBy(boundAxes(row), func(key string) bool {
 		f := shape.axes[key]
-		if !typedAxis(row, f) || !criteria.ValidLiteral(f, value) || scopeDomain(row, key).Check(value) != nil {
-			return false
-		}
-	}
-	for _, key := range row.Unrestricted {
-		if !typedAxis(row, shape.axes[key]) {
-			return false
-		}
-	}
-	return true
+		value, explicit := row.Values[key]
+		return typedAxis(row, f) && (!explicit || criteria.ValidLiteral(f, value) && scopeDomain(row, key).Check(value) == nil)
+	})
 }
 
 func typedAxis(row *scope, f *property) bool {
@@ -151,36 +139,32 @@ func typedAxis(row *scope, f *property) bool {
 	return f.RefRelationProp == "" || row.Subject != "" && row.Catalogs[f.Key] != "" && len(row.ContextEvidence) != 0
 }
 
-// Conditions retain their field IDs even when the current type does not
-// declare them. Such a row must never be reported as fully applicable.
-func (q *searchSet) wanted(shape scopeShape) map[string]string {
-	wanted := map[string]string{}
-	for key, value := range q.req.Conditions {
-		wanted[key] = value
-	}
-	for k := range shape.axes {
-		if v := q.req.Filters[k]; v != "" {
-			wanted[k] = v
-		}
-	}
-	return wanted
+// Only nonempty filters on actual applicability axes restrict a tuple.
+// Directory entries and search hits use the same selection.
+type axisFilters map[string]string
+
+func (q *searchSet) axisFilters(shape scopeShape) axisFilters {
+	return lo.PickBy(q.req.Filters, func(key, value string) bool {
+		return value != "" && lo.HasKey(shape.axes, key)
+	})
 }
 
-func (q *searchSet) matchesFilters(shape scopeShape, row *scope) bool {
-	for k := range shape.axes {
-		if v := q.req.Filters[k]; v != "" && matchDimension(shape, row, k, v) < vocabulary.Partial {
+func (filters axisFilters) match(shape scopeShape, row *scope) bool {
+	for key, value := range filters {
+		if matchDimension(shape, row, key, value) < vocabulary.Partial {
 			return false
 		}
 	}
 	return true
 }
+
 func matchDimension(shape scopeShape, row *scope, k, value string) vocabulary.Match {
 	if !typedAxis(row, shape.axes[k]) || !criteria.ValidLiteral(shape.axes[k], value) {
 		return vocabulary.Unknown
 	}
 	d := scopeDomain(row, k)
 	if slices.Contains(row.Unrestricted, k) {
-		if strings.TrimSpace(value) == "" || d.Check(value) != nil {
+		if d.Check(value) != nil {
 			return vocabulary.Unknown
 		}
 		return vocabulary.Covered
@@ -192,8 +176,7 @@ func matchDimension(shape scopeShape, row *scope, k, value string) vocabulary.Ma
 	return result
 }
 
-func (q *searchSet) ownerCoverage(t *blueprint, row *scope) vocabulary.Match {
-	owner := dimensions(t).owner
+func (q *searchSet) ownerCoverage(owner *property, row *scope) vocabulary.Match {
 	if owner != nil && row.Subject == "" {
 		return vocabulary.Unknown
 	}
@@ -226,17 +209,8 @@ func (q *searchSet) availableRefs(h *retrieve.SearchHit, main int) map[string]bo
 }
 
 func completeGroup(g *retrieve.SearchEvidenceGroup, available map[string]bool, direct []string) bool {
-	if g == nil || len(g.Required) == 0 {
-		return false
-	}
-	primary := false
-	for _, ref := range g.Required {
-		if !available[ref] {
-			return false
-		}
-		primary = primary || slices.Contains(direct, ref)
-	}
-	return primary
+	return g != nil && lo.Some(g.Required, direct) &&
+		lo.EveryBy(g.Required, func(ref string) bool { return available[ref] })
 }
 
 // Preserve entire groups or none of them. A surviving independent group
@@ -254,29 +228,17 @@ func (q *searchSet) checkSupport(row *scored) bool {
 	if len(h.Support) == 0 {
 		return false
 	}
-	used := map[string]bool{}
-	for _, g := range h.Support {
-		for _, ref := range g.Required {
-			used[ref] = true
-		}
-	}
-	primary := 0
-	refs := h.CitationIds[:0]
-	for i, ref := range h.CitationIds {
-		if used[ref] {
-			refs = append(refs, ref)
-			delete(used, ref)
-			if i < row.main {
-				primary++
-			}
-		}
-	}
-	h.CitationIds, row.main = refs, primary
+	used := lo.FlatMap(h.Support, func(g *retrieve.SearchEvidenceGroup, _ int) []string { return g.Required })
+	direct := h.CitationIds[:row.main]
+	// Intersect keeps first occurrence order. A repeated dependency cannot
+	// promote a supporting citation into the primary prefix.
+	h.CitationIds = lo.Intersect(h.CitationIds, used)
+	row.main = len(lo.Intersect(direct, used))
 	// Ordinary retrieval hits are citations. Only the full-space resolver
 	// can establish a certain value.
 	h.Authoritative = false
 	if h.Quality == "verified" {
 		h.Quality = "quoted"
 	}
-	return primary > 0
+	return row.main > 0
 }

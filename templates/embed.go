@@ -3,7 +3,6 @@ package templates
 
 import (
 	"embed"
-	"fmt"
 	"io/fs"
 	"strings"
 )
@@ -25,16 +24,7 @@ func Walk(root string, visit func(rel string, raw []byte) error) error {
 	})
 }
 
-// ReadCodegen resolves a public override key inside a target directory.
-// Target directories organize the embedded sources only. Existing projects
-// continue to override biz.go.tmpl, node_handler.ts.tmpl, pages/... etc.
+// ReadCodegen reads a path relative to the exported codegen tree.
 func ReadCodegen(name string) ([]byte, error) {
-	paths, err := fs.Glob(FS, "codegen/*/"+name)
-	if err != nil {
-		return nil, err
-	}
-	if len(paths) != 1 {
-		return nil, fmt.Errorf("expected one codegen template for %q, found %v", name, paths)
-	}
-	return FS.ReadFile(paths[0])
+	return FS.ReadFile("codegen/" + name)
 }

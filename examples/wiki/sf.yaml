@@ -11,8 +11,16 @@ codegen:
     - name: mcp-adapter
       preset: mcp
       out: internal/server
+    - name: mcp-read-client
+      preset: mcp-read-client
+      out: gen/mcpclient
+    - name: local-encoder
+      preset: embeddinggemma2
+      out: gen/encoder
     - name: agent-skill
       template_dir: schema/custom_templates/skill
+      data: schema/wiki/rules.yaml
+      data_schema: schema/wiki/rules.schema.json
       out: gen/agent
     - name: wiki-rules-go
       template_dir: schema/custom_templates/rules_go
@@ -24,12 +32,27 @@ codegen:
       data: schema/wiki/rules.yaml
       data_schema: schema/wiki/rules.schema.json
       out: web/wiki
+    - name: wiki-actions
+      preset: react-actions
+      data: schema/bindings/actions.yaml
+      out: web/pages
     - name: wiki-views
       template_dir: schema/custom_templates/views
       data: schema/wiki/views.yaml
       data_schema: schema/wiki/views.schema.json
       out: web/pages/views
     - name: wiki-operations
-      template_dir: schema/custom_templates/operations
+      preset: sqlc-adapters
       sqlc: true
+      data: schema/bindings/queries.yaml
       out: gen/operations
+    - name: wiki-starters
+      template_dir: schema/custom_templates/starters/web
+      data: schema/wiki/starters.yaml
+      data_schema: schema/wiki/starters.schema.json
+      out: web/wiki
+    - name: wiki-starters-docs
+      template_dir: schema/custom_templates/starters/docs
+      data: schema/wiki/starters.yaml
+      data_schema: schema/wiki/starters.schema.json
+      out: gen/agent

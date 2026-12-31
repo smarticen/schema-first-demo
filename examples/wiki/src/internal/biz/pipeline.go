@@ -1,8 +1,10 @@
 package biz
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"maps"
 	"math"
 	"slices"
@@ -12,6 +14,7 @@ import (
 
 	ops "example.com/wiki/gen/operations"
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 
 	gen "example.com/wiki/internal/biz"
 )
@@ -22,7 +25,11 @@ func (work *Workspace) Sync(ctx context.Context, id string, full bool) (Snapshot
 		return Snapshot{}, 0, err
 	}
 	if isRoot(initial) {
-		return work.pull(ctx, initial, full)
+		batch, err := work.newBatch(ctx, initial.SpaceId)
+		if err != nil {
+			return Snapshot{}, 0, err
+		}
+		return batch.pull(ctx, initial, full)
 	}
 	var snap Snapshot
 	var count int32
@@ -42,10 +49,7 @@ func (work *Workspace) Sync(ctx context.Context, id string, full bool) (Snapshot
 		}
 		return err
 	})
-	if err == nil {
-		err = rejected
-	}
-	return snap, count, err
+	return snap, count, cmp.Or(err, rejected)
 }
 func uuidFrom(id string) uuid.UUID { value, _ := uuid.Parse(id); return value }
 
@@ -162,15 +166,19 @@ func (work *Workspace) submitRefresh(ctx context.Context, space string, full boo
 	if work.compilations == nil {
 		return Run{}, errRuntimeUnavailable
 	}
-	var lease *refreshLease
 	for {
 		if err := work.check(ctx, space); err != nil {
 			return Run{}, err
 		}
-		var fresh bool
-		lease, fresh = work.acquire(space)
+		lease, fresh := work.acquire(space)
 		if fresh {
-			break
+			job := refreshJob{run: Run{ID: lease.id, Space: space}, ctx: context.WithoutCancel(ctx), full: full, ids: slices.Clone(ids), lease: lease}
+			if !background {
+				return work.dispatchRefresh(job)
+			}
+			receipt := lease.receipt
+			go work.runBackground(job)
+			return receipt.wait(ctx)
 		}
 		queued, accepted, err := work.queueRefresh(ctx, lease, space, full, ids)
 		if accepted || err != nil {
@@ -178,52 +186,50 @@ func (work *Workspace) submitRefresh(ctx context.Context, space string, full boo
 		}
 		// Completion won the race during admission. Retry with a fresh grant check.
 	}
-	job := refreshJob{ctx: context.WithoutCancel(ctx), space: space, full: full, ids: slices.Clone(ids), lease: lease}
-	if !background {
-		return work.dispatchRefresh(job)
-	}
-	receipt := lease.receipt
-	go work.runBackground(job)
-	return receipt.wait(ctx)
 }
 
-func refreshStatus(interrupted, published, pending bool) string {
+// The application decides which outcome occurred. The graph alone decides
+// which transition is legal for that outcome and the current receipt.
+func refreshStatus(state string, interrupted, published, pending bool) (string, error) {
+	event := gen.RefreshEventFinishSuccess
 	if interrupted && !published {
-		return "failed"
+		event = gen.RefreshEventFinishFailure
+	} else if interrupted || pending {
+		event = gen.RefreshEventFinishPartial
 	}
-	if interrupted || pending {
-		return "partial"
-	}
-	return "succeeded"
+	return gen.RefreshStep(state, event)
 }
 
 // Hold the space lease until the worker has finished the transaction, even if
 // the caller stops waiting for its reply.
-func (work *Workspace) refresh(ctx context.Context, job refreshJob) (Run, error) {
-	run := Run{ID: job.lease.id, Space: job.space, Started: time.Now(), Phase: "sync", State: "running"}
-	if job.reserved != nil {
-		run = *job.reserved
-	}
-	err := work.startRun(ctx, run)
+func (work *Workspace) refresh(worker context.Context, job refreshJob) (Run, error) {
+	// Each successor has its own issuer and budget. Only a forced pipeline
+	// shutdown can interrupt all of them after HTTP admission.
+	ctx, cancel := context.WithTimeout(job.ctx, refreshBudget())
+	defer cancel()
+	stop := context.AfterFunc(worker, cancel)
+	defer stop()
+	run, err := work.admitRun(ctx, job.run, "sync")
 	if err != nil {
-		if job.reserved != nil {
-			work.abandonRun(run, "补跑启动前权限或更新状态已变化。请重新核对后再试。")
+		if job.run.Phase == "queued" {
+			work.abandonRun(job.run, "补跑启动前权限或更新状态已变化。请重新核对后再试。")
 		}
 		job.lease.receipt.signal(Run{}, err)
 		return Run{}, err
 	}
-	run.Phase = "sync"
 	job.lease.receipt.signal(run, nil)
 	failed, err := work.compile(ctx, &run, job.full, job.ids)
 	if err != nil {
 		run.Reason = problemMessage(err)
-		if len(failed) == 0 {
-			failed = []string{"*"}
-		}
+		failed = lo.CoalesceSliceOrEmpty(failed, []string{"*"})
 	}
 	slices.Sort(failed)
 	failed = slices.Compact(failed)
-	run.State = refreshStatus(err != nil, run.Publications > 0, len(failed) > 0)
+	run.State, err = refreshStatus(run.State, err != nil, run.Publications > 0, len(failed) > 0)
+	if err != nil {
+		work.abandonRun(run, "更新记录的状态已变化，请重新核对。")
+		return run, err
+	}
 	run.Failed = int32(min(len(failed), 1<<31-1))
 	run.Finished = time.Now()
 	if err := work.closeRun(ctx, run, failed); err != nil {
@@ -243,14 +249,7 @@ type refreshLease struct {
 	gate    sync.Mutex
 	id      string
 	receipt *runReceipt
-	queued  *refreshRequest
-}
-
-type refreshRequest struct {
-	reserved Run
-	ctx      context.Context
-	full     bool
-	ids      []string
+	queued  *refreshJob
 }
 
 // Caller holds the space gate. An incremental trigger must not promote two
@@ -258,7 +257,7 @@ type refreshRequest struct {
 // own issuer, even if the previous issuer lost access during compilation.
 func (lease *refreshLease) request(ctx context.Context, full bool, ids []string) {
 	if lease.queued == nil {
-		lease.queued = &refreshRequest{}
+		lease.queued = &refreshJob{lease: lease}
 	}
 	next := lease.queued
 	next.ctx = context.WithoutCancel(ctx)
@@ -283,20 +282,23 @@ func (work *Workspace) release(space string, lease *refreshLease) {
 	}
 }
 
-func (work *Workspace) execute(job refreshJob) refreshResult {
-	defer work.release(job.space, job.lease)
+func (work *Workspace) execute(worker context.Context, job refreshJob) (refreshResult, error) {
+	defer work.release(job.run.Space, job.lease)
 	var result refreshResult
 	for {
-		ctx, cancel := context.WithTimeout(job.ctx, refreshBudget())
-		run, err := work.refresh(ctx, job)
-		cancel()
+		if err := worker.Err(); err != nil {
+			return refreshResult{}, err
+		}
+		run, err := work.refresh(worker, job)
 		if result.run.ID == "" {
 			result = refreshResult{run: run, err: err}
+		} else if err != nil {
+			slog.Error("queued refresh failed", "space", job.run.Space, "run", job.run.ID, "err", err)
 		}
-		next := work.advance(job.space, job.lease)
+		next := work.advance(job.run.Space, job.lease)
 		if next == nil {
-			return result
+			return result, nil
 		}
-		job.ctx, job.full, job.ids, job.reserved = next.ctx, next.full, next.ids, &next.reserved
+		job = *next
 	}
 }

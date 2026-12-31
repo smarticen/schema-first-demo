@@ -1002,7 +1002,7 @@ func (x OperationSpec_Kind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use OperationSpec_Kind.Descriptor instead.
 func (OperationSpec_Kind) EnumDescriptor() ([]byte, []int) {
-	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{21, 0}
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{23, 0}
 }
 
 // Type-level algebraic, CRDT, and memory-layout contract metadata.
@@ -2141,31 +2141,94 @@ func (x *BehaviorSpec) GetTransitions() []*TransitionSpec {
 	return nil
 }
 
+// Capabilities the cell can request from its host. The contract does not
+// prescribe call order, credentials, transport URLs or a retry program.
+type EffectRequirements struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Fully qualified unary methods, e.g. audit.v1.Log.Append. Local providers
+	// must be internal. Imported public services require explicit gRPC channels.
+	// A local append-only writer returns an acknowledgement, not an RPC response.
+	Rpc []string `protobuf:"bytes,1,rep,name=rpc,proto3" json:"rpc,omitempty"`
+	// Text/image batches in, one numeric vector per item out. Providers are
+	// selected at deployment, without changing the consumer's signature.
+	Embeddings    bool `protobuf:"varint,2,opt,name=embeddings,proto3" json:"embeddings,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EffectRequirements) Reset() {
+	*x = EffectRequirements{}
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EffectRequirements) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EffectRequirements) ProtoMessage() {}
+
+func (x *EffectRequirements) ProtoReflect() protoreflect.Message {
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EffectRequirements.ProtoReflect.Descriptor instead.
+func (*EffectRequirements) Descriptor() ([]byte, []int) {
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *EffectRequirements) GetRpc() []string {
+	if x != nil {
+		return x.Rpc
+	}
+	return nil
+}
+
+func (x *EffectRequirements) GetEmbeddings() bool {
+	if x != nil {
+		return x.Embeddings
+	}
+	return false
+}
+
 // Component / Cell specification extending google.protobuf.ServiceOptions.
 type CellOptions struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	CellId          string                 `protobuf:"bytes,1,opt,name=cell_id,json=cellId,proto3" json:"cell_id,omitempty"`
-	Domain          string                 `protobuf:"bytes,2,opt,name=domain,proto3" json:"domain,omitempty"`
-	Owner           string                 `protobuf:"bytes,3,opt,name=owner,proto3" json:"owner,omitempty"`
-	Summary         string                 `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
-	Internal        bool                   `protobuf:"varint,5,opt,name=internal,proto3" json:"internal,omitempty"` // Internal cell; not directly bound to external HTTP/gRPC ingress
-	State           *StateSpec             `protobuf:"bytes,6,opt,name=state,proto3" json:"state,omitempty"`
-	Concurrency     *ConcurrencySpec       `protobuf:"bytes,7,opt,name=concurrency,proto3" json:"concurrency,omitempty"`
-	Supervision     *SupervisionSpec       `protobuf:"bytes,8,opt,name=supervision,proto3" json:"supervision,omitempty"`
-	CodegenBoundary *CodegenBoundarySpec   `protobuf:"bytes,9,opt,name=codegen_boundary,json=codegenBoundary,proto3" json:"codegen_boundary,omitempty"`
-	Deployment      *DeploymentSpec        `protobuf:"bytes,10,opt,name=deployment,proto3" json:"deployment,omitempty"`
-	Ports           []*PortDeclaration     `protobuf:"bytes,11,rep,name=ports,proto3" json:"ports,omitempty"`
-	DependsOn       []string               `protobuf:"bytes,12,rep,name=depends_on,json=dependsOn,proto3" json:"depends_on,omitempty"`
-	ConsumesEvents  []string               `protobuf:"bytes,13,rep,name=consumes_events,json=consumesEvents,proto3" json:"consumes_events,omitempty"`
-	Meta            map[string]string      `protobuf:"bytes,14,rep,name=meta,proto3" json:"meta,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Behavior        *BehaviorSpec          `protobuf:"bytes,15,opt,name=behavior,proto3" json:"behavior,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Unique across the architecture. Defaults to the fully qualified protobuf
+	// service name. Service references use their own naming rules.
+	CellId           string                `protobuf:"bytes,1,opt,name=cell_id,json=cellId,proto3" json:"cell_id,omitempty"`
+	Domain           string                `protobuf:"bytes,2,opt,name=domain,proto3" json:"domain,omitempty"`
+	Owner            string                `protobuf:"bytes,3,opt,name=owner,proto3" json:"owner,omitempty"`
+	Summary          string                `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
+	Internal         bool                  `protobuf:"varint,5,opt,name=internal,proto3" json:"internal,omitempty"` // Internal cell; not directly bound to external HTTP/gRPC ingress
+	State            *StateSpec            `protobuf:"bytes,6,opt,name=state,proto3" json:"state,omitempty"`
+	Concurrency      *ConcurrencySpec      `protobuf:"bytes,7,opt,name=concurrency,proto3" json:"concurrency,omitempty"`
+	Supervision      *SupervisionSpec      `protobuf:"bytes,8,opt,name=supervision,proto3" json:"supervision,omitempty"`
+	CodegenBoundary  *CodegenBoundarySpec  `protobuf:"bytes,9,opt,name=codegen_boundary,json=codegenBoundary,proto3" json:"codegen_boundary,omitempty"`
+	Deployment       *DeploymentSpec       `protobuf:"bytes,10,opt,name=deployment,proto3" json:"deployment,omitempty"`
+	Ports            []*PortDeclaration    `protobuf:"bytes,11,rep,name=ports,proto3" json:"ports,omitempty"`
+	DependsOn        []string              `protobuf:"bytes,12,rep,name=depends_on,json=dependsOn,proto3" json:"depends_on,omitempty"`
+	ConsumesEvents   []string              `protobuf:"bytes,13,rep,name=consumes_events,json=consumesEvents,proto3" json:"consumes_events,omitempty"`
+	Meta             map[string]string     `protobuf:"bytes,14,rep,name=meta,proto3" json:"meta,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Behavior         *BehaviorSpec         `protobuf:"bytes,15,opt,name=behavior,proto3" json:"behavior,omitempty"`
+	PipelineDispatch *PipelineDispatchSpec `protobuf:"bytes,16,opt,name=pipeline_dispatch,json=pipelineDispatch,proto3" json:"pipeline_dispatch,omitempty"`
+	Needs            *EffectRequirements   `protobuf:"bytes,17,opt,name=needs,proto3" json:"needs,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *CellOptions) Reset() {
 	*x = CellOptions{}
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[15]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2177,7 +2240,7 @@ func (x *CellOptions) String() string {
 func (*CellOptions) ProtoMessage() {}
 
 func (x *CellOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[15]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2190,7 +2253,7 @@ func (x *CellOptions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CellOptions.ProtoReflect.Descriptor instead.
 func (*CellOptions) Descriptor() ([]byte, []int) {
-	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{15}
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *CellOptions) GetCellId() string {
@@ -2298,6 +2361,20 @@ func (x *CellOptions) GetBehavior() *BehaviorSpec {
 	return nil
 }
 
+func (x *CellOptions) GetPipelineDispatch() *PipelineDispatchSpec {
+	if x != nil {
+		return x.PipelineDispatch
+	}
+	return nil
+}
+
+func (x *CellOptions) GetNeeds() *EffectRequirements {
+	if x != nil {
+		return x.Needs
+	}
+	return nil
+}
+
 type AuthPolicySpec struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Public        bool                   `protobuf:"varint,1,opt,name=public,proto3" json:"public,omitempty"`
@@ -2310,7 +2387,7 @@ type AuthPolicySpec struct {
 
 func (x *AuthPolicySpec) Reset() {
 	*x = AuthPolicySpec{}
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[16]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2322,7 +2399,7 @@ func (x *AuthPolicySpec) String() string {
 func (*AuthPolicySpec) ProtoMessage() {}
 
 func (x *AuthPolicySpec) ProtoReflect() protoreflect.Message {
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[16]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2335,7 +2412,7 @@ func (x *AuthPolicySpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthPolicySpec.ProtoReflect.Descriptor instead.
 func (*AuthPolicySpec) Descriptor() ([]byte, []int) {
-	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{16}
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *AuthPolicySpec) GetPublic() bool {
@@ -2376,7 +2453,7 @@ type RateLimitPolicySpec struct {
 
 func (x *RateLimitPolicySpec) Reset() {
 	*x = RateLimitPolicySpec{}
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[17]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2388,7 +2465,7 @@ func (x *RateLimitPolicySpec) String() string {
 func (*RateLimitPolicySpec) ProtoMessage() {}
 
 func (x *RateLimitPolicySpec) ProtoReflect() protoreflect.Message {
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[17]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2401,7 +2478,7 @@ func (x *RateLimitPolicySpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RateLimitPolicySpec.ProtoReflect.Descriptor instead.
 func (*RateLimitPolicySpec) Descriptor() ([]byte, []int) {
-	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{17}
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *RateLimitPolicySpec) GetRequestsPerMinute() uint32 {
@@ -2428,7 +2505,7 @@ type CachePolicySpec struct {
 
 func (x *CachePolicySpec) Reset() {
 	*x = CachePolicySpec{}
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[18]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2440,7 +2517,7 @@ func (x *CachePolicySpec) String() string {
 func (*CachePolicySpec) ProtoMessage() {}
 
 func (x *CachePolicySpec) ProtoReflect() protoreflect.Message {
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[18]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2453,7 +2530,7 @@ func (x *CachePolicySpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CachePolicySpec.ProtoReflect.Descriptor instead.
 func (*CachePolicySpec) Descriptor() ([]byte, []int) {
-	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{18}
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *CachePolicySpec) GetTtlSeconds() uint32 {
@@ -2481,7 +2558,7 @@ type RetryBackoffSpec struct {
 
 func (x *RetryBackoffSpec) Reset() {
 	*x = RetryBackoffSpec{}
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[19]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2493,7 +2570,7 @@ func (x *RetryBackoffSpec) String() string {
 func (*RetryBackoffSpec) ProtoMessage() {}
 
 func (x *RetryBackoffSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[19]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2506,7 +2583,7 @@ func (x *RetryBackoffSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryBackoffSpec.ProtoReflect.Descriptor instead.
 func (*RetryBackoffSpec) Descriptor() ([]byte, []int) {
-	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{19}
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *RetryBackoffSpec) GetMaxAttempts() uint32 {
@@ -2548,7 +2625,7 @@ type PolicySpec struct {
 
 func (x *PolicySpec) Reset() {
 	*x = PolicySpec{}
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[20]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2560,7 +2637,7 @@ func (x *PolicySpec) String() string {
 func (*PolicySpec) ProtoMessage() {}
 
 func (x *PolicySpec) ProtoReflect() protoreflect.Message {
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[20]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2573,7 +2650,7 @@ func (x *PolicySpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PolicySpec.ProtoReflect.Descriptor instead.
 func (*PolicySpec) Descriptor() ([]byte, []int) {
-	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{20}
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *PolicySpec) GetAuth() *AuthPolicySpec {
@@ -2639,6 +2716,72 @@ func (x *PolicySpec) GetCompensationMethod() string {
 	return ""
 }
 
+// A unary read can reuse existing RPC implementations. Choose exactly one
+// shape. Every referenced method must declare NO_SIDE_EFFECTS.
+type QueryComposition struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A single method forwards the request. Adjacent methods must agree on
+	// the exact Protobuf message type. No intermediate transport or queue.
+	Chain []string `protobuf:"bytes,1,rep,name=chain,proto3" json:"chain,omitempty"`
+	// Independent reads share the input type and fill disjoint result fields.
+	Join []*QueryComposition_Branch `protobuf:"bytes,2,rep,name=join,proto3" json:"join,omitempty"`
+	// Maximum concurrent calls per join. Omitted or one executes inline.
+	Parallelism   uint32 `protobuf:"varint,3,opt,name=parallelism,proto3" json:"parallelism,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QueryComposition) Reset() {
+	*x = QueryComposition{}
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QueryComposition) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QueryComposition) ProtoMessage() {}
+
+func (x *QueryComposition) ProtoReflect() protoreflect.Message {
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QueryComposition.ProtoReflect.Descriptor instead.
+func (*QueryComposition) Descriptor() ([]byte, []int) {
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *QueryComposition) GetChain() []string {
+	if x != nil {
+		return x.Chain
+	}
+	return nil
+}
+
+func (x *QueryComposition) GetJoin() []*QueryComposition_Branch {
+	if x != nil {
+		return x.Join
+	}
+	return nil
+}
+
+func (x *QueryComposition) GetParallelism() uint32 {
+	if x != nil {
+		return x.Parallelism
+	}
+	return 0
+}
+
 // Logical behavior of a public unary RPC. Scope comes from policy.auth.scope_field.
 type OperationSpec struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2650,14 +2793,16 @@ type OperationSpec struct {
 	// Views invalidated after a successful command.
 	Invalidates []string `protobuf:"bytes,4,rep,name=invalidates,proto3" json:"invalidates,omitempty"`
 	// Top-level response field names projected by the view.
-	Projection    []string `protobuf:"bytes,5,rep,name=projection,proto3" json:"projection,omitempty"`
+	Projection []string `protobuf:"bytes,5,rep,name=projection,proto3" json:"projection,omitempty"`
+	// Optional executable query. Providers are included in the cell's needs.
+	Compose       *QueryComposition `protobuf:"bytes,6,opt,name=compose,proto3" json:"compose,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *OperationSpec) Reset() {
 	*x = OperationSpec{}
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[21]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2669,7 +2814,7 @@ func (x *OperationSpec) String() string {
 func (*OperationSpec) ProtoMessage() {}
 
 func (x *OperationSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[21]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2682,7 +2827,7 @@ func (x *OperationSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OperationSpec.ProtoReflect.Descriptor instead.
 func (*OperationSpec) Descriptor() ([]byte, []int) {
-	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{21}
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *OperationSpec) GetKind() OperationSpec_Kind {
@@ -2720,6 +2865,13 @@ func (x *OperationSpec) GetProjection() []string {
 	return nil
 }
 
+func (x *OperationSpec) GetCompose() *QueryComposition {
+	if x != nil {
+		return x.Compose
+	}
+	return nil
+}
+
 // Method-level port & interaction metadata extending google.protobuf.MethodOptions.
 type PortOptions struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -2738,7 +2890,7 @@ type PortOptions struct {
 
 func (x *PortOptions) Reset() {
 	*x = PortOptions{}
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[22]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2750,7 +2902,7 @@ func (x *PortOptions) String() string {
 func (*PortOptions) ProtoMessage() {}
 
 func (x *PortOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[22]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2763,7 +2915,7 @@ func (x *PortOptions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PortOptions.ProtoReflect.Descriptor instead.
 func (*PortOptions) Descriptor() ([]byte, []int) {
-	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{22}
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *PortOptions) GetPortName() string {
@@ -2839,7 +2991,7 @@ type EndpointRef struct {
 
 func (x *EndpointRef) Reset() {
 	*x = EndpointRef{}
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[23]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2851,7 +3003,7 @@ func (x *EndpointRef) String() string {
 func (*EndpointRef) ProtoMessage() {}
 
 func (x *EndpointRef) ProtoReflect() protoreflect.Message {
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[23]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2864,7 +3016,7 @@ func (x *EndpointRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EndpointRef.ProtoReflect.Descriptor instead.
 func (*EndpointRef) Descriptor() ([]byte, []int) {
-	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{23}
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *EndpointRef) GetCell() string {
@@ -2900,7 +3052,7 @@ type ChannelSpec struct {
 
 func (x *ChannelSpec) Reset() {
 	*x = ChannelSpec{}
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[24]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2912,7 +3064,7 @@ func (x *ChannelSpec) String() string {
 func (*ChannelSpec) ProtoMessage() {}
 
 func (x *ChannelSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[24]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2925,7 +3077,7 @@ func (x *ChannelSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChannelSpec.ProtoReflect.Descriptor instead.
 func (*ChannelSpec) Descriptor() ([]byte, []int) {
-	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{24}
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ChannelSpec) GetId() string {
@@ -3018,7 +3170,7 @@ type DeploymentUnitSpec struct {
 
 func (x *DeploymentUnitSpec) Reset() {
 	*x = DeploymentUnitSpec{}
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[25]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3030,7 +3182,7 @@ func (x *DeploymentUnitSpec) String() string {
 func (*DeploymentUnitSpec) ProtoMessage() {}
 
 func (x *DeploymentUnitSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[25]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3043,7 +3195,7 @@ func (x *DeploymentUnitSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeploymentUnitSpec.ProtoReflect.Descriptor instead.
 func (*DeploymentUnitSpec) Descriptor() ([]byte, []int) {
-	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{25}
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *DeploymentUnitSpec) GetId() string {
@@ -3093,7 +3245,7 @@ type TopologySpec struct {
 
 func (x *TopologySpec) Reset() {
 	*x = TopologySpec{}
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[26]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3105,7 +3257,7 @@ func (x *TopologySpec) String() string {
 func (*TopologySpec) ProtoMessage() {}
 
 func (x *TopologySpec) ProtoReflect() protoreflect.Message {
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[26]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3118,7 +3270,7 @@ func (x *TopologySpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TopologySpec.ProtoReflect.Descriptor instead.
 func (*TopologySpec) Descriptor() ([]byte, []int) {
-	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{26}
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *TopologySpec) GetName() string {
@@ -3162,7 +3314,7 @@ type ArchitectureManifest struct {
 
 func (x *ArchitectureManifest) Reset() {
 	*x = ArchitectureManifest{}
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[27]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3174,7 +3326,7 @@ func (x *ArchitectureManifest) String() string {
 func (*ArchitectureManifest) ProtoMessage() {}
 
 func (x *ArchitectureManifest) ProtoReflect() protoreflect.Message {
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[27]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3187,7 +3339,7 @@ func (x *ArchitectureManifest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArchitectureManifest.ProtoReflect.Descriptor instead.
 func (*ArchitectureManifest) Descriptor() ([]byte, []int) {
-	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{27}
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ArchitectureManifest) GetArchId() string {
@@ -3239,7 +3391,7 @@ type RoleSpec struct {
 
 func (x *RoleSpec) Reset() {
 	*x = RoleSpec{}
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[28]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3251,7 +3403,7 @@ func (x *RoleSpec) String() string {
 func (*RoleSpec) ProtoMessage() {}
 
 func (x *RoleSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[28]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3264,7 +3416,7 @@ func (x *RoleSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoleSpec.ProtoReflect.Descriptor instead.
 func (*RoleSpec) Descriptor() ([]byte, []int) {
-	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{28}
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *RoleSpec) GetName() string {
@@ -3299,7 +3451,7 @@ type FileArchOptions struct {
 
 func (x *FileArchOptions) Reset() {
 	*x = FileArchOptions{}
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[29]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3311,7 +3463,7 @@ func (x *FileArchOptions) String() string {
 func (*FileArchOptions) ProtoMessage() {}
 
 func (x *FileArchOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[29]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3324,7 +3476,7 @@ func (x *FileArchOptions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileArchOptions.ProtoReflect.Descriptor instead.
 func (*FileArchOptions) Descriptor() ([]byte, []int) {
-	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{29}
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *FileArchOptions) GetManifest() *ArchitectureManifest {
@@ -3354,7 +3506,7 @@ type ErrorContractOptions struct {
 
 func (x *ErrorContractOptions) Reset() {
 	*x = ErrorContractOptions{}
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[30]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3366,7 +3518,7 @@ func (x *ErrorContractOptions) String() string {
 func (*ErrorContractOptions) ProtoMessage() {}
 
 func (x *ErrorContractOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[30]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3379,7 +3531,7 @@ func (x *ErrorContractOptions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErrorContractOptions.ProtoReflect.Descriptor instead.
 func (*ErrorContractOptions) Descriptor() ([]byte, []int) {
-	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{30}
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ErrorContractOptions) GetStatusCode() uint32 {
@@ -3431,7 +3583,7 @@ type FieldBackfill struct {
 
 func (x *FieldBackfill) Reset() {
 	*x = FieldBackfill{}
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[31]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3443,7 +3595,7 @@ func (x *FieldBackfill) String() string {
 func (*FieldBackfill) ProtoMessage() {}
 
 func (x *FieldBackfill) ProtoReflect() protoreflect.Message {
-	mi := &file_sf_arch_v2_arch_proto_msgTypes[31]
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3456,7 +3608,7 @@ func (x *FieldBackfill) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FieldBackfill.ProtoReflect.Descriptor instead.
 func (*FieldBackfill) Descriptor() ([]byte, []int) {
-	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{31}
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *FieldBackfill) GetValue() isFieldBackfill_Value {
@@ -3502,6 +3654,138 @@ type FieldBackfill_FromField struct {
 func (*FieldBackfill_Literal) isFieldBackfill_Value() {}
 
 func (*FieldBackfill_FromField) isFieldBackfill_Value() {}
+
+// Bind one single-writer instance to an existing local, typed pipeline.
+// Its input triggers event. The result triggers on_success or on_failure.
+// Allowing event again while running explicitly supersedes the previous
+// result. This in-process adapter provides neither persistence nor replay.
+type PipelineDispatchSpec struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Pipeline      string                 `protobuf:"bytes,1,opt,name=pipeline,proto3" json:"pipeline,omitempty"` // Fully qualified entry service of the pipeline
+	Event         string                 `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
+	OnSuccess     string                 `protobuf:"bytes,3,opt,name=on_success,json=onSuccess,proto3" json:"on_success,omitempty"`
+	OnFailure     string                 `protobuf:"bytes,4,opt,name=on_failure,json=onFailure,proto3" json:"on_failure,omitempty"`
+	TimeoutMs     uint32                 `protobuf:"varint,5,opt,name=timeout_ms,json=timeoutMs,proto3" json:"timeout_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PipelineDispatchSpec) Reset() {
+	*x = PipelineDispatchSpec{}
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PipelineDispatchSpec) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PipelineDispatchSpec) ProtoMessage() {}
+
+func (x *PipelineDispatchSpec) ProtoReflect() protoreflect.Message {
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PipelineDispatchSpec.ProtoReflect.Descriptor instead.
+func (*PipelineDispatchSpec) Descriptor() ([]byte, []int) {
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *PipelineDispatchSpec) GetPipeline() string {
+	if x != nil {
+		return x.Pipeline
+	}
+	return ""
+}
+
+func (x *PipelineDispatchSpec) GetEvent() string {
+	if x != nil {
+		return x.Event
+	}
+	return ""
+}
+
+func (x *PipelineDispatchSpec) GetOnSuccess() string {
+	if x != nil {
+		return x.OnSuccess
+	}
+	return ""
+}
+
+func (x *PipelineDispatchSpec) GetOnFailure() string {
+	if x != nil {
+		return x.OnFailure
+	}
+	return ""
+}
+
+func (x *PipelineDispatchSpec) GetTimeoutMs() uint32 {
+	if x != nil {
+		return x.TimeoutMs
+	}
+	return 0
+}
+
+type QueryComposition_Branch struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Field         string                 `protobuf:"bytes,1,opt,name=field,proto3" json:"field,omitempty"` // Singular message field on the result.
+	Rpc           string                 `protobuf:"bytes,2,opt,name=rpc,proto3" json:"rpc,omitempty"`     // Fully qualified provider method.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QueryComposition_Branch) Reset() {
+	*x = QueryComposition_Branch{}
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QueryComposition_Branch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QueryComposition_Branch) ProtoMessage() {}
+
+func (x *QueryComposition_Branch) ProtoReflect() protoreflect.Message {
+	mi := &file_sf_arch_v2_arch_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QueryComposition_Branch.ProtoReflect.Descriptor instead.
+func (*QueryComposition_Branch) Descriptor() ([]byte, []int) {
+	return file_sf_arch_v2_arch_proto_rawDescGZIP(), []int{22, 0}
+}
+
+func (x *QueryComposition_Branch) GetField() string {
+	if x != nil {
+		return x.Field
+	}
+	return ""
+}
+
+func (x *QueryComposition_Branch) GetRpc() string {
+	if x != nil {
+		return x.Rpc
+	}
+	return ""
+}
 
 var file_sf_arch_v2_arch_proto_extTypes = []protoimpl.ExtensionInfo{
 	{
@@ -3702,7 +3986,12 @@ const file_sf_arch_v2_arch_proto_rawDesc = "" +
 	"\x06states\x18\x01 \x03(\tR\x06states\x12\x18\n" +
 	"\ainitial\x18\x02 \x01(\tR\ainitial\x12\x1a\n" +
 	"\bterminal\x18\x03 \x03(\tR\bterminal\x12<\n" +
-	"\vtransitions\x18\x04 \x03(\v2\x1a.sf.arch.v2.TransitionSpecR\vtransitions\"\xde\x05\n" +
+	"\vtransitions\x18\x04 \x03(\v2\x1a.sf.arch.v2.TransitionSpecR\vtransitions\"F\n" +
+	"\x12EffectRequirements\x12\x10\n" +
+	"\x03rpc\x18\x01 \x03(\tR\x03rpc\x12\x1e\n" +
+	"\n" +
+	"embeddings\x18\x02 \x01(\bR\n" +
+	"embeddings\"\xe3\x06\n" +
 	"\vCellOptions\x12\x17\n" +
 	"\acell_id\x18\x01 \x01(\tR\x06cellId\x12\x16\n" +
 	"\x06domain\x18\x02 \x01(\tR\x06domain\x12\x14\n" +
@@ -3722,7 +4011,9 @@ const file_sf_arch_v2_arch_proto_rawDesc = "" +
 	"depends_on\x18\f \x03(\tR\tdependsOn\x12'\n" +
 	"\x0fconsumes_events\x18\r \x03(\tR\x0econsumesEvents\x125\n" +
 	"\x04meta\x18\x0e \x03(\v2!.sf.arch.v2.CellOptions.MetaEntryR\x04meta\x124\n" +
-	"\bbehavior\x18\x0f \x01(\v2\x18.sf.arch.v2.BehaviorSpecR\bbehavior\x1a7\n" +
+	"\bbehavior\x18\x0f \x01(\v2\x18.sf.arch.v2.BehaviorSpecR\bbehavior\x12M\n" +
+	"\x11pipeline_dispatch\x18\x10 \x01(\v2 .sf.arch.v2.PipelineDispatchSpecR\x10pipelineDispatch\x124\n" +
+	"\x05needs\x18\x11 \x01(\v2\x1e.sf.arch.v2.EffectRequirementsR\x05needs\x1a7\n" +
 	"\tMetaEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x81\x01\n" +
@@ -3758,7 +4049,14 @@ const file_sf_arch_v2_arch_proto_rawDesc = "" +
 	"timeout_ms\x18\x06 \x01(\rR\ttimeoutMs\x122\n" +
 	"\x05retry\x18\a \x01(\v2\x1c.sf.arch.v2.RetryBackoffSpecR\x05retry\x12 \n" +
 	"\vtransaction\x18\b \x01(\tR\vtransaction\x12/\n" +
-	"\x13compensation_method\x18\t \x01(\tR\x12compensationMethod\"\x80\x02\n" +
+	"\x13compensation_method\x18\t \x01(\tR\x12compensationMethod\"\xb5\x01\n" +
+	"\x10QueryComposition\x12\x14\n" +
+	"\x05chain\x18\x01 \x03(\tR\x05chain\x127\n" +
+	"\x04join\x18\x02 \x03(\v2#.sf.arch.v2.QueryComposition.BranchR\x04join\x12 \n" +
+	"\vparallelism\x18\x03 \x01(\rR\vparallelism\x1a0\n" +
+	"\x06Branch\x12\x14\n" +
+	"\x05field\x18\x01 \x01(\tR\x05field\x12\x10\n" +
+	"\x03rpc\x18\x02 \x01(\tR\x03rpc\"\xb8\x02\n" +
 	"\rOperationSpec\x122\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1e.sf.arch.v2.OperationSpec.KindR\x04kind\x12%\n" +
 	"\x0edelivery_guard\x18\x02 \x01(\tR\rdeliveryGuard\x12\x12\n" +
@@ -3766,7 +4064,8 @@ const file_sf_arch_v2_arch_proto_rawDesc = "" +
 	"\vinvalidates\x18\x04 \x03(\tR\vinvalidates\x12\x1e\n" +
 	"\n" +
 	"projection\x18\x05 \x03(\tR\n" +
-	"projection\">\n" +
+	"projection\x126\n" +
+	"\acompose\x18\x06 \x01(\v2\x1c.sf.arch.v2.QueryCompositionR\acompose\">\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
@@ -3842,7 +4141,16 @@ const file_sf_arch_v2_arch_proto_rawDesc = "" +
 	"\aliteral\x18\x01 \x01(\tH\x00R\aliteral\x12\x1f\n" +
 	"\n" +
 	"from_field\x18\x02 \x01(\rH\x00R\tfromFieldB\a\n" +
-	"\x05value*\xf8\x01\n" +
+	"\x05value\"\xa5\x01\n" +
+	"\x14PipelineDispatchSpec\x12\x1a\n" +
+	"\bpipeline\x18\x01 \x01(\tR\bpipeline\x12\x14\n" +
+	"\x05event\x18\x02 \x01(\tR\x05event\x12\x1d\n" +
+	"\n" +
+	"on_success\x18\x03 \x01(\tR\tonSuccess\x12\x1d\n" +
+	"\n" +
+	"on_failure\x18\x04 \x01(\tR\tonFailure\x12\x1d\n" +
+	"\n" +
+	"timeout_ms\x18\x05 \x01(\rR\ttimeoutMs*\xf8\x01\n" +
 	"\x0fTypeAlgebraKind\x12!\n" +
 	"\x1dTYPE_ALGEBRA_KIND_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19TYPE_ALGEBRA_KIND_PRODUCT\x10\x01\x12\x1f\n" +
@@ -3979,7 +4287,7 @@ func file_sf_arch_v2_arch_proto_rawDescGZIP() []byte {
 }
 
 var file_sf_arch_v2_arch_proto_enumTypes = make([]protoimpl.EnumInfo, 17)
-var file_sf_arch_v2_arch_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
+var file_sf_arch_v2_arch_proto_msgTypes = make([]protoimpl.MessageInfo, 41)
 var file_sf_arch_v2_arch_proto_goTypes = []any{
 	(TypeAlgebraKind)(0),                  // 0: sf.arch.v2.TypeAlgebraKind
 	(CrdtJoinSemantics)(0),                // 1: sf.arch.v2.CrdtJoinSemantics
@@ -4013,44 +4321,48 @@ var file_sf_arch_v2_arch_proto_goTypes = []any{
 	(*PortDeclaration)(nil),               // 29: sf.arch.v2.PortDeclaration
 	(*TransitionSpec)(nil),                // 30: sf.arch.v2.TransitionSpec
 	(*BehaviorSpec)(nil),                  // 31: sf.arch.v2.BehaviorSpec
-	(*CellOptions)(nil),                   // 32: sf.arch.v2.CellOptions
-	(*AuthPolicySpec)(nil),                // 33: sf.arch.v2.AuthPolicySpec
-	(*RateLimitPolicySpec)(nil),           // 34: sf.arch.v2.RateLimitPolicySpec
-	(*CachePolicySpec)(nil),               // 35: sf.arch.v2.CachePolicySpec
-	(*RetryBackoffSpec)(nil),              // 36: sf.arch.v2.RetryBackoffSpec
-	(*PolicySpec)(nil),                    // 37: sf.arch.v2.PolicySpec
-	(*OperationSpec)(nil),                 // 38: sf.arch.v2.OperationSpec
-	(*PortOptions)(nil),                   // 39: sf.arch.v2.PortOptions
-	(*EndpointRef)(nil),                   // 40: sf.arch.v2.EndpointRef
-	(*ChannelSpec)(nil),                   // 41: sf.arch.v2.ChannelSpec
-	(*DeploymentUnitSpec)(nil),            // 42: sf.arch.v2.DeploymentUnitSpec
-	(*TopologySpec)(nil),                  // 43: sf.arch.v2.TopologySpec
-	(*ArchitectureManifest)(nil),          // 44: sf.arch.v2.ArchitectureManifest
-	(*RoleSpec)(nil),                      // 45: sf.arch.v2.RoleSpec
-	(*FileArchOptions)(nil),               // 46: sf.arch.v2.FileArchOptions
-	(*ErrorContractOptions)(nil),          // 47: sf.arch.v2.ErrorContractOptions
-	(*FieldBackfill)(nil),                 // 48: sf.arch.v2.FieldBackfill
-	nil,                                   // 49: sf.arch.v2.TypeContractOptions.MetaEntry
-	nil,                                   // 50: sf.arch.v2.FieldContractOptions.MetaEntry
-	nil,                                   // 51: sf.arch.v2.CellOptions.MetaEntry
-	nil,                                   // 52: sf.arch.v2.PortOptions.MetaEntry
-	nil,                                   // 53: sf.arch.v2.ArchitectureManifest.MetaEntry
-	(*descriptorpb.ServiceOptions)(nil),   // 54: google.protobuf.ServiceOptions
-	(*descriptorpb.MethodOptions)(nil),    // 55: google.protobuf.MethodOptions
-	(*descriptorpb.FileOptions)(nil),      // 56: google.protobuf.FileOptions
-	(*descriptorpb.MessageOptions)(nil),   // 57: google.protobuf.MessageOptions
-	(*descriptorpb.FieldOptions)(nil),     // 58: google.protobuf.FieldOptions
-	(*descriptorpb.EnumValueOptions)(nil), // 59: google.protobuf.EnumValueOptions
+	(*EffectRequirements)(nil),            // 32: sf.arch.v2.EffectRequirements
+	(*CellOptions)(nil),                   // 33: sf.arch.v2.CellOptions
+	(*AuthPolicySpec)(nil),                // 34: sf.arch.v2.AuthPolicySpec
+	(*RateLimitPolicySpec)(nil),           // 35: sf.arch.v2.RateLimitPolicySpec
+	(*CachePolicySpec)(nil),               // 36: sf.arch.v2.CachePolicySpec
+	(*RetryBackoffSpec)(nil),              // 37: sf.arch.v2.RetryBackoffSpec
+	(*PolicySpec)(nil),                    // 38: sf.arch.v2.PolicySpec
+	(*QueryComposition)(nil),              // 39: sf.arch.v2.QueryComposition
+	(*OperationSpec)(nil),                 // 40: sf.arch.v2.OperationSpec
+	(*PortOptions)(nil),                   // 41: sf.arch.v2.PortOptions
+	(*EndpointRef)(nil),                   // 42: sf.arch.v2.EndpointRef
+	(*ChannelSpec)(nil),                   // 43: sf.arch.v2.ChannelSpec
+	(*DeploymentUnitSpec)(nil),            // 44: sf.arch.v2.DeploymentUnitSpec
+	(*TopologySpec)(nil),                  // 45: sf.arch.v2.TopologySpec
+	(*ArchitectureManifest)(nil),          // 46: sf.arch.v2.ArchitectureManifest
+	(*RoleSpec)(nil),                      // 47: sf.arch.v2.RoleSpec
+	(*FileArchOptions)(nil),               // 48: sf.arch.v2.FileArchOptions
+	(*ErrorContractOptions)(nil),          // 49: sf.arch.v2.ErrorContractOptions
+	(*FieldBackfill)(nil),                 // 50: sf.arch.v2.FieldBackfill
+	(*PipelineDispatchSpec)(nil),          // 51: sf.arch.v2.PipelineDispatchSpec
+	nil,                                   // 52: sf.arch.v2.TypeContractOptions.MetaEntry
+	nil,                                   // 53: sf.arch.v2.FieldContractOptions.MetaEntry
+	nil,                                   // 54: sf.arch.v2.CellOptions.MetaEntry
+	(*QueryComposition_Branch)(nil),       // 55: sf.arch.v2.QueryComposition.Branch
+	nil,                                   // 56: sf.arch.v2.PortOptions.MetaEntry
+	nil,                                   // 57: sf.arch.v2.ArchitectureManifest.MetaEntry
+	(*descriptorpb.ServiceOptions)(nil),   // 58: google.protobuf.ServiceOptions
+	(*descriptorpb.MethodOptions)(nil),    // 59: google.protobuf.MethodOptions
+	(*descriptorpb.FileOptions)(nil),      // 60: google.protobuf.FileOptions
+	(*descriptorpb.MessageOptions)(nil),   // 61: google.protobuf.MessageOptions
+	(*descriptorpb.FieldOptions)(nil),     // 62: google.protobuf.FieldOptions
+	(*descriptorpb.EnumValueOptions)(nil), // 63: google.protobuf.EnumValueOptions
 }
 var file_sf_arch_v2_arch_proto_depIdxs = []int32{
 	0,  // 0: sf.arch.v2.TypeContractOptions.algebra_kind:type_name -> sf.arch.v2.TypeAlgebraKind
 	1,  // 1: sf.arch.v2.TypeContractOptions.crdt_join:type_name -> sf.arch.v2.CrdtJoinSemantics
 	2,  // 2: sf.arch.v2.TypeContractOptions.layout:type_name -> sf.arch.v2.MemoryLayoutHint
-	49, // 3: sf.arch.v2.TypeContractOptions.meta:type_name -> sf.arch.v2.TypeContractOptions.MetaEntry
+	52, // 3: sf.arch.v2.TypeContractOptions.meta:type_name -> sf.arch.v2.TypeContractOptions.MetaEntry
 	18, // 4: sf.arch.v2.TypeContractOptions.crud:type_name -> sf.arch.v2.CrudOptions
 	1,  // 5: sf.arch.v2.FieldContractOptions.crdt_join:type_name -> sf.arch.v2.CrdtJoinSemantics
-	50, // 6: sf.arch.v2.FieldContractOptions.meta:type_name -> sf.arch.v2.FieldContractOptions.MetaEntry
-	48, // 7: sf.arch.v2.FieldContractOptions.backfill:type_name -> sf.arch.v2.FieldBackfill
+	53, // 6: sf.arch.v2.FieldContractOptions.meta:type_name -> sf.arch.v2.FieldContractOptions.MetaEntry
+	50, // 7: sf.arch.v2.FieldContractOptions.backfill:type_name -> sf.arch.v2.FieldBackfill
 	3,  // 8: sf.arch.v2.StateSpec.access_mode:type_name -> sf.arch.v2.StateAccessMode
 	20, // 9: sf.arch.v2.StateSpec.durability:type_name -> sf.arch.v2.DurabilitySpec
 	4,  // 10: sf.arch.v2.ConcurrencySpec.model:type_name -> sf.arch.v2.ConcurrencyModel
@@ -4072,54 +4384,58 @@ var file_sf_arch_v2_arch_proto_depIdxs = []int32{
 	25, // 26: sf.arch.v2.CellOptions.codegen_boundary:type_name -> sf.arch.v2.CodegenBoundarySpec
 	27, // 27: sf.arch.v2.CellOptions.deployment:type_name -> sf.arch.v2.DeploymentSpec
 	29, // 28: sf.arch.v2.CellOptions.ports:type_name -> sf.arch.v2.PortDeclaration
-	51, // 29: sf.arch.v2.CellOptions.meta:type_name -> sf.arch.v2.CellOptions.MetaEntry
+	54, // 29: sf.arch.v2.CellOptions.meta:type_name -> sf.arch.v2.CellOptions.MetaEntry
 	31, // 30: sf.arch.v2.CellOptions.behavior:type_name -> sf.arch.v2.BehaviorSpec
-	33, // 31: sf.arch.v2.PolicySpec.auth:type_name -> sf.arch.v2.AuthPolicySpec
-	34, // 32: sf.arch.v2.PolicySpec.rate_limit:type_name -> sf.arch.v2.RateLimitPolicySpec
-	35, // 33: sf.arch.v2.PolicySpec.cache:type_name -> sf.arch.v2.CachePolicySpec
-	36, // 34: sf.arch.v2.PolicySpec.retry:type_name -> sf.arch.v2.RetryBackoffSpec
-	16, // 35: sf.arch.v2.OperationSpec.kind:type_name -> sf.arch.v2.OperationSpec.Kind
-	9,  // 36: sf.arch.v2.PortOptions.interaction:type_name -> sf.arch.v2.InteractionKind
-	10, // 37: sf.arch.v2.PortOptions.delivery:type_name -> sf.arch.v2.DeliveryGuarantee
-	28, // 38: sf.arch.v2.PortOptions.backpressure:type_name -> sf.arch.v2.BackpressureSpec
-	12, // 39: sf.arch.v2.PortOptions.locality:type_name -> sf.arch.v2.LocalityMode
-	37, // 40: sf.arch.v2.PortOptions.policy:type_name -> sf.arch.v2.PolicySpec
-	52, // 41: sf.arch.v2.PortOptions.meta:type_name -> sf.arch.v2.PortOptions.MetaEntry
-	38, // 42: sf.arch.v2.PortOptions.operation:type_name -> sf.arch.v2.OperationSpec
-	40, // 43: sf.arch.v2.ChannelSpec.src:type_name -> sf.arch.v2.EndpointRef
-	40, // 44: sf.arch.v2.ChannelSpec.dst:type_name -> sf.arch.v2.EndpointRef
-	9,  // 45: sf.arch.v2.ChannelSpec.interaction:type_name -> sf.arch.v2.InteractionKind
-	10, // 46: sf.arch.v2.ChannelSpec.delivery:type_name -> sf.arch.v2.DeliveryGuarantee
-	28, // 47: sf.arch.v2.ChannelSpec.backpressure:type_name -> sf.arch.v2.BackpressureSpec
-	12, // 48: sf.arch.v2.ChannelSpec.locality:type_name -> sf.arch.v2.LocalityMode
-	13, // 49: sf.arch.v2.ChannelSpec.transport:type_name -> sf.arch.v2.WireTransport
-	14, // 50: sf.arch.v2.ChannelSpec.combinator:type_name -> sf.arch.v2.CompositionCombinator
-	7,  // 51: sf.arch.v2.DeploymentUnitSpec.language:type_name -> sf.arch.v2.TargetLanguage
-	14, // 52: sf.arch.v2.TopologySpec.combinators:type_name -> sf.arch.v2.CompositionCombinator
-	41, // 53: sf.arch.v2.TopologySpec.channels:type_name -> sf.arch.v2.ChannelSpec
-	42, // 54: sf.arch.v2.TopologySpec.units:type_name -> sf.arch.v2.DeploymentUnitSpec
-	43, // 55: sf.arch.v2.ArchitectureManifest.topology:type_name -> sf.arch.v2.TopologySpec
-	53, // 56: sf.arch.v2.ArchitectureManifest.meta:type_name -> sf.arch.v2.ArchitectureManifest.MetaEntry
-	44, // 57: sf.arch.v2.FileArchOptions.manifest:type_name -> sf.arch.v2.ArchitectureManifest
-	45, // 58: sf.arch.v2.FileArchOptions.roles:type_name -> sf.arch.v2.RoleSpec
-	15, // 59: sf.arch.v2.ErrorContractOptions.fault_class:type_name -> sf.arch.v2.FaultClass
-	54, // 60: sf.arch.v2.cell:extendee -> google.protobuf.ServiceOptions
-	55, // 61: sf.arch.v2.port:extendee -> google.protobuf.MethodOptions
-	56, // 62: sf.arch.v2.file_arch:extendee -> google.protobuf.FileOptions
-	57, // 63: sf.arch.v2.type_contract:extendee -> google.protobuf.MessageOptions
-	58, // 64: sf.arch.v2.field_contract:extendee -> google.protobuf.FieldOptions
-	59, // 65: sf.arch.v2.error_contract:extendee -> google.protobuf.EnumValueOptions
-	32, // 66: sf.arch.v2.cell:type_name -> sf.arch.v2.CellOptions
-	39, // 67: sf.arch.v2.port:type_name -> sf.arch.v2.PortOptions
-	46, // 68: sf.arch.v2.file_arch:type_name -> sf.arch.v2.FileArchOptions
-	17, // 69: sf.arch.v2.type_contract:type_name -> sf.arch.v2.TypeContractOptions
-	19, // 70: sf.arch.v2.field_contract:type_name -> sf.arch.v2.FieldContractOptions
-	47, // 71: sf.arch.v2.error_contract:type_name -> sf.arch.v2.ErrorContractOptions
-	72, // [72:72] is the sub-list for method output_type
-	72, // [72:72] is the sub-list for method input_type
-	66, // [66:72] is the sub-list for extension type_name
-	60, // [60:66] is the sub-list for extension extendee
-	0,  // [0:60] is the sub-list for field type_name
+	51, // 31: sf.arch.v2.CellOptions.pipeline_dispatch:type_name -> sf.arch.v2.PipelineDispatchSpec
+	32, // 32: sf.arch.v2.CellOptions.needs:type_name -> sf.arch.v2.EffectRequirements
+	34, // 33: sf.arch.v2.PolicySpec.auth:type_name -> sf.arch.v2.AuthPolicySpec
+	35, // 34: sf.arch.v2.PolicySpec.rate_limit:type_name -> sf.arch.v2.RateLimitPolicySpec
+	36, // 35: sf.arch.v2.PolicySpec.cache:type_name -> sf.arch.v2.CachePolicySpec
+	37, // 36: sf.arch.v2.PolicySpec.retry:type_name -> sf.arch.v2.RetryBackoffSpec
+	55, // 37: sf.arch.v2.QueryComposition.join:type_name -> sf.arch.v2.QueryComposition.Branch
+	16, // 38: sf.arch.v2.OperationSpec.kind:type_name -> sf.arch.v2.OperationSpec.Kind
+	39, // 39: sf.arch.v2.OperationSpec.compose:type_name -> sf.arch.v2.QueryComposition
+	9,  // 40: sf.arch.v2.PortOptions.interaction:type_name -> sf.arch.v2.InteractionKind
+	10, // 41: sf.arch.v2.PortOptions.delivery:type_name -> sf.arch.v2.DeliveryGuarantee
+	28, // 42: sf.arch.v2.PortOptions.backpressure:type_name -> sf.arch.v2.BackpressureSpec
+	12, // 43: sf.arch.v2.PortOptions.locality:type_name -> sf.arch.v2.LocalityMode
+	38, // 44: sf.arch.v2.PortOptions.policy:type_name -> sf.arch.v2.PolicySpec
+	56, // 45: sf.arch.v2.PortOptions.meta:type_name -> sf.arch.v2.PortOptions.MetaEntry
+	40, // 46: sf.arch.v2.PortOptions.operation:type_name -> sf.arch.v2.OperationSpec
+	42, // 47: sf.arch.v2.ChannelSpec.src:type_name -> sf.arch.v2.EndpointRef
+	42, // 48: sf.arch.v2.ChannelSpec.dst:type_name -> sf.arch.v2.EndpointRef
+	9,  // 49: sf.arch.v2.ChannelSpec.interaction:type_name -> sf.arch.v2.InteractionKind
+	10, // 50: sf.arch.v2.ChannelSpec.delivery:type_name -> sf.arch.v2.DeliveryGuarantee
+	28, // 51: sf.arch.v2.ChannelSpec.backpressure:type_name -> sf.arch.v2.BackpressureSpec
+	12, // 52: sf.arch.v2.ChannelSpec.locality:type_name -> sf.arch.v2.LocalityMode
+	13, // 53: sf.arch.v2.ChannelSpec.transport:type_name -> sf.arch.v2.WireTransport
+	14, // 54: sf.arch.v2.ChannelSpec.combinator:type_name -> sf.arch.v2.CompositionCombinator
+	7,  // 55: sf.arch.v2.DeploymentUnitSpec.language:type_name -> sf.arch.v2.TargetLanguage
+	14, // 56: sf.arch.v2.TopologySpec.combinators:type_name -> sf.arch.v2.CompositionCombinator
+	43, // 57: sf.arch.v2.TopologySpec.channels:type_name -> sf.arch.v2.ChannelSpec
+	44, // 58: sf.arch.v2.TopologySpec.units:type_name -> sf.arch.v2.DeploymentUnitSpec
+	45, // 59: sf.arch.v2.ArchitectureManifest.topology:type_name -> sf.arch.v2.TopologySpec
+	57, // 60: sf.arch.v2.ArchitectureManifest.meta:type_name -> sf.arch.v2.ArchitectureManifest.MetaEntry
+	46, // 61: sf.arch.v2.FileArchOptions.manifest:type_name -> sf.arch.v2.ArchitectureManifest
+	47, // 62: sf.arch.v2.FileArchOptions.roles:type_name -> sf.arch.v2.RoleSpec
+	15, // 63: sf.arch.v2.ErrorContractOptions.fault_class:type_name -> sf.arch.v2.FaultClass
+	58, // 64: sf.arch.v2.cell:extendee -> google.protobuf.ServiceOptions
+	59, // 65: sf.arch.v2.port:extendee -> google.protobuf.MethodOptions
+	60, // 66: sf.arch.v2.file_arch:extendee -> google.protobuf.FileOptions
+	61, // 67: sf.arch.v2.type_contract:extendee -> google.protobuf.MessageOptions
+	62, // 68: sf.arch.v2.field_contract:extendee -> google.protobuf.FieldOptions
+	63, // 69: sf.arch.v2.error_contract:extendee -> google.protobuf.EnumValueOptions
+	33, // 70: sf.arch.v2.cell:type_name -> sf.arch.v2.CellOptions
+	41, // 71: sf.arch.v2.port:type_name -> sf.arch.v2.PortOptions
+	48, // 72: sf.arch.v2.file_arch:type_name -> sf.arch.v2.FileArchOptions
+	17, // 73: sf.arch.v2.type_contract:type_name -> sf.arch.v2.TypeContractOptions
+	19, // 74: sf.arch.v2.field_contract:type_name -> sf.arch.v2.FieldContractOptions
+	49, // 75: sf.arch.v2.error_contract:type_name -> sf.arch.v2.ErrorContractOptions
+	76, // [76:76] is the sub-list for method output_type
+	76, // [76:76] is the sub-list for method input_type
+	70, // [70:76] is the sub-list for extension type_name
+	64, // [64:70] is the sub-list for extension extendee
+	0,  // [0:64] is the sub-list for field type_name
 }
 
 func init() { file_sf_arch_v2_arch_proto_init() }
@@ -4127,7 +4443,7 @@ func file_sf_arch_v2_arch_proto_init() {
 	if File_sf_arch_v2_arch_proto != nil {
 		return
 	}
-	file_sf_arch_v2_arch_proto_msgTypes[31].OneofWrappers = []any{
+	file_sf_arch_v2_arch_proto_msgTypes[33].OneofWrappers = []any{
 		(*FieldBackfill_Literal)(nil),
 		(*FieldBackfill_FromField)(nil),
 	}
@@ -4137,7 +4453,7 @@ func file_sf_arch_v2_arch_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_sf_arch_v2_arch_proto_rawDesc), len(file_sf_arch_v2_arch_proto_rawDesc)),
 			NumEnums:      17,
-			NumMessages:   37,
+			NumMessages:   41,
 			NumExtensions: 6,
 			NumServices:   0,
 		},

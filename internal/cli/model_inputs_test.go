@@ -106,7 +106,7 @@ func TestModelInputsOnlyOwnSyncedContracts(t *testing.T) {
 	if fileExists(path) {
 		t.Fatal("stale imported descriptor")
 	}
-	putFixture(t, source, "proto/third_party/sf/v1/options.proto", "message Shadow {}")
+	putFixture(t, source, "proto/third_party/sf/arch/v2/arch.proto", "message Shadow {}")
 	if err := syncModelInputs(source, app); err == nil || !strings.Contains(err.Error(), "duplicate built-in") {
 		t.Fatalf("conflicting option schema accepted: %v", err)
 	}
@@ -140,26 +140,45 @@ func TestConfigurationSourceOwnership(t *testing.T) {
 	if err := syncConfigProtos(source, out, cfg); err == nil || fixtureContent(t, manual) != "message Edited {}" {
 		t.Fatal("default configuration overwrote local changes")
 	}
-	legacy := t.TempDir()
-	previous := putFixture(t, legacy, path, "message Legacy {}")
-	if err := syncConfigProtos(source, legacy, cfg); err != nil || fixtureContent(t, previous) != "message Legacy {}" {
-		t.Fatal("legacy configuration changed")
+	unowned := t.TempDir()
+	previous := putFixture(t, unowned, path, "message Local {}")
+	if err := syncConfigProtos(source, unowned, cfg); err != nil || fixtureContent(t, previous) != "message Local {}" {
+		t.Fatal("unowned configuration changed")
 	}
 }
 
-func TestMixedProtocolSources(t *testing.T) {
-	for _, pair := range [][2]string{
-		{"api/service.proto", "schema/api/second.proto"},
-		{"api/service.proto", "proto/conf/conf.proto"},
-		{"schema/api/service.proto", "internal/conf/conf.proto"},
-		{"proto/api/service.proto", "third_party/shared/v1/common.proto"},
-	} {
-		root := t.TempDir()
-		for _, path := range pair {
-			putFixture(t, root, path, "message Input {}")
+func TestApplicationSQLInputs(t *testing.T) {
+	source, out := t.TempDir(), t.TempDir()
+	putFixture(t, source, "sf.yaml", "name: echo\ngo_module: example.org/echo\ndb: sqlite\n")
+	putFixture(t, source, "proto/api/echo/v1/echo.proto", rawService)
+	base := filepath.Join(source, "schema/sql")
+	files := map[string]string{
+		"migrations/001_notes.sql": "CREATE TABLE notes (id integer PRIMARY KEY);\n",
+		"queries/notes.sql":        "-- name: ListNotes :many\nSELECT id FROM notes;\n",
+		"sqlc_schema.sql":          "-- sqlc declarations\n",
+		"crud-model.json":          "{}\n",
+	}
+	for name, contents := range files {
+		putFixture(t, base, name, contents)
+	}
+	putFixture(t, base, "drafts/private.sql", "scratch")
+	if _, err := atlas(source, "migrate", "hash", "--dir", migrationURL(filepath.Join(base, "migrations"))); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := materializeSchemaDir(source, out, cfg); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(out, "internal/data/sql")
+	for name, contents := range files {
+		if fixtureContent(t, filepath.Join(target, name)) != contents {
+			t.Errorf("changed SQL input %s", name)
 		}
-		if err := checkProtoLayout(root); err == nil || !strings.Contains(err.Error(), "mixed protobuf layouts") {
-			t.Errorf("accepted incompatible directories %v: %v", pair, err)
-		}
+	}
+	if dirExists(filepath.Join(target, "drafts")) {
+		t.Fatal("copied unrelated SQL files")
 	}
 }

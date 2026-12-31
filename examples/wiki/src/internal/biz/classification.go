@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -8,48 +9,45 @@ import (
 	"strings"
 	"time"
 
-	queries "example.com/wiki/internal/queries"
 	"github.com/go-kratos/kratos/v3/errors"
+	"github.com/samber/lo"
 
 	"example.com/wiki/app/internal/criteria"
+	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
 	source "example.com/wiki/internal/biz/contracts/source"
 )
 
-func (work *Workspace) ClassifyDocument(ctx context.Context, req *source.ClassifyDocumentRequest) (*source.ClassifyDocumentResponse, error) {
-	out := &source.ClassifyDocumentResponse{}
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		old, err := work.sourceForRead(ctx, uuidFrom(req.SourceId))
-		if err != nil || old.SpaceId != req.SpaceId {
-			return gen.ErrSourceNotFound
-		}
-		if old.SyncCursor != req.BaseVersion {
-			return errors.Conflict("REVISION", "原稿已变化，请重新核对段落")
-		}
-		snap, err := work.Read(ctx, req.SpaceId, req.SourceId, req.BaseVersion)
-		if err != nil {
-			return err
-		}
-		if err = work.validateTargets(ctx, snap, req.Targets); err != nil {
-			return err
-		}
-		raw := string(definitionJSON(req.Targets))
-		basis := snap.basis(req.Targets)
-		if old.Config["@targets"] == raw && old.Config["@basis"] == basis {
-			out.Version = old.SyncCursor
-			return nil
-		}
-		classification(old.Config, raw)
-		classification(snap.Attributes, raw)
-		old.Config["@basis"], snap.Attributes["@basis"] = basis, basis
-		snap, err = work.saveClassification(ctx, old, snap, raw)
-		if err != nil {
-			return err
-		}
-		out.Version = snap.Cursor
-		return work.store.Log(ctx, req.SpaceId, User(ctx).Email, "source.classify", req.SourceId+"@"+out.Version)
-	})
-	return out, err
+func (work *Workspace) ApplyClassifyDocument(ctx context.Context, req *source.ClassifyDocumentRequest, out *source.ClassifyDocumentResponse) error {
+	old, err := work.sourceForRead(ctx, uuidFrom(req.SourceId))
+	if err != nil || old.SpaceId != req.SpaceId {
+		return gen.ErrSourceNotFound
+	}
+	if old.SyncCursor != req.BaseVersion {
+		return errors.Conflict("REVISION", "原稿已变化，请重新核对段落")
+	}
+	snap, err := work.Read(ctx, req.SpaceId, req.SourceId, req.BaseVersion)
+	if err != nil {
+		return err
+	}
+	if err = work.validateTargets(ctx, snap, req.Targets); err != nil {
+		return err
+	}
+	raw := definitionText(req.Targets)
+	basis := snap.basis(req.Targets)
+	if old.Config["@targets"] == raw && old.Config["@basis"] == basis {
+		out.Version = old.SyncCursor
+		return nil
+	}
+	classification(old.Config, raw)
+	classification(snap.Attributes, raw)
+	old.Config["@basis"], snap.Attributes["@basis"] = basis, basis
+	snap, err = work.saveClassification(ctx, old, snap, raw)
+	if err != nil {
+		return err
+	}
+	out.Version = snap.Cursor
+	return work.store.Log(ctx, req.SpaceId, User(ctx).Email, "source.classify", req.SourceId+"@"+out.Version)
 }
 
 func (work *Workspace) saveClassification(ctx context.Context, old *gen.Source, snap Snapshot, raw string) (Snapshot, error) {
@@ -77,19 +75,15 @@ func storedDocument(s *gen.Source) bool {
 
 func (work *Workspace) reviseOriginal(ctx context.Context, old *gen.Source, s Snapshot) error {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	raw := string(definitionJSON(old.Config))
+	raw := definitionText(old.Config)
 	if err := s.updateSource(ctx, work.store.Q(ctx), raw, now); err != nil {
 		return err
 	}
 	if err := work.store.Save(ctx, s); err != nil {
 		return err
 	}
-	if err := work.store.Q(ctx).CopyFile(ctx, queries.CopyFileParams{
-		Cursor:         s.Cursor,
-		SpaceID:        s.Space,
-		SourceID:       s.ID,
-		PreviousCursor: old.SyncCursor,
-	}); err != nil {
+	if err := ops.SpaceID(s.Space).SourceID(s.ID).
+		Cursor(s.Cursor).PreviousCursor(old.SyncCursor).CopyFile(ctx, work.store.Q(ctx)); err != nil {
 		return err
 	}
 	return work.markOutdated(ctx, s.Space, s)
@@ -116,7 +110,7 @@ func (work *Workspace) validateTargets(ctx context.Context, s Snapshot, targets 
 		return invalid("单份原稿最多指定 64 个目标")
 	}
 	s.Attributes = maps.Clone(s.Attributes)
-	classification(s.Attributes, string(definitionJSON(targets)))
+	classification(s.Attributes, definitionText(targets))
 	_, err = s.routes()
 	return err
 }
@@ -125,7 +119,7 @@ func validateClassifiedValues(schema *blueprint, fields map[string]string) error
 	for key, raw := range fields {
 		f := propertyByKey(schema, key)
 		rows := valueRows(raw)
-		if f == nil || len(rows) == 0 || !f.Multiple && len(rows) != 1 {
+		if !validCardinality(f, len(rows)) {
 			return invalid("归类属性不存在或取值数量不符")
 		}
 		for _, row := range rows {
@@ -167,27 +161,28 @@ func (s Snapshot) routes() ([]Snapshot, error) {
 	if raw == "" || raw == "[]" {
 		return []Snapshot{s}, nil
 	}
-	var targets []*source.Classification
-	if err := strictSource([]byte(raw), &targets); err != nil || len(targets) == 0 || len(targets) > 64 {
+	targets, err := decodeTargets(raw)
+	if err != nil || len(targets) == 0 {
 		return nil, invalid("请检查原稿归类")
 	}
 	if s.requiresReclassification(targets) {
 		return nil, invalid("归类所引用的段落已变更，请在来源中重新核对并保存归类")
 	}
-	var out []Snapshot
 	seen := map[string]bool{}
-	for _, t := range targets {
+	return lo.MapErr(targets, func(t *source.Classification, _ int) (Snapshot, error) {
 		if err := validateTarget(t, seen, len(targets) > 1); err != nil {
-			return nil, err
+			return Snapshot{}, err
 		}
-		seen[t.Key] = true
-		doc, err := s.target(t)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, doc)
+		return s.target(t)
+	})
+}
+
+func decodeTargets(raw string) ([]*source.Classification, error) {
+	var targets []*source.Classification
+	if err := strictSource([]byte(raw), &targets); err != nil || targets == nil || len(targets) > 64 {
+		return nil, invalid("请检查原稿归类")
 	}
-	return out, nil
+	return targets, nil
 }
 
 func validateTarget(t *source.Classification, seen map[string]bool, multiple bool) error {
@@ -197,6 +192,7 @@ func validateTarget(t *source.Classification, seen map[string]bool, multiple boo
 	if t.Key != "" && !keySyntax.MatchString(t.Key) {
 		return invalid("归类标识无效")
 	}
+	seen[t.Key] = true
 	return nil
 }
 
@@ -215,28 +211,18 @@ func (s Snapshot) basis(targets []*source.Classification) string {
 			anchors[key] = "missing"
 			return
 		}
-		anchors[key] = digest(string(definitionJSON([]string{s.Attributes["@entry."+key+".0"], parts[n-1]})))
+		anchors[key] = digestJSON([]string{s.Attributes["@entry."+key+".0"], parts[n-1]})
 	}
-	for _, t := range targets {
-		if t == nil {
-			continue
-		}
-		for _, key := range t.Anchors {
-			add(key)
-		}
-		for _, row := range t.Conditions {
-			if row != nil {
-				add(row.Anchor)
-			}
-		}
-		for key := range t.AssertionKeys {
+	for _, t := range lo.Compact(targets) {
+		conditions := lo.Map(lo.Compact(t.Conditions), func(row *source.ContextRow, _ int) string { return row.Anchor })
+		for _, key := range lo.Union(t.Anchors, conditions, lo.Keys(t.AssertionKeys)) {
 			add(key)
 		}
 	}
 	if len(anchors) == 0 {
 		return ""
 	}
-	return digest(string(definitionJSON(anchors)))
+	return digestJSON(anchors)
 }
 
 func anchorNumber(anchor string) (int, error) {
@@ -262,20 +248,21 @@ func (s Snapshot) target(t *source.Classification) (Snapshot, error) {
 	}
 	a["@values"] = values
 	if len(t.Comparisons) > 0 {
-		a["@rules"] = string(definitionJSON(t.Comparisons))
+		a["@rules"] = definitionText(t.Comparisons)
 	}
-	if err := s.checkAnchors(t); err != nil {
+	verify := s.anchorValidator()
+	if err := checkAnchors(t, verify); err != nil {
 		return s, err
 	}
 	for anchor, key := range t.AssertionKeys {
 		a["@assertion."+anchor] = normalized(key)
 	}
-	return s.scoped(t)
+	return s.scoped(t, verify)
 }
 
-func (s Snapshot) checkAnchors(t *source.Classification) error {
+func (s Snapshot) anchorValidator() func(string) error {
 	parts := paragraphs(s.Content)
-	verify := func(anchor string) error {
+	return func(anchor string) error {
 		n, err := anchorNumber(anchor)
 		if err != nil {
 			return err
@@ -285,10 +272,11 @@ func (s Snapshot) checkAnchors(t *source.Classification) error {
 		}
 		return nil
 	}
-	for _, anchor := range t.Anchors {
-		if err := verify(anchor); err != nil {
-			return err
-		}
+}
+
+func checkAnchors(t *source.Classification, verify func(string) error) error {
+	if err := readRows(t.Anchors, nil).each(verify); err != nil {
+		return err
 	}
 	for anchor, predicate := range t.AssertionKeys {
 		if normalized(predicate) == "" || len(predicate) > 384 {
@@ -301,26 +289,20 @@ func (s Snapshot) checkAnchors(t *source.Classification) error {
 	return nil
 }
 
-func (s Snapshot) scoped(t *source.Classification) (Snapshot, error) {
+func (s Snapshot) scoped(t *source.Classification, verify func(string) error) (Snapshot, error) {
 	rows := map[string][]*scope{}
 	for _, row := range t.Conditions {
 		if row == nil {
 			return s, invalid("条件不能为空")
 		}
-		key := row.Anchor
-		if key == "" {
-			key = "*"
-		}
-		if key != "*" {
-			n, err := anchorNumber(key)
-			if err != nil || !s.selected(key) || s.Content != "" && n > len(paragraphs(s.Content)) {
-				return s, invalid("适用条件必须指向已选段落")
-			}
+		key := cmp.Or(row.Anchor, "*")
+		if key != "*" && verify(key) != nil {
+			return s, invalid("适用条件必须指向已选段落")
 		}
 		rows[key] = append(rows[key], &scope{Subject: row.Subject, Values: row.Values, Unrestricted: row.Unrestricted, Unknown: row.Unknown})
 	}
 	if len(rows) > 0 {
-		s.Attributes["@scopes"] = string(definitionJSON(rows))
+		s.Attributes["@scopes"] = definitionText(rows)
 	}
 	return s, nil
 }

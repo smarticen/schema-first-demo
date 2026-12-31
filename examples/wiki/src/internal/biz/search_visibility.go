@@ -11,16 +11,13 @@ import (
 // Source filters accept an individual observation or a connector root.
 // Only its current authorized mirrors in this space belong to the family.
 func (q *searchSet) sourceSelection(ctx context.Context) error {
-	if q.req.SourceId == "" {
-		return nil
+	var err error
+	if q.req.SourceId != "" {
+		q.mirrors, err = querySet(ops.SpaceID(q.req.SpaceId).SearchSources(ctx, q.db.Q(ctx), q.req.SourceId))
+		if err != nil {
+			return err
+		}
 	}
-	var err error
-	q.mirrors, err = querySet(ops.SpaceID(q.req.SpaceId).SearchSources(ctx, q.db.Q(ctx), q.req.SourceId))
-	return err
-}
-
-func (q *searchSet) unavailableVersions(ctx context.Context) error {
-	var err error
 	q.unavailable, err = querySet(q.db.Q(ctx).UnavailableReferences(ctx, q.req.SpaceId))
 	return err
 }
@@ -37,9 +34,9 @@ func (q *searchSet) recheckFragment(r indexRow, unit *fragment) bool {
 	if !retainScopes(e, q.stale) {
 		return false
 	}
-	if unit.Title != r.pageTitle || slices.ContainsFunc(e.Evidence, q.stale) {
-		unit.Title = r.pageTitle
-		q.scoreVisibleText(r.id, "", e.Text)
+	if unit.Title != r.PageTitle || slices.ContainsFunc(e.Evidence, q.stale) {
+		unit.Title = r.PageTitle
+		q.scoreVisibleText(r.ID, "", e.Text)
 	}
 	return true
 }

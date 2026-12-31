@@ -38,9 +38,9 @@ service JobService {
 		t.Fatal(err)
 	}
 	sf := buildTestSF(t)
-	for _, tc := range []struct{ target, supervision string }{{"go", "generated"}, {"typescript", "model-only"}} {
+	for _, tc := range []struct{ target, supervision, behavior string }{{"go", "generated", "generated"}, {"typescript", "model-only", "model-only"}} {
 		log := mustRunSF(t, root, sf, "lint", "--target", tc.target)
-		for feature, support := range map[string]string{"supervision": tc.supervision, "kernel-hook": "application-required", "behavior": "model-only"} {
+		for feature, support := range map[string]string{"supervision": tc.supervision, "kernel-hook": "application-required", "behavior": tc.behavior} {
 			line := "[" + support + "] " + tc.target + " job.v1.JobService " + feature
 			if !strings.Contains(log, line) {
 				t.Errorf("missing %s in %s", line, log)

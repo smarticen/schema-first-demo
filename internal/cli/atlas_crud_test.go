@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"schema-first-demo/internal/codegen"
+	"schema-first-demo/internal/migration"
 )
 
 func TestServerCRUDConfig(t *testing.T) {
@@ -38,6 +39,21 @@ func TestServerCRUDConfig(t *testing.T) {
 				if err != nil || got.DB != db {
 					t.Fatalf("lost database %v %v", got, err)
 				}
+				fds, err := buildAPIDescriptors(app, buildToolEnv())
+				if err != nil {
+					t.Fatal(err)
+				}
+				plan, err := prepareApplication(app, got, fds)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(plan.Storage) != 2 {
+					t.Fatalf("expected both CRUD resources, got %d", len(plan.Storage))
+				}
+				initial := migration.Project(db, plan.Storage)
+				if _, err := migration.Evolve(migration.Model{Driver: db}, &initial, plan.Storage); err != nil {
+					t.Fatalf("invalid starter storage: %v", err)
+				}
 				if _, err = loadBuildConfig(app, "", db); err == nil {
 					t.Fatal("accepted overriding an existing application's driver")
 				}
@@ -50,42 +66,29 @@ func TestServerCRUDConfig(t *testing.T) {
 	}
 }
 
-func TestServerModelChanges(t *testing.T) {
-	num, _ := codegen.NewResourceField("quantity", "uint64")
-	key, _ := codegen.NewResourceField("person_id", "string")
-	key.Reference = &codegen.ResourceReference{Table: "people"}
-	old := &resourceSpec{Table: "jobs", Fields: []resourceField{num, key}}
-	prior := modelSchema("mysql", []*resourceSpec{old})
-	for _, tc := range []string{"drop", "alias", "same SQL type", "target", "required", "add", "optional link", "extra table"} {
-		t.Run(tc, func(t *testing.T) {
-			count, ref := num, key
-			updated := &resourceSpec{Table: "jobs"}
-			resources := []*resourceSpec{updated}
-			switch tc {
-			case "drop":
-				resources = nil
-			case "alias":
-				count.Column = &codegen.FieldModel{ColumnName: "volume"}
-			case "same SQL type":
-				count.Kind = "int64"
-			case "target":
-				ref.Reference = &codegen.ResourceReference{Table: "vendors"}
-			case "required":
-				ref.Required = true
-			case "add":
-				f, _ := codegen.NewResourceField("note", "string")
-				updated.Fields = append(updated.Fields, f)
-			case "optional link":
-				f, _ := codegen.NewResourceField("other_id", "string")
-				f.Reference = ref.Reference
-				updated.Fields = append(updated.Fields, f)
-			case "extra table":
-				resources = append(resources, &resourceSpec{Table: "items"})
-			}
-			updated.Fields = append(updated.Fields, ref, count)
-			ok := tc == "add" || tc == "optional link" || tc == "extra table"
-			if err := modelSchema("mysql", resources).compatibleWith(prior); ok != (err == nil) {
-				t.Fatalf("%s: %v", tc, err)
+func TestServerHistoryRequiresResourceAndFieldIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, model, want string
+	}{
+		{"no driver", `{"tables":{}}`, "invalid"},
+		{"no resource identity", `{"driver":"mysql","tables":{"jobs":{"quantity":{"kind":"uint64","column":"quantity","number":7}}}}`, "resource identity"},
+		{"no field number", `{"driver":"mysql","resources":{"jobs":"test.example/Job"},"tables":{"jobs":{"quantity":{"kind":"uint64","column":"quantity"}}}}`, "field number"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			manifest := filepath.Join(filepath.Dir(migrationDir(root)), "crud-model.json")
+			writeDraftFixture(t, manifest, tc.model)
+			field, _ := codegen.NewResourceField("quantity", "uint64")
+			field.Number = 7
+			resources := []*resourceSpec{{Table: "jobs", ResourceType: "test.example/Job", SoftDelete: true, Fields: []resourceField{field}}}
+			for _, preview := range []bool{false, true} {
+				_, _, err := planServerHistory(root, &ProjectConfig{DB: "mysql"}, resources, !preview, preview)
+				if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "crud-model.json") {
+					t.Fatalf("expected model rejection before Atlas (preview=%v): %v", preview, err)
+				}
+				if fixtureContent(t, manifest) != tc.model {
+					t.Fatal("rewrote the stored model")
+				}
 			}
 		})
 	}
@@ -113,7 +116,7 @@ func TestServerHistoryRefusesCorruption(t *testing.T) {
 			}
 			files, _ := os.ReadDir(dir)
 			old, _ := os.ReadFile(filepath.Join(dir, "atlas.sum"))
-			if _, _, err := planServerHistory(root, &ProjectConfig{DB: "postgres"}, []*resourceSpec{{Table: "books", SoftDelete: true}}, true, false); err == nil {
+			if _, _, err := planServerHistory(root, &ProjectConfig{DB: "postgres"}, []*resourceSpec{{Table: "books", ResourceType: "test.example/Book", SoftDelete: true}}, true, false); err == nil {
 				t.Fatal("corrupt history accepted")
 			}
 			after, _ := os.ReadDir(dir)

@@ -14,13 +14,10 @@ import (
 // original itself.
 func (work *Workspace) checkSourceAccess(ctx context.Context, space, id string) error {
 	suspended, err := ops.SpaceID(space).AccessSuspended(ctx, work.store.Q(ctx), id)
-	if err != nil {
-		return err
-	}
-	if suspended {
+	if err == nil && suspended {
 		return gen.ErrSourceNotFound
 	}
-	return nil
+	return err
 }
 
 func (work *Workspace) sourceForRead(ctx context.Context, id uuid.UUID) (*gen.Source, error) {
@@ -28,10 +25,7 @@ func (work *Workspace) sourceForRead(ctx context.Context, id uuid.UUID) (*gen.So
 	if err != nil {
 		return nil, err
 	}
-	if err = work.AfterGetSource(ctx, item); err != nil {
-		return nil, err
-	}
-	return item, nil
+	return discardOnError(item, work.AfterGetSource(ctx, item))
 }
 
 func (work *Workspace) AfterGetSource(ctx context.Context, item *gen.Source) error {

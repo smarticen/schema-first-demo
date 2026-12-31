@@ -75,7 +75,7 @@ func (s *{{.Service.GoName}}) {{.Service.CreateMethod.GoName}}(ctx context.Conte
 {{- if or $beforeCreate $afterCreate}}
 	in := convert{{.Service.Resource}}({{if .Service.CreateInField}}req.Get{{.Service.CreateInField}}(){{else}}req{{end}})
 	var item *biz.{{.Service.Resource}}
-	err := inResourceTx(ctx, s.uc, func(ctx context.Context) error {
+	err := s.uc.InTx(ctx, func(ctx context.Context) error {
 {{- if $beforeCreate}}
 		if s.app != nil {
 			if err := s.app.BeforeCreate{{.Service.Resource}}(ctx, in); err != nil {
@@ -118,7 +118,7 @@ func (s *{{.Service.GoName}}) {{.Service.GetMethod.GoName}}(ctx context.Context,
 {{- $afterGet := .Project.Bindings.HasHook (printf "AfterGet%s" .Service.Resource) -}}
 {{- if or $beforeGet $afterGet}}
 	var item *biz.{{.Service.Resource}}
-	err = inResourceTx(ctx, s.uc, func(ctx context.Context) error {
+	err = s.uc.InTx(ctx, func(ctx context.Context) error {
 {{- if $beforeGet}}
 		if s.app != nil {
 			var err error
@@ -168,7 +168,7 @@ func (s *{{.Service.GoName}}) {{.Service.ListMethod.GoName}}(ctx context.Context
 {{- $afterList := .Project.Bindings.HasHook (printf "AfterList%s" .Service.ResourcePlural) -}}
 {{- if or $beforeList $afterList}}
 	var items []*biz.{{.Service.Resource}}
-	err = inResourceTx(ctx, s.uc, func(ctx context.Context) error {
+	err = s.uc.InTx(ctx, func(ctx context.Context) error {
 		callOpts := opts
 {{- if $beforeList}}
 		if s.app != nil {
@@ -221,7 +221,7 @@ func (s *{{.Service.GoName}}) {{.Service.UpdateMethod.GoName}}(ctx context.Conte
 	id, err := parse{{.Service.Resource}}ID(in.GetId())
 	if err != nil { return nil, err }
 	var item *biz.{{.Service.Resource}}
-	apply := func(ctx context.Context) error {
+	err = s.uc.InTx(ctx, func(ctx context.Context) error {
 		stored, err := s.uc.Get{{.Service.Resource}}(ctx, id)
 		if err != nil { return err }
 		current := convert{{.Service.Resource}}Reply(stored)
@@ -270,28 +270,12 @@ func (s *{{.Service.GoName}}) {{.Service.UpdateMethod.GoName}}(ctx context.Conte
 		item, err = s.uc.Update{{.Service.Resource}}(ctx, convert{{.Service.Resource}}(current))
 		return err
 {{- end}}
-	}
-{{- if or (eq .Dialect "sqlite") (eq (index .Service.Meta "sf.starter") "crud")}}
-	// The generated repository reuses the transaction for the read and override.
-	if tx, ok := any(s.uc).(interface {
-		With{{.Service.Resource}}Update(context.Context, func(context.Context) error) error
-	}); ok {
-		err = tx.With{{.Service.Resource}}Update(ctx, apply)
-	} else {
-		err = apply(ctx)
-	}
-{{- else}}
-{{- if or $beforeUpdate $afterUpdate}}
-	err = inResourceTx(ctx, s.uc, apply)
-{{- else}}
-	err = apply(ctx)
-{{- end}}
-{{- end}}
+	})
 {{- else}}
 {{- if or $beforeUpdate $afterUpdate}}
 	in := convert{{.Service.Resource}}({{if .Service.UpdateInField}}req.Get{{.Service.UpdateInField}}(){{else}}req{{end}})
 	var item *biz.{{.Service.Resource}}
-	err := inResourceTx(ctx, s.uc, func(ctx context.Context) error {
+	err := s.uc.InTx(ctx, func(ctx context.Context) error {
 {{- if $beforeUpdate}}
 		if s.app != nil {
 			if err := s.app.BeforeUpdate{{.Service.Resource}}(ctx, in); err != nil {
@@ -331,7 +315,7 @@ func (s *{{.Service.GoName}}) {{.Service.DeleteMethod.GoName}}(ctx context.Conte
 {{- $beforeDelete := .Project.Bindings.HasHook (printf "BeforeDelete%s" .Service.Resource) -}}
 {{- $afterDelete := .Project.Bindings.HasHook (printf "AfterDelete%s" .Service.Resource) -}}
 {{- if or $beforeDelete $afterDelete}}
-	err = inResourceTx(ctx, s.uc, func(ctx context.Context) error {
+	err = s.uc.InTx(ctx, func(ctx context.Context) error {
 {{- if $beforeDelete}}
 		if s.app != nil {
 			var err error

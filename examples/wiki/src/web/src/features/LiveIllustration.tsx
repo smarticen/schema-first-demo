@@ -1,6 +1,12 @@
-import { capturedInput } from "./capturedInput";
+import { focusRow } from "./LiveText";
+import { capturedInput, composingKey } from "./capturedInput";
 import { ImageOff } from "lucide-react";
-import { type KeyboardEvent, useState } from "react";
+import {
+  type ComponentProps,
+  type KeyboardEvent,
+  useId,
+  useState,
+} from "react";
 import { orderedBlocks } from "../data/blockOrder";
 import { patchText } from "../data/collaboration";
 import {
@@ -17,12 +23,10 @@ export default function LiveIllustration(props: IllustrationProps) {
   const original = text.toString();
   const image = illustration(original);
   if (!image) return null;
-  const { alt, src } = image;
-  const id = "block-" + node.get("id");
+
   function navigate(event: KeyboardEvent<HTMLInputElement>) {
     if (
-      event.nativeEvent.isComposing ||
-      event.nativeEvent.keyCode === 229 ||
+      composingKey(event.nativeEvent) ||
       event.ctrlKey ||
       event.metaKey ||
       event.altKey ||
@@ -31,42 +35,24 @@ export default function LiveIllustration(props: IllustrationProps) {
     )
       return;
     const previous = event.key === "ArrowUp";
-    const rows = orderedBlocks(blocks);
-    const index = rows.indexOf(node);
-    if (index < 0) return;
-    const target = rows[index + (previous ? -1 : 1)];
-    if (!target) return;
-    const box = document.getElementById("block-" + target.get("id"));
-    if (!box) return;
-    event.preventDefault();
-    box.focus();
-    if (box instanceof HTMLTextAreaElement || box instanceof HTMLInputElement) {
-      const point = previous ? box.value.length : 0;
-      box.setSelectionRange(point, point);
-    }
+    const rows = orderedBlocks(blocks),
+      index = rows.indexOf(node);
+    if (index >= 0 && focusRow(rows[index + (previous ? -1 : 1)], previous))
+      event.preventDefault();
   }
   return (
-    <IllustrationFrame {...{ src, alt, id }}>
-      <input
-        id={id}
-        type="text"
-        value={alt}
-        readOnly={!writable}
-        aria-label="图片替代文字"
-        placeholder={writable ? "添加图片描述" : undefined}
-        onFocus={() => undo.stopCapturing()}
-        onBlur={() => undo.stopCapturing()}
-        onKeyDown={navigate}
-        {...capturedInput<HTMLInputElement>((event) => {
-          const value = captionUpdate(
-            props,
-            original,
-            event.currentTarget.value,
-          );
-          if (value !== undefined) patchText(blocks.doc!, text, value);
-        })}
-      />
-    </IllustrationFrame>
+    <IllustrationFrame
+      {...image}
+      id={"block-" + node.get("id")}
+      readOnly={!writable}
+      onFocus={() => undo.stopCapturing()}
+      onBlur={() => undo.stopCapturing()}
+      onKeyDown={navigate}
+      {...capturedInput<HTMLInputElement>((event) => {
+        const value = captionUpdate(props, original, event.currentTarget.value);
+        if (value !== undefined) patchText(blocks.doc!, text, value);
+      })}
+    />
   );
 }
 
@@ -74,17 +60,14 @@ export function IllustrationFrame({
   src,
   alt,
   id,
-  children,
-}: {
-  src?: string;
-  alt: string;
-  id: string;
-  children: React.ReactNode;
-}) {
+  ...input
+}: ComponentProps<"input"> & { alt: string }) {
+  const localId = useId();
+  const target = id ?? localId;
   const [failed, setFailed] = useState<string>();
   return (
     <figure className="live-illustration">
-      <label htmlFor={id}>
+      <label htmlFor={target}>
         {src && failed !== src ? (
           <img
             src={src}
@@ -99,7 +82,16 @@ export function IllustrationFrame({
           </span>
         )}
       </label>
-      <figcaption>{children}</figcaption>
+      <figcaption>
+        <input
+          type="text"
+          id={target}
+          value={alt}
+          aria-label="图片替代文字"
+          placeholder={input.readOnly ? undefined : "添加图片描述"}
+          {...input}
+        />
+      </figcaption>
     </figure>
   );
 }

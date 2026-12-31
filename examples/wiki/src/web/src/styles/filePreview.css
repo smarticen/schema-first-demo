@@ -4,8 +4,7 @@
   @apply control-row flex-wrap gap-control;
 }
 .sheet-tools .input {
-  width: auto;
-  min-width: 0;
+  @apply w-auto min-w-zero;
   flex: 1 1 9rem;
 }
 .file-preview .sheet table {
@@ -16,41 +15,24 @@
   border-width: 0 1px 1px 0;
 }
 .file-preview .sheet th {
-  position: sticky;
-  background: var(--bg-hover);
-  text-align: center;
-  font-weight: 500;
-  @apply text-caption text-quiet;
+  @apply sticky surface-hover text-center weight-medium quiet-caption;
 }
 .file-preview .sheet thead th {
-  top: 0;
-  z-index: 2;
+  @apply top-zero z-2;
 }
 .file-preview .sheet th:first-child {
-  left: 0;
+  @apply left-zero z-1;
   min-width: 42px;
-  z-index: 1;
 }
 .file-preview .sheet thead th:first-child {
   z-index: 3;
 }
-.preview-page {
-  min-width: 0;
-  margin: 0;
-}
-.preview-page figcaption {
-  margin-bottom: 8px;
-  @apply text-quiet text-detail;
-}
 .preview-paper {
   max-height: 65vh;
-  overflow: auto;
-  background: var(--bg-hover);
-  border-radius: 5px;
+  @apply overflow-auto surface-hover rounded-chip;
 }
 .preview-paper img {
-  display: block;
-  max-width: 100%;
+  @apply block max-w-full;
   max-height: 65vh;
   margin-inline: auto;
 }

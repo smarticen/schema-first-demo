@@ -14,9 +14,6 @@ func validModelName(name string) bool { return codegen.ValidModelName(name) }
 func validDomain(name string) bool { return sfcrud.ValidDomain(name) }
 
 func modelTemplateDir(root string, cfg *ProjectConfig) string {
-	if dir := filepath.Join(root, "schema", "templates"); dirExists(dir) && isSchemaOnlyDir(root) {
-		return dir
-	}
 	return filepath.Join(root, cfg.Codegen.TemplateDir)
 }
 

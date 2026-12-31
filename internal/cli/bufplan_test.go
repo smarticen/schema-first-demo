@@ -64,7 +64,7 @@ plugins:
 	if service.PkgImportPath != "example.org/demo/api/store/v1" || service.Methods[0].InputImport != "example.org/shared" {
 		t.Fatal("model did not use the last protoc-gen-go mapping")
 	}
-	raw, err := plan.render(root, "/bin/sf", "example.org/demo", fds)
+	raw, err := plan.render(root, "/bin/sf", "example.org/demo", "", fds)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,46 +6,45 @@ import (
 	"errors"
 	"strings"
 
+	ops "example.com/wiki/gen/operations"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
 	queries "example.com/wiki/internal/queries"
 	kerrors "github.com/go-kratos/kratos/v3/errors"
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 )
 
 func (work *Workspace) proposal(ctx context.Context, space, origin, key, event string) (queries.CaseProposalRow, error) {
-	return work.store.Q(ctx).CaseProposal(ctx, queries.CaseProposalParams{
-		SpaceID: space,
-		Origin:  origin,
-		CaseID:  key,
-		EventID: event,
-	})
+	return ops.SpaceID(space).Origin(origin).CaseID(key).EventID(event).CaseProposal(ctx, work.store.Q(ctx))
 }
 
 // Once proposed, the same event cannot switch to the business-system path.
 // A replay of an approved event is handled by checkCase before this lookup.
-func (work *Workspace) proposedEvent(ctx context.Context, req *wiki.WriteCaseRequest, a caseAccess, sum string, out *wiki.WriteCaseResponse) (bool, error) {
+func (work *Workspace) proposedEvent(ctx context.Context, c *caseWrite) error {
+	req, a := c.req, c.grant
 	d, err := work.proposal(ctx, req.SpaceId, req.System, req.CaseId, req.EventId)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return false, nil
+		return nil
 	case err != nil:
-		return false, err
-	case !a.review || a.id != d.TokenID:
-		return false, Denied()
-	case sum != d.PayloadDigest:
-		return false, kerrors.Conflict("CASE_EVENT", "此事件已提交核实，变更内容请使用新事件")
+		return err
+	case !a.CanReview || a.ID != d.TokenID:
+		return Denied()
+	case c.sum != d.PayloadDigest:
+		return kerrors.Conflict("CASE_EVENT", "此事件已提交核实，变更内容请使用新事件")
 	case d.Decision != "pending" && d.Decision != "declined":
-		return false, Denied()
+		return Denied()
 	}
-	*out = wiki.WriteCaseResponse{ReviewId: d.ID, Replayed: true, Pending: d.Decision == "pending", Declined: d.Decision == "declined"}
-	return true, nil
+	c.out = wiki.WriteCaseResponse{ReviewId: d.ID, Replayed: true, Pending: d.Decision == "pending", Declined: d.Decision == "declined"}
+	return nil
 }
 
-func (work *Workspace) proposeCase(ctx context.Context, req *wiki.WriteCaseRequest, a caseAccess, sum string, out *wiki.WriteCaseResponse) error {
+func (work *Workspace) proposeCase(ctx context.Context, c *caseWrite) error {
+	req, a := c.req, c.grant
 	if req.Action == "create" && strings.TrimSpace(req.Title) == "" {
 		return invalid("请为新案例填写标题")
 	}
-	if _, err := work.caseEvidence(ctx, req, out.Id); err != nil {
+	if _, err := work.caseEvidence(ctx, req, c.out.Id); err != nil {
 		return err
 	}
 	id := uuid.NewString()
@@ -55,24 +54,19 @@ func (work *Workspace) proposeCase(ctx context.Context, req *wiki.WriteCaseReque
 		Origin:        req.System,
 		CaseID:        req.CaseId,
 		EventID:       req.EventId,
-		TokenID:       a.id,
-		PayloadDigest: sum,
-		Payload:       string(definitionJSON(req)),
+		TokenID:       a.ID,
+		PayloadDigest: c.sum,
+		Payload:       definitionText(req),
 	})
 	if err != nil {
 		return err
 	}
-	*out = wiki.WriteCaseResponse{ReviewId: id, Pending: true}
-	return work.store.Log(ctx, req.SpaceId, "agent/"+a.id, "case.propose", id)
+	c.out = wiki.WriteCaseResponse{ReviewId: id, Pending: true}
+	return work.store.Log(ctx, req.SpaceId, "agent/"+a.ID, "case.propose", id)
 }
 
 func (work *Workspace) verifyCaseProposal(ctx context.Context, space string, a caseAccess, r *caseReceipt) error {
 	d, err := work.proposal(ctx, space, r.origin, r.key, r.event)
-	if err != nil || !a.review || d.ID != r.review || d.TokenID != a.id || d.PayloadDigest != r.sum {
-		return Denied()
-	}
-	if r.declined && d.Decision == "declined" || !r.declined && d.Decision == "pending" {
-		return nil
-	}
-	return Denied()
+	return requireAccess(err == nil && a.CanReview && d.ID == r.ReviewId && d.TokenID == a.ID &&
+		d.PayloadDigest == r.sum && d.Decision == lo.Ternary(r.Declined, "declined", "pending"))
 }

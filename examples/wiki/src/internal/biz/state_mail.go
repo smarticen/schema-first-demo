@@ -2,10 +2,8 @@ package biz
 
 import (
 	"context"
-	"database/sql"
 	_ "embed"
 	"encoding/json"
-	"errors"
 	"strings"
 	"time"
 
@@ -16,19 +14,13 @@ import (
 )
 
 func (data *State) IssueAction(ctx context.Context, email, purpose, digest string) (bool, error) {
-	result, err := ops.Email(email).Digest(digest).IssueEmailAction(ctx, data.Q(ctx), purpose)
-	if err != nil {
-		return false, err
-	}
-	count, err := result.RowsAffected()
+	count, err := ops.Email(email).Digest(digest).IssueEmailAction(ctx, data.Q(ctx), purpose)
 	return count > 0, err
 }
 func (data *State) FinishAction(ctx context.Context, purpose, digest, hash string) error {
 	return data.InTx(ctx, func(ctx context.Context) error {
-		email, err := ops.Digest(digest).ConsumeEmailAction(ctx, data.Q(ctx), purpose)
-		if errors.Is(err, sql.ErrNoRows) {
-			return kerrors.BadRequest("EXPIRED", "链接已使用或过期，请重新申请")
-		}
+		consume := stringOr(kerrors.BadRequest("EXPIRED", "链接已使用或过期，请重新申请"))
+		email, err := consume(ops.Digest(digest).ConsumeEmailAction(ctx, data.Q(ctx), purpose))
 		if err != nil {
 			return err
 		}
@@ -42,13 +34,8 @@ func (data *State) welcome(ctx context.Context, email string) error {
 	space := uuid.NewString()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	q := data.Q(ctx)
-	if err := q.CreatePersonalSpace(ctx, queries.CreatePersonalSpaceParams{
-		ID:        space,
-		Slug:      "guide-" + space,
-		Name:      "自然观察手册",
-		CreatedAt: now,
-		UpdatedAt: now,
-	}); err != nil {
+	welcome := ops.ID(space).Slug("guide-" + space).CreatedAt(now).Name("自然观察手册")
+	if err := welcome.CreatePersonalSpace(ctx, q); err != nil {
 		return err
 	}
 	personal := ops.SpaceID(space)
@@ -64,21 +51,16 @@ func (data *State) welcome(ctx context.Context, email string) error {
 	return data.compileHandbook(ctx, space, now)
 }
 func (data *State) starterPages(ctx context.Context, space, now string) error {
+	const properties = `[{"key":"owner","label":"观察者","value_type":"text"}]`
+	const blocks = `[{"key":"intro","title":"现场观察","rule":"summary","required":true},{"key":"steps","title":"记录与比较","rule":"procedure"},{"key":"see","title":"延伸阅读","rule":"items"}]`
 	for key, title := range map[string]string{"sky": "天空观察", "plants": "植物物候", "birds": "鸟类观察", "water": "溪流与湿地", "notes": "野外笔记"} {
-		if err := data.Q(ctx).InsertStarterSchema(ctx, queries.InsertStarterSchemaParams{
-			ID:         uuid.NewString(),
-			SpaceID:    space,
-			SchemaKey:  key,
-			Title:      title,
-			Properties: `[{"key":"owner","label":"观察者","value_type":"text"}]`,
-			Blocks:     `[{"key":"intro","title":"现场观察","rule":"summary","required":true},{"key":"steps","title":"记录与比较","rule":"procedure"},{"key":"see","title":"延伸阅读","rule":"items"}]`,
-			CreatedAt:  now,
-			UpdatedAt:  now,
-		}); err != nil {
+		schema := ops.SpaceID(space).ID(uuid.NewString()).Blocks(blocks).CreatedAt(now).
+			Properties(properties).SchemaKey(key).Title(title)
+		if err := schema.InsertStarterSchema(ctx, data.Q(ctx)); err != nil {
 			return err
 		}
 	}
-	if err := ops.SpaceID(space).LinkStarterSchemas(ctx, data.Q(ctx), space); err != nil {
+	if err := data.Q(ctx).LinkStarterSchemas(ctx, space); err != nil {
 		return err
 	}
 	return data.Q(ctx).PublishDefinitions(ctx, space)
@@ -150,7 +132,7 @@ func (data *State) seedDocument(ctx context.Context, space, now string, e fieldE
 		return Snapshot{}, err
 	}
 	attrs := map[string]string{"schema_id": t.Id, "topic": e.Title}
-	config := string(definitionJSON(attrs))
+	config := definitionText(attrs)
 	snap := nativeSnapshot(space, id, item.Title, documentText(lines, attrs), attrs)
 	snap.Cursor = "initial"
 	if err = snap.createSource(ctx, data.Q(ctx), config, now); err != nil {
@@ -168,19 +150,14 @@ func (data *State) seedProjection(ctx context.Context, c *candidate, now string)
 		Title:        page.Title,
 		Summary:      page.Summary,
 		MarkdownBody: page.MarkdownBody,
-		SourceRefs:   string(definitionJSON(page.SourceRefs)),
+		SourceRefs:   definitionText(page.SourceRefs),
 		CreatedAt:    now,
-		UpdatedAt:    now,
 	}); err != nil {
 		return err
 	}
-	if err := data.Q(ctx).InitializePage(ctx, queries.InitializePageParams{
-		SchemaID:    page.SchemaId,
-		IdentityKey: page.IdentityKey,
-		Entries:     string(page.Entries),
-		TopicID:     page.TopicId,
-		ID:          id,
-	}); err != nil {
+	initial := ops.SchemaID(page.SchemaId).ID(id).Entries(string(page.Entries)).
+		IdentityKey(page.IdentityKey).TopicID(page.TopicId)
+	if err := initial.InitializePage(ctx, data.Q(ctx)); err != nil {
 		return err
 	}
 	if err := indexPage(ctx, data, page, c.entries, c.schema); err != nil {

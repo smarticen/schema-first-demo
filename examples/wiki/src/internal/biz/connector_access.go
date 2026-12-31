@@ -4,7 +4,8 @@ import (
 	"context"
 
 	ops "example.com/wiki/gen/operations"
-	gen "example.com/wiki/internal/biz"
+	source "example.com/wiki/internal/biz/contracts/source"
+	"github.com/samber/lo"
 )
 
 // Latest can also be empty while a newer version is being parsed. That
@@ -23,32 +24,23 @@ func (work *Workspace) suspendedPages(ctx context.Context, space string) (map[st
 // A denied collection cannot prove that its documents were deleted.
 // Retain the local identities, but suspend current and historical delivery
 // until a complete authoritative traversal has rechecked this branch.
-func (r *importRun) suspendBranch(ctx context.Context, parent string) error {
-	return r.suspendBranches(ctx, []string{parent})
-}
-
 func (r *importRun) suspendMissing(ctx context.Context, confirmed map[string]bool) error {
-	var keys []string
-	for key := range r.docs {
-		if !confirmed[key] {
-			keys = append(keys, key)
-		}
-	}
-	if len(keys) == 0 {
-		return nil
-	}
+	keys := lo.FilterKeys(r.docs, func(key string, _ *source.ConnectorItem) bool { return !confirmed[key] })
 	return r.suspendBranches(ctx, keys)
 }
 
 func (r *importRun) suspendBranches(ctx context.Context, parents []string) error {
+	if len(parents) == 0 {
+		return nil
+	}
 	keys := r.branches(parents)
 	return r.transaction(ctx, func(ctx context.Context) error {
 		if err := r.revokeBranchGrants(ctx, keys); err != nil {
 			return err
 		}
 		for _, key := range keys {
-			task := obligation{source: r.id, document: key, attempt: "access:" + r.attempt, detail: "子树访问权限待核实"}
-			if err := task.open(ctx, r.work.store, r.root.SpaceId); err != nil {
+			task := obligation{SourceID: r.id, DocumentID: key, Attempt: "access:" + r.attempt, Detail: "子树访问权限待核实"}
+			if err := openObligation(ctx, r.work.store, r.root.SpaceId, task); err != nil {
 				return err
 			}
 			r.held = append(r.held, task)
@@ -60,15 +52,9 @@ func (r *importRun) suspendBranches(ctx context.Context, parents []string) error
 // Public grants to a copied document must not come back after the
 // upstream branch becomes readable again.
 func (r *importRun) revokeBranchGrants(ctx context.Context, keys []string) error {
-	docs := make([]*gen.Source, 0, len(keys))
-	for _, key := range keys {
-		if item := r.docs[key]; item != nil {
-			doc, err := r.owned(ctx, item)
-			if err != nil {
-				return err
-			}
-			docs = append(docs, doc)
-		}
+	docs, err := r.ownedDocuments(ctx, keys)
+	if err != nil {
+		return err
 	}
 	lost, err := r.work.lostSources(ctx, r.root.SpaceId, docs)
 	if err != nil {
@@ -80,7 +66,7 @@ func (r *importRun) revokeBranchGrants(ctx context.Context, keys []string) error
 		}
 		// Directory cards read a stored summary. An empty replacement
 		// cursor marks all observations pending, including older ones.
-		if err = invalidateRevision(ctx, r.work.store.Q(ctx), ops.SpaceID(r.root.SpaceId), ops.SourceID(id), ""); err != nil {
+		if err = ops.SpaceID(r.root.SpaceId).SourceID(id).MarkOutdated(ctx, r.work.store.Q(ctx), ""); err != nil {
 			return err
 		}
 	}
@@ -92,17 +78,5 @@ func (r *importRun) branches(keys []string) []string {
 	for key, item := range r.docs {
 		children[item.Container] = append(children[item.Container], key)
 	}
-	seen := map[string]bool{}
-	for _, key := range keys {
-		seen[key] = true
-	}
-	for i := 0; i < len(keys); i++ {
-		for _, child := range children[keys[i]] {
-			if !seen[child] {
-				seen[child] = true
-				keys = append(keys, child)
-			}
-		}
-	}
-	return keys
+	return expandComponent(keys, children, map[string]bool{})
 }

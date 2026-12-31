@@ -21,13 +21,15 @@ type Config struct {
 	// Project opts into local reconciliation. With no project, the plugin
 	// only returns files through CodeGeneratorResponse.
 	Project       string
-	legacyFiles   map[string][]byte
 	moduleOnly    bool
 	sourceHistory bool
 	// Models is a list of module-relative resource files or directories.
 	// All other FileToGenerate entries are ordinary API inputs.
 	Models []string
 }
+
+// Managed projects keep each ordinary RPC in an editable file.
+func (cfg Config) splitHandlers() bool { return cfg.Project != "" }
 
 var appName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 
@@ -45,11 +47,8 @@ func (cfg *Config) defaults() error {
 			return err
 		}
 	}
-	if cfg.Project != "" {
-		if !validName(cfg.Project) {
-			return fmt.Errorf("project must be a relative subdirectory, got %q", cfg.Project)
-		}
-		cfg.legacyFiles = make(map[string][]byte)
+	if cfg.Project != "" && !validName(cfg.Project) {
+		return fmt.Errorf("project must be a relative subdirectory, got %q", cfg.Project)
 	}
 	switch cfg.DB {
 	case "", "none", "sqlite", "postgres", "mysql":

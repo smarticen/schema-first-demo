@@ -20,6 +20,9 @@ coverage.*
 !/.sf/schema-inputs.json
 !/.sf/schema-imports.json
 !/.sf/schema-config.json
+!/.sf/template-inputs.json
+!/.sf/templates/
+!/.sf/custom-docs/
 !/.sf/go-bindings.json
 !/.sf/rules/
 /.sf/rules/*

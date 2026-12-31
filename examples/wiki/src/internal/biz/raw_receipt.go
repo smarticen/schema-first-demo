@@ -6,7 +6,6 @@ import (
 
 	"example.com/wiki/app/internal/connector"
 	ops "example.com/wiki/gen/operations"
-	queries "example.com/wiki/internal/queries"
 )
 
 // The transport returns a nil body on a short read, failure, or denial.
@@ -38,37 +37,24 @@ func (r *importRun) retainOriginal(ctx context.Context, item connector.Item) err
 	if _, err := readObject(ctx, db, space, sha); err != nil {
 		return err
 	}
-	return db.Q(ctx).SaveReceipt(ctx, queries.SaveReceiptParams{
-		SourceID:   r.id,
-		ExternalID: item.Key,
-		Revision:   item.Revision,
-		SpaceID:    space,
-		Digest:     sha,
-		Filename:   item.Filename,
-	})
+	return ops.SpaceID(space).Digest(sha).
+		ExternalID(item.Key).Filename(item.Filename).
+		Revision(item.Revision).SourceID(r.id).SaveReceipt(ctx, db.Q(ctx))
 }
 
 // Consult the same identity as checkRevision. There is no successful
 // parser fingerprint yet, so no observed_parses or file_revisions row.
 func (r *importRun) bindOriginal(ctx context.Context, item connector.Item, sha string) error {
 	db := r.work.store
-	if err := db.Q(ctx).NoteRemote(ctx, queries.NoteRemoteParams{
-		SourceID:       r.id,
-		ExternalID:     item.Key,
-		Revision:       item.Revision,
-		OriginalDigest: sha,
-		Ordinal:        item.Ordinal,
-	}); err != nil {
+	if err := ops.SourceID(r.id).ExternalID(item.Key).Ordinal(item.Ordinal).
+		OriginalDigest(sha).Revision(item.Revision).NoteRemote(ctx, db.Q(ctx)); err != nil {
 		return err
 	}
-	var stored string
-	var ordinal int64
-	remoteIdentityRow, err := ops.SourceID(r.id).ExternalID(item.Key).RemoteIdentity(ctx, db.Q(ctx), item.Revision)
+	row, err := ops.SourceID(r.id).ExternalID(item.Key).RemoteIdentity(ctx, db.Q(ctx), item.Revision)
 	if err != nil {
 		return err
 	}
-	stored, ordinal = remoteIdentityRow.OriginalDigest, remoteIdentityRow.Ordinal
-	if stored != sha || ordinal != item.Ordinal {
+	if row.OriginalDigest != sha || row.Ordinal != item.Ordinal {
 		return errRevisionConflict
 	}
 	return nil

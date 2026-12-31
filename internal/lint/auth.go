@@ -49,8 +49,8 @@ func CheckExplicitAuthInFiles(fds *descriptorpb.FileDescriptorSet, fallback v2.T
 			}
 			for j := range svc.Methods().Len() {
 				method := svc.Methods().Get(j)
-				policy, _ := sfopts.EffectiveMethodOptions(method)
-				if policy.GetAuth() == nil {
+				port, _ := sfopts.GetPortOptions(method)
+				if port.GetPolicy().GetAuth() == nil {
 					violations = append(violations, TopologyViolation{
 						Code:    "MISSING_EXPLICIT_AUTH",
 						Service: string(method.FullName()),

@@ -14,7 +14,10 @@ SELECT space_id FROM wiki_pages WHERE id=sqlc.arg('id');
 SELECT space_id FROM refresh_runs WHERE id=sqlc.arg('id');
 
 -- name: ListSpaceRoster :many
-SELECT m.email,coalesce(a.name,''),m.role,'' AS invitation_id FROM members m LEFT JOIN accounts a ON a.email=m.email WHERE m.space_id=sqlc.arg('space_id') UNION ALL SELECT email,'',role,id FROM invitations WHERE invitations.space_id=sqlc.arg('invitation_space') AND accepted=0 AND expires>unixepoch();
+SELECT m.email,coalesce(a.name,''),m.role,'' AS invitation_id FROM members m LEFT JOIN accounts a ON a.email=m.email WHERE m.space_id=sqlc.arg('space_id')
+UNION ALL
+SELECT email,'',role,id FROM invitations WHERE invitations.space_id=sqlc.arg('space_id')
+  AND CAST(sqlc.arg(include_invitations) AS BOOLEAN) AND accepted=0 AND expires>unixepoch();
 
 -- name: AddSpaceOwner :exec
 INSERT INTO members(space_id,email,role) VALUES(sqlc.arg('space_id'),sqlc.arg('email'),'owner');
@@ -77,9 +80,6 @@ SELECT a.space_id,m.role FROM accepted_invitations a JOIN members m ON m.email=a
 
 -- name: AcceptReceipt :execresult
 INSERT INTO accepted_invitations(invitation_id,space_id,email) SELECT id,space_id,email FROM invitations WHERE digest=sqlc.arg('digest') AND invitations.email=sqlc.arg('email');
-
--- name: CaseDependency :one
-SELECT m.attributes FROM source_metadata m WHERE m.source_id=sqlc.arg('source_id') AND m.cursor=sqlc.arg('cursor');
 
 -- name: AccountMemberships :many
 SELECT m.space_id,g.id FROM members m

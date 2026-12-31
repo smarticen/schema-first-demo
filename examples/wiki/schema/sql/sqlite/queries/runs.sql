@@ -1,4 +1,4 @@
--- name: FinishRefreshRun :execresult
+-- name: FinishRefreshRun :execrows
 INSERT OR REPLACE INTO refresh_runs
     (id,space_id,phase,state,changed_count,failed_count,error_summary,started_at,finished_at,
      withdrawn_count,publication_count,source_results)

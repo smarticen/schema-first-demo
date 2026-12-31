@@ -129,20 +129,20 @@ service SourceService {
   // Annotate a saved original without changing its body or copying its bytes.
   rpc ClassifyDocument(ClassifyDocumentRequest) returns (ClassifyDocumentResponse) {
     option (google.api.http) = {post: "/v1/spaces/{space_id}/sources/{source_id}/classification" body: "*"};
-    option (sf.arch.v2.port) = {policy: {auth: {permissions: ["schema:write"] scope_field: "space_id"} audit_log: true}};
+    option (sf.arch.v2.port) = {policy: {transaction: "atomic" auth: {permissions: ["schema:write"] scope_field: "space_id"} audit_log: true}};
   }
   rpc DescribeConnector(DescribeConnectorRequest) returns (DescribeConnectorResponse) {
     option (google.api.http) = {get: "/v1/spaces/{space_id}/connectors/{source_id}"};
     option (sf.arch.v2.port) = {
       operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" }
-      policy: {auth: {permissions: ["source:read"] scope_field: "space_id"}}
+      policy: {transaction: "atomic" auth: {permissions: ["source:read"] scope_field: "space_id"}}
     };
   }
   rpc PreviewWithdrawal(PreviewWithdrawalRequest) returns (PreviewWithdrawalResponse) {
     option (google.api.http) = {get: "/v1/spaces/{space_id}/sources/{source_id}/withdrawal"};
     option (sf.arch.v2.port) = {
       operation: { kind: KIND_QUERY delivery_guard: "CheckContentDelivery" }
-      policy: {auth: {permissions: ["source:write"] scope_field: "space_id"}}
+      policy: {transaction: "atomic" auth: {permissions: ["source:write"] scope_field: "space_id"}}
     };
   }
 }

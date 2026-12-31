@@ -2,6 +2,8 @@ package sfopts
 
 import (
 	"fmt"
+	"regexp"
+	"strings"
 
 	"google.golang.org/genproto/googleapis/api/annotations"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -51,8 +53,19 @@ func FieldBehavior(file protoreflect.FileDescriptor) protoreflect.ExtensionDescr
 // A globally registered extension can decode bytes even when the producer
 // never declared it. Only count declarations in this file, its imports or
 // their public re-exports. The declarations themselves were checked above.
-func visibleExtensions(file protoreflect.FileDescriptor, optionImports []string, linked map[string]protoreflect.FileDescriptor) map[protoreflect.FullName]bool {
-	visible := map[protoreflect.FullName]bool{}
+func visibleExtensions(file protoreflect.FileDescriptor, optionImports []string, linked map[string]protoreflect.FileDescriptor) optionDeclarations {
+	visible := optionDeclarations{}
+	var collect func(protoreflect.ExtensionDescriptors, protoreflect.MessageDescriptors)
+	collect = func(exts protoreflect.ExtensionDescriptors, messages protoreflect.MessageDescriptors) {
+		for i := range exts.Len() {
+			d := exts.Get(i)
+			visible[optionKey{d.ContainingMessage().FullName(), d.Number()}] = d.FullName()
+		}
+		for i := range messages.Len() {
+			m := messages.Get(i)
+			collect(m.Extensions(), m.Messages())
+		}
+	}
 	seen := map[string]bool{}
 	var visit func(protoreflect.FileDescriptor)
 	visit = func(f protoreflect.FileDescriptor) {
@@ -60,9 +73,7 @@ func visibleExtensions(file protoreflect.FileDescriptor, optionImports []string,
 			return
 		}
 		seen[f.Path()] = true
-		for i := range f.Extensions().Len() {
-			visible[f.Extensions().Get(i).FullName()] = true
-		}
+		collect(f.Extensions(), f.Messages())
 		for i := range f.Imports().Len() {
 			dep := f.Imports().Get(i)
 			if f == file || dep.IsPublic {
@@ -79,29 +90,35 @@ func visibleExtensions(file protoreflect.FileDescriptor, optionImports []string,
 	return visible
 }
 
+// Extension numbers are scoped to their extendee.
+type optionKey struct {
+	owner  protoreflect.FullName
+	number protoreflect.FieldNumber
+}
+
+type optionDeclarations map[optionKey]protoreflect.FullName
+
 func validateOptionData(file protoreflect.FileDescriptor, linked map[string]protoreflect.FileDescriptor) error {
 	f := protodesc.ToFileDescriptorProto(file)
 	f.SourceCodeInfo = nil
-	var visible map[protoreflect.FullName]bool
-	require := func(name protoreflect.FullName) error {
-		// A complete protoc closure declaring options contains descriptor.proto.
-		// In-memory descriptors may instead supply typed options directly.
-		if linked[descriptorpb.File_google_protobuf_descriptor_proto.Path()] == nil && len(f.OptionDependency) == 0 {
-			return nil
+	var declarations optionDeclarations
+	visible := func(owner protoreflect.FullName, number protoreflect.FieldNumber) protoreflect.FullName {
+		if declarations == nil {
+			declarations = visibleExtensions(file, f.OptionDependency, linked)
 		}
-		if visible == nil {
-			visible = visibleExtensions(file, f.OptionDependency, linked)
-		}
-		if !visible[name] {
-			return fmt.Errorf("%s: missing declaration or import for option %s", file.Path(), name)
-		}
-		return nil
+		return declarations[optionKey{owner, number}]
 	}
+	// A complete protoc closure declaring options contains descriptor.proto.
+	// In-memory descriptors may instead supply typed options directly.
+	linkedOptions := linked[descriptorpb.File_google_protobuf_descriptor_proto.Path()] != nil || len(f.OptionDependency) != 0
 	return protorange.Range(f.ProtoReflect(), func(path protopath.Values) error {
 		field := path.Index(-1).Step.FieldDescriptor()
-		if field != nil && field.IsExtension() && boundOption(field) {
-			if err := require(field.FullName()); err != nil {
+		if field != nil && field.IsExtension() {
+			if err := checkOptionVersion(file.Path(), field); err != nil {
 				return err
+			}
+			if linkedOptions && boundOption(field) && visible(field.ContainingMessage().FullName(), field.Number()) != field.FullName() {
+				return fmt.Errorf("%s: missing declaration or import for option %s", file.Path(), field.FullName())
 			}
 		}
 		// Zero selects the enum fallback. Other values must be HTTP error
@@ -129,11 +146,13 @@ func validateOptionData(file protoreflect.FileDescriptor, linked map[string]prot
 				if kind != protowire.BytesType {
 					return fmt.Errorf("%s: wrong wire type for %s", file.Path(), slot.name)
 				}
-				if err := require(slot.name); err != nil {
-					return err
+				if visible(desc.FullName(), num) != slot.name {
+					return fmt.Errorf("%s: missing declaration or import for option %s", file.Path(), slot.name)
 				}
 			} else if modelPackage(desc.ParentFile().Package()) || reservedTag(desc.FullName(), num) != nil {
 				return fmt.Errorf("%s: unsupported field %d in %s at %s, check sf schema version", file.Path(), num, desc.FullName(), path.Path)
+			} else if desc.ExtensionRanges().Has(num) && isOptionsMessage(desc) && visible(desc.FullName(), num) == "" {
+				return fmt.Errorf("%s: undeclared extension %d of %s at %s", file.Path(), num, desc.FullName(), path.Path)
 			}
 			raw = raw[n:]
 		}
@@ -142,7 +161,22 @@ func validateOptionData(file protoreflect.FileDescriptor, linked map[string]prot
 }
 
 func modelPackage(pkg protoreflect.FullName) bool {
-	return pkg == "sf.arch.v2" || pkg == "sf.v1"
+	return pkg == "sf.arch.v2"
+}
+
+func isOptionsMessage(desc protoreflect.MessageDescriptor) bool {
+	return desc.ParentFile().Path() == descriptorpb.File_google_protobuf_descriptor_proto.Path() &&
+		strings.HasSuffix(string(desc.Name()), "Options")
+}
+
+var frameworkNamespace = regexp.MustCompile(`^sf\.(arch\.)?v[0-9]+((alpha|beta)[0-9]+)?$`)
+
+func checkOptionVersion(path string, field protoreflect.FieldDescriptor) error {
+	pkg := field.ParentFile().Package()
+	if !modelPackage(pkg) && frameworkNamespace.MatchString(string(pkg)) && isOptionsMessage(field.ContainingMessage()) {
+		return fmt.Errorf("%s: unsupported option %s, use sf.arch.v2", path, field.FullName())
+	}
+	return nil
 }
 
 // Only the extension envelopes are shared with the generated validators.
@@ -212,6 +246,9 @@ func validateExtensions(list protoreflect.ExtensionDescriptors) error {
 	seen := map[protoreflect.FullName]bool{}
 	for i := range list.Len() {
 		d := list.Get(i)
+		if err := checkOptionVersion(d.ParentFile().Path(), d); err != nil {
+			return err
+		}
 		if slot := validationSlot(d.ContainingMessage().FullName(), d.Number()); slot != nil {
 			if d.FullName() != slot.name || d.Kind() != protoreflect.MessageKind ||
 				d.Message().FullName() != slot.rules || d.Cardinality() != protoreflect.Optional {

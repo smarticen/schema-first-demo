@@ -1,9 +1,14 @@
 package biz
 
 import (
+	"cmp"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/samber/lo"
+	"github.com/samber/lo/it"
 
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
 )
@@ -18,39 +23,30 @@ type layout struct {
 }
 
 func sections(t, old *blueprint) layout {
-	l := layout{lookup: map[string]*section{}, first: &section{Rule: "summary"}}
-	if t == nil {
+	l := layout{lookup: map[string]*section{}}
+	if t == nil || len(t.Blocks) == 0 && (old == nil || len(old.Blocks) == 0) {
+		l.first = &section{Rule: "summary"}
 		return l
 	}
-	if len(t.Blocks) == 0 && (old == nil || len(old.Blocks) == 0) {
-		return l
+	if b := lo.FirstOrEmpty(t.Blocks); b != nil && !b.Required && b.Rule == "summary" {
+		l.first = b
 	}
-	if len(t.Blocks) > 0 && !t.Blocks[0].Required && t.Blocks[0].Rule == "summary" {
-		l.first = t.Blocks[0]
-	} else {
-		l.first = nil
-	}
-	l.attachBlocks(t, old)
-	return l
-}
-
-func (l layout) attachBlocks(t, old *blueprint) {
+	// A retired title remains a boundary even if its block disappeared.
+	historical := map[string][]string{}
 	if old != nil {
 		for _, b := range old.Blocks {
-			l.lookup[normalized(b.Title)] = nil
+			title := normalized(b.Title)
+			historical[b.Key] = append(historical[b.Key], title)
+			l.lookup[title] = nil
 		}
 	}
 	for _, b := range t.Blocks {
 		l.lookup[normalized(b.Title)] = b
-		if old == nil {
-			continue
-		}
-		for _, before := range old.Blocks {
-			if before.Key == b.Key {
-				l.lookup[normalized(before.Title)] = b
-			}
+		for _, title := range historical[b.Key] {
+			l.lookup[title] = b
 		}
 	}
+	return l
 }
 
 func (p *publicationPlan) extractEntries(c *candidate, snap Snapshot, attrs map[string]string) ([]*entry, error) {
@@ -104,21 +100,15 @@ func parts(block *section, text string) []string {
 	if block.Rule == "summary" {
 		return []string{text}
 	}
-	var result []string
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(bullet.ReplaceAllString(line, ""))
-		if line != "" {
-			result = append(result, line)
-		}
-	}
-	return result
+	return slices.Collect(it.Compact(it.Map(strings.SplitSeq(text, "\n"), stepText)))
+}
+
+func stepText(line string) string {
+	return strings.TrimSpace(bullet.ReplaceAllString(line, ""))
 }
 
 func mediaAnchor(snap Snapshot) string {
-	if name := snap.Attributes["asset_anchor"]; name != "" {
-		return name
-	}
-	return "p1"
+	return cmp.Or(snap.Attributes["asset_anchor"], "p1")
 }
 
 func sourceIdentity(s Snapshot, anchor string, index int) string {
@@ -129,24 +119,21 @@ func sourceIdentity(s Snapshot, anchor string, index int) string {
 }
 
 func paragraphEntries(snap Snapshot, block *section, paragraph, anchor string, scopes []*scope) ([]*entry, error) {
-	var entries []*entry
 	pieces := parts(block, paragraph)
 	key := snap.Attributes["@assertion."+anchor]
 	if key != "" && len(pieces) != 1 {
 		return nil, invalid("同一事实名称只能标记一个独立段落或条目")
 	}
-	for partIndex, part := range pieces {
+	ref := snap.ID + "@" + snap.Cursor + "#" + anchor
+	entries := lo.Map(pieces, func(part string, i int) *entry {
 		e := &entry{Text: part, Rule: block.Rule, BlockKey: block.Key, Quality: "quoted", Scopes: scopes,
-			Evidence: []string{snap.ID + "@" + snap.Cursor + "#" + anchor}}
-		e.SourceIdentity = sourceIdentity(snap, anchor, partIndex)
-		e.AssertionKey = key
-		e.SectionTitle = block.Title
-		e.Support = []*wiki.EvidenceGroup{{Required: []string{e.Evidence[0]}, Excerpt: part}}
+			SourceIdentity: sourceIdentity(snap, anchor, i), AssertionKey: key, SectionTitle: block.Title,
+			Evidence: []string{ref}, Support: []*wiki.EvidenceGroup{{Required: []string{ref}, Excerpt: part}}}
 		if block.Rule == "procedure" {
 			e.Title = firstLine(part)
 		}
-		e.MediaRefs = snap.entryMedia(anchor, pieces, partIndex)
-		entries = append(entries, e)
-	}
+		return e
+	})
+	snap.attachMedia(anchor, entries)
 	return entries, nil
 }

@@ -41,22 +41,19 @@ export function originalFor(
   if (!docs.size || !refs.length) return;
   const key = refs[0]!.split("#", 1)[0]!;
   const doc = docs.get(key);
+  if (!doc) return;
+  const source = resolved?.[key];
   if (
-    !doc ||
-    !refs.every(
-      (ref) => ref.startsWith(key + "#") && ref.length > key.length + 1,
-    )
+    resolved &&
+    (source?.sourceType !== "library" ||
+      source.sourceId !== doc.id ||
+      source.version !== doc.version)
   )
     return;
-  if (resolved) {
-    const source = resolved[key];
-    if (
-      source?.sourceType !== "library" ||
-      source.sourceId !== doc.id ||
-      source.version !== doc.version ||
-      !refs.every((ref) => source.anchors.includes(ref.slice(key.length + 1)))
-    )
-      return;
+  const prefix = key + "#";
+  for (const ref of refs) {
+    if (!ref.startsWith(prefix) || ref.length === prefix.length) return;
+    if (source && !source.anchors.includes(ref.slice(prefix.length))) return;
   }
   return doc;
 }

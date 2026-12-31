@@ -1,6 +1,7 @@
 package biz
 
 import (
+	"iter"
 	"slices"
 	"strings"
 
@@ -49,37 +50,40 @@ func (c *factCatalog) dependencies(k factKey) ([]factNeed, error) {
 	if err := add(factSlot{k.Topic, q.OwnerRelation, k.Owner}, owner.key); err != nil {
 		return nil, err
 	}
-	dynamic := func(name, value string) error {
+	for name, value := range k.literalTerms(q) {
 		f := propertyByKey(c.definitions[t.schema], name)
 		if f == nil || f.RefRelationProp == "" {
-			return nil
+			continue
 		}
 		_, key, _ := strings.Cut(f.RefRelationProp, ".")
-		return add(factSlot{k.Owner, key, value}, value)
-	}
-	if q.PrimaryKind == "text" {
-		if err := dynamic(q.PrimaryField, k.Primary.Text); err != nil {
-			return nil, err
-		}
-	}
-	for _, axis := range k.Axes {
-		if err := dynamic(axis.Id, axis.Value); err != nil {
+		if err := add(factSlot{k.Owner, key, value}, value); err != nil {
 			return nil, err
 		}
 	}
 	return required, nil
 }
 
+// Only one explicitly keyed original is admissible per observation.
+// Ordinary prose headers cannot establish an owner or a condition.
+func (t servingTopic) fieldEvidence(key string) iter.Seq2[string, string] {
+	return func(yield func(string, string) bool) {
+		for _, f := range t.facts {
+			if f == nil || f.Key != key || len(f.Evidence) != 1 {
+				continue
+			}
+			ref := f.Evidence[0]
+			if _, _, anchor := splitRef(ref); strings.HasPrefix(anchor, "field/") && !yield(f.Value, ref) {
+				return
+			}
+		}
+	}
+}
+
 func (t servingTopic) observations(key, value string) []string {
 	var refs []string
-	for _, f := range t.facts {
-		// recordValues emits one immutable field observation per record.
-		if f != nil && f.Key == key && len(f.Evidence) == 1 && slices.Contains(choices(f.Value), value) {
-			// An ordinary header is descriptive. A condition or owner
-			// needs an explicitly keyed observation from the original.
-			if _, _, anchor := splitRef(f.Evidence[0]); strings.HasPrefix(anchor, "field/") {
-				refs = uniqueAppend(refs, f.Evidence[0])
-			}
+	for raw, ref := range t.fieldEvidence(key) {
+		if slices.Contains(choices(raw), value) {
+			refs = uniqueAppend(refs, ref)
 		}
 	}
 	slices.Sort(refs)
@@ -168,7 +172,7 @@ func chooseDependencies(group []string, options [][]string, budget int) []string
 				pattern = append(pattern, i)
 			}
 		}
-		key := string(definitionJSON(pattern))
+		key := definitionText(pattern)
 		if tried[key] {
 			continue
 		}

@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
-	v1 "schema-first-demo/gen/go/sf/v1"
 
 	"google.golang.org/protobuf/proto"
 	pb "google.golang.org/protobuf/types/descriptorpb"
@@ -24,8 +23,10 @@ func operationFixture(port *v2.PortOptions) *pb.FileDescriptorSet {
 			OutputType: proto.String(".shop.Item"), Options: opts}
 	}
 	opts := &pb.ServiceOptions{}
-	proto.SetExtension(opts, v1.E_Service, &v1.ServiceOptions{
-		Resource: &v1.ResourceSpec{Name: "Item", Table: "items"}})
+	proto.SetExtension(opts, v2.E_Cell, &v2.CellOptions{State: &v2.StateSpec{
+		StateMessage: "shop.Item", AccessMode: v2.StateAccessMode_STATE_ACCESS_MODE_EXTERNAL_STORE,
+		Durability: &v2.DurabilitySpec{StorageRef: "db:items"},
+	}})
 	return &pb.FileDescriptorSet{File: []*pb.FileDescriptorProto{
 		{Name: proto.String("app.proto"), Package: proto.String("shop"), Syntax: proto.String("proto3"),
 			Dependency: []string{"reads.proto"},

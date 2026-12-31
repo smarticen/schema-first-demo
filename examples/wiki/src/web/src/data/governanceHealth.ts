@@ -1,50 +1,12 @@
+import { groupByKey } from "./groupBy";
 import type { LibraryItem } from "@gen/wiki/v1/wiki_pb";
 import type { WorkspaceInfo } from "../app/workspace";
 import { choiceTitles } from "./questionTitle";
 
-export const findingKinds = {
-  conflict: ["来源冲突", "对照分歧双方的原文，在来源中修订后重新同步。"],
-  source_sync_failed: ["同步失败", "检查来源内容、连接权限和同步范围后重试。"],
-  parse_error: [
-    "解析异常",
-    "核对原始文件格式、内容和结构化声明，修正后重新同步。",
-  ],
-  stale: ["陈旧页面", "核对原文是否仍然适用。超过时限只提醒复查。"],
-  pending_entity: [
-    "待确认实体",
-    "核对实体和别名，在页面蓝图中维护实体清单，或修正原稿归类。",
-  ],
-  suggested_value: ["待确认选项", "确认原值后补充字段选项，或修正原稿的属性。"],
-  ambiguous_type: ["归类待定", "多个页面类型匹配了这份原稿，请指定归类。"],
-  document_error: [
-    "原件异常",
-    "早期记录没有区分下载与解析失败，请检查该原件后重试。",
-  ],
-  refresh_error: ["更新受阻", "查看更新记录，核对原稿和当前页面蓝图。"],
-  other: ["其他事项", "核对原文与页面蓝图。"],
-} as const;
-export type FindingKind = keyof typeof findingKinds;
-export const findingOrder = Object.keys(findingKinds) as FindingKind[];
-export const headline = new Set<FindingKind>([
-  "conflict",
-  "source_sync_failed",
-  "parse_error",
-  "stale",
-  "pending_entity",
-]);
-export const concerned = new Set<FindingKind>([
-  "source_sync_failed",
-  "parse_error",
-  "refresh_error",
-  "document_error",
-]);
-export function findingTone(kind: FindingKind) {
-  if (kind === "conflict" || concerned.has(kind)) return "danger";
-  return kind === "stale" ? "warn" : "accent";
-}
+import { findings, findingOrder, type FindingKind } from "@gen/wiki/rules";
 
 export function findingKind(kind: string): FindingKind {
-  return Object.hasOwn(findingKinds, kind) ? (kind as FindingKind) : "other";
+  return Object.hasOwn(findings, kind) ? (kind as FindingKind) : "other";
 }
 
 const priority = new Map(findingOrder.map((k, i) => [k, i]));
@@ -66,13 +28,7 @@ export function indexFindings(info: HealthData) {
     const parent = sources.get(source?.config["@parent"] || "");
     const page = pages.get(issue.pageKey);
     const schema = schemas.get(issue.schemaId);
-    const bySource = new Map<string, string[]>();
-    for (const ref of issue.evidence) {
-      const id = ref.split("@", 1)[0]!;
-      const refs = bySource.get(id);
-      if (refs) refs.push(ref);
-      else bySource.set(id, [ref]);
-    }
+    const bySource = groupByKey(issue.evidence, (ref) => ref.split("@", 1)[0]!);
     const documents = Array.from(bySource).flatMap(([id, refs]) => {
       const item = sources.get(id);
       return item
@@ -81,7 +37,7 @@ export function indexFindings(info: HealthData) {
     });
     const names = documents.map((doc) => doc.label);
     const text = [
-      findingKinds[kind][0],
+      findings[kind].label,
       issue.detail,
       source?.name,
       page?.title,

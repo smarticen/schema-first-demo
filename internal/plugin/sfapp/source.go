@@ -58,18 +58,13 @@ func (cfg *Config) loadSource() error {
 	}
 	cfg.Name, cfg.GoModule, cfg.DB, cfg.codegen = app.Name, app.GoModule, app.DB, app.Codegen
 
-	if dir := cfg.codegen.TemplateDir; dir != "" && cfg.TemplateDir == "" {
-		if !validName(dir) {
-			return fmt.Errorf("invalid codegen.template_dir %q", dir)
-		}
-		cfg.TemplateDir = filepath.Join(cfg.Source, dir)
+	if err := cfg.codegen.ResolveTemplateDir(); err != nil {
+		return err
 	}
-	for _, ct := range cfg.codegen.Custom {
-		if err := codegen.ValidateCustomTemplate(ct); err != nil {
-			return err
-		}
+	if cfg.TemplateDir == "" {
+		cfg.TemplateDir = filepath.Join(cfg.Source, cfg.codegen.TemplateDir)
 	}
-	return nil
+	return codegen.ValidateCustomTemplates(cfg.codegen.Custom)
 }
 
 // Copy only declared inputs to private staging. Neither web/dist nor node_modules

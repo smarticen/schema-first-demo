@@ -1,12 +1,8 @@
-import {
-  CheckField,
-  InputField,
-  NamedOptions,
-  SelectField,
-} from "../components/controls";
+import { ui } from "@gen/pages/actions";
+import { InputField, SelectField } from "../components/controls";
+import { select, check, bind, suggestions } from "./draftFields";
 import { propertyControl } from "@gen/wiki/rules";
-import type { Ref } from "react";
-import { useId, useState } from "react";
+import { useId, useState, type Ref } from "react";
 import { create } from "@bufbuild/protobuf";
 import { useQuery } from "@connectrpc/connect-query";
 import { Plus, Search } from "lucide-react";
@@ -20,7 +16,7 @@ import {
 } from "@gen/metaschema/v1/metaschema_pb";
 import type { FactSelector } from "@gen/metaschema/v1/facts_pb";
 import type { WorkspaceInfo } from "../app/workspace";
-import { draftRange, matchesLink } from "../data/orderDraft";
+import { draftRange, matchesLink, ownerType } from "../data/orderDraft";
 import { RelatedOwner } from "./RelatedOwner";
 import {
   choiceTitles,
@@ -61,7 +57,7 @@ type Context = Props & { schema: MetaSchema; question: QuestionDef };
 
 export function FactForm(props: Props) {
   const { info, original, reset } = props;
-  const [id, set] = useState("");
+  const [id, set] = useCriteria("", reset);
   const types = info.governance.published.filter(
     (t) =>
       (!props.schemaId || t.id === props.schemaId) && t.questions.length > 0,
@@ -78,11 +74,7 @@ export function FactForm(props: Props) {
     <div className="fact-form">
       <SelectField
         label={original ? "按已发布问题登记原文" : "要查什么"}
-        value={id}
-        onChange={(e) => {
-          set(e.target.value);
-          reset?.();
-        }}
+        {...bind(id, set)}
       >
         <option value="">选择一个问题</option>
         {groups.map(({ type: t, hints }) => (
@@ -106,30 +98,44 @@ export function FactForm(props: Props) {
   );
 }
 
+// Changing a query condition invalidates the previous answer. Source-only
+// controls (the quote and its paragraph references) do not affect that answer.
+function useCriteria<T>(initial: T, reset?: () => void) {
+  const [value, set] = useState(initial);
+  return [
+    value,
+    (next: T) => {
+      set(next);
+      reset?.();
+    },
+  ] as const;
+}
 function Subject(props: Context) {
   const { info, schema, original, question, reset } = props;
   const [id, pick] = useState("");
-  const [self, bind] = useState(false);
-  const [linked, link] = useState("");
-  const found = useOwner({ id, space: info.id, pages: info.pages });
+  const [self, chooseSelf] = useCriteria(false, reset);
+  const [linked, link] = useCriteria("", reset);
+  const picker = {
+    id,
+    space: info.id,
+    pages: info.pages,
+    types: info.governance.published,
+  };
+  const found = useOwner(picker);
   const current = found?.schemaId === schema.id ? found : undefined;
-  const relation = schema.properties.find(
-    (f) =>
-      f.key === question.ownerRelation &&
-      propertyControl(f.valueType) === "relation",
-  );
+  const targetType = question.ownerRelation ? ownerType(question, schema) : "";
   const choices = [
     ...new Set(attributeValues(current?.attributes[question.ownerRelation])),
   ];
   const target = choices.includes(linked) ? linked : "";
+  // Resolve redirects independently before accepting the selected canonical key.
   const lookup = useQuery(
     readPublishedPage,
     { spaceId: info.id, pageKey: target },
     { enabled: !!target, gcTime: 0, retry: false },
   );
   const owner =
-    !lookup.isError &&
-    matchesLink(lookup.data, target, relation?.targetType || "")
+    !lookup.isError && matchesLink(lookup.data, target, targetType)
       ? lookup.data
       : undefined;
   const topicId = self ? "$page" : current?.topicId || "";
@@ -151,46 +157,27 @@ function Subject(props: Context) {
         {!self && (
           <OwnerPicker
             label="主题"
-            space={info.id}
+            {...picker}
             targetType={schema.id}
-            pages={info.pages}
-            types={info.governance.published}
-            id={id}
-            locked={false}
             pick={(next) => {
               pick(next);
               link("");
-              reset?.();
             }}
           />
         )}
-        {allowSelf && (
-          <CheckField
-            checked={self}
-            onChange={(e) => {
-              bind(e.target.checked);
-              reset?.();
-            }}
-          >
-            使用这份原稿将生成的唯一主题
-          </CheckField>
-        )}
+        {allowSelf && check("使用这份原稿将生成的唯一主题", self, chooseSelf)}
       </div>
       {topicId && question.ownerRelation && (
         <RelatedOwner
           key={topicId}
-          info={info}
-          choices={choices}
+          {...{ info, choices, targetType }}
           label={
             choiceTitles(schema.properties).get(question.ownerRelation) ||
             "所属对象"
           }
-          targetType={relation?.targetType || ""}
           selected={target}
-          choose={(key) => {
-            link(key);
-            reset?.();
-          }}
+          retrySelected={lookup.isError ? lookup.refetch : undefined}
+          choose={link}
         />
       )}
       {target && !owner && !lookup.isPending && (
@@ -206,9 +193,7 @@ function Subject(props: Context) {
             schema.version.toString(),
             setDef?.branches.map((b) => [b.id, b.revision]),
           ])}
-          setDef={setDef}
-          topicId={topicId}
-          ownerId={ownerId}
+          {...{ setDef, topicId, ownerId }}
           attributes={owner?.attributes || {}}
         />
       )}
@@ -223,22 +208,11 @@ type Fields = Context & {
   setDef?: OrderedSet;
 };
 function Conditions(props: Fields) {
-  const {
-    question: q,
-    schema,
-    setDef,
-    topicId,
-    ownerId,
-    original,
-    choose,
-    reset,
-    attributes,
-  } = props;
+  const { question: q, schema, setDef, topicId, ownerId, original } = props;
   const prefix = useId();
   const titles = choiceTitles(schema.properties);
-  const [dims, set] = useState<Record<string, string>>({});
-  const [member, select] = useState("");
-  const [line, branch] = useState("");
+  const [dims, set] = useCriteria<Record<string, string>>({}, props.reset);
+  const [member, selectMember] = useCriteria("", props.reset);
   const [range, update] = useState<OrderedRange>();
   const [value, change] = useState("");
   const [checked, requireRefs] = useState(new Map<string, string>());
@@ -248,7 +222,12 @@ function Conditions(props: Fields) {
     (ref) => checked.get(ref) !== paragraphs[Number(ref.slice(1)) - 1],
   );
   const [showRange, toggle] = useState(false);
-  const b = setDef?.branches.find((x) => x.id === line);
+  const b = setDef?.branches.find((x) => x.id === range?.branchId);
+  function chooseBranch(id: string) {
+    const branch = setDef?.branches.find((x) => x.id === id);
+    update(branch && setDef ? draftRange(setDef, branch) : undefined);
+    selectMember("");
+  }
   const main = schema.properties.find((p) => p.key === q.primaryField);
   const registered = eligibleMembers(main, setDef, b);
   const effective = showRange && range ? rangeMembers(setDef, range) : [];
@@ -260,111 +239,55 @@ function Conditions(props: Fields) {
   const text = (id: string) => (Object.hasOwn(dims, id) ? dims[id] || "" : "");
   const required =
     q.primaryKind === "text" ? [q.primaryField, ...q.axisIds] : q.axisIds;
-  const fields = new Map(
-    required.map((id) => {
-      const field = schema.properties.find((p) => p.key === id);
-      return [
-        id,
-        { field, ...literalInput(field, text(id), attributes) },
-      ] as const;
-    }),
-  );
+  const fields = required.map((id) => {
+    const field = schema.properties.find((p) => p.key === id);
+    const value = text(id);
+    return {
+      id,
+      value,
+      label: titles.get(id) || id,
+      type: propertyControl(field?.valueType) === "date" ? "date" : "text",
+      ...literalInput(field, value, props.attributes),
+    };
+  });
   const primary = create(PointSchema, {
     kind: q.primaryKind,
-    ...(q.primaryKind === "text" ? { text: text(q.primaryField) } : {}),
-    ...(b && setDef
-      ? {
-          memberId: selected || "",
-          branchId: b.id,
-          revision: b.revision,
-          setId: setDef.id,
-        }
-      : {}),
+    text: q.primaryKind === "text" ? text(q.primaryField) : undefined,
+    memberId: selected,
+    branchId: b?.id,
+    revision: b?.revision,
+    setId: b && setDef?.id,
   });
-  const key = required.every((id) => fields.get(id)?.valid)
+  const key = fields.every((f) => f.valid)
     ? selection(topicId, ownerId, q, primary, dims)
     : undefined;
-  const input = (id: string) => {
-    const { field: f, options, error } = fields.get(id)!;
-    return (
-      <InputField
-        key={id}
-        label={titles.get(id) || id}
-        list={prefix + id}
-        aria-label={titles.get(id) || id}
-        aria-invalid={!!error}
-        aria-describedby={error ? prefix + "hint-" + id : undefined}
-        value={text(id)}
-        type={propertyControl(f?.valueType) === "date" ? "date" : "text"}
-        autoComplete="off"
-        autoCapitalize="off"
-        spellCheck={false}
-        placeholder="按原文精确填写"
-        onChange={(e) => {
-          set({ ...dims, [id]: e.target.value });
-          reset?.();
-        }}
-      >
-        <datalist id={prefix + id}>
-          {options.map((v) => (
-            <option key={v} value={v} />
-          ))}
-        </datalist>
-        {error && (
-          <small role="alert" id={prefix + "hint-" + id}>
-            {error}
-          </small>
-        )}
-      </InputField>
-    );
-  };
+  function reference(ref: string, body: string, include: boolean) {
+    const next = new Map(checked);
+    if (include) next.set(ref, body);
+    else next.delete(ref);
+    requireRefs(next);
+  }
+  const Icon = original ? Plus : Search;
   return (
     <>
-      {q.primaryKind === "text" && input(q.primaryField)}
       {q.primaryKind === "member" && (
         <>
-          <SelectField
-            label={setDef?.label || "顺序清单"}
-            value={line}
-            onChange={(e) => {
-              const next = setDef?.branches.find(
-                (x) => x.id === e.target.value,
-              );
-              branch(e.target.value);
-              select("");
-              update(next && setDef ? draftRange(setDef, next) : undefined);
-              reset?.();
-            }}
-          >
-            <option value="">
-              {setDef ? "选择分支" : "未找到该对象的清单"}
-            </option>
-            <NamedOptions items={setDef?.branches} />
-          </SelectField>
+          {select(
+            setDef?.label || "顺序清单",
+            range?.branchId || "",
+            chooseBranch,
+            setDef?.branches,
+            { empty: setDef ? "选择分支" : "未找到该对象的清单" },
+          )}
           {b && !registered.length && (
             <small role="alert">这个分支没有符合问题范围的成员。</small>
           )}
-          {b && original && (
-            <CheckField
-              checked={showRange}
-              onChange={(e) => toggle(e.target.checked)}
-            >
-              原文明确给出了区间
-            </CheckField>
-          )}
-          {b && !showRange && (
-            <SelectField
-              label="成员"
-              value={member}
-              onChange={(e) => {
-                select(e.target.value);
-                reset?.();
-              }}
-            >
-              <option value="">选择已登记成员</option>
-              <NamedOptions items={registered} />
-            </SelectField>
-          )}
+          {b && original && check("原文明确给出了区间", showRange, toggle)}
+          {b &&
+            !showRange &&
+            select("成员", member, selectMember, registered, {
+              empty: "选择已登记成员",
+            })}
           {b && showRange && range && (
             <div className="stack">
               <RangeBounds range={range} branch={b} patch={update} />
@@ -382,25 +305,42 @@ function Conditions(props: Fields) {
           )}
         </>
       )}
-      {q.axisIds.map(input)}
+      {fields.map(({ id, label, value, options, error, type }) => {
+        const list = prefix + id;
+        const hint = error ? prefix + "hint-" + id : undefined;
+        return (
+          <InputField
+            key={id}
+            {...{ label, list, type }}
+            aria-label={label}
+            aria-invalid={!!error}
+            aria-describedby={hint}
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            placeholder="按原文精确填写"
+            {...bind(value, (v) => set({ ...dims, [id]: v }))}
+          >
+            {suggestions(list, options)}
+            {error && (
+              <small role="alert" id={hint}>
+                {error}
+              </small>
+            )}
+          </InputField>
+        );
+      })}
       {original && (
         <>
           <InputField
             label="原文记录的值"
-            value={value}
             placeholder="例如，默认关闭"
-            onChange={(e) => change(e.target.value)}
+            {...bind(value, change)}
           />
           {stale && (
             <small role="alert">
               已选原文有变化，请重新勾选依据。
-              <button
-                type="button"
-                className="text-link"
-                onClick={() => requireRefs(new Map())}
-              >
-                清空选择
-              </button>
+              {ui.link("清空选择", () => requireRefs(new Map()))}
             </small>
           )}
           {original.body.trim() && (
@@ -410,50 +350,35 @@ function Conditions(props: Fields) {
               </summary>
               {paragraphs.map((body, i) => {
                 const ref = "p" + (i + 1);
-                return (
-                  !isSourceBlock(body) && (
-                    <CheckField
-                      key={ref}
-                      checked={checked.get(ref) === body}
-                      onChange={(e) => {
-                        const next = new Map(checked);
-                        if (e.target.checked) next.set(ref, body);
-                        else next.delete(ref);
-                        requireRefs(next);
-                      }}
-                    >
-                      第 {i + 1} 段 · {body.slice(0, 52)}
-                    </CheckField>
-                  )
+                if (isSourceBlock(body)) return null;
+                return check(
+                  "第 " + (i + 1) + " 段 · " + body.slice(0, 52),
+                  checked.get(ref) === body,
+                  (include) => reference(ref, body, include),
+                  false,
+                  ref,
                 );
               })}
             </details>
           )}
         </>
       )}
-      <button
-        type="button"
-        className="btn btn-outline"
-        ref={props.submitButton}
-        disabled={props.busy || !key || stale || (!!original && !value.trim())}
-        onClick={() => {
+      {ui.outline(
+        <>{original ? "插入原文声明" : "查询完整依据"}</>,
+        () => {
           if (key) {
-            choose(key, value, refs, showRange ? range : undefined);
+            props.choose(key, value, refs, showRange ? range : undefined);
             change("");
             requireRefs(new Map());
           }
-        }}
-      >
-        {original ? (
-          <>
-            <Plus size={15} /> 插入原文声明
-          </>
-        ) : (
-          <>
-            <Search size={15} /> 查询完整依据
-          </>
-        )}
-      </button>
+        },
+        {
+          icon: Icon,
+          ref: props.submitButton,
+          disabled:
+            props.busy || !key || stale || (!!original && !value.trim()),
+        },
+      )}
     </>
   );
 }

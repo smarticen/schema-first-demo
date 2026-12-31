@@ -18,30 +18,32 @@ import (
 // It is built from Protobuf source information only; no application runtime,
 // database connection or generated project is required.
 type Reference struct {
-	Services []*Service
-	Models   map[string][]Field
-	Errors   []Error
-	Events   []Event
-	Config   []Config
-	PII      []PII
-	RBAC     []RBAC
+	Operations []archir.Operation `json:",omitempty"`
+	Services   []*Service
+	Models     map[string][]Field
+	Errors     []Error
+	Events     []Event
+	Config     []Config
+	PII        []PII
+	RBAC       []RBAC
 }
 
 type Service struct {
-	Cell           *archir.Cell
-	FullName       string
-	Name           string
-	Slug           string
-	Source         string
-	Domain         string
-	Owner          string
-	Summary        string
-	DeploymentUnit string
-	Internal       bool
-	DependsOn      []string
-	ConsumesEvents []string
-	Meta           map[string]string
-	Methods        []Method
+	Cell            *archir.Cell
+	FullName        string
+	Name            string
+	Slug            string
+	Source          string
+	Domain          string
+	Owner           string
+	Summary         string
+	DeploymentUnit  string
+	Internal        bool
+	DependsOn       []string
+	ConsumesEvents  []string
+	SubscribedEvent string `json:",omitempty"`
+	Meta            map[string]string
+	Methods         []Method
 }
 
 type Method struct {
@@ -71,17 +73,20 @@ type Method struct {
 }
 
 type Field struct {
-	Name       string
-	Type       string
-	Comment    string
-	PII        bool
-	Filterable bool
-	Sortable   bool
-	Immutable  bool
-	Unique     bool
-	Index      bool
-	Column     string
-	SQLType    string
+	JSONName    string
+	Required    bool
+	Constraints []string `json:",omitempty"`
+	Name        string
+	Type        string
+	Comment     string
+	PII         bool
+	Filterable  bool
+	Sortable    bool
+	Immutable   bool
+	Unique      bool
+	Index       bool
+	Column      string
+	SQLType     string
 }
 
 type Error struct {
@@ -174,16 +179,17 @@ func sfRichFields(md protoreflect.MessageDescriptor) []Field {
 	fields := make([]Field, 0, md.Fields().Len())
 	for i := 0; i < md.Fields().Len(); i++ {
 		fd := md.Fields().Get(i)
+		facts := sfopts.InspectField(fd)
 		rf := Field{
+			JSONName: facts.JSONName, Required: facts.Required, Constraints: fieldConstraints(facts), Immutable: facts.Immutable,
 			Name:    string(fd.Name()),
 			Type:    sfFieldType(fd),
 			Comment: descriptorComment(fd),
 		}
-		if fo, ok := sfopts.EffectiveFieldOptions(fd); ok {
+		if fo, ok := sfopts.GetFieldContractOptions(fd); ok {
 			rf.PII = fo.Pii
 			rf.Filterable = fo.Filterable
 			rf.Sortable = fo.Sortable
-			rf.Immutable = fo.Immutable
 			rf.Unique = fo.Unique
 			rf.Index = fo.Index
 			rf.Column = fo.Column
@@ -207,7 +213,7 @@ func ProjectReference(gen *protogen.Plugin, arch *archir.Architecture) (*Referen
 			return nil, err
 		}
 	}
-	docs := &Reference{Models: make(map[string][]Field)}
+	docs := &Reference{Models: make(map[string][]Field), Operations: arch.InputOperations()}
 	// OpenAPI only sees HTTP routes. Keep the message contracts used by
 	// local operators, events and RPC-only services in private references.
 	var record func(protoreflect.MessageDescriptor)
@@ -277,6 +283,9 @@ func ProjectReference(gen *protogen.Plugin, arch *archir.Architecture) (*Referen
 				DeploymentUnit: cell.Deployment.Unit, DependsOn: slices.Clone(cell.DependsOn),
 				ConsumesEvents: slices.Clone(cell.ConsumesEvents), Meta: cell.Meta,
 			}
+			if port := arch.LocalSubscription(cell); port != nil {
+				rs.SubscribedEvent = port.MessageType
+			}
 			if rs.Domain == "" {
 				rs.Domain = strings.ToLower(strings.TrimSuffix(rs.Name, "Service"))
 			}
@@ -305,7 +314,10 @@ func ProjectReference(gen *protogen.Plugin, arch *archir.Architecture) (*Referen
 				if hr, ok := sfopts.GetHTTPRule(md); ok {
 					m.HTTPMethod, m.HTTPPath = hr.Method, hr.Path
 				}
-				if mo, ok := sfopts.EffectiveMethodOptions(md); ok {
+				port, _ := sfopts.GetPortOptions(md)
+				m.EmitsEvents = slices.Clone(port.GetEmitsEvents())
+				m.Meta = port.GetMeta()
+				if mo := port.GetPolicy(); mo != nil {
 					if mo.Auth != nil {
 						m.HasAuth = true
 						m.Public = mo.Auth.Public
@@ -325,8 +337,6 @@ func ProjectReference(gen *protogen.Plugin, arch *archir.Architecture) (*Referen
 					m.AuditLog = mo.AuditLog
 					m.TimeoutMS = mo.TimeoutMs
 					m.Transaction = mo.Transaction
-					m.EmitsEvents = append(m.EmitsEvents, mo.EmitsEvents...)
-					m.Meta = mo.Meta
 				}
 				m.Request = sfRichFields(md.Input())
 				m.Response = sfRichFields(md.Output())
@@ -388,7 +398,7 @@ func ProjectReference(gen *protogen.Plugin, arch *archir.Architecture) (*Referen
 							docs.Config = append(docs.Config, Config{Key: key, Type: sfFieldType(fld), Comment: comment})
 						}
 					}
-					if fo, ok := sfopts.EffectiveFieldOptions(fld); ok && fo.Pii {
+					if fo, ok := sfopts.GetFieldContractOptions(fld); ok && fo.Pii {
 						fieldName := string(md.FullName()) + "." + string(fld.Name())
 						if !piiSeen[fieldName] {
 							piiSeen[fieldName] = true
@@ -414,7 +424,7 @@ func ProjectReference(gen *protogen.Plugin, arch *archir.Architecture) (*Referen
 			for v := 0; v < ed.Values().Len(); v++ {
 				ev := ed.Values().Get(v)
 				status, hasStatus := sfopts.EffectiveErrorStatus(ed, ev)
-				eo, hasMeta := sfopts.EffectiveErrorOptions(ev)
+				eo, hasMeta := sfopts.GetErrorContractOptions(ev)
 				if !hasStatus && !hasMeta {
 					continue
 				}

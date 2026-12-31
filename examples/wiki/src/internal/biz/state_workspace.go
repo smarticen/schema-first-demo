@@ -21,12 +21,7 @@ type State struct {
 
 func NewState(port gen.Statements) Store { return &State{Statements: port} }
 func (data *State) Log(ctx context.Context, space, actor, action, target string) error {
-	return data.Q(ctx).RecordAuditEvent(ctx, queries.RecordAuditEventParams{
-		SpaceID:  space,
-		Actor:    actor,
-		Action:   action,
-		TargetID: target,
-	})
+	return ops.SpaceID(space).Actor(actor).Action(action).TargetID(target).RecordAuditEvent(ctx, data.Q(ctx))
 }
 func (data *State) Invite(ctx context.Context, id, space, email, role, digest string) error {
 	return data.InTx(ctx, func(ctx context.Context) error {
@@ -47,15 +42,9 @@ func (data *State) Invite(ctx context.Context, id, space, email, role, digest st
 		if err := ops.SpaceID(space).ExpireInvitations(ctx, data.Q(ctx), email); err != nil {
 			return err
 		}
-		return data.Q(ctx).CreateInvitation(ctx, queries.CreateInvitationParams{
-			ID:        id,
-			SpaceID:   space,
-			Email:     email,
-			Role:      role,
-			Digest:    digest,
-			Expires:   time.Now().Add(24 * time.Hour).Unix(),
-			InvitedBy: actor,
-		})
+		return ops.SpaceID(space).ID(id).Digest(digest).Email(email).
+			Expires(time.Now().Add(24*time.Hour).Unix()).InvitedBy(actor).
+			Role(role).CreateInvitation(ctx, data.Q(ctx))
 	})
 }
 func (data *State) Accept(ctx context.Context, digest string) (string, string, error) {
@@ -90,51 +79,27 @@ func (data *State) Accept(ctx context.Context, digest string) (string, string, e
 	return space, role, err
 }
 func (data *State) Issue(ctx context.Context, id, space, label, scopes, digest string) error {
-	return data.Q(ctx).IssueAgentToken(ctx, queries.IssueAgentTokenParams{
-		ID:      id,
-		SpaceID: space,
-		Label:   label,
-		Scopes:  scopes,
-		Digest:  digest,
-		Expires: time.Now().Add(30 * 24 * time.Hour).Unix(),
-	})
+	return ops.SpaceID(space).ID(id).Digest(digest).
+		Expires(time.Now().Add(30*24*time.Hour).Unix()).
+		Label(label).Scopes(scopes).IssueAgentToken(ctx, data.Q(ctx))
 }
 func (data *State) Authorize(ctx context.Context, digest, space, scope string) error {
 	_, err := stringOr(kerrors.Forbidden("DENIED", "凭证无效或权限不足"))(ops.Digest(digest).ID(space).GetAuthorizedAgent(ctx, data.Q(ctx), textParam(scope)))
 	return err
 }
 func (s *Snapshot) createSource(ctx context.Context, db queries.Querier, config, now string) error {
-	return db.InsertLibrarySource(ctx, queries.InsertLibrarySourceParams{
-		ID:         s.ID,
-		SpaceID:    s.Space,
-		Name:       s.Name,
-		SourceType: s.SourceType,
-		Config:     config,
-		SyncCursor: s.Cursor,
-		CreatedAt:  now,
-		UpdatedAt:  now,
-	})
+	return ops.SpaceID(s.Space).ID(s.ID).Config(config).CreatedAt(now).Name(s.Name).
+		SourceType(s.SourceType).SyncCursor(s.Cursor).InsertLibrarySource(ctx, db)
 }
 
 func (s *Snapshot) updateSource(ctx context.Context, db queries.Querier, config, now string) error {
-	return db.SetSourceMetadata(ctx, queries.SetSourceMetadataParams{
-		Config:     config,
-		SyncCursor: s.Cursor,
-		UpdatedAt:  now,
-		Name:       s.Name,
-		SpaceID:    s.Space,
-		ID:         s.ID,
-	})
+	return ops.SpaceID(s.Space).ID(s.ID).Config(config).Name(s.Name).
+		SyncCursor(s.Cursor).UpdatedAt(now).SetSourceMetadata(ctx, db)
 }
 
 func (data *State) Save(ctx context.Context, snap Snapshot) error {
-	if err := data.Q(ctx).SaveSourceVersion(ctx, queries.SaveSourceVersionParams{
-		SourceID: snap.ID,
-		Cursor:   snap.Cursor,
-		Content:  snap.Content,
-		Origin:   snap.Origin,
-		Asset:    snap.Asset,
-	}); err != nil {
+	if err := ops.SourceID(snap.ID).Origin(snap.Origin).Asset(snap.Asset).Content(snap.Content).
+		Cursor(snap.Cursor).SaveSourceVersion(ctx, data.Q(ctx)); err != nil {
 		return err
 	}
 	if snap.Attributes == nil {
@@ -145,13 +110,9 @@ func (data *State) Save(ctx context.Context, snap Snapshot) error {
 			snap.Attributes["@recheck"] = "true"
 		}
 	}
-	if err := data.Q(ctx).SaveMetadata(ctx, queries.SaveMetadataParams{
-		SourceID:   snap.ID,
-		Cursor:     snap.Cursor,
-		Name:       snap.Name,
-		SourceType: snap.SourceType,
-		Attributes: string(definitionJSON(snap.Attributes)),
-	}); err != nil {
+	metadata := ops.SourceID(snap.ID).Cursor(snap.Cursor).Attributes(definitionText(snap.Attributes)).
+		Name(snap.Name).SourceType(snap.SourceType)
+	if err := metadata.SaveMetadata(ctx, data.Q(ctx)); err != nil {
 		return err
 	}
 	if err := data.confirmObservation(ctx, snap); err != nil {
@@ -167,10 +128,7 @@ func (data *State) Read(ctx context.Context, space, id, version string) (Snapsho
 	if err == nil {
 		err = data.checkCaseRegistry(ctx, snap)
 	}
-	if err != nil {
-		return Snapshot{}, err
-	}
-	return snap, nil
+	return discardOnError(snap, err)
 }
 
 // Check the case registry before delivering any stored revision.
@@ -222,14 +180,9 @@ func (data *State) Published(ctx context.Context, id string) (Publication, error
 	return pub, err
 }
 func (data *State) Publish(ctx context.Context, id string, pub Publication) error {
-	return data.Q(ctx).UpsertPublication(ctx, queries.UpsertPublicationParams{
-		SourceID:      id,
-		PageID:        pub.ID,
-		Cursor:        pub.Cursor,
-		PageVersion:   pub.Version,
-		SchemaID:      pub.Schema,
-		SchemaVersion: pub.SchemaVersion,
-	})
+	return ops.SourceID(id).SchemaID(pub.Schema).
+		Cursor(pub.Cursor).PageID(pub.ID).PageVersion(pub.Version).
+		SchemaVersion(pub.SchemaVersion).UpsertPublication(ctx, data.Q(ctx))
 }
 func (data *State) Uses(ctx context.Context, id string) ([]string, error) {
 	return data.Q(ctx).ListPagesUsingSchema(ctx, id)
@@ -237,24 +190,15 @@ func (data *State) Uses(ctx context.Context, id string) ([]string, error) {
 
 func (data *State) Record(ctx context.Context, run Run, failed []string) error {
 	return data.InTx(ctx, func(ctx context.Context) error {
-		if run.State == "running" {
-			return data.Q(ctx).StartRefreshRun(ctx, queries.StartRefreshRunParams{
-				ID:        run.ID,
-				SpaceID:   run.Space,
-				Phase:     run.Phase,
-				State:     run.State,
-				StartedAt: run.Started.UTC().Format(runClock),
-			})
+		if run.State == gen.RefreshStateRunning {
+			return ops.SpaceID(run.Space).ID(run.ID).
+				Phase(run.Phase).StartedAt(run.Started.UTC().Format(runClock)).
+				State(run.State).StartRefreshRun(ctx, data.Q(ctx))
 		}
-		err := updateOneRun(data.Q(ctx).FinishRefreshRun(ctx, queries.FinishRefreshRunParams{
-			Phase:        run.Phase,
-			State:        run.State,
-			FailedCount:  int64(len(failed)),
-			ErrorSummary: run.Reason,
-			FinishedAt:   run.Finished.UTC().Format(runClock),
-			ID:           run.ID,
-			SpaceID:      run.Space,
-		}))
+		err := updateOneRun(ops.SpaceID(run.Space).ID(run.ID).
+			ErrorSummary(run.Reason).FailedCount(int64(len(failed))).
+			FinishedAt(run.Finished.UTC().Format(runClock)).Phase(run.Phase).
+			State(run.State).FinishRefreshRun(ctx, data.Q(ctx)))
 		if err != nil {
 			return err
 		}
@@ -273,11 +217,20 @@ func (data *State) History(ctx context.Context, space string, limit int) ([]Run,
 		run.Space = record.SpaceID
 		run.Phase = record.Phase
 		run.State = record.State
-		run.Changed = int32(record.ChangedCount)
-		run.Failed = int32(record.FailedCount)
 		run.Reason = record.ErrorSummary
-		run.Withdrawn = int32(record.WithdrawnCount)
-		run.Publications = int32(record.PublicationCount)
+		for _, count := range [...]struct {
+			dst   *int32
+			value int64
+		}{
+			{&run.Changed, record.ChangedCount}, {&run.Failed, record.FailedCount},
+			{&run.Withdrawn, record.WithdrawnCount}, {&run.Publications, record.PublicationCount},
+		} {
+			n, err := queryCount(count.value, nil)
+			if err != nil {
+				return Run{}, err
+			}
+			*count.dst = n
+		}
 		if err := json.Unmarshal([]byte(record.SourceResults), &run.Sources); err != nil {
 			return run, err
 		}

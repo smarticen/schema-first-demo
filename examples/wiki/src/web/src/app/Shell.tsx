@@ -1,16 +1,9 @@
-import {
-  useState,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  type ReactNode,
-} from "react";
+import { guarded, item as menuItem, Popup, ui } from "@gen/pages/actions";
+import { useState, useEffect, useEffectEvent, type ReactNode } from "react";
 import { DropdownMenu as Menu } from "radix-ui";
 import { Link, useNavigate } from "react-router";
-import { pageLink, type NavigationEntry } from "@gen/pages/App";
-import { createSpace } from "@gen/space/v1/space-SpaceService_connectquery";
-import { saveLibraryItem } from "@gen/wiki/v1/wiki-WikiService_connectquery";
-import { Branch, Leaf, LibraryTree } from "./DirectoryTree";
+import { pageLink, useAppNavigation } from "@gen/pages/App";
+import { PageTree, LibraryTree } from "./DirectoryTree";
 import {
   Archive,
   ArrowLeft,
@@ -31,77 +24,56 @@ import {
   Plus,
   Search,
   Settings,
-  Star,
   TextSearch,
+  type LucideIcon,
 } from "lucide-react";
-import { libraryPaths, settingsTabs, type WorkspaceProps } from "./workspace";
+import { settingsTabs, type WorkspaceProps } from "./workspace";
 import { Profile } from "../features/Accounts";
 import { ThemeButton, useStars } from "../features/Home";
-import { inKeyOrder, usePageTitles } from "../data/pageTitles";
 import QuickFind from "./QuickFind";
-import { phoneSidebar, SidebarResize, useDesktopSidebar } from "./Sidebar";
-
-type Props = WorkspaceProps & {
-  navigation: readonly NavigationEntry[];
-  children: ReactNode;
-};
+import { phoneSidebar, SidebarResize, useSidebar } from "./Sidebar";
 
 function Switcher({ space, spaces, info, switchSpace, open }: WorkspaceProps) {
   return (
-    <Menu.Root>
-      <Menu.Trigger className="space-picker">
-        <span className="space-avatar">{Array.from(space.name)[0]}</span>
-        <span className="truncate">{space.name}</span>
-        <ChevronsUpDown size={14} />
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Content
-          className="popup space-menu"
-          align="start"
-          sideOffset={5}
-          collisionPadding={8}
-        >
-          <Menu.Item onSelect={() => switchSpace("")}>
-            <Home size={15} />
-            我的空间
-          </Menu.Item>
-          <Menu.Separator />
-          <Menu.Label>{info.user.email}</Menu.Label>
-          {spaces.map((item) => (
-            <Menu.Item key={item.id} onSelect={() => switchSpace(item.id)}>
-              <span className="space-avatar">{Array.from(item.name)[0]}</span>
-              <span className="truncate">{item.name}</span>
-              {item.id === info.id && <Check size={16} />}
-            </Menu.Item>
-          ))}
-          {info.can(createSpace) && (
-            <Menu.Item onSelect={() => open({ kind: "新建空间" })}>
-              <Plus size={15} />
-              新建空间
-            </Menu.Item>
-          )}
-        </Menu.Content>
-      </Menu.Portal>
-    </Menu.Root>
+    <Popup
+      trigger={{
+        className: "space-picker",
+        children: (
+          <>
+            <span className="space-avatar">{Array.from(space.name)[0]}</span>
+            <span className="truncate">{space.name}</span>
+            <ChevronsUpDown size={14} />
+          </>
+        ),
+      }}
+      className="popup space-menu"
+      align="start"
+      collisionPadding={8}
+    >
+      {menuItem("我的空间", () => switchSpace(""), { icon: Home })}
+      <Menu.Separator />
+      <Menu.Label>{info.user.email}</Menu.Label>
+      {spaces.map((item) => (
+        <Menu.Item key={item.id} onSelect={() => switchSpace(item.id)}>
+          <span className="space-avatar">{Array.from(item.name)[0]}</span>
+          <span className="truncate">{item.name}</span>
+          {item.id === info.id && <Check size={16} />}
+        </Menu.Item>
+      ))}
+      {guarded.newSpace(info, () => open({ kind: "新建空间" }), { icon: Plus })}
+    </Popup>
   );
 }
-function Controls({
-  page,
-  groups,
-  info,
-  view,
-  selected,
-  space,
-  go,
-  open,
-  notify,
-  navigation,
-  favorite,
-  toggle,
-  find,
-}: Props & { toggle: () => void; favorite: boolean; find: () => void }) {
+function Controls(
+  props: WorkspaceProps & {
+    stars: ReturnType<typeof useStars>;
+    find: () => void;
+  },
+) {
+  const { info, space, view, go, open, notify, selected, stars, find } = props;
+  const navigation = useAppNavigation();
   const navigate = useNavigate();
-  const reading = view === "WikiPage" && page;
+  const reading = view === "WikiPage" && props.page;
   const section = navigation.find((x) => x.name === view);
   const archived = !!reading && reading.archived;
   const graph = !archived && navigation.some((x) => x.name === "graph");
@@ -111,19 +83,14 @@ function Controls({
       () => notify("请从地址栏复制链接"),
     );
   const group = reading && navigation.some((n) => n.name === "overview");
-  const folder =
-    view === "library"
-      ? info.libraryDocs.find((i) => i.id === selected)
-      : undefined;
-  const parents = folder?.parent
-    ? libraryPaths(info.libraryDocs)(folder.parent)
-    : [];
+  const folder = info.library.byId.get(selected);
+  const parents = folder?.parent ? info.library.paths(folder.parent) : [];
   const groupKey = reading
     ? archived
       ? "~archive"
       : reading.schemaId || "sources"
     : selected.split("|", 1)[0];
-  const collection = groups.find(
+  const collection = props.groups.find(
     (g) => g.id === groupKey || g.key === groupKey,
   );
   const groupTitle = groupKey === "~archive" ? "归档" : collection?.name;
@@ -143,37 +110,21 @@ function Controls({
   return (
     <>
       <div className="history-actions">
-        <button
-          className="icon-btn"
-          aria-label="后退"
-          onClick={() => void navigate(-1)}
-        >
-          <ArrowLeft size={16} />
-        </button>
-        <button
-          className="icon-btn"
-          aria-label="前进"
-          onClick={() => void navigate(1)}
-        >
-          <ArrowRight size={16} />
-        </button>
+        {ui.icon(<ArrowLeft size={16} />, () => void navigate(-1), {
+          "aria-label": "后退",
+        })}
+        {ui.icon(<ArrowRight size={16} />, () => void navigate(1), {
+          "aria-label": "前进",
+        })}
       </div>
       <nav className="crumbs" aria-label="当前位置">
-        <button
-          className="truncate"
-          onClick={() => go(view === "library" ? "library" : "WikiPage")}
-        >
-          {space.name}
-        </button>
+        {ui.crumb(space.name, () =>
+          go(view === "library" ? "library" : "WikiPage"),
+        )}
         {group && (
           <>
             <span>/</span>
-            <button
-              className="truncate"
-              onClick={() => go("overview", groupKey)}
-            >
-              {groupTitle || "目录"}
-            </button>
+            {ui.crumb(groupTitle || "目录", () => go("overview", groupKey))}
           </>
         )}
         {folder && (
@@ -183,39 +134,30 @@ function Controls({
             {parents.length > 1 && (
               <>
                 <span>/</span>
-                <Menu.Root>
-                  <Menu.Trigger className="icon-btn" aria-label="上级目录">
-                    <Ellipsis size={15} />
-                  </Menu.Trigger>
-                  <Menu.Portal>
-                    <Menu.Content
-                      className="popup"
-                      align="start"
-                      sideOffset={5}
-                    >
-                      {parents.slice(0, -1).map((item) => (
-                        <Menu.Item
-                          key={item.id}
-                          onSelect={() => go("library", item.id)}
-                        >
-                          <Folder size={15} />
-                          <span className="truncate">{item.title}</span>
-                        </Menu.Item>
-                      ))}
-                    </Menu.Content>
-                  </Menu.Portal>
-                </Menu.Root>
+                <Popup
+                  trigger={{
+                    className: "icon-btn",
+                    "aria-label": "上级目录",
+                    children: <Ellipsis size={15} />,
+                  }}
+                  align="start"
+                >
+                  {parents
+                    .slice(0, -1)
+                    .map((item) =>
+                      menuItem(
+                        <span className="truncate">{item.title}</span>,
+                        () => go("library", item.id),
+                        { key: item.id, icon: Folder },
+                      ),
+                    )}
+                </Popup>
               </>
             )}
             {parents.slice(-1).map((item) => (
               <span className="parent-folder" key={item.id}>
                 <span>/</span>
-                <button
-                  className="truncate"
-                  onClick={() => go("library", item.id)}
-                >
-                  {item.title}
-                </button>
+                {ui.crumb(item.title, () => go("library", item.id))}
               </span>
             ))}
           </>
@@ -228,148 +170,108 @@ function Controls({
       <div className="topbar-actions">
         {reading && (
           <>
-            {graph && (
-              <button
-                className="plain-action desktop-only"
-                onClick={() => go("graph", reading.id)}
-              >
-                <Network size={15} />
-                关系图
-              </button>
+            {graph &&
+              ui.plain("关系图", () => go("graph", reading.id), {
+                className: "plain-action desktop-only",
+                icon: Network,
+              })}
+            {ui.plain(
+              ` 来源 (${new Set(reading.sourceRefs).size})`,
+              () => open({ kind: "来源", docs: reading.sourceRefs }),
+              { icon: Files },
             )}
-            <button
-              className="plain-action"
-              onClick={() => open({ kind: "来源", docs: reading.sourceRefs })}
-            >
-              <Files size={15} /> 来源 ({new Set(reading.sourceRefs).size})
-            </button>
-            <button
-              className="icon-btn"
-              aria-label={favorite ? "取消收藏" : "收藏页面"}
-              aria-pressed={favorite}
-              disabled={reading.archived && !favorite}
-              onClick={toggle}
-            >
-              <Star size={17} className={favorite ? "is-starred" : ""} />
-            </button>
+            {stars.button(reading.pageKey, { archived: reading.archived })}
           </>
         )}
-        <Menu.Root>
-          <Menu.Trigger aria-label="更多操作" className="icon-btn">
-            <Ellipsis size={20} />
-          </Menu.Trigger>
-          <Menu.Portal>
-            <Menu.Content className="popup" align="end" sideOffset={5}>
-              <Menu.Item onSelect={find}>
-                <Search size={15} />
-                查找 <kbd>⌘ K</kbd>
-              </Menu.Item>
-              <Menu.Item onSelect={() => void copy()}>
-                <Link2 size={15} />
-                复制链接
-              </Menu.Item>
-              {reading && graph && (
-                <Menu.Item onSelect={() => go("graph", page.id)}>
-                  <Network size={15} />
-                  查看关系图
-                </Menu.Item>
-              )}
-              {folder && info.can(saveLibraryItem) && (
-                <Menu.Item
-                  onSelect={() => open({ kind: "管理文档", item: folder })}
-                >
-                  <Settings size={15} />
-                  重命名、移动或删除
-                </Menu.Item>
-              )}
-              {folder?.parent && (
-                <Menu.Item onSelect={() => go("library", folder.parent)}>
-                  <Folder size={15} />
-                  返回上级目录
-                </Menu.Item>
-              )}
-              {selected && (
-                <Menu.Item
-                  onSelect={() =>
-                    archived ? go("overview", "~archive") : go(view)
-                  }
-                >
-                  <ArrowLeft size={15} />
-                  返回列表
-                </Menu.Item>
-              )}
-              <Menu.Separator />
-              <Menu.Item onSelect={() => void navigate("/")}>
-                <Home size={15} />
-                我的空间
-              </Menu.Item>
-            </Menu.Content>
-          </Menu.Portal>
-        </Menu.Root>
+        <Popup
+          trigger={{
+            className: "icon-btn",
+            "aria-label": "更多操作",
+            children: <Ellipsis size={20} />,
+          }}
+        >
+          {menuItem(
+            <>
+              查找 <kbd>⌘ K</kbd>
+            </>,
+            find,
+            { icon: Search },
+          )}
+          {menuItem("复制链接", () => void copy(), { icon: Link2 })}
+          {reading &&
+            graph &&
+            menuItem("查看关系图", () => go("graph", reading.id), {
+              icon: Network,
+            })}
+          {folder &&
+            guarded.manageDocument(
+              info,
+              () => open({ kind: "管理文档", item: folder }),
+              { icon: Settings },
+            )}
+          {folder?.parent &&
+            menuItem("返回上级目录", () => go("library", folder.parent), {
+              icon: Folder,
+            })}
+          {selected &&
+            menuItem(
+              "返回列表",
+              () => (archived ? go("overview", "~archive") : go(view)),
+              { icon: ArrowLeft },
+            )}
+          <Menu.Separator />
+          {menuItem("我的空间", () => void navigate("/"), { icon: Home })}
+        </Popup>
       </div>
     </>
   );
 }
 
-export default function Shell(props: Props) {
-  const {
-    user,
-    notify,
-    space,
-    groups,
-    view,
-    selected,
-    navigation,
-    page,
-    children,
-    open,
-  } = props;
-  const [mobile, menu] = useState(false),
-    [finder, find] = useState(false);
-  const sidebar = useRef<HTMLElement>(null);
-  const menuButton = useRef<HTMLButtonElement>(null);
-  const desktop = useDesktopSidebar(sidebar);
-  const { tiny, peek, dismiss } = desktop;
+export default function Shell(props: WorkspaceProps & { children: ReactNode }) {
+  const { user, space, view, selected, page, children } = props;
+  const navigation = useAppNavigation();
+  const [finder, find] = useState(false);
+  const sidebar = useSidebar();
+  const { tiny, peek, mobile, menuButton, dismiss } = sidebar;
   const library = view === "library";
   const stars = useStars("wiki/pages/" + user.email + "/" + space.id);
-  const current = page?.pageKey || "";
-  const visible = usePageTitles(
-    space.id,
-    library ? [] : [...stars.list, current],
-  );
-  const favorites = inKeyOrder(stars.list, visible);
-  const entry = (name: string) => navigation.find((item) => item.name === name);
   const tabs = settingsTabs(navigation);
-  const settings = tabs[0];
+  const entry = (name: string) => navigation.find((item) => item.name === name);
+  function link(
+    href: string | undefined,
+    Icon: LucideIcon,
+    title: string,
+    active: boolean | "location" = false,
+    variant: "top" | "secondary" | "default" = "default",
+  ) {
+    if (!href) return null;
+    return (
+      <Link
+        className={variant === "secondary" ? "nav-btn secondary" : "nav-btn"}
+        to={href}
+        aria-current={active === true ? "page" : active || undefined}
+      >
+        <Icon size={variant === "top" ? 17 : 16} />
+        {title}
+      </Link>
+    );
+  }
+  function top(
+    name: string,
+    Icon: LucideIcon,
+    title?: string,
+    active: boolean | "location" = view === name,
+  ) {
+    const item = entry(name);
+    return item && link(item.href, Icon, title ?? item.title, active, "top");
+  }
   useEffect(() => {
-    menu(false);
     find(false);
     dismiss();
   }, [view, selected, space.id, dismiss]);
-  useEffect(() => {
-    if (!mobile) return;
-    const opener = menuButton.current;
-    const narrow = window.matchMedia(phoneSidebar);
-    const closeOnDesktop = () => {
-      if (!narrow.matches) menu(false);
-    };
-    narrow.addEventListener("change", closeOnDesktop);
-    // The current workspace switch precedes its active page in the tree.
-    const active = sidebar.current?.querySelector<HTMLElement>(
-      'a[aria-current="location"], a[aria-current="page"]',
-    );
-    (active ?? sidebar.current)?.focus({ preventScroll: true });
-    return () => {
-      narrow.removeEventListener("change", closeOnDesktop);
-      if (narrow.matches) opener?.focus({ preventScroll: true });
-    };
-  }, [mobile]);
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
     if (e.defaultPrevented || e.isComposing) return;
-    if (e.key === "Escape") {
-      menu(false);
-      desktop.escape();
-    }
+    if (e.key === "Escape") sidebar.escape();
     if (!(e.metaKey || e.ctrlKey)) return;
     if (e.key.toLowerCase() === "k") {
       e.preventDefault();
@@ -382,7 +284,7 @@ export default function Shell(props: Props) {
       !window.matchMedia(phoneSidebar).matches
     ) {
       e.preventDefault();
-      if (!e.repeat) desktop.pin(tiny);
+      if (!e.repeat) sidebar.pin(tiny);
     }
   });
   useEffect(() => {
@@ -391,6 +293,8 @@ export default function Shell(props: Props) {
     return () => window.removeEventListener("keydown", listener);
   }, []);
   const overview = (view === "overview" || view === "WikiPage") && !selected;
+  const archived =
+    selected === "~archive" || (view === "WikiPage" && page?.archived);
   const label = library ? "查找文档" : "搜索";
   return (
     <div className={"shell " + (tiny ? "collapsed" : "")}>
@@ -398,18 +302,18 @@ export default function Shell(props: Props) {
         <button
           aria-label="关闭侧栏"
           className="mobile-backdrop open"
-          onClick={() => menu(false)}
+          onClick={dismiss}
         />
       )}
       <aside
         id="workspace-sidebar"
-        ref={sidebar}
+        ref={sidebar.panel}
         tabIndex={-1}
         className={"sidebar " + (mobile ? "open" : peek ? "peek" : "")}
         aria-label="空间导航"
-        onPointerEnter={desktop.stay}
-        onPointerLeave={desktop.leave}
-        onBlurCapture={desktop.leave}
+        onPointerEnter={sidebar.stay}
+        onPointerLeave={sidebar.leave}
+        onBlurCapture={sidebar.leave}
         onClick={(event) => {
           // Selecting the current route still dismisses the drawer.
           if (
@@ -417,7 +321,6 @@ export default function Shell(props: Props) {
             event.target instanceof Element &&
             event.target.closest("a[href]")
           ) {
-            menu(false);
             dismiss();
           }
         }}
@@ -425,24 +328,22 @@ export default function Shell(props: Props) {
         <div className="sidebar-top">
           <div className="space-row">
             <Switcher {...props} />
-            <button
-              className="icon-btn"
-              aria-label={peek ? "固定侧栏" : "折叠侧栏"}
-              aria-keyshortcuts={mobile ? undefined : "Control+\\ Meta+\\"}
-              title={
-                mobile
+            {ui.icon(
+              peek ? <PanelLeft size={17} /> : <ChevronsLeft size={17} />,
+              () => {
+                if (mobile) dismiss();
+                else sidebar.pin(peek);
+              },
+              {
+                "aria-label": peek ? "固定侧栏" : "折叠侧栏",
+                "aria-keyshortcuts": mobile ? undefined : "Control+\\ Meta+\\",
+                title: mobile
                   ? "关闭侧栏"
                   : peek
                     ? "固定侧栏"
-                    : "折叠侧栏 (⌘/Ctrl + \\)"
-              }
-              onClick={() => {
-                if (mobile) menu(false);
-                else desktop.pin(peek);
-              }}
-            >
-              {peek ? <PanelLeft size={17} /> : <ChevronsLeft size={17} />}
-            </button>
+                    : "折叠侧栏 (⌘/Ctrl + \\)",
+              },
+            )}
           </div>
           <button className="nav-btn" onClick={() => find(true)}>
             <Search size={17} />
@@ -450,47 +351,11 @@ export default function Shell(props: Props) {
             <kbd>⌘ K</kbd>
           </button>
           <nav className="view-switch" aria-label="工作区切换">
-            {entry("WikiPage") && (
-              <Link
-                className="nav-btn"
-                to={entry("WikiPage")!.href}
-                aria-current={!library ? "location" : undefined}
-              >
-                <BookOpen size={17} />
-                知识库
-              </Link>
-            )}
-            {entry("library") && (
-              <Link
-                className="nav-btn"
-                to={entry("library")!.href}
-                aria-current={library ? "location" : undefined}
-              >
-                <Files size={17} />
-                文档库
-              </Link>
-            )}
+            {top("WikiPage", BookOpen, "知识库", !library && "location")}
+            {top("library", Files, undefined, library && "location")}
           </nav>
-          {!library && entry("ask") && (
-            <Link
-              className="nav-btn"
-              to={entry("ask")!.href}
-              aria-current={view === "ask" ? "page" : undefined}
-            >
-              <TextSearch size={17} />
-              知识检索
-            </Link>
-          )}
-          {!library && entry("graph") && (
-            <Link
-              className="nav-btn"
-              to={entry("graph")!.href}
-              aria-current={view === "graph" ? "page" : undefined}
-            >
-              <Network size={17} />
-              关系图
-            </Link>
-          )}
+          {!library && top("ask", TextSearch, "知识检索")}
+          {!library && top("graph", Network)}
         </div>
         <nav className="sidebar-tree">
           {library ? (
@@ -500,93 +365,41 @@ export default function Shell(props: Props) {
             </>
           ) : (
             <>
-              {!!favorites.length && (
-                <>
-                  <h2>收藏夹</h2>
-                  {favorites.map((entry) => (
-                    <Leaf
-                      key={entry.pageKey}
-                      space={space.id}
-                      id={entry.pageKey}
-                      active={current}
-                      title={entry.title}
-                    />
-                  ))}
-                </>
-              )}
-              <h2>页面类型</h2>
-              {entry("WikiPage") && (
-                <Link
-                  className="nav-btn"
-                  to={entry("WikiPage")!.href}
-                  aria-current={overview ? "page" : undefined}
-                >
-                  <Library size={16} /> Wiki 总览
-                </Link>
-              )}
-              {groups.map((item) => (
-                <Branch
-                  key={item.id}
-                  item={item}
-                  current={visible.get(current)}
-                  selected={
-                    view === "overview" &&
-                    [item.key, item.id].includes(
-                      selected.split("|", 1)[0] ?? "",
-                    )
-                  }
-                  space={space.id}
-                  active={current}
-                />
-              ))}
-              {entry("blueprints") && (
-                <Link
-                  className="nav-btn secondary"
-                  to={entry("blueprints")!.href}
-                >
-                  <Plus size={16} />
-                  管理页面类型
-                </Link>
+              <PageTree {...props} favorites={stars.list}>
+                {link(entry("WikiPage")?.href, Library, "Wiki 总览", overview)}
+              </PageTree>
+              {link(
+                entry("blueprints")?.href,
+                Plus,
+                "管理页面类型",
+                false,
+                "secondary",
               )}
             </>
           )}
         </nav>
         <div className="sidebar-bottom-nav">
-          {!library && (
-            <Link
-              className="nav-btn"
-              to={pageLink("overview", "~archive", space.id)}
-              aria-current={
-                selected === "~archive" ||
-                (view === "WikiPage" && page?.archived)
-                  ? "page"
-                  : undefined
-              }
-            >
-              <Archive size={16} />
-              归档
-            </Link>
-          )}
-          {settings && (
-            <Link
-              className="nav-btn"
-              to={settings.href}
-              aria-current={
-                tabs.some((x) => x.name === view) ? "page" : undefined
-              }
-            >
-              <Settings size={16} />
-              空间设置
-            </Link>
+          {!library &&
+            link(
+              pageLink("overview", "~archive", space.id),
+              Archive,
+              "归档",
+              archived,
+            )}
+          {link(
+            tabs[0]?.href,
+            Settings,
+            "空间设置",
+            tabs.some((tab) => tab.name === view),
           )}
         </div>
         <div className="sidebar-footer">
-          <Profile {...{ user, open, notify }} />
+          <Profile {...props} />
           <ThemeButton />
         </div>
         <SidebarResize />
       </aside>
-      <div className="canvas" inert={mobile}>
+      <div className="canvas control-stack flex-fill" inert={mobile}>
         <header className="topbar">
           <button
             ref={menuButton}
@@ -594,44 +407,39 @@ export default function Shell(props: Props) {
             aria-expanded={mobile}
             aria-label="打开菜单"
             className="icon-btn mobile-only"
-            onClick={() => menu(true)}
+            onClick={() => sidebar.menu(true)}
           >
             <Bars size={18} />
           </button>
           {tiny && (
             <button
-              ref={desktop.opener}
+              ref={sidebar.opener}
               aria-controls="workspace-sidebar"
               aria-expanded={peek}
               aria-label="展开侧栏"
               aria-keyshortcuts={"Control+\\ Meta+\\ ArrowDown"}
               title="点击固定侧栏，按 ↓ 临时展开"
               className="icon-btn desktop-only sidebar-opener"
-              onPointerEnter={desktop.stay}
+              onPointerEnter={sidebar.stay}
               onPointerMove={(event) => {
                 // Collapsing with the shortcut can place this button under a
                 // stationary pointer. Only actual movement opens a preview.
                 if (!peek && event.pointerType === "mouse" && !event.buttons)
-                  desktop.show();
+                  sidebar.show();
               }}
-              onPointerLeave={desktop.leave}
+              onPointerLeave={sidebar.leave}
               onKeyDown={(event) => {
                 if (event.key === "ArrowDown" || event.key === "ArrowRight") {
                   event.preventDefault();
-                  desktop.show(true);
+                  sidebar.show(true);
                 }
               }}
-              onClick={() => desktop.pin(true)}
+              onClick={() => sidebar.pin(true)}
             >
               <PanelLeft size={17} />
             </button>
           )}
-          <Controls
-            {...props}
-            favorite={stars.list.includes(current)}
-            toggle={() => stars.toggle(current)}
-            find={() => find(true)}
-          />
+          <Controls {...props} stars={stars} find={() => find(true)} />
         </header>
         <main className="min-w-0 flex-1">{children}</main>
       </div>

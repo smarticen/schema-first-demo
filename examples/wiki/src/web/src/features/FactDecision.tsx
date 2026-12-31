@@ -1,16 +1,11 @@
+import { catalog } from "@gen/wiki/rules";
+import { ui } from "@gen/pages/actions";
 import type { FactDecision } from "@gen/metaschema/v1/facts_pb";
 import { choiceTitles, questionHints } from "../data/questionTitle";
 import type { WorkspaceProps } from "../app/workspace";
 import { BadgeCheck, CircleAlert, Files } from "lucide-react";
 
-const labels: Record<string, string> = {
-  certain: "有确定值",
-  conflict: "原件说法不一",
-  incomplete: "条件不完整",
-  unavailable: "依据不足",
-  pending: "等待核对",
-  unknown: "未找到对应声明",
-};
+const labels = catalog.decision;
 
 type Props = Pick<WorkspaceProps, "info" | "open"> & { decision: FactDecision };
 export function Decision({ decision: d, info, open }: Props) {
@@ -25,16 +20,12 @@ export function Decision({ decision: d, info, open }: Props) {
   const name = (id?: string) => id && (titles.get(id) || id);
   const primary = key?.primary;
   const meaning = d.questionMeaning || question?.meaning || d.questionLabel;
-  const proof = (docs: string[]) => (
-    <button
-      type="button"
-      className="plain-action"
-      onClick={() => open({ kind: "来源", docs })}
-    >
-      <Files size={14} />{" "}
-      {docs.length === 1 ? "查看原件" : "查看全部依据 · " + docs.length}
-    </button>
-  );
+  const proof = (docs: string[]) =>
+    ui.plain(
+      docs.length === 1 ? "查看原件" : "查看全部依据 · " + docs.length,
+      () => open({ kind: "来源", docs }),
+      { icon: Files, size: 14 },
+    );
   const Icon = certain ? BadgeCheck : CircleAlert;
   return (
     <section

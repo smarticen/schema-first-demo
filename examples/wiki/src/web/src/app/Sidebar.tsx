@@ -4,7 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type RefObject,
+  type PointerEvent,
 } from "react";
 import "../styles/sidebar.css";
 
@@ -25,7 +25,10 @@ function remember(key: string, value?: string) {
   }
 }
 
-export function useDesktopSidebar(panel: RefObject<HTMLElement | null>) {
+export function useSidebar() {
+  const panel = useRef<HTMLElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const [mobile, menu] = useState(false);
   const [tiny, collapse] = useState(() => read("wikiSidebar") === "closed");
   const [peek, reveal] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
@@ -34,6 +37,7 @@ export function useDesktopSidebar(panel: RefObject<HTMLElement | null>) {
   const stay = useCallback(() => window.clearTimeout(timer.current), []);
   const dismiss = useCallback(() => {
     stay();
+    menu(false);
     reveal(false);
   }, [stay]);
   useEffect(() => {
@@ -45,6 +49,15 @@ export function useDesktopSidebar(panel: RefObject<HTMLElement | null>) {
     };
   }, [dismiss, stay]);
 
+  useEffect(() => {
+    if (!mobile) return;
+    const opener = menuButton.current;
+    focusPanel();
+    return () => {
+      if (window.matchMedia(phoneSidebar).matches)
+        opener?.focus({ preventScroll: true });
+    };
+  }, [mobile]);
   function pin(pinned: boolean) {
     const current = document.activeElement;
     if (pinned && current === opener.current) focus.current = "panel";
@@ -74,7 +87,7 @@ export function useDesktopSidebar(panel: RefObject<HTMLElement | null>) {
     }
   }, [tiny, peek]);
   function leave() {
-    if (!tiny) return;
+    if (!tiny || mobile) return;
     stay();
     timer.current = window.setTimeout(() => {
       // Radix menus are portalled outside the panel. Their triggers remain
@@ -92,6 +105,7 @@ export function useDesktopSidebar(panel: RefObject<HTMLElement | null>) {
     }, 280);
   }
   function escape() {
+    if (mobile) return dismiss();
     if (
       !peek ||
       panel.current?.querySelector('[aria-haspopup][aria-expanded="true"]')
@@ -101,7 +115,21 @@ export function useDesktopSidebar(panel: RefObject<HTMLElement | null>) {
       opener.current?.focus({ preventScroll: true });
     dismiss();
   }
-  return { tiny, peek, opener, pin, show, stay, leave, dismiss, escape };
+  return {
+    panel,
+    mobile,
+    menuButton,
+    menu,
+    tiny,
+    peek,
+    opener,
+    pin,
+    show,
+    stay,
+    leave,
+    dismiss,
+    escape,
+  };
 }
 
 const minimum = 204;
@@ -122,13 +150,23 @@ export function SidebarResize() {
     nav.toggleAttribute("data-resized", !!width);
     nav.style.setProperty("--sidebar-chosen-width", width ? width + "px" : "");
   }
-  function reset() {
-    apply("");
-    remember(widthKey);
+  function choose(width?: number) {
+    const value = width === undefined ? "" : String(clamp(width));
+    apply(value);
+    remember(widthKey, value);
   }
   function cancel() {
     if (!drag.current) return;
     apply(drag.current.before);
+    drag.current = null;
+  }
+  function resize({ type, pointerId, clientX }: PointerEvent) {
+    const d = drag.current;
+    if (!d || d.pointer !== pointerId) return;
+    const delta = clientX - d.start;
+    if (type === "pointermove") return apply(String(clamp(d.width + delta)));
+    if (!delta) return cancel();
+    choose(d.width + delta);
     drag.current = null;
   }
   useLayoutEffect(() => {
@@ -168,45 +206,30 @@ export function SidebarResize() {
       tabIndex={0}
       title="拖动或按左右键调整宽度，双击或按 Enter 还原"
       onKeyDown={(event) => {
-        if (
-          event.nativeEvent.isComposing ||
-          event.altKey ||
-          event.metaKey ||
-          event.ctrlKey
-        )
-          return;
-        const key = event.key;
-        if (key === "Escape" && drag.current) {
-          event.preventDefault();
-          cancel();
-          return;
-        }
-        if (drag.current) return;
-        if (key === "Enter") {
-          event.preventDefault();
-          reset();
+        const { key, nativeEvent, altKey, metaKey, ctrlKey } = event;
+        if (nativeEvent.isComposing || altKey || metaKey || ctrlKey) return;
+        if (drag.current) {
+          if (key === "Escape") {
+            event.preventDefault();
+            cancel();
+          }
           return;
         }
         const step = event.shiftKey ? 40 : 12;
         const current =
           event.currentTarget.parentElement!.getBoundingClientRect().width;
-        const next =
-          key === "ArrowLeft"
-            ? current - step
-            : key === "ArrowRight"
-              ? current + step
-              : key === "Home"
-                ? minimum
-                : key === "End"
-                  ? maximum()
-                  : undefined;
-        if (next === undefined) return;
+        const targets: Record<string, number | undefined> = {
+          ArrowLeft: current - step,
+          ArrowRight: current + step,
+          Home: minimum,
+          End: maximum(),
+          Enter: undefined,
+        };
+        if (!Object.hasOwn(targets, key)) return;
         event.preventDefault();
-        const width = String(clamp(next));
-        apply(width);
-        remember(widthKey, width);
+        choose(targets[key]);
       }}
-      onDoubleClick={reset}
+      onDoubleClick={() => choose()}
       onPointerDown={(event) => {
         if (!event.isPrimary || event.button !== 0 || drag.current) return;
         const nav = event.currentTarget.parentElement!;
@@ -221,24 +244,8 @@ export function SidebarResize() {
             .replace("px", ""),
         };
       }}
-      onPointerMove={(event) => {
-        const d = drag.current;
-        if (!d || d.pointer !== event.pointerId) return;
-        apply(String(clamp(d.width + event.clientX - d.start)));
-      }}
-      onPointerUp={(event) => {
-        const d = drag.current;
-        if (!d || d.pointer !== event.pointerId) return;
-        const delta = event.clientX - d.start;
-        if (!delta) {
-          cancel();
-          return;
-        }
-        const width = String(clamp(d.width + delta));
-        apply(width);
-        remember(widthKey, width);
-        drag.current = null;
-      }}
+      onPointerMove={resize}
+      onPointerUp={resize}
       onPointerCancel={cancel}
       onLostPointerCapture={cancel}
     />

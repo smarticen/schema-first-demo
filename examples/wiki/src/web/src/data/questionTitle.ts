@@ -1,3 +1,4 @@
+import { propertyControl } from "@gen/wiki/rules";
 import type { MetaSchema, QuestionDef } from "@gen/metaschema/v1/metaschema_pb";
 
 // The display label can be edited. Answers always refer to this proposition.
@@ -10,7 +11,7 @@ export function questionTitle(
   return hint ? name + " · " + hint : name;
 }
 
-function repeated(values: string[]) {
+export function repeated(values: string[]) {
   const seen = new Set<string>();
   const duplicates = new Set<string>();
   for (const value of values) {
@@ -69,4 +70,18 @@ export function questionHints(
     }
   }
   return hints;
+}
+
+// Disambiguate against all properties before restricting to relations.
+export function relationTitles(
+  schema: MetaSchema,
+  titles = choiceTitles(schema.properties),
+) {
+  return new Map(
+    schema.properties
+      .filter(
+        (f) => propertyControl(f.valueType) === "relation" && f.targetType,
+      )
+      .map((f) => [f.key, titles.get(f.key)!]),
+  );
 }

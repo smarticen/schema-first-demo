@@ -20,7 +20,7 @@ func (cfg *ProjectConfig) migrationDir(root string) string {
 	return migrationDir(root)
 }
 
-// Fresh scaffolds use the original layout until a source dialect directory exists.
+// Fresh scaffolds start with a single migration history.
 func migrationDir(root string) string {
 	if isSchemaOnlyDir(root) {
 		return filepath.Join(root, "schema", "sql", "migrations")

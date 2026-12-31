@@ -44,8 +44,7 @@ func renderWebProject(root string, cfg Config, api *descriptorpb.FileDescriptorS
 	if err != nil {
 		return err
 	}
-	inline := cfg.splitHandlers("web/server/handlers", "node_handler.ts.tmpl", "node_resource_handler.ts.tmpl")
-	if err := plan.RenderWithStubs(cfg.TemplateDir, inline); err != nil {
+	if err := plan.Render(cfg.TemplateDir, cfg.splitHandlers()); err != nil {
 		return err
 	}
 	if cfg.moduleOnly {
@@ -65,16 +64,9 @@ func renderWebProject(root string, cfg Config, api *descriptorpb.FileDescriptorS
 		case "AGENTS.md":
 			return nil // The workspace instructions assume an sf-managed application.
 		case "package.json":
-			manifest, err := webPackage(raw, layout)
+			manifest, err := webPackage(raw, layout, cfg.Project != "")
 			if err != nil {
 				return err
-			}
-			if cfg.Project != "" {
-				cfg.legacyFiles["web/package.json"] = manifest
-				manifest, err = webPackageForBuild(raw, layout, true)
-				if err != nil {
-					return err
-				}
 			}
 			raw = manifest
 		}
@@ -101,11 +93,7 @@ func renderWebProject(root string, cfg Config, api *descriptorpb.FileDescriptorS
 
 // A standalone build has no CLI step to copy the compiled SPA into go:embed.
 // Keep all dependencies and their lockfile identical to the stock workspace.
-func webPackage(raw []byte, layout sftypescript.WebLayout) ([]byte, error) {
-	return webPackageForBuild(raw, layout, false)
-}
-
-func webPackageForBuild(raw []byte, layout sftypescript.WebLayout, clean bool) ([]byte, error) {
+func webPackage(raw []byte, layout sftypescript.WebLayout, clean bool) ([]byte, error) {
 	var manifest map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		return nil, err

@@ -1,16 +1,14 @@
 @reference "./theme.css";
 
 .live-prose {
-  @apply flex-1 min-w-zero;
-  font-size: var(--body-size);
+  @apply body-size flex-fill;
 }
 .live-prose .cm-editor {
   outline: none;
 }
 .live-prose .cm-scroller {
   font: inherit;
-  line-height: var(--body-line);
-  overflow: visible;
+  @apply body-leading overflow-visible;
 }
 .live-prose .cm-content {
   padding: 3px 0;
@@ -30,11 +28,8 @@
   text-decoration: line-through;
 }
 .live-prose .cm-live-code {
-  font-family: var(--mono);
-  color: var(--danger);
+  @apply font-code text-danger surface-hover rounded-tag;
   font-size: 0.9em;
-  background: var(--bg-hover);
-  border-radius: 4px;
   padding: 1px 4px;
 }
 .live-prose .cm-live-link {
@@ -70,10 +65,9 @@
 }
 .live-prose .remote-caret {
   --peer: #098675;
-  position: relative;
+  @apply relative pointer-events-none;
   border-left: 2px solid var(--peer);
   margin-right: -2px;
-  pointer-events: none;
 }
 .edit-line:has(.bn-h) .live-prose {
   font-size: var(--heading-2);
@@ -86,23 +80,14 @@
   background: var(--accent-soft);
 }
 .selection-tools {
-  @apply control-row text-ink max-w-full;
-  gap: 2px;
-  position: absolute;
-  z-index: 9;
-  left: 4px;
+  @apply control-row text-ink max-w-full gap-xs absolute z-9 left-tight p-xs rounded-control rule-box surface-card;
   top: -43px;
-  padding: 2px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
   box-shadow:
     0 2px 5px #0000000c,
     0 5px 20px #00000013;
-  background: var(--bg-card);
 }
 .selection-tools button {
-  @apply grid place-items-center;
-  border-radius: 4px;
+  @apply rounded-tag grid-center;
   width: 30px;
   height: 30px;
 }
@@ -111,8 +96,7 @@
   user-select: none;
 }
 .selection-tools button[aria-pressed="true"] {
-  color: var(--accent);
-  background: var(--accent-soft);
+  @apply emphasis-accent;
 }
 .selection-tools button:hover,
 .selection-tools button:focus-visible {

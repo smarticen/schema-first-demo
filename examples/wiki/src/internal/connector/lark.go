@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -57,32 +58,18 @@ func (c *lark) data(ctx context.Context, route string, v any) error {
 // Commit each page as it arrives. A failure retrieving the next page
 // cannot erase changes already discovered on the first one.
 func larkEachPage[T any](ctx context.Context, c *lark, uri string, limit int, accept func([]T) error) error {
-	seen := map[string]bool{}
-	for token := ""; !seen[token]; {
-		seen[token] = true
+	return paginate(ctx, func(token string) ([]T, string, bool, error) {
 		var page larkPage[T]
-		if err := c.data(ctx, uri+"&page_token="+url.QueryEscape(token), &page); err != nil {
-			if token != "" && !errors.Is(err, ErrLost) {
-				return ErrIncomplete
-			}
-			return err
-		}
-		if page.Items == nil || len(page.Items) > limit {
-			return ErrIncomplete
+		err := c.data(ctx, uri+"&page_token="+url.QueryEscape(token), &page)
+		if err != nil && token != "" && !errors.Is(err, ErrLost) {
+			err = ErrIncomplete
 		}
 		limit -= len(page.Items)
-		if err := accept(page.Items); err != nil {
-			return err
+		if err == nil && limit < 0 {
+			err = ErrIncomplete
 		}
-		if !page.More {
-			return nil
-		}
-		if page.Next == "" || len(page.Items) == 0 {
-			return ErrIncomplete
-		}
-		token = page.Next
-	}
-	return ErrIncomplete
+		return page.Items, page.Next, page.More, err
+	}, accept)
 }
 
 func larkPages[T any](ctx context.Context, c *lark, uri string, limit int) ([]T, error) {
@@ -102,7 +89,7 @@ func (c *lark) Walk(ctx context.Context, known map[string]string, emit Sink) err
 		if root.Node.Space != c.space || root.Node.ID != c.node {
 			return ErrIncomplete
 		}
-		if err := c.visit(ctx, t, root.Node); err != nil || !root.Node.Children {
+		if err := c.visit(ctx, t, root.Node, c.metadata(t, root.Node)); err != nil || !root.Node.Children {
 			return err
 		}
 	}
@@ -137,57 +124,30 @@ func (c *lark) descendants(ctx context.Context, t traversal) error {
 func (c *lark) visitChildren(ctx context.Context, t traversal, parent string) ([]string, error) {
 	var children []string
 	err := larkEachPage(ctx, c, "wiki/v2/spaces/"+c.space+"/nodes?page_size=50&parent_node_token="+parent, c.limit, func(nodes []larkNode) error {
-		if err := c.stage(t, parent, nodes); err != nil {
-			return err
-		}
-		for _, n := range nodes {
-			if err := c.visit(ctx, t, n); err != nil {
+		return visitPage(ctx, t, nodes, func(n larkNode) Item {
+			if n.Parent != "" && n.Parent != parent {
+				return Item{}
+			}
+			n.Parent = parent
+			return c.metadata(t, n)
+		}, func(n larkNode, item Item) error {
+			if err := c.visit(ctx, t, n, item); err != nil {
 				return err
 			}
 			if n.Children {
 				children = append(children, n.ID)
 			}
-		}
-		return nil
+			return nil
+		})
 	})
 	return children, err
 }
 
-func (c *lark) valid(n larkNode) bool {
-	return objectKey.MatchString(n.ID) && objectKey.MatchString(n.Object) && (n.Space == "" || n.Space == c.space)
-}
-
-func (c *lark) stage(t traversal, parent string, nodes []larkNode) error {
-	var items []Item
-	for i, n := range nodes {
-		if !c.valid(n) || n.Parent != "" && n.Parent != parent {
-			return ErrIncomplete
-		}
-		nodes[i].Parent = parent
-		if t.emit.ObservePage != nil {
-			items = append(items, c.metadata(t, nodes[i]))
-		}
-	}
-	if t.emit.ObservePage != nil {
-		return t.emit.ObservePage(items)
-	}
-	return nil
-}
-
-func (c *lark) visit(ctx context.Context, t traversal, n larkNode) error {
-	if !c.valid(n) {
-		return ErrIncomplete
-	}
-	if err := t.add(n.ID); err != nil {
-		return err
-	}
-	return c.deliverNode(ctx, t, n)
-}
 func (c *lark) metadata(t traversal, n larkNode) Item {
-	item := Item{Key: n.ID, Title: n.Title, Kind: n.Type, Container: n.Parent, Origin: strings.TrimRight(c.provider.Web, "/") + "/wiki/" + n.ID, Filename: n.ID + ".md"}
-	if item.Title == "" {
-		item.Title = n.ID
+	if !objectKey.MatchString(n.ID) || !objectKey.MatchString(n.Object) || n.Space != "" && n.Space != c.space {
+		return Item{}
 	}
+	item := Item{Key: n.ID, Title: cmp.Or(n.Title, n.ID), Kind: n.Type, Container: n.Parent, Origin: strings.TrimRight(c.provider.Web, "/") + "/wiki/" + n.ID, Filename: n.ID + ".md"}
 	if n.Edited != "" {
 		item.Revision = revision(item.Origin, n.Title, n.Parent, n.Edited, n.Object, n.Type)
 		item.Ordinal, _ = strconv.ParseInt(n.Edited, 10, 64)
@@ -196,8 +156,10 @@ func (c *lark) metadata(t traversal, n larkNode) Item {
 	return item
 }
 
-func (c *lark) deliverNode(ctx context.Context, t traversal, n larkNode) error {
-	item := c.metadata(t, n)
+func (c *lark) visit(ctx context.Context, t traversal, n larkNode, item Item) error {
+	if err := t.add(item.Key); err != nil {
+		return err
+	}
 	var files []larkFile
 	if !item.Unchanged {
 		if err := t.emit.discover(item); err != nil {
@@ -212,15 +174,15 @@ func (c *lark) deliverNode(ctx context.Context, t traversal, n larkNode) error {
 	if item.Unchanged || item.Issue != nil && !errors.Is(item.Issue, ErrLost) {
 		return keepChildren(t, n.ID)
 	}
-	if err := t.stageFiles(files, prefix, item.Key); err != nil {
-		return err
-	}
-	for _, file := range files {
-		if err := c.file(ctx, t, file, item, prefix); err != nil {
-			return err
+	return visitPage(ctx, t, files, func(f larkFile) Item {
+		if !objectKey.MatchString(f.Token) {
+			return Item{}
 		}
-	}
-	return nil
+		return Item{Key: prefix + f.Token, Container: item.Key, Kind: "attachment"}
+	}, func(f larkFile, attachment Item) error {
+		attachment.Title, attachment.Filename, attachment.Origin = f.Name, f.Name, item.Origin
+		return c.file(ctx, t, f, attachment)
+	})
 }
 
 func larkAttachments(known map[string]string) map[string][]string {

@@ -96,7 +96,7 @@ func applyConfigDefaults(cfg *ProjectConfig) {
 		cfg.DB = "sqlite"
 	}
 	if cfg.Codegen.TemplateDir == "" {
-		cfg.Codegen.TemplateDir = ".sf/templates"
+		cfg.Codegen.TemplateDir = sfgo.DefaultTemplateDir
 	}
 	if cfg.Quality.Preset == "" {
 		cfg.Quality.Preset = "standard"
@@ -171,9 +171,6 @@ func loadConfigForTarget(projectDir, target string) (*ProjectConfig, error) {
 	if target != "" && !isSchemaOnlyDir(projectDir) {
 		return nil, fmt.Errorf("--target requires a schema-only directory, built applications use their own sf.yaml")
 	}
-	if err := checkProtoLayout(projectDir); err != nil {
-		return nil, err
-	}
 	cfgPath := filepath.Join(projectDir, "sf.yaml")
 	raw, err := os.ReadFile(cfgPath)
 	if err != nil {
@@ -233,15 +230,16 @@ func loadConfigForTarget(projectDir, target string) (*ProjectConfig, error) {
 	}
 
 	applyConfigDefaults(&cfg)
+	if err := cfg.Codegen.ResolveTemplateDir(); err != nil {
+		return nil, fmt.Errorf("%s: %w", cfgPath, err)
+	}
 	if dir := cfg.Codegen.BusinessDir; dir != "" {
 		if err := sfgo.ValidateBusinessDir(dir); err != nil {
 			return nil, fmt.Errorf("%s: %w", cfgPath, err)
 		}
 	}
-	for _, ct := range cfg.Codegen.Custom {
-		if err := codegen.ValidateCustomTemplate(ct); err != nil {
-			return nil, fmt.Errorf("%s: %w", cfgPath, err)
-		}
+	if err := codegen.ValidateCustomTemplates(cfg.Codegen.Custom); err != nil {
+		return nil, fmt.Errorf("%s: %w", cfgPath, err)
 	}
 	if cfg.plan().TypeScript() && (!projectSubdir(cfg.Web.Dir) || !projectSubdir(cfg.Web.DistDir)) {
 		return nil, fmt.Errorf("%s: web.dir and web.dist_dir must be project subdirectories", cfgPath)

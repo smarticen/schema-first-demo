@@ -135,7 +135,8 @@ func TestInboundReceiptBindsPriorEdgesAndInputs(t *testing.T) {
 	e.queued["other"].Properties = same.Properties
 	e.queued["other"].OrderedSets = same.OrderedSets
 	m, owned := inboundPreview(t, e)
-	if owned.CoverageToken == first.CoverageToken || owned.CoverageToken == "" || len(m.edits) != 1 || m.edits[0].kind != "relation" {
+	if owned.CoverageToken == first.CoverageToken || owned.CoverageToken == "" ||
+		len(m.edits) != 1 || m.edits[0].SlotKind != "relation" {
 		t.Fatalf("lost original destination ownership %+v %+v", owned, m.edits)
 	}
 	current := m.types["guide"]
@@ -162,18 +163,18 @@ func TestInboundUndoProtectsPreparedEdits(t *testing.T) {
 		propertyByKey(pending.types["guide"], "item").TargetType != "product" {
 		t.Fatal("incomplete rollback")
 	}
-	if !slices.ContainsFunc(m.edits, func(x inboundEdit) bool { return x.kind == "ordered_set" }) {
+	if !slices.ContainsFunc(m.edits, func(x inboundEdit) bool { return x.SlotKind == "ordered_set" }) {
 		t.Fatal("missing set")
 	}
 	for _, row := range m.edits {
-		if row.kind == "relation" {
+		if row.SlotKind == "relation" {
 			continue
 		}
 		pending = &inboundMerge{source: m.source, target: m.target, types: maps.Clone(m.types), changed: definitions{}}
 		pending.edit("other").OrderedSets = orderFixture(2)["product"].OrderedSets
 		pending.edit("other").Properties = []*property{{Key: "choices", Label: "new label"}}
 		if pending.undo(row) == nil {
-			t.Fatal("overwrote current edits", row.kind)
+			t.Fatal("overwrote current edits", row.SlotKind)
 		}
 	}
 }

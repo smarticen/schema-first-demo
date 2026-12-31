@@ -47,30 +47,18 @@ func sheetDetails(book *excelize.File, sheet string) (sheetInfo, error) {
 	return info, nil
 }
 
-func (info sheetInfo) details(n int, values []string) (string, error) {
-	var merged strings.Builder
-	for i, s := range values {
-		coord, err := excelize.CoordinatesToCellName(i+1, n)
+func (info sheetInfo) display(coord, s string) (string, error) {
+	if info.book != nil && s == "" {
+		formula, err := info.book.GetCellFormula(info.name, coord)
 		if err != nil {
 			return "", err
 		}
-		if s == "" {
-			formula, err := info.book.GetCellFormula(info.name, coord)
-			if err != nil {
-				return "", err
-			}
-			if formula != "" {
-				s = "公式 =" + strings.TrimPrefix(formula, "=")
-			}
+		if formula != "" {
+			s = "公式 =" + strings.TrimPrefix(formula, "=")
 		}
-		if target := info.links[coord]; target != "" && target != s {
-			s = strings.TrimSpace(s + " (" + target + ")")
-		}
-		if area := info.merged[coord]; area != "" {
-			merged.WriteString("&merge=")
-			merged.WriteString(area)
-		}
-		values[i] = s
 	}
-	return merged.String(), nil
+	if target := info.links[coord]; target != "" && target != s {
+		s = strings.TrimSpace(s + " (" + target + ")")
+	}
+	return s, nil
 }

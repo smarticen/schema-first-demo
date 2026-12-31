@@ -35,6 +35,7 @@ func NewRootCommand() *cobra.Command {
 		newMigrateCmd(),
 		newDocsCmd(),
 		newLintCmd(),
+		newPlanCmd(),
 		newGenerateCmd(),
 		newQualityCmd(),
 		newDevCmd(),
@@ -181,15 +182,21 @@ func newTemplateCmd() *cobra.Command {
 	var target string
 	exportCmd := &cobra.Command{
 		Use:   "export [dir]",
-		Short: "Export built-in codegen templates (default .sf/templates) or the full project layout (--layout)",
+		Short: "Export codegen templates to codegen.template_dir (default .sf/templates) or the full project layout (--layout)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			out := ".sf/templates"
+			out := sfgo.DefaultTemplateDir
 			if layout {
 				out = "./custom-layout"
 			}
 			if len(args) == 1 {
 				out = args[0]
+			} else if !layout && fileExists("sf.yaml") {
+				cfg, err := LoadConfig(".")
+				if err != nil {
+					return err
+				}
+				out = cfg.Codegen.TemplateDir
 			}
 			if err := validateTarget(target); err != nil {
 				return err
@@ -219,14 +226,18 @@ func newTemplateCmd() *cobra.Command {
 }
 
 func newAddCmd() *cobra.Command {
-	add := &cobra.Command{Use: "add", Short: "Add an API resource, internal cell or local pipeline to the application model"}
+	add := &cobra.Command{
+		Use:   "add",
+		Short: "Add an API resource, internal cell or local pipeline to the application model",
+		Args:  cobra.NoArgs,
+		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	}
 	var dir, fields string
 	var noSoftDelete, withMigration bool
 	res := &cobra.Command{
-		Use:     "resource <name>",
-		Aliases: []string{"domain"},
-		Short:   "Generate proto/api/<name>/v1/<name>.proto and error_reason.proto with sf.arch.v2 options",
-		Args:    cobra.ExactArgs(1),
+		Use:   "resource <name>",
+		Short: "Generate proto/api/<name>/v1/<name>.proto and error_reason.proto with sf.arch.v2 options",
+		Args:  cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			return addResource(dir, args[0], fields, !noSoftDelete, withMigration)
 		},

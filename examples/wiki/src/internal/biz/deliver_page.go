@@ -8,6 +8,7 @@ import (
 	gen "example.com/wiki/internal/biz"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 )
 
 // Internal compiler calls use the stored representation via work.pages.
@@ -91,18 +92,12 @@ func (work *Workspace) deliverPages(ctx context.Context, space string, pages []*
 	if err != nil {
 		return nil, err
 	}
-	out := make([]*gen.WikiPage, 0, len(pages))
-	for _, item := range pages {
+	return lo.MapErr(pages, func(item *gen.WikiPage, _ int) (*gen.WikiPage, error) {
 		if item.SpaceId != space || changes[item.PageKey].hidden {
 			return nil, gen.ErrWikiPageNotFound
 		}
-		next, err := world.deliver(item, changes)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, next)
-	}
-	return out, nil
+		return world.deliver(item, changes)
+	})
 }
 
 // Drop an entire joint group when any member is superseded. Keep a
@@ -112,14 +107,18 @@ func (inv *inventory) stripExpired(e *entry) bool {
 		return true
 	}
 	e.Facts = nil
-	if inv.touched(e) && !remainingSupport(e, inv.expired) {
-		return true
+	if inv.touched(e) {
+		if !remainingSupport(e, inv.expired) {
+			return true
+		}
+	} else {
+		retainMedia(e)
 	}
-	if !retainScopes(e, inv.expired) {
-		return true
-	}
+	return !retainScopes(e, inv.expired)
+}
+
+func retainMedia(e *entry) {
 	e.MediaRefs = slices.DeleteFunc(e.MediaRefs, func(ref string) bool { return !slices.Contains(e.Evidence, mediaEvidence(ref)) })
-	return false
 }
 
 // A scoped claim must never become unconditional when its last scope expires.
@@ -134,8 +133,8 @@ func retainScopes(e *entry, expired func(string) bool) bool {
 }
 
 func (inv *inventory) expired(ref string) bool {
-	id, _, _ := splitRef(ref)
-	return !inv.current([]string{ref}) || inv.docs[id].staged
+	d := inv.currentOriginal(ref)
+	return d == nil || d.staged
 }
 
 func (inv *inventory) touched(e *entry) bool {
@@ -152,18 +151,22 @@ func (w *factWorld) deliver(item *gen.WikiPage, changes pageChanges) (*gen.WikiP
 	return w.projectPage(c, changes)
 }
 
+// A legacy page may not yet have a structured projection.
+func decodeProjection(raw []byte, out any) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	return json.Unmarshal(raw, out)
+}
+
 func pageCandidate(item *gen.WikiPage) (*candidate, error) {
 	page := *item
 	c := &candidate{page: &page}
-	if len(page.Entries) > 0 {
-		if err := json.Unmarshal(page.Entries, &c.entries); err != nil {
-			return nil, err
-		}
+	if err := decodeProjection(page.Entries, &c.entries); err != nil {
+		return nil, err
 	}
-	if len(page.AttributeFacts) > 0 {
-		if err := json.Unmarshal(page.AttributeFacts, &c.facts); err != nil {
-			return nil, err
-		}
+	if err := decodeProjection(page.AttributeFacts, &c.facts); err != nil {
+		return nil, err
 	}
 	return c, nil
 }
@@ -188,36 +191,30 @@ func (w *factWorld) projectPage(c *candidate, changes pageChanges) (*gen.WikiPag
 		return pendingPage(page), nil
 	}
 	changes.cleanPage(c)
-	w.currentAttributes(c)
-	display := &wiki.WikiPage{SpaceId: page.SpaceId, TopicId: page.TopicId, Archived: page.Archived, Entries: c.entries}
-	if err := w.pageFacts(display); err != nil {
-		return nil, err
+	if c.stripFacts(w.inv.expired) {
+		c.rebuildPendingFields()
 	}
+	w.pageFacts(c)
 	c.render()
 	return page, nil
 }
 
-func (w *factWorld) currentAttributes(c *candidate) {
-	expired := false
+// Both delivery and withdrawal remove individual expired field observations.
+func (c *candidate) stripFacts(expired func(string) bool) bool {
+	changed := false
 	c.facts = slices.DeleteFunc(c.facts, func(f *wiki.AttributeFact) bool {
 		if f == nil {
 			return true
 		}
-		if len(f.Evidence) > 0 && !slices.ContainsFunc(f.Evidence, w.inv.expired) {
-			return false
-		}
-		expired = true
-		f.Evidence = slices.DeleteFunc(f.Evidence, w.inv.expired)
+		n := len(f.Evidence)
+		f.Evidence = slices.DeleteFunc(f.Evidence, expired)
+		changed = changed || n == 0 || n != len(f.Evidence)
 		return len(f.Evidence) == 0
 	})
-	if !expired {
-		return
-	}
-	c.rebuildPendingFields()
+	return changed
 }
 
 func (c *candidate) rebuildPendingFields() {
 	c.page.Quality = "pending"
-	projection := &withdrawal{publicationPlan: &publicationPlan{}}
-	projection.rebuildFields(c)
+	new(publicationPlan).rebuildFields(c)
 }

@@ -16,29 +16,18 @@ func ProjectErrorReason(e *protogen.Enum, v *protogen.EnumValue) (ErrorReasonMod
 	if e.Desc.Parent() != e.Desc.ParentFile() || v.Desc.Number() == 0 || strings.HasSuffix(name, "_UNSPECIFIED") {
 		return ErrorReasonModel{}, false
 	}
-	options, metadata := sfopts.EffectiveErrorOptions(v.Desc)
-	status, official := sfopts.OfficialErrorStatus(e.Desc, v.Desc)
-	if !official && !metadata {
+	status, ok := sfopts.EffectiveErrorStatus(e.Desc, v.Desc)
+	if !ok {
 		return ErrorReasonModel{}, false
 	}
-	if !official {
-		status = options.GetHttpStatus()
-		if status < 400 || status >= 600 {
-			status = LegacyErrorStatus(name, string(v.Comments.Leading))
-		}
-	}
-	contract, _ := sfopts.GetErrorContractOptions(v.Desc)
+	_, official := sfopts.OfficialErrorStatus(e.Desc, v.Desc)
+	options, _ := sfopts.GetErrorContractOptions(v.Desc)
 	return ErrorReasonModel{
 		RawName: name, HelperFunc: "Error" + KratosReasonName(name),
 		HTTPStatus: status, GRPCCode: uint32(httpstatus.ToGRPCCode(int(status))),
-		FaultClass: int32(contract.GetFaultClass()), Official: official, Message: options.GetMessage(),
+		FaultClass: int32(options.GetFaultClass()), Official: official, Message: options.GetMessage(),
 		Retryable: options.GetRetryable(), I18nKey: options.GetI18NKey(),
 	}, true
-}
-
-// LegacyErrorStatus retains the fallback used by code-generation templates.
-func LegacyErrorStatus(reason, comment string) uint32 {
-	return sfopts.LegacyErrorStatus(reason, comment)
 }
 
 // KratosReasonName follows case2Camel, which title-cases each word without

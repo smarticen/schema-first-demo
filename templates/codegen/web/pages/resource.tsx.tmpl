@@ -20,7 +20,7 @@ type Relations = never{{range .Fields}}{{if and .Reference (not .OutputOnly)}} |
 type Scope = { {{if .Scope}}scope: string{{end}} };
 const columns: Column<Key>[] = [
 {{- range .Fields}}{{if ne .Kind "custom"}}
-  { key: {{quote .Prop}}, descriptor: schema.field.{{.Prop}}, label: {{quote .Label}}, kind: {{quote .Kind}}{{if .Required}}, required: true{{end}}{{if .Immutable}}, immutable: true{{end}}{{if .OutputOnly}}, output: true{{end}}{{if .Multiline}}, multiline: true{{end}}{{if .Repeated}}, multiple: true{{end}}{{if .MinLength}}, min: {{.MinLength}}{{end}}{{if .MaxLength}}, max: {{.MaxLength}}{{end}} },
+  { key: {{quote .Prop}}, descriptor: schema.field.{{.Prop}}, label: {{quote .Label}}, kind: {{quote .Kind}}{{if .Required}}, required: true{{end}}{{if .PresenceOnly}}, presenceOnly: true{{end}}{{if .Immutable}}, immutable: true{{end}}{{if .OutputOnly}}, output: true{{end}}{{if .Multiline}}, multiline: true{{end}}{{if .Repeated}}, multiple: true{{end}}{{if .HasMinLength}}, min: {{.MinLength}}{{end}}{{if .HasMaxLength}}, max: {{.MaxLength}}{{end}} },
 {{- end}}{{end}}
 ];
 const editable = columns.filter((f): f is Column<Editable> => !f.output);

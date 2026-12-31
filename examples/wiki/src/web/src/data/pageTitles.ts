@@ -12,12 +12,18 @@ export function keyBatches(keys: readonly string[]) {
   return batches;
 }
 
-export function usePageTitleLookup(spaceId: string, keys: readonly string[]) {
+export function usePageTitleLookup(
+  spaceId: string,
+  keys: readonly string[],
+  { poll = true } = {},
+) {
   const batches = keyBatches(keys);
   const results = useLookups(
     browseDirectory,
     batches.map((pageKeys) => ({ spaceId, pageKeys })),
-    { ...pollingRead, enabled: !!spaceId, refetchOnWindowFocus: "always" },
+    poll
+      ? { ...pollingRead, enabled: !!spaceId, refetchOnWindowFocus: "always" }
+      : { enabled: !!spaceId },
   );
   const pages = new Map<string, PageListing>();
   for (const [index, result] of results.entries()) {
@@ -32,6 +38,7 @@ export function usePageTitleLookup(spaceId: string, keys: readonly string[]) {
     pages,
     pending: results.some((result) => result.isPending),
     failed: results.some((result) => result.isError),
+    refetch: () => results.forEach((result) => void result.refetch()),
   };
 }
 

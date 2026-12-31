@@ -4,23 +4,35 @@ import (
 	"testing"
 
 	"example.com/wiki/gen/wikirules"
+	gen "example.com/wiki/internal/biz"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 func TestGeneratedWikiRulesAuthAndVocabularies(t *testing.T) {
+	checkWikiRPCVisibility(t)
+	checkAgentReadPermissions(t)
+	checkIDScopes(t)
+	checkWikiVocabularies(t)
+}
+
+func checkWikiRPCVisibility(t *testing.T) {
 	for _, pub := range []string{"ListDevLetters", "RegisterAccount", "LoginAccount", "ForgotPassword", "ResetPassword"} {
-		if method, public := wikirules.RequestMethod("space.v1." + pub + "Request"); !public || method != pub {
+		if op, ok := gen.LookupRPC(t.Context(), protoreflect.FullName("space.v1."+pub+"Request")); !ok || !op.Public || op.Method != pub {
 			t.Errorf("expected %s to be public", pub)
 		}
 	}
 	for _, priv := range []string{"space.v1.CreateSpaceRequest", "space.v1.ManageMemberRequest", "wiki.v1.WriteCaseRequest", "wiki.v1.SyncDocumentRequest"} {
-		if method, public := wikirules.RequestMethod(priv); method == "" || public {
+		if op, ok := gen.LookupRPC(t.Context(), protoreflect.FullName(priv)); !ok || op.Public {
 			t.Errorf("expected a private RPC for %s", priv)
 		}
 	}
 
-	if method, public := wikirules.RequestMethod("unexpected.v1.LoginAccountRequest"); method != "" || public {
+	if _, ok := gen.LookupRPC(t.Context(), "unexpected.v1.LoginAccountRequest"); ok {
 		t.Fatal("a matching short name must not grant access")
 	}
+}
+
+func checkAgentReadPermissions(t *testing.T) {
 	wantAgent := map[string]string{
 		"GetWikiPage":       "wiki:read",
 		"ListWikiPages":     "wiki:read",
@@ -42,7 +54,9 @@ func TestGeneratedWikiRulesAuthAndVocabularies(t *testing.T) {
 			t.Errorf("AgentReadPermission(%q) unexpectedly allowed %q", denied, perm)
 		}
 	}
+}
 
+func checkIDScopes(t *testing.T) {
 	wantScope := map[string]string{
 		"GetSpace":          "space",
 		"DeleteSpace":       "space",
@@ -57,17 +71,26 @@ func TestGeneratedWikiRulesAuthAndVocabularies(t *testing.T) {
 		"GetPageGraph":      "wiki_page",
 	}
 	for method, want := range wantScope {
-		got, ok := idScopeKind(method)
+		pkg := map[string]string{"space": "space", "source": "source", "meta_schema": "metaschema", "wiki_page": "wiki"}[want]
+		op, known := gen.LookupRPC(t.Context(), protoreflect.FullName(pkg+".v1."+method+"Request"))
+		if !known {
+			t.Fatalf("missing operation %s", method)
+		}
+		got, ok := idScopeKind(op)
 		if !ok || got != want {
 			t.Errorf("idScopeKind(%q) = (%q, %v), want (%q, true)", method, got, ok, want)
 		}
 	}
 
 	for _, method := range []string{"SyncDocument", "WriteCase", "UnknownRPC"} {
-		if kind, ok := idScopeKind(method); ok {
+		op, _ := gen.LookupRPC(t.Context(), protoreflect.FullName("wiki.v1."+method+"Request"))
+		if kind, ok := idScopeKind(op); ok {
 			t.Errorf("%s must not resolve by ID as %s", method, kind)
 		}
 	}
+}
+
+func checkWikiVocabularies(t *testing.T) {
 	for _, scope := range []string{"wiki:read", "retrieval:read", "case:create", "case:review", "unknown"} {
 		if (wikirules.ScopeKind(scope) == "read") != (scope == "wiki:read" || scope == "retrieval:read") {
 			t.Errorf("unexpected read access for %q", scope)

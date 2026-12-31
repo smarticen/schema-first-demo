@@ -12,6 +12,7 @@ import (
 	gen "example.com/wiki/internal/biz"
 	source "example.com/wiki/internal/biz/contracts/source"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
+	"github.com/samber/lo"
 )
 
 // Evaluate the same plan for preview and execution. The latter regenerates
@@ -25,40 +26,36 @@ type withdrawal struct {
 	counts   map[string]int32
 }
 
-func (work *Workspace) PreviewWithdrawal(ctx context.Context, req *source.PreviewWithdrawalRequest) (*source.PreviewWithdrawalResponse, error) {
-	out := &source.PreviewWithdrawalResponse{}
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		s, err := work.sourceForRead(ctx, uuidFrom(req.SourceId))
-		if err != nil || s.SpaceId != req.SpaceId {
-			return gen.ErrSourceNotFound
+func (work *Workspace) ApplyPreviewWithdrawal(ctx context.Context, req *source.PreviewWithdrawalRequest, out *source.PreviewWithdrawalResponse) error {
+	s, err := work.sourceForRead(ctx, uuidFrom(req.SourceId))
+	if err != nil || s.SpaceId != req.SpaceId {
+		return gen.ErrSourceNotFound
+	}
+	docs, err := work.family(ctx, s)
+	if err != nil {
+		return err
+	}
+	w, err := work.retraction(ctx, s, docs)
+	if err != nil {
+		return err
+	}
+	hidden, err := work.suspendedPages(ctx, s.SpaceId)
+	if err != nil {
+		return err
+	}
+	w.visibleImpact(out, hidden)
+	for _, doc := range docs {
+		if w.blocked[doc.ID.String()] {
+			continue
 		}
-		docs, err := work.family(ctx, s)
+		count, err := queryCount(work.store.Q(ctx).WithdrawMedia(ctx, doc.ID.String()))
+		out.Media, err = queryCount(int64(out.Media)+int64(count), err)
 		if err != nil {
 			return err
 		}
-		w, err := work.retraction(ctx, s, docs)
-		if err != nil {
-			return err
-		}
-		hidden, err := work.suspendedPages(ctx, s.SpaceId)
-		if err != nil {
-			return err
-		}
-		w.visibleImpact(out, hidden)
-		for _, doc := range docs {
-			if w.blocked[doc.ID.String()] {
-				continue
-			}
-			count, err := work.store.Q(ctx).WithdrawMedia(ctx, doc.ID.String())
-			if err != nil {
-				return err
-			}
-			out.Media += int32(count)
-			out.Documents++
-		}
-		return nil
-	})
-	return out, err
+		out.Documents++
+	}
+	return nil
 }
 
 // The private plan still revokes every member. Show only pages that have
@@ -140,32 +137,21 @@ func (work *Workspace) AfterDeleteSource(ctx context.Context, _ uuid.UUID) error
 	if err := work.retireDocumentMeta(ctx, pending.source); err != nil {
 		return err
 	}
-	if err := pending.plan.apply(ctx, work); err != nil {
-		return err
-	}
-	return work.store.Log(ctx, pending.plan.space, User(ctx).Email, "source.withdraw", pending.plan.id)
+	return pending.plan.withdraw(ctx, work)
 }
 
 func (work *Workspace) family(ctx context.Context, s *gen.Source) ([]*gen.Source, error) {
 	if !isRoot(s) {
 		return []*gen.Source{s}, nil
 	}
-	items, err := work.connectorItems(ctx, s.ID.String())
+	r := importRun{work: work, root: s, id: s.ID.String()}
+	items, err := work.activeConnectorItems(ctx, r.id)
 	if err != nil {
 		return nil, err
 	}
-	var docs []*gen.Source
-	for _, item := range items {
-		if item.State != "active" {
-			continue
-		}
-		doc, err := work.sources.GetSource(ctx, uuidFrom(item.SourceId))
-		if err != nil || doc.SpaceId != s.SpaceId || doc.Config["@parent"] != s.ID.String() {
-			return nil, gen.ErrSourceNotFound
-		}
-		docs = append(docs, doc)
-	}
-	return docs, nil
+	return lo.MapErr(items, func(item *source.ConnectorItem, _ int) (*gen.Source, error) {
+		return r.owned(ctx, item)
+	})
 }
 func (work *Workspace) withdraw(ctx context.Context, s *gen.Source) error {
 	if err := work.withdrawFamily(ctx, s); err != nil || !isRoot(s) {
@@ -187,13 +173,6 @@ func (work *Workspace) withdrawFamily(ctx context.Context, s *gen.Source) error 
 	}
 	return ops.SpaceID(s.SpaceId).WithdrawObligations(ctx, work.store.Q(ctx), s.ID.String())
 }
-func (work *Workspace) hideDocument(ctx context.Context, s *gen.Source) error {
-	if err := work.sources.DeleteSource(ctx, s.ID); err != nil {
-		return err
-	}
-	return work.retireDocumentMeta(ctx, s)
-}
-
 func (work *Workspace) retireDocumentMeta(ctx context.Context, s *gen.Source) error {
 	space, id := s.SpaceId, s.ID.String()
 	if err := work.store.Q(ctx).RetireMirror(ctx, id); err != nil {
@@ -202,7 +181,7 @@ func (work *Workspace) retireDocumentMeta(ctx context.Context, s *gen.Source) er
 	if err := ops.SpaceID(space).WithdrawObligations(ctx, work.store.Q(ctx), id); err != nil {
 		return err
 	}
-	return ops.SpaceID(space).SourceID(id).DeleteIssues(ctx, work.store.Q(ctx), textParam(id))
+	return ops.SpaceID(space).DeleteIssues(ctx, work.store.Q(ctx), id)
 }
 func (work *Workspace) withdrawGroup(ctx context.Context, s *gen.Source, docs []*gen.Source) error {
 	if len(docs) == 0 {
@@ -213,11 +192,18 @@ func (work *Workspace) withdrawGroup(ctx context.Context, s *gen.Source, docs []
 		return err
 	}
 	for _, doc := range docs {
-		if err = work.hideDocument(ctx, doc); err != nil {
+		if err = work.sources.DeleteSource(ctx, doc.ID); err != nil {
+			return err
+		}
+		if err = work.retireDocumentMeta(ctx, doc); err != nil {
 			return err
 		}
 	}
-	if err = w.apply(ctx, work); err != nil {
+	return w.withdraw(ctx, work)
+}
+
+func (w *withdrawal) withdraw(ctx context.Context, work *Workspace) error {
+	if err := w.apply(ctx, work); err != nil {
 		return err
 	}
 	return work.store.Log(ctx, w.space, User(ctx).Email, "source.withdraw", w.id)
@@ -254,13 +240,8 @@ func (work *Workspace) planWithdrawal(ctx context.Context, space, cause string, 
 	}
 	p.schema = &evolution{published: types, queued: types, ledger: history}
 	for key, page := range p.old {
-		if err = w.preparePage(key, page); err != nil {
+		if err = w.preparePage(ctx, work, key, page); err != nil {
 			return nil, err
-		}
-		if c := w.current[key]; c != nil && w.affected[key] && len(c.entries) > 0 {
-			if err = w.recoverTitle(ctx, work, c); err != nil {
-				return nil, err
-			}
 		}
 	}
 	w.prune()
@@ -299,7 +280,7 @@ func (w *withdrawal) referencesLost(e *entry) bool {
 	})
 }
 
-func (w *withdrawal) preparePage(key string, old *gen.WikiPage) error {
+func (w *withdrawal) preparePage(ctx context.Context, work *Workspace, key string, old *gen.WikiPage) error {
 	copy := *old
 	c := &candidate{previous: old, page: &copy, schema: w.archivedSchema(old)}
 	if err := c.decodePrior(); err != nil {
@@ -324,22 +305,19 @@ func (w *withdrawal) preparePage(key string, old *gen.WikiPage) error {
 		}
 		return !remainingSupport(e, w.belongs)
 	})
-	c.facts = slices.DeleteFunc(c.facts, func(f *wiki.AttributeFact) bool {
-		f.Evidence = slices.DeleteFunc(f.Evidence, w.belongs)
-		return len(f.Evidence) == 0
-	})
+	c.stripFacts(w.belongs)
 	w.rebuildFields(c)
-	return nil
+	if len(c.entries) == 0 {
+		return nil
+	}
+	return w.recoverTitle(ctx, work, c)
 }
 
 // A display title can itself be a fact supplied by a withdrawn record.
 // Recover it from a remaining occurrence of this exact identity.
 func (w *withdrawal) recoverTitle(ctx context.Context, work *Workspace, c *candidate) error {
-	var refs []string
-	for _, e := range c.entries {
-		refs = append(refs, e.Evidence...)
-	}
-	if len(refs) > 0 && !slices.ContainsFunc(refs, func(ref string) bool { return !w.held(ref) }) {
+	refs := lo.FlatMap(c.entries, func(e *entry, _ int) []string { return e.Evidence })
+	if len(refs) > 0 && lo.EveryBy(refs, w.held) {
 		// Keep the topic identity through a temporary hold, without persisting
 		// a name derived from the withdrawn source.
 		c.page.Title, c.page.Quality = "原件权限待核对", "pending"
@@ -384,16 +362,11 @@ func remainingSupport(e *entry, lost func(string) bool) bool {
 	e.Support = slices.DeleteFunc(e.Support, func(g *wiki.EvidenceGroup) bool {
 		return g == nil || len(g.Required) == 0 || slices.ContainsFunc(g.Required, lost)
 	})
-	e.Evidence = nil
-	for _, g := range e.Support {
-		for _, ref := range g.Required {
-			e.Evidence = uniqueAppend(e.Evidence, ref)
-		}
-	}
-	e.MediaRefs = slices.DeleteFunc(e.MediaRefs, func(ref string) bool { return !slices.Contains(e.Evidence, mediaEvidence(ref)) })
+	e.Evidence = lo.Uniq(lo.FlatMap(e.Support, func(g *wiki.EvidenceGroup, _ int) []string { return g.Required }))
+	retainMedia(e)
 	if e.SourceIdentity != "" {
 		pointer, _, _ := strings.Cut(e.SourceIdentity, "/")
-		id, _, _ := strings.Cut(pointer, "#")
+		id := versionKey(pointer)
 		if !slices.ContainsFunc(e.Evidence, func(ref string) bool { return strings.HasPrefix(ref, id+"@") }) {
 			e.SourceIdentity = ""
 		}
@@ -401,28 +374,24 @@ func remainingSupport(e *entry, lost func(string) bool) bool {
 	e.Quality, e.ReviewNote = "quoted", ""
 	return len(e.Evidence) > 0
 }
-func (w *withdrawal) rebuildFields(c *candidate) {
+func (p *publicationPlan) rebuildFields(c *candidate) {
 	// Replay exactly the surviving observations using the compiler's merge
 	// rules. A comparison policy is evidence too, never sticky page state.
 	c.page.Attributes = map[string]string{}
-	c.page.Comparisons = map[string]string{}
+	c.page.Comparisons = lo.FilterSliceToMap(c.facts, func(f *wiki.AttributeFact) (string, string, bool) {
+		return f.Key, f.Comparison, f.Comparison != ""
+	})
 	if c.page.Quality != "pending" {
 		c.page.Quality = "current"
 	}
 	remaining := c.facts
-	for _, fact := range remaining {
-		if fact.Comparison != "" {
-			c.page.Comparisons[fact.Key] = fact.Comparison
-		}
-	}
 	c.facts = nil
 	for _, fact := range remaining {
 		if propertyByKey(c.schema, fact.Key) == nil {
 			continue
 		}
-		id, cursor, _ := splitRef(fact.Evidence[0])
-		w.mergeAttributes(c, Snapshot{ID: id, Cursor: cursor}, map[string]string{fact.Key: fact.Value}, map[string]string{fact.Key: fact.Evidence[0]})
-		c.facts = append(c.facts, fact)
+		id, _, _ := splitRef(fact.Evidence[0])
+		p.mergeFact(c, id, fact)
 	}
 	c.page.AttributeFacts = definitionJSON(c.facts)
 }
@@ -430,32 +399,27 @@ func (w *withdrawal) rebuildFields(c *candidate) {
 // Monotone pruning on a finite graph. A surviving alternative relation
 // satisfies a multi-target dependency. Informational links are rewritten later.
 func (w *withdrawal) prune() {
-	for {
-		n := len(w.current)
-		for key, c := range w.current {
-			if !w.supported(c) {
-				w.affected[key] = true
-				delete(w.current, key)
+	for before := -1; before != len(w.current); {
+		before = len(w.current)
+		maps.DeleteFunc(w.current, func(key string, c *candidate) bool {
+			if w.supported(c) {
+				return false
 			}
-		}
-		if n == len(w.current) {
-			break
-		}
+			w.affected[key] = true
+			return true
+		})
 	}
 	w.adjudicate()
 	for key, c := range w.current {
-		if c.page.Quality != c.previous.Quality || !sameEntries(definitionJSON(c.entries), c.previous.Entries) {
-			w.affected[key] = true
-		}
-		for _, e := range c.entries {
-			rewritten, err := w.links(e.Text)
+		changed := c.page.Quality != c.previous.Quality || !sameEntries(definitionJSON(c.entries), c.previous.Entries)
+		if c.rewriteEntries(func(text string) string {
+			rewritten, err := w.links(text)
 			if err != nil {
-				rewritten = internalLink.ReplaceAllString(e.Text, "$2")
+				return internalLink.ReplaceAllString(text, "$2")
 			}
-			if rewritten != e.Text {
-				w.affected[key] = true
-				e.Text = rewritten
-			}
+			return rewritten
+		}) || changed {
+			w.affected[key] = true
 		}
 	}
 }
@@ -540,13 +504,8 @@ func (w *withdrawal) updatePage(ctx context.Context, work *Workspace, key string
 		}
 		e.ReviewNote = ""
 	}
-	for _, issue := range w.issues {
-		if issue.PageKey != key {
-			continue
-		}
-		if err := storeIssue(ctx, work.store, w.space, issue); err != nil {
-			return err
-		}
+	if err := w.writeIssues(ctx, work.store, key); err != nil {
+		return err
 	}
 	if err := c.order(); err != nil {
 		return err

@@ -1,3 +1,6 @@
+import { ui } from "@gen/pages/actions";
+import { wikiLabels } from "../data/summary";
+import { trustedIllustration } from "../data/liveIllustration";
 import { propertyControl } from "@gen/wiki/rules";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
@@ -45,7 +48,26 @@ import { AttributeDisplay, Quality } from "./Directory";
 
 type Reading = WorkspaceProps & { page: WikiPage };
 type Resolved = Reading & { titles: ReturnType<typeof usePageTitles> };
-import { trustedIllustration as illustrations } from "../data/liveIllustration";
+type PageContent = {
+  original?: LibraryItem;
+  schema?: MetaSchema;
+  props: Resolved;
+};
+function internalLink(key: string, space: string, children: React.ReactNode) {
+  return (
+    <Link
+      className="internal-link"
+      key={key}
+      to={pageLink("WikiPage", key, space)}
+    >
+      {children}
+    </Link>
+  );
+}
+function trusted(src: unknown): src is string {
+  return typeof src === "string" && trustedIllustration.test(src);
+}
+
 export function RichText({
   text,
   spaceId,
@@ -58,33 +80,21 @@ export function RichText({
   const headings = useMemo(() => markdownHeadings(entryId), [entryId]);
   // Resolve internal links in this space. Only the seeded illustrations are
   // static. Embedded evidence is rendered separately through the media API.
-  const body = text.replace(
-    /\[\[wiki:([^|\]\n]+)\|([^\]\n]+)\]\]/g,
-    (_, key: string, label: string) =>
-      "[" +
-      label.replace(/[[\\]/g, "\\$&") +
-      "]( #page-" +
-      encodeURIComponent(key) +
-      " )",
-  );
+  const body = wikiLabels(text, (label, key) => {
+    const title = label.replace(/[[\\]/g, "\\$&");
+    return "[" + title + "]( #page-" + encodeURIComponent(key) + " )";
+  });
   return (
     <Markdown
       remarkPlugins={[remarkGfm]}
       components={{
         ...headings,
         p: ({ node, children }) => {
-          const child =
-            node?.children.length === 1 ? node.children[0] : undefined;
-          const photo =
-            child?.type === "element" && child.tagName === "img"
-              ? child.properties
-              : undefined;
-          const caption =
-            typeof photo?.src === "string" &&
-            illustrations.test(photo.src) &&
-            typeof photo.alt === "string"
-              ? photo.alt
-              : "";
+          const child = node?.children.length === 1 && node.children[0];
+          if (!child || child.type !== "element" || child.tagName !== "img")
+            return <p>{children}</p>;
+          const { src, alt } = child.properties;
+          const caption = trusted(src) && typeof alt === "string" && alt;
           return (
             <p>
               {children}
@@ -97,7 +107,7 @@ export function RichText({
           );
         },
         img: ({ src, alt }) =>
-          typeof src === "string" && illustrations.test(src) ? (
+          trusted(src) ? (
             <img className="illustration" src={src} alt={alt || ""} />
           ) : (
             <>{alt}</>
@@ -105,18 +115,8 @@ export function RichText({
         a: ({ href, children }) => {
           if (href?.startsWith("#page-")) {
             try {
-              return (
-                <Link
-                  className="internal-link"
-                  to={pageLink(
-                    "WikiPage",
-                    decodeURIComponent(href.slice(6)),
-                    spaceId,
-                  )}
-                >
-                  {children}
-                </Link>
-              );
+              const key = decodeURIComponent(href.slice(6));
+              return internalLink(key, spaceId, children);
             } catch {
               return <>{children}</>;
             }
@@ -168,7 +168,7 @@ function Review({
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
-          className="popup review-form"
+          className="popup p-section-sm w-[294px]"
           sideOffset={6}
           collisionPadding={12}
         >
@@ -209,9 +209,7 @@ function Review({
               required
               maxLength={1000}
             />
-            <button className="btn btn-primary" disabled={review.isPending}>
-              提交反馈
-            </button>
+            {ui.primary("提交反馈", "submit", { disabled: review.isPending })}
           </form>
         </Popover.Content>
       </Popover.Portal>
@@ -221,15 +219,7 @@ function Review({
 function relationTitle({ titles }: Resolved, key: string) {
   return ownerCaption(titles.get(key), titles.values());
 }
-function PageProperties({
-  schema,
-  props,
-  original,
-}: {
-  original?: LibraryItem;
-  schema?: MetaSchema;
-  props: Resolved;
-}) {
+function PageProperties({ schema, props, original }: PageContent) {
   const { page, open, space } = props;
   return (
     <div className="page-metadata" role="group" aria-label="页面属性">
@@ -251,13 +241,7 @@ function PageProperties({
             {propertyControl(f.valueType) === "relation" ? (
               attributeValues(value).map((key) =>
                 props.titles.get(key)?.schemaId === f.targetType ? (
-                  <Link
-                    key={key}
-                    className="internal-link"
-                    to={pageLink("WikiPage", key, space.id)}
-                  >
-                    {relationTitle(props, key)}
-                  </Link>
+                  internalLink(key, space.id, relationTitle(props, key))
                 ) : (
                   <span key={key}>对象待核对</span>
                 ),
@@ -289,15 +273,13 @@ export function Statement({
   citations,
   original,
   preview,
-}: {
+}: PageContent & {
   preview?: { rule: string; index: number };
-  original?: LibraryItem;
   entry: KnowledgeEntry;
-  schema?: MetaSchema;
-  props: Resolved;
   citations: Map<string, number>;
 }) {
   const { info, open, notify, page } = props;
+  const show = (docs: string[]) => () => open({ kind: "来源", docs });
   const fields =
     schema?.properties.filter(
       (p) => p.applicability && propertyControl(p.valueType) !== "relation",
@@ -324,17 +306,15 @@ export function Statement({
         .join(" · "),
     )
     .filter(Boolean);
-  const rules = Array.from(
-    new Set(entry.scopes.flatMap((row) => row.contextEvidence)),
-  );
+  const rules = [
+    ...new Set(entry.scopes.flatMap((row) => row.contextEvidence)),
+  ];
   return (
     <section className="statement" id={"statement-" + entry.id}>
-      {step > 0 ? (
-        <span className="step">{step}.</span>
-      ) : mode === "items" ? (
-        <span className="step">•</span>
-      ) : null}
-      <div className="statement-content">
+      {(step > 0 || mode === "items") && (
+        <span className="step">{step > 0 ? step + "." : "•"}</span>
+      )}
+      <div className="flex-fill">
         {scope.length > 0 && (
           <div className="scopes">
             {scope.map((text, i) => (
@@ -342,23 +322,13 @@ export function Statement({
             ))}
           </div>
         )}
-        {rules.length > 0 && (
-          <button
-            className="plain-action muted"
-            onClick={() => open({ kind: "来源", docs: rules })}
-          >
-            <Quote size={12} />
-            适用条件的依据
-          </button>
-        )}
+        {rules.length > 0 &&
+          ui.muted("适用条件的依据", show(rules), { icon: Quote, size: 12 })}
         <div className="prose">
           {isSourceBlock(entry.text) ? (
-            <button
-              className="plain-action muted"
-              onClick={() => open({ kind: "来源", docs: entry.evidence })}
-            >
-              <FileText size={15} /> 查看结构化声明原文
-            </button>
+            ui.muted("查看结构化声明原文", show(entry.evidence), {
+              icon: FileText,
+            })
           ) : (
             <RichText text={entry.text} spaceId={info.id} entryId={entry.id} />
           )}
@@ -366,7 +336,7 @@ export function Statement({
             {entry.evidence.map((ref) => (
               <button
                 key={ref}
-                onClick={() => open({ kind: "来源", docs: [ref] })}
+                onClick={show([ref])}
                 aria-label={"打开引用 " + citations.get(ref)}
               >
                 [{citations.get(ref)}]
@@ -385,29 +355,27 @@ export function Statement({
             <Asset
               key={item}
               {...{ item, info, notify }}
-              onSource={() => open({ kind: "来源", docs: [evidence] })}
+              onSource={show([evidence])}
             />
           ) : null;
         })}
         {(entry.quality !== "quoted" || entry.reviewNote) && (
-          <div className="bar statement-note">
+          <div className="bar justify-start mt-chip quiet-detail">
             <Quality status={entry.quality} />
             <span>{entry.reviewNote}</span>
           </div>
         )}
         {(entry.support.length > 1 ||
           entry.support.some((g) => g.required.length > 1)) && (
-          <details className="proofs">
+          <details className="text-detail mt-control">
             <summary>{entry.support.length} 组原文依据</summary>
-            {entry.support.map((g, i) => (
-              <button
-                className="plain-action"
-                key={i}
-                onClick={() => open({ kind: "来源", docs: g.required })}
-              >
-                第 {i + 1} 组 · 需同时满足 {g.required.length} 处引用
-              </button>
-            ))}
+            {entry.support.map((g, i) =>
+              ui.plain(
+                `第 ${i + 1} 组 · 需同时满足 ${g.required.length} 处引用`,
+                show(g.required),
+                { key: i },
+              ),
+            )}
           </details>
         )}
       </div>
@@ -415,14 +383,15 @@ export function Statement({
   );
 }
 function Referencing({
-  spaceId,
   target,
+  spaceId,
   outgoing = false,
 }: {
-  spaceId: string;
   target: string;
+  spaceId: string;
   outgoing?: boolean;
 }) {
+  const label = outgoing ? "相关页面" : "反向引用";
   const result = useQuery(
     browseDirectory,
     {
@@ -437,8 +406,8 @@ function Referencing({
   if (!data?.total) return null;
   const link = (outgoing ? "from:" : "") + target;
   return (
-    <section aria-label={outgoing ? "相关页面" : "反向引用"}>
-      <h2>{outgoing ? "相关页面" : "反向引用"}</h2>
+    <section aria-label={label}>
+      <h2>{label}</h2>
       {data.groups.map((group) => (
         <div className="incoming" key={group.schemaId}>
           <h3>
@@ -509,14 +478,10 @@ export function Reader(input: Reading) {
       {issues.map((issue, i) => (
         <div key={i} className="notice">
           {issue.detail}
-          {!!issue.evidence.length && (
-            <button
-              className="text-link"
-              onClick={() => open({ kind: "来源", docs: issue.evidence })}
-            >
-              查看依据
-            </button>
-          )}
+          {!!issue.evidence.length &&
+            ui.link("查看依据", () =>
+              open({ kind: "来源", docs: issue.evidence }),
+            )}
         </div>
       ))}
       <ReaderSections page={page} notify={input.notify}>

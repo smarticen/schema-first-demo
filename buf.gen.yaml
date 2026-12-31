@@ -2,7 +2,6 @@ version: v2
 inputs:
   - directory: proto
     paths:
-      - proto/sf/v1/options.proto
       - proto/sf/arch/v2/arch.proto
       - proto/errors/errors.proto
 plugins:

@@ -24,15 +24,9 @@ type pageChange struct{ hidden, denied bool }
 type pageChanges map[string]pageChange
 
 func deliveryChanges(ctx context.Context, db gen.Statements, space string) (pageChanges, error) {
-	changes := pageChanges{}
-	err := readRows(db.Q(ctx).DeliveryChanges(ctx, space)).each(func(record queries.DeliveryChangesRow) error {
-		var key string
-		var hidden, denied bool
-		key, hidden, denied = record.PageKey, record.Suspended, record.Affected
-		changes[key] = pageChange{hidden, hidden && denied}
-		return nil
+	return queryMap(readRows(db.Q(ctx).DeliveryChanges(ctx, space)), func(r queries.DeliveryChangesRow) (string, pageChange) {
+		return r.PageKey, pageChange{hidden: r.Suspended, denied: r.Suspended && r.Affected}
 	})
-	return changes, err
 }
 
 func (changes pageChanges) scrubLinks(text string) string {

@@ -11,10 +11,6 @@ import (
 // Bound both the response size and the number of fresh lineage checks.
 const reviewPageSize = 6
 
-func (work *Workspace) inboxPage(ctx context.Context, space, after string) ([]string, error) {
-	return ops.SpaceID(space).ID(after).PendingCases(ctx, work.store.Q(ctx), reviewPageSize+1)
-}
-
 func (work *Workspace) previewCase(ctx context.Context, space, id string) (*wiki.CaseReview, error) {
 	p, err := work.pendingCase(ctx, space, id)
 	if err != nil {
@@ -28,48 +24,40 @@ func (work *Workspace) previewCase(ctx context.Context, space, id string) (*wiki
 		item.Stale = true
 		return item, ctx.Err()
 	}
-	item.Proposal, item.Agent, item.Folder = a.req, a.grant.label, a.folder
+	item.Proposal, item.Agent, item.Folder = a.req, a.grant.Label, a.folder
 	return item, nil
 }
 
-func (work *Workspace) ListCaseReviews(ctx context.Context, req *wiki.ListCaseReviewsRequest) (*wiki.ListCaseReviewsResponse, error) {
-	out := &wiki.ListCaseReviewsResponse{}
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.requireMemberPermission(ctx, req.SpaceId, "space:token"); err != nil {
-			return err
-		}
-		ids, err := work.inboxPage(ctx, req.SpaceId, req.AfterId)
+func (work *Workspace) ApplyListCaseReviews(ctx context.Context, req *wiki.ListCaseReviewsRequest, out *wiki.ListCaseReviewsResponse) error {
+	if err := work.requireMemberPermission(ctx, req.SpaceId, "space:token"); err != nil {
+		return err
+	}
+	ids, err := ops.SpaceID(req.SpaceId).ID(req.AfterId).PendingCases(ctx, work.store.Q(ctx), reviewPageSize+1)
+	if err != nil {
+		return err
+	}
+	if len(ids) > reviewPageSize {
+		ids = ids[:reviewPageSize]
+		out.NextId = ids[len(ids)-1]
+	}
+	g, _ := ctx.Value(grantKey{}).(grant)
+	for _, id := range ids {
+		item, err := work.previewCase(ctx, req.SpaceId, id)
 		if err != nil {
 			return err
 		}
-		if len(ids) > reviewPageSize {
-			ids = ids[:reviewPageSize]
-			out.NextId = ids[len(ids)-1]
+		if g.reviews != nil {
+			g.reviews[id] = digestJSON(item)
 		}
-		g, _ := ctx.Value(grantKey{}).(grant)
-		for _, id := range ids {
-			item, err := work.previewCase(ctx, req.SpaceId, id)
-			if err != nil {
-				return err
-			}
-			if g.reviews != nil {
-				g.reviews[id] = digest(string(definitionJSON(item)))
-			}
-			out.Items = append(out.Items, item)
-		}
-		return nil
-	})
-	return out, err
+		out.Items = append(out.Items, item)
+	}
+	return nil
 }
 
 // Room changes and folder grant revocation may occur without advancing
 // the publication counter. Re-evaluate exactly the records about to leave.
 func (work *Workspace) CheckInboxDelivery(ctx context.Context, _, _ protoreflect.Message) error {
-	g, _ := ctx.Value(grantKey{}).(grant)
-	if g.space == "" {
-		return nil
-	}
-	return work.store.InTx(ctx, func(ctx context.Context) error {
+	return work.withDeliveryGrant(ctx, func(ctx context.Context, g grant) error {
 		if g.reviews == nil {
 			return Denied()
 		}
@@ -78,7 +66,7 @@ func (work *Workspace) CheckInboxDelivery(ctx context.Context, _, _ protoreflect
 		}
 		for id, sent := range g.reviews {
 			now, err := work.previewCase(ctx, g.space, id)
-			if err != nil || digest(string(definitionJSON(now))) != sent {
+			if err != nil || digestJSON(now) != sent {
 				return Denied()
 			}
 		}

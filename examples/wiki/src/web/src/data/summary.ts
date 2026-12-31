@@ -1,5 +1,11 @@
-export function wikiLabels(text: string) {
-  return text.replace(/\[\[wiki:[^|\]\n]+\|([^\]\n]+)\]\]/g, "$1");
+export function wikiLabels(
+  text: string,
+  render: (label: string, key: string) => string = (label) => label,
+) {
+  return text.replace(
+    /\[\[wiki:([^|\]\n]+)\|([^\]\n]+)\]\]/g,
+    (_, key: string, label: string) => render(label, key),
+  );
 }
 
 // Remove headings and link destinations in prose. Do not strip individual

@@ -36,7 +36,8 @@ func Prepare(gen *protogen.Plugin, lang v2.TargetLanguage, db string) (*Plan, er
 	if lang == v2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT {
 		target = backend.TypeScript
 	}
-	if err := backend.Lookup(target).ValidateOperations(arch); err != nil {
+	ops, err := backend.Lookup(target).ProjectOperations(arch)
+	if err != nil {
 		return nil, err
 	}
 	resources, err := codegen.StarterResources(arch, lang)
@@ -55,10 +56,7 @@ func Prepare(gen *protogen.Plugin, lang v2.TargetLanguage, db string) (*Plan, er
 		Application: app, Services: PlanServices(gen.Request.GetProtoFile(), arch, lang),
 		gen: gen, node: lang == v2.TargetLanguage_TARGET_LANGUAGE_TYPESCRIPT, db: db,
 	}
-	plan.views, err = plan.bindViews()
-	if err != nil {
-		return nil, err
-	}
+	plan.views = plan.bindViews(ops)
 	plan.pages, err = plan.Pages()
 	if err != nil {
 		return nil, err

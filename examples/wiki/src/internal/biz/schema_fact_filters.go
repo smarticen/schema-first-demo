@@ -4,7 +4,9 @@ import (
 	"slices"
 	"strings"
 
-	"example.com/wiki/app/internal/criteria"
+	"github.com/samber/lo"
+
+	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
 )
 
 // Extra display filters do not identify a fact. After normalization and the
@@ -31,69 +33,48 @@ func (q *searchSet) supportedFactFilters(c *factCatalog, k factKey) bool {
 
 func (q *searchSet) supportedField(c *factCatalog, id string, f *property, want string) bool {
 	t := c.topics[id]
-	for _, row := range valueRows(t.attrs[f.Key]) {
+	return slices.ContainsFunc(valueRows(t.attrs[f.Key]), func(row attributeChoice) bool {
 		if !t.observedChoice(f.Key, row) {
-			continue
+			return false
 		}
 		if propertyControl(f) == "relation" {
-			if q.sameSubject(row.Value, want) && c.visibleReference(f, row.Value) {
-				return true
-			}
-			continue
+			return q.sameSubject(row.Value, want) && c.visibleReference(f, row.Value)
 		}
-		if !attributeMatches(packRows([]attributeChoice{row}), want) {
-			continue
-		}
-		if q.supportedChoice(c, id, f, row) {
-			return true
-		}
-	}
-	return false
+		return matchesChoices([]attributeChoice{row}, want) && q.supportedChoice(c, id, f, row)
+	})
 }
 
 // A relation or point and its selected value must occur together on one
 // still-current field. Renamed members can keep their original observation
 // only along the stable owner, set, branch and member checked on publication.
 func (t servingTopic) observedChoice(key string, row attributeChoice) bool {
-	for _, fact := range t.facts {
-		if fact == nil || fact.Key != key || len(fact.Evidence) == 0 {
-			continue
-		}
-		for _, original := range valueRows(fact.Value) {
-			if original == row || sameMember(original, row) {
-				return true
-			}
-		}
-	}
-	return false
+	return slices.ContainsFunc(t.facts, func(fact *wiki.AttributeFact) bool {
+		return fact != nil && fact.Key == key && len(fact.Evidence) > 0 &&
+			slices.ContainsFunc(valueRows(fact.Value), func(original attributeChoice) bool {
+				return original == row || sameMember(original, row)
+			})
+	})
 }
 
 func (c *factCatalog) visibleReference(f *property, key string) bool {
-	for id, t := range c.topics {
-		if t.key == key && t.schema == f.TargetType && !c.retired[id] {
-			return true
-		}
-	}
-	return false
+	_, found := lo.FindKeyBy(c.topics, func(id string, t servingTopic) bool {
+		return t.key == key && t.schema == f.TargetType && !c.retired[id]
+	})
+	return found
 }
 
 func (q *searchSet) supportedChoice(c *factCatalog, id string, f *property, row attributeChoice) bool {
+	if !validFilterValue(c.Catalog, f, row) {
+		return false
+	}
 	rel, key, dynamic := strings.Cut(f.RefRelationProp, ".")
 	if orderedProperty(f) {
-		if !validOrderedFilter(c.Catalog, f, row) {
-			return false
-		}
-		if f.OwnerRelation == "" {
+		rel = f.OwnerRelation
+		if rel == "" {
 			return id == row.Owner
 		}
-		rel = f.OwnerRelation
-	} else {
-		if row.Point != nil || !criteria.ValidLiteral(f, row.Value) {
-			return false
-		}
-		if !dynamic {
-			return row.Owner == ""
-		}
+	} else if !dynamic {
+		return row.Owner == ""
 	}
 	t := c.topics[id]
 	owner, ok := q.filterSubject(c, t, rel, row.Owner)
@@ -124,10 +105,6 @@ func (q *searchSet) filterSubject(c *factCatalog, t servingTopic, rel, requested
 }
 
 func (c *factCatalog) topicAtKey(key string) string {
-	for id, t := range c.topics {
-		if t.key == key && !c.retired[id] {
-			return id
-		}
-	}
-	return ""
+	id, _ := lo.FindKeyBy(c.topics, func(id string, t servingTopic) bool { return t.key == key && !c.retired[id] })
+	return id
 }

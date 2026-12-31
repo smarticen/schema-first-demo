@@ -2,12 +2,14 @@ package biz
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"example.com/wiki/api/space/v1/rbac"
 	"example.com/wiki/gen/wikirules"
+	gen "example.com/wiki/internal/biz"
 )
 
 func field(message protoreflect.Message, name string) string {
@@ -17,48 +19,39 @@ func field(message protoreflect.Message, name string) string {
 	}
 	return message.Get(descriptor).String()
 }
-func resolve(ctx context.Context, work *Workspace, method string, message protoreflect.Message) (string, error) {
-	if method == "RetryFailedItems" {
+
+func resolve(ctx context.Context, work *Workspace, op gen.RPCInfo, message protoreflect.Message) (string, error) {
+	if op.Method == "RetryFailedItems" {
 		return work.Scope(ctx, "run", field(message, "run_id"))
+	}
+	if op.CRUDRole == "create" || op.CRUDRole == "update" {
+		resource := message.Descriptor().Fields().ByName(protoreflect.Name(op.Resource))
+		if resource == nil || !message.Has(resource) {
+			return "", Denied()
+		}
+		item := message.Get(resource).Message()
+		if op.CRUDRole == "create" {
+			return field(item, "space_id"), nil
+		}
+		// An update cannot choose its own authorization scope.
+		return storedScope(ctx, work, op.Resource, field(item, "id"))
 	}
 	if id := field(message, "space_id"); id != "" {
 		return id, nil
 	}
-	for _, kind := range wikirules.ResourceFields {
-		if descriptor := message.Descriptor().Fields().ByName(protoreflect.Name(kind)); descriptor != nil {
-			item := message.Get(descriptor).Message()
-			if strings.HasPrefix(method, "Create") {
-				return field(item, "space_id"), nil
-			}
-			if kind == "space" {
-				return field(item, "id"), nil
-			}
-			return work.Scope(ctx, kind, field(item, "id"))
-		}
+	if kind, ok := idScopeKind(op); ok {
+		return storedScope(ctx, work, kind, field(message, "id"))
 	}
-	return resolveID(ctx, work, method, field(message, "id"))
+	return "", Denied()
 }
 
-// Only these operations accept an ID in place of an explicit space.
-func idScopeKind(method string) (string, bool) {
-	switch method {
-	case "DeleteSpace", "GetSpace":
-		return "space", true
-	case "DeleteSource", "GetSource", "SyncSource":
-		return "source", true
-	case "DeleteMetaSchema", "GetMetaSchema", "ComputeSchemaDiff":
-		return "meta_schema", true
-	case "GetPageGraph", "GetWikiPage", "DeleteWikiPage":
-		return "wiki_page", true
-	}
-	return "", false
+func idScopeKind(op gen.RPCInfo) (string, bool) {
+	byID := op.CRUDRole == "get" || op.CRUDRole == "delete" ||
+		slices.Contains([]string{"SyncSource", "ComputeSchemaDiff", "GetPageGraph"}, op.Method)
+	return op.Resource, byID && op.Resource != ""
 }
 
-func resolveID(ctx context.Context, work *Workspace, method, id string) (string, error) {
-	kind, ok := idScopeKind(method)
-	if !ok {
-		return "", Denied()
-	}
+func storedScope(ctx context.Context, work *Workspace, kind, id string) (string, error) {
 	if kind == "space" {
 		return id, nil
 	}
@@ -72,10 +65,24 @@ func (work *Workspace) requireMemberPermission(ctx context.Context, space, permi
 		return err
 	}
 	role, err := work.Role(ctx, space)
-	if err != nil || !rbac.HasPermission(role, permission) {
+	return requireAccess(err == nil && rbac.HasPermission(role, permission))
+}
+
+// An absent grant and a failed authorization lookup both fail closed.
+func requireAccess(allowed bool) error {
+	if !allowed {
 		return Denied()
 	}
 	return nil
+}
+
+// Discard the whole value if the final authorization check or commit fails.
+func discardOnError[T any](value T, err error) (T, error) {
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return value, nil
 }
 
 // Internal imports and provisioning also use the store without an HTTP
@@ -88,25 +95,25 @@ func (work *Workspace) checkRequestPermission(ctx context.Context, space, permis
 }
 
 func (work *Workspace) Authenticate(ctx context.Context, message protoreflect.Message, token, header string) (context.Context, error) {
-	method, public := wikirules.RequestMethod(string(message.Descriptor().FullName()))
-	if method == "" {
+	op, ok := gen.LookupRPC(ctx, message.Descriptor().FullName())
+	if !ok {
 		return nil, Denied()
 	}
-	if public {
+	if op.Public {
 		if header != "" {
 			return nil, Denied()
 		}
 		return ctx, nil
 	}
 	if header != "" {
-		return agentRequest(ctx, work, method, header, message)
+		return agentRequest(ctx, work, op, header, message)
 	}
 	actor, err := work.Session(ctx, token)
 	if err != nil {
 		return nil, err
 	}
 	ctx = WithUser(ctx, actor)
-	return authorize(ctx, work, method, message, digest(token))
+	return authorize(ctx, work, op, message, digest(token))
 }
 
 // A grant belongs to one request. The policy layer rechecks the RPC's own
@@ -121,6 +128,8 @@ type grant struct {
 	membership               int64
 	library                  map[string]bool
 	reviews                  map[string]string
+	caseTokenDigest          string
+	receipt                  *caseReceipt
 }
 
 func (work *Workspace) Principal(ctx context.Context) (string, []string, []string, []string, error) {
@@ -128,17 +137,18 @@ func (work *Workspace) Principal(ctx context.Context) (string, []string, []strin
 	if !ok || access.id == "" {
 		return "", nil, nil, nil, LoginRequired()
 	}
-	var roles, scopes []string
-	if access.role != "" {
-		roles = []string{access.role}
-	}
-	if access.space != "" {
-		scopes = []string{access.space}
-	}
-	return access.id, roles, access.permissions, scopes, nil
+	return access.id, claim(access.role), access.permissions, claim(access.space), nil
 }
 
-func authorize(ctx context.Context, work *Workspace, method string, message protoreflect.Message, session string) (context.Context, error) {
+func claim(value string) []string {
+	if value == "" {
+		return nil
+	}
+	return []string{value}
+}
+
+func authorize(ctx context.Context, work *Workspace, op gen.RPCInfo, message protoreflect.Message, session string) (context.Context, error) {
+	method := op.Method
 	id := User(ctx).principalID()
 	switch method {
 	case "LogoutAccount", "CurrentAccount", "ChangePassword", "CreateSpace", "ListSpaces", "MySpaces", "AcceptInvitation":
@@ -146,7 +156,7 @@ func authorize(ctx context.Context, work *Workspace, method string, message prot
 	case "DocumentStatus", "SyncDocument", "SaveCompleteDocument":
 		return work.authorizeRoom(ctx, session, field(message, "space_id"), field(message, "id"), method)
 	}
-	space, err := resolve(ctx, work, method, message)
+	space, err := resolve(ctx, work, op, message)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +188,8 @@ func (g *grant) trackDelivery(method string) {
 	}
 }
 
-func agentRequest(ctx context.Context, work *Workspace, method, header string, request protoreflect.Message) (context.Context, error) {
+func agentRequest(ctx context.Context, work *Workspace, op gen.RPCInfo, header string, request protoreflect.Message) (context.Context, error) {
+	method := op.Method
 	if method == "WriteCase" {
 		return work.authorizeCase(ctx, header, request)
 	}
@@ -186,7 +197,7 @@ func agentRequest(ctx context.Context, work *Workspace, method, header string, r
 	if !ok {
 		return nil, Denied()
 	}
-	space, err := resolve(ctx, work, method, request)
+	space, err := resolve(ctx, work, op, request)
 	if err != nil {
 		return nil, err
 	}

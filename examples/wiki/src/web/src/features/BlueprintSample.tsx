@@ -1,7 +1,7 @@
+import { groupByKey } from "../data/groupBy";
 import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { readPublishedPage } from "@gen/wiki/v1/wiki-WikiService_connectquery";
-import type { KnowledgeEntry } from "@gen/wiki/v1/wiki_pb";
 import type {
   ContentBlockDef,
   MetaSchema,
@@ -50,14 +50,11 @@ export function useBlueprintSample(
       ? read
       : undefined;
 
-  const entries = new Map<string, KnowledgeEntry[]>();
-  const subjects: string[] = [];
-  for (const entry of page?.entries ?? []) {
-    const list = entries.get(entry.blockKey) ?? [];
-    list.push(entry);
-    entries.set(entry.blockKey, list);
-    for (const row of entry.scopes) if (row.subject) subjects.push(row.subject);
-  }
+  const records = page?.entries ?? [];
+  const entries = groupByKey(records, (entry) => entry.blockKey);
+  const subjects = records.flatMap((entry) =>
+    entry.scopes.map((s) => s.subject).filter(Boolean),
+  );
   const titles = usePageTitles(info.id, subjects);
   const citations = new Map(
     [...new Set(page?.sourceRefs)].map((ref, i) => [ref, i + 1]),
@@ -67,7 +64,11 @@ export function useBlueprintSample(
     if (!page) return null;
     const rows = entries.get(block.key);
     if (!rows?.length)
-      return <p className="sample-empty">参考页中暂无此板块的内容</p>;
+      return (
+        <p className="m-compact text-quiet text-control">
+          参考页中暂无此板块的内容
+        </p>
+      );
     // Link by the stable block key even when the draft title or order changes.
     // Only presentation follows the draft. Evidence and scope stay published.
     const visible = fullPage ? rows : rows.slice(0, 3);

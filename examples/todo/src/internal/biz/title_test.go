@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	todov1 "example.com/todo/api/todo/v1"
@@ -34,6 +35,12 @@ func TestTodoTitleIsTrimmed(t *testing.T) {
 }
 
 func TestAuditOnlyRecordsCommittedCreates(t *testing.T) {
+	// Exercise all 64 publishers without charging OS scheduling delays to
+	// the 25 ms delivery deadline. The snapshot test uses the real clock.
+	synctest.Test(t, auditOnlyRecordsCommittedCreates)
+}
+
+func auditOnlyRecordsCommittedCreates(t *testing.T) {
 	var log bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&log, nil)))
@@ -49,6 +56,10 @@ func TestAuditOnlyRecordsCommittedCreates(t *testing.T) {
 	})
 	app := Build(gen.Dependencies{Events: bus})
 	rt := gen.NewApplicationRuntimes(app)[0]
+	// Match the server's synchronous startup before admitting writes.
+	if err := rt.PrepareArchitecture(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() { done <- rt.Start(context.Background()) }()
 
@@ -90,6 +101,48 @@ func TestAuditOnlyRecordsCommittedCreates(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "todo.audit_dropped") {
 		t.Fatal("missing failed-delivery warning")
+	}
+}
+
+func TestAuditSubscriptionSnapshotsBeforeAdmission(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	rt, events := gen.NewArchRuntime(), gen.NewEventBus()
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	var got []string
+	gen.RegisterAuditSubscriber(rt, events, 0, func(_ context.Context, n int, event *todov1.TodoCreatedEvent) int {
+		<-release
+		if n != len(got) {
+			t.Errorf("invalid ordinal %d", n)
+		}
+		got = append(got, event.Id)
+		return n + 1
+	})
+	if err := rt.PrepareArchitecture(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []any{nil, "wrong", (*todov1.TodoCreatedEvent)(nil)} {
+		if err := events.Publish(ctx, gen.AuditEventName, invalid); err == nil {
+			t.Fatalf("accepted %T", invalid)
+		}
+	}
+	event := &todov1.TodoCreatedEvent{}
+	for _, id := range []string{"one", "two"} {
+		event.Id = id
+		if err := events.Publish(ctx, gen.AuditEventName, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Delay the handler's reads until the publisher has mutated its original.
+	event.Id = "changed"
+	unblock()
+	if err := rt.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "one,two" {
+		t.Fatalf("delivered %v", got)
 	}
 }
 

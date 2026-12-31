@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"example.com/wiki/api/space/v1/rbac"
+	ops "example.com/wiki/gen/operations"
 	space "example.com/wiki/internal/biz/contracts/space"
 )
 
@@ -46,15 +47,11 @@ func (work *Workspace) ListMembers(ctx context.Context, request *space.ListMembe
 	if err != nil {
 		return nil, err
 	}
-	members, err := work.Roster(ctx, request.SpaceId)
-	reply := &space.ListMembersResponse{Role: role}
-	for _, member := range members {
-		if member.Invitation != "" && !rbac.HasPermission(role, "space:write") {
-			continue
-		}
-		reply.Members = append(reply.Members, &space.Member{Email: member.Email, Role: member.Role, Name: member.Name, InvitationId: member.Invitation})
-	}
-	return reply, err
+	// Exclude private invitation rows before projecting the public fields.
+	invites := rbac.HasPermission(role, "space:write")
+	rows := readRows(ops.SpaceID(request.SpaceId).ListSpaceRoster(ctx, work.store.Q(ctx), invites))
+	members, err := scanList(rows, ops.ProjectListSpaceRoster, false)
+	return &space.ListMembersResponse{Role: role, Members: members}, err
 }
 func (work *Workspace) ManageMember(ctx context.Context, request *space.ManageMemberRequest) (*space.ManageMemberResponse, error) {
 	if request.Action == "create" {

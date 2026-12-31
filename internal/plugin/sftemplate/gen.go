@@ -46,13 +46,15 @@ func Generate(gen *protogen.Plugin) error {
 	dataPath := params["data"]
 	dataSchema := params["data_schema"]
 	if tmplDir == "" && preset == "" {
-		return fmt.Errorf("sf _plugin template requires opt: dir=<template_dir> or preset=<mcp|agent-skill>")
+		return fmt.Errorf("sf _plugin template requires opt: dir=<template_dir> or preset=<%s>", strings.Join(codegen.DescriptorPresetNames(), "|"))
 	}
 	if tmplDir != "" && preset != "" {
 		return fmt.Errorf("sf _plugin template accepts either dir or preset, not both")
 	}
-	if dataPath != "" && preset != "" {
-		return fmt.Errorf("sf _plugin template cannot combine preset with data")
+	if preset != "" {
+		if err := codegen.ValidateDescriptorPreset(preset, dataPath != ""); err != nil {
+			return fmt.Errorf("sf _plugin template: %w", err)
+		}
 	}
 	if dataSchema != "" && dataPath == "" {
 		return fmt.Errorf("sf _plugin template data_schema requires data")
@@ -85,15 +87,15 @@ func Generate(gen *protogen.Plugin) error {
 		return err
 	}
 
-	if preset != "" {
-		return renderPreset(gen, preset, model)
-	}
 	if dataPath != "" {
 		data, err := codegen.LoadCustomData("", dataPath, dataSchema)
 		if err != nil {
 			return err
 		}
 		model.Data = data
+	}
+	if preset != "" {
+		return renderPreset(gen, preset, model)
 	}
 
 	return codegen.RenderTemplates(tmplDir, model, func(name string, body []byte) error {
@@ -147,5 +149,5 @@ func RenderCustom(root string, opts codegen.Options, fds *descriptorpb.FileDescr
 	if err != nil {
 		return err
 	}
-	return model.RenderCustom(root, opts.Custom)
+	return model.RenderCustom(root, opts.TemplateDir, opts.Custom)
 }

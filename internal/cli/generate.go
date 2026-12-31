@@ -14,7 +14,7 @@ import (
 )
 
 // Generate runs the kratos-layout v3 generation pipeline (skipping 3 and 4 with db: none):
-//  1. Sync proto/third_party/sf/v1/options.proto & run buf generate (pb, grpc, http, openapi, _plugin errors, _plugin policy, conf)
+//  1. Sync proto/third_party/sf/arch/v2/arch.proto & run buf generate (pb, grpc, http, openapi, _plugin errors, _plugin policy, conf)
 //  2. descriptor-driven template codegen (SQL, AIP SQL, biz, data, service, server, tests, incremental stubs, custom templates)
 //  3. Replay versioned migrations and export the schema snapshot
 //  4. sqlc generate
@@ -227,7 +227,7 @@ func (app *applicationPlan) generateGo(absDir string, cfg *ProjectConfig, fds *d
 		steps = 4
 	}
 	fmt.Printf("\n[%s] [1/%d] buf generate (pb, grpc, http, openapi, errors, policy, topology, conf)...\n", cfg.Name, steps)
-	apiGenCfg, err := app.goBuf.render(absDir, sfExeSlash, cfg.GoModule, fds)
+	apiGenCfg, err := app.goBuf.render(absDir, sfExeSlash, cfg.GoModule, cfg.Codegen.TemplateDir, fds)
 	if err != nil {
 		return err
 	}

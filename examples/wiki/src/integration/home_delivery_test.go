@@ -213,3 +213,32 @@ func TestHomeStaleOwnerCannotAmendSpace(t *testing.T) {
 		t.Fatal("an old request deleted the space after regrant")
 	}
 }
+
+func TestRosterProjectionPreservesInvitationPrivacy(t *testing.T) {
+	s := example(t)
+	editor, _, _ := s.editorSession()
+	owner, id := s.inviteTeam()
+	_, token, err := s.work.Invite(owner, id, biz.User(editor).Email, "editor")
+	checkCall(t, err)
+	_, _, err = s.work.Accept(editor, token)
+	checkCall(t, err)
+	const email = "pending@example.org"
+	invitation, _, err := s.work.Invite(owner, id, email, "viewer")
+	checkCall(t, err)
+	for role, ctx := range map[string]context.Context{"owner": owner, "editor": editor} {
+		result, err := s.work.ListMembers(ctx, &space.ListMembersRequest{SpaceId: id})
+		checkCall(t, err)
+		visible := false
+		for _, member := range result.Members {
+			if member.Email == email || member.InvitationId != "" {
+				if member.Email != email || member.InvitationId != invitation || member.Role != "viewer" {
+					t.Fatalf("invalid invitation for %s: %+v", role, member)
+				}
+				visible = true
+			}
+		}
+		if result.Role != role || visible != (role == "owner") {
+			t.Fatalf("role %s received %+v", role, result)
+		}
+	}
+}

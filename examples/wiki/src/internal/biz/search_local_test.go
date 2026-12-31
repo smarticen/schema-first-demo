@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"testing"
 
+	gen "example.com/wiki/internal/biz"
 	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
 )
 
@@ -48,7 +49,7 @@ func TestLocalRankAndModelInput(t *testing.T) {
 
 func TestEmbeddingValidationAndWindowPooling(t *testing.T) {
 	for _, invalid := range [][]float64{nil, {0, 0}, {math.NaN()}, {math.Inf(1)}, {1e-100}} {
-		if normalizeEmbedding(invalid) {
+		if gen.NormalizeEmbedding(invalid) {
 			t.Fatalf("invalid vector passed validation: %v", invalid)
 		}
 	}
@@ -59,7 +60,7 @@ func TestEmbeddingValidationAndWindowPooling(t *testing.T) {
 	}{
 		{0, 3, []float64{1000, 0}}, {0, 1, []float64{0, 1}}, {1, 0, []float64{0, 4}},
 	} {
-		if !normalizeEmbedding(input.vector) || w.pool(input.row, input.vector, input.frames) != nil {
+		if !gen.NormalizeEmbedding(input.vector) || w.pool(input.row, input.vector, input.frames) != nil {
 			t.Fatal("valid frame could not be pooled")
 		}
 	}
@@ -73,16 +74,19 @@ func TestEmbeddingValidationAndWindowPooling(t *testing.T) {
 
 func TestEmbeddingRejectsIncompatibleReplies(t *testing.T) {
 	for _, body := range []string{
-		`{"vectors":[[1,0]]}`,
-		`{"vectors":[[1,0],[0,0]]}`,
-		`{"vectors":[[1,0],[1]]}`,
-		`{"vectors":[[1,0],[1e310,1]]}`,
+		`{"model":"test","data":[{"index":0,"embedding":[1,0]}]}`,
+		`{"model":"test","data":[{"index":0,"embedding":[1,0]},{"index":1,"embedding":[0,0]}]}`,
+		`{"model":"test","data":[{"index":0,"embedding":[1,0]},{"index":1,"embedding":[1]}]}`,
+		`{"model":"test","data":[{"index":0,"embedding":[1,0]},{"index":1,"embedding":[1e310,1]}]}`,
 	} {
 		endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(body))
 		}))
-		e := encoder{endpoint: endpoint.URL, model: "test"}
-		_, err := e.encode(t.Context(), []sample{{Text: "a"}, {Text: "b"}})
+		handler, err := gen.NewEmbeddingHandler(nil, endpoint.URL+"/v1/embeddings", "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = handler.Embed(t.Context(), gen.EmbeddingQuery, []sample{{Text: "a"}, {Text: "b"}})
 		endpoint.Close()
 		if err == nil {
 			t.Fatal("provider error was presented as model output", body)
@@ -134,10 +138,10 @@ func TestSubjectLookupDependsOnTheActualRawAnchor(t *testing.T) {
 		{Attributes: map[string]string{"schema_id": "notes"}, Selection: []string{"p1"}},
 		{Attributes: map[string]string{"schema_id": "guides"}, Selection: []string{"p2"}},
 	}
-	if lookups.deferOriginal(indexRow{item: "p1"}, fragment{}, routes) || len(lookups.owners) != 0 {
+	if lookups.deferOriginal(indexRow{Item: "p1"}, fragment{}, routes) || len(lookups.owners) != 0 {
 		t.Fatal("unrelated raw anchor caused a catalog scan")
 	}
-	if !lookups.deferOriginal(indexRow{item: "p2"}, fragment{}, routes) || len(lookups.owners) != 1 || !lookups.owners["catalog"] || len(lookups.pending) != 1 {
+	if !lookups.deferOriginal(indexRow{Item: "p2"}, fragment{}, routes) || len(lookups.owners) != 1 || !lookups.owners["catalog"] || len(lookups.pending) != 1 {
 		t.Fatal("referenced catalog or evidence was lost")
 	}
 }

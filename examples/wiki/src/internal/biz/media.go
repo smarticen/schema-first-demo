@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
-	"github.com/gen2brain/webp"
 	"image"
 	"image/draw"
 	"image/gif"
@@ -14,6 +13,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/gen2brain/webp"
 )
 
 // The identifier is durable, not a bearer credential. Authorization is
@@ -172,9 +173,7 @@ func gifFrames(body []byte, limit int) ([]image.Image, error) {
 	return frames, nil
 }
 func copyCanvas(src *image.RGBA) *image.RGBA {
-	dst := image.NewRGBA(src.Bounds())
-	copy(dst.Pix, src.Pix)
-	return dst
+	return &image.RGBA{Pix: bytes.Clone(src.Pix), Stride: src.Stride, Rect: src.Rect}
 }
 func keyframes(images []image.Image) []image.Image {
 	if len(images) <= 3 {
@@ -210,7 +209,11 @@ func (snap Snapshot) Vector() ([]float64, error) {
 	if err != nil {
 		return nil, err
 	}
-	var values []float64
+	return imageVector(frames), nil
+}
+
+func imageVector(frames []image.Image) []float64 {
+	values := make([]float64, 0, len(frames)*imageDimensions)
 	for _, picture := range frames {
 		bounds := picture.Bounds()
 		for row := range 16 {
@@ -220,7 +223,7 @@ func (snap Snapshot) Vector() ([]float64, error) {
 			}
 		}
 	}
-	return values, nil
+	return values
 }
 func Similarity(left, right []float64) float64 {
 	var best float64

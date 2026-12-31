@@ -22,7 +22,7 @@ message EchoResponse { string message = 1; }
 `
 
 func TestProtoOnlyLayouts(t *testing.T) {
-	for _, prefix := range []string{"proto/api", "proto", ".", "schema/api", "api"} {
+	for _, prefix := range []string{"proto/api", "proto", "."} {
 		t.Run(prefix, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "My Project")
 			src := putFixture(t, root, filepath.Join(prefix, "echo/v1/echo.proto"), rawService)
@@ -59,8 +59,9 @@ func TestStandaloneProtoPreservesImportRoot(t *testing.T) {
 	root := t.TempDir()
 	out := filepath.Join(root, "build")
 	putFixture(t, root, "echo.proto", rawService)
+	putFixture(t, root, "conf/conf.proto", `syntax="proto3"; package conf; message Settings {}`)
 	putFixture(t, root, "third_party/shared/v1/shared.proto", `syntax="proto3"; package shared.v1; message Shared {}`)
-	for _, dir := range []string{"node_modules", "vendor", ".hidden", "out", "another"} {
+	for _, dir := range []string{"node_modules", "vendor", ".hidden", "out", "another", "nested/out", "nested/vendor", "nested/node_modules"} {
 		putFixture(t, root, dir+"/invalid.proto", "not part of this model")
 	}
 	putFixture(t, root, "another/go.mod", "module example.com/other")
@@ -76,7 +77,7 @@ func TestStandaloneProtoPreservesImportRoot(t *testing.T) {
 			t.Fatal("invented storage for a plain RPC")
 		}
 		if fixtureContent(t, filepath.Join(out, "proto/api/echo.proto")) != rawService ||
-			!fileExists(filepath.Join(out, "proto/third_party/shared/v1/shared.proto")) {
+			!fileExists(filepath.Join(out, "proto/conf/conf.proto")) || !fileExists(filepath.Join(out, "proto/third_party/shared/v1/shared.proto")) {
 			t.Fatal("misplaced standalone API or import")
 		}
 		if entries, _ := os.ReadDir(apiRoot(out)); len(entries) != 1 {
@@ -136,7 +137,7 @@ plugins:
 	if !slices.Equal(got, []string{want}) {
 		t.Fatalf("wrong in-process mapping: %s", got)
 	}
-	raw, err := plan.render(root, "/bin/sf", mod, fds)
+	raw, err := plan.render(root, "/bin/sf", mod, cfg.Codegen.TemplateDir, fds)
 	if err != nil || strings.Count(string(raw), want) != 2 {
 		t.Fatalf("Buf and model mappings disagree: %v %s", err, raw)
 	}

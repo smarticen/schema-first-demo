@@ -128,7 +128,7 @@ func TestResourcePages(t *testing.T) {
 		p.Fields[3].Kind != "custom" || pages[1].Fields[1].Kind != "custom" {
 		t.Fatalf("bad reference or custom field: %+v", pages)
 	}
-	rendered, err := codegen.RenderTemplate("", "pages/resource.tsx.tmpl", p)
+	rendered, err := codegen.RenderTemplate("", "web/pages/resource.tsx.tmpl", p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestApplicationRoutes(t *testing.T) {
 	if err != nil || len(pages) != 2 || pages[0].Parent != "Team" || pages[1].Parent != "" {
 		t.Fatalf("missing scope navigation: %+v, %v", pages, err)
 	}
-	app, err := codegen.RenderTemplate("", "pages/app.tsx.tmpl", pages)
+	app, err := codegen.RenderTemplate("", "web/pages/app.tsx.tmpl", pages)
 	if err != nil {
 		t.Fatal(err)
 	}

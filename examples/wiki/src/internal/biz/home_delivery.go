@@ -2,11 +2,11 @@ package biz
 
 import (
 	"context"
-	"maps"
 
 	gen "example.com/wiki/internal/biz"
 	space "example.com/wiki/internal/biz/contracts/space"
 	queries "example.com/wiki/internal/queries"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -35,18 +35,18 @@ func (work *Workspace) authorizeAccount(ctx context.Context, method, id, session
 }
 
 func (work *Workspace) accountMemberships(ctx context.Context) (map[string]int64, error) {
-	grants := make(map[string]int64)
-	err := readRows(work.store.Q(ctx).AccountMemberships(ctx, User(ctx).Email)).each(func(record queries.AccountMembershipsRow) error {
-		var id string
-		var lifetime int64
-		id, lifetime = record.SpaceID, record.ID
-		if id == "" || lifetime <= 0 {
-			return Denied()
+	rows, err := work.store.Q(ctx).AccountMemberships(ctx, User(ctx).Email)
+	if err != nil {
+		return nil, err
+	}
+	grants := make(map[string]int64, len(rows))
+	for _, row := range rows {
+		if row.SpaceID == "" || row.ID <= 0 {
+			return nil, Denied()
 		}
-		grants[id] = lifetime
-		return nil
-	})
-	return grants, err
+		grants[row.SpaceID] = row.ID
+	}
+	return grants, nil
 }
 
 // Capture the IDs actually read as well as the membership at admission.
@@ -60,19 +60,12 @@ func bindHomeRead(ctx context.Context, ids []string, invitations []*space.SpaceI
 	if g.home == nil || g.home.admitted == nil {
 		return Denied()
 	}
-	visible := make(map[string]int64, len(ids))
-	for _, id := range ids {
-		if g.home.admitted[id] == 0 {
-			return Denied()
-		}
-		visible[id] = g.home.admitted[id]
+	if !lo.EveryBy(ids, func(id string) bool { return g.home.admitted[id] > 0 }) {
+		return Denied()
 	}
-	g.home.visible = visible
+	g.home.visible = lo.PickByKeys(g.home.admitted, ids)
 	if len(invitations) > 0 {
-		g.home.invited = make(map[string]int64, len(invitations))
-		for _, invite := range invitations {
-			g.home.invited[invite.Id] = invite.Expires
-		}
+		g.home.invited = lo.Associate(invitations, func(i *space.SpaceInvitation) (string, int64) { return i.Id, i.Expires })
 	}
 	return nil
 }
@@ -85,10 +78,7 @@ func (work *Workspace) BeforeListSpaces(ctx context.Context, _ *gen.ListOptions)
 }
 
 func (work *Workspace) AfterListSpaces(ctx context.Context, items []*gen.Space) error {
-	ids := make([]string, len(items))
-	for i, item := range items {
-		ids[i] = item.ID.String()
-	}
+	ids := lo.Map(items, func(item *gen.Space, _ int) string { return item.ID.String() })
 	return bindHomeRead(ctx, ids, nil)
 }
 
@@ -102,10 +92,16 @@ func (work *Workspace) activeAccount(ctx context.Context) error {
 		return Denied()
 	}
 	account, err := work.store.Session(ctx, g.session)
-	if err != nil || account.principalID() != g.id || account.Email != User(ctx).Email {
-		return Denied()
-	}
-	return nil
+	return requireAccess(err == nil && account.principalID() == g.id && account.Email == User(ctx).Email)
+}
+
+func (work *Workspace) withAccount(ctx context.Context, action func(context.Context) error) error {
+	return work.store.InTx(ctx, func(ctx context.Context) error {
+		if err := work.activeAccount(ctx); err != nil {
+			return err
+		}
+		return action(ctx)
+	})
 }
 
 func (work *Workspace) CheckHomeDelivery(ctx context.Context, _, _ protoreflect.Message) error {
@@ -117,55 +113,42 @@ func (work *Workspace) CheckHomeDelivery(ctx context.Context, _, _ protoreflect.
 	if h == nil || h.visible == nil {
 		return Denied()
 	}
-	return work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.activeAccount(ctx); err != nil {
-			return err
-		}
+	return work.withAccount(ctx, func(ctx context.Context) error {
 		current, err := work.accountMemberships(ctx)
 		if err != nil {
 			return err
 		}
-		for id, lifetime := range h.visible {
-			if current[id] != lifetime {
-				return Denied()
-			}
+		if !containsEntries(current, h.visible) {
+			return Denied()
 		}
 		if len(h.invited) == 0 {
 			return nil
 		}
-		return work.checkInvitations(ctx, h.invited)
-	})
-}
-
-func (work *Workspace) checkInvitations(ctx context.Context, expected map[string]int64) error {
-	pending := maps.Clone(expected)
-	err := readRows(work.store.Q(ctx).InvitationsFor(ctx, User(ctx).Email)).each(func(record queries.InvitationsForRow) error {
-		var item space.SpaceInvitation
-		fillInvitation(record, &item)
-		if expires, ok := pending[item.Id]; ok && item.Expires == expires {
-			delete(pending, item.Id)
+		rows, err := work.store.Q(ctx).InvitationsFor(ctx, User(ctx).Email)
+		if err != nil {
+			return err
+		}
+		pending := lo.Associate(rows, func(i queries.InvitationsForRow) (string, int64) { return i.ID, i.Expires })
+		if !containsEntries(pending, h.invited) {
+			return invalid("邀请已更新，请重新加载我的空间")
 		}
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	if len(pending) != 0 {
-		return invalid("邀请已更新，请重新加载我的空间")
-	}
-	return nil
 }
 
-func fillInvitation(row queries.InvitationsForRow, item *space.SpaceInvitation) {
-	item.Id, item.Name, item.InvitedBy, item.Role, item.Expires = row.ID, row.Name, row.Name_2, row.Role, row.Expires
+// Additional rows are harmless. Every delivered value must still exist.
+func containsEntries[V comparable](current, expected map[string]V) bool {
+	for id, value := range expected {
+		if v, ok := current[id]; !ok || v != value {
+			return false
+		}
+	}
+	return true
 }
 
 func (work *Workspace) acceptDigest(ctx context.Context, key string) (string, string, error) {
 	var id, role string
-	err := work.store.InTx(ctx, func(ctx context.Context) error {
-		if err := work.activeAccount(ctx); err != nil {
-			return err
-		}
+	err := work.withAccount(ctx, func(ctx context.Context) error {
 		var err error
 		id, role, err = work.store.Accept(ctx, key)
 		g, request := ctx.Value(grantKey{}).(grant)

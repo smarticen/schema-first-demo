@@ -227,23 +227,33 @@ test("标准 WebSocket 同步、断线恢复和撤销编辑权限", async ({
     await invite(p, q, name, email);
     await openNewDoc(p);
     const a = paragraph(p);
-    await a.fill("记录降雨量，核对交班时间。");
+    const seed = "记录降雨量，核对交班时间。";
+    await a.fill(seed);
     await saved(p);
     // Hash navigation in an already open tab exercises stale directory data.
     await q.goto(p.url());
     await saved(q);
     const b = paragraph(q);
-    await expect(b).toHaveValue("记录降雨量，核对交班时间。");
+    await expect(b).toHaveValue(seed);
     await expect(p.locator(".edit-toolbar [role=status]")).toContainText(
       "2 人在线",
     );
     await b.click();
     await b.press("End");
     await expect(p.locator(".remote-caret")).toHaveCount(1);
-    await a.press("Home");
-    await Promise.all([a.pressSequentially("A "), b.pressSequentially(" B")]);
-    for (const editor of [a, b])
-      await expect(editor).toHaveValue("A 记录降雨量，核对交班时间。 B");
+    // An incoming update can land between two keystrokes. Both clients
+    // must preserve the opposite end before the next native edit.
+    for (let round = 0; round < 6; round++) {
+      if (round) {
+        await a.fill(seed);
+        await expect(b).toHaveValue(seed);
+        await b.press("End");
+      }
+      await a.press("Home");
+      await Promise.all([a.pressSequentially("A "), b.pressSequentially(" B")]);
+      for (const editor of [a, b])
+        await expect(editor).toHaveValue("A " + seed + " B");
+    }
     await btn(p, "评论 0").click();
     await p.getByPlaceholder("添加评论").fill("请把原始读数一同保存。");
     await btn(p, "发送").click();

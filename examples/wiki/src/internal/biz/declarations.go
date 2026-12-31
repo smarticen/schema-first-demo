@@ -186,7 +186,7 @@ func (data *State) confirmObservation(ctx context.Context, s Snapshot) error {
 	kind = rawObservationRow.SourceType
 	attrs = rawObservationRow.Attributes
 	if text != s.Content || origin != s.Origin || asset != s.Asset ||
-		name != s.Name || kind != s.SourceType || attrs != string(definitionJSON(s.Attributes)) {
+		name != s.Name || kind != s.SourceType || attrs != definitionText(s.Attributes) {
 		return invalid("同一来源修订返回了不同原件，请核对来源")
 	}
 	return nil
@@ -200,27 +200,17 @@ func recordDeclarations(ctx context.Context, db gen.Statements, s Snapshot) erro
 	if err != nil {
 		issue = err.Error()
 	}
-	raw := string(definitionJSON(rows))
-	if err = db.Q(ctx).RecordStatements(ctx, queries.RecordStatementsParams{
-		SourceID: s.ID,
-		Cursor:   s.Cursor,
-		Parser:   declarationParser,
-		Payload:  raw,
-		Issue:    issue,
-	}); err != nil {
+	raw := definitionText(rows)
+	revision := ops.SourceID(s.ID).Cursor(s.Cursor)
+	record := revision.Issue(issue).Parser(declarationParser).Payload(raw)
+	if err = record.RecordStatements(ctx, db.Q(ctx)); err != nil {
 		return err
 	}
-	var stored, problem string
-	recordedStatementsRow, err := db.Q(ctx).RecordedStatements(ctx, queries.RecordedStatementsParams{
-		SourceID: s.ID,
-		Cursor:   s.Cursor,
-		Parser:   declarationParser,
-	})
+	stored, err := revision.RecordedStatements(ctx, db.Q(ctx), declarationParser)
 	if err != nil {
 		return err
 	}
-	stored, problem = recordedStatementsRow.Payload, recordedStatementsRow.Issue
-	if stored != raw || problem != issue {
+	if stored.Payload != raw || stored.Issue != issue {
 		return invalid("同一原稿的结构化声明前后不一致")
 	}
 	return nil
@@ -230,11 +220,10 @@ func recordDeclarations(ctx context.Context, db gen.Statements, s Snapshot) erro
 // An incomplete ledger is never evidence that no competing claim exists.
 func (work *Workspace) catchUpDeclarations(ctx context.Context, space string) error {
 	var todo [][2]string
-	err := readRows(ops.SpaceID(space).MissingStatements(ctx, work.store.Q(ctx), declarationParser)).each(func(record queries.MissingStatementsRow) error {
+	err := readRows(ops.SpaceID(space).MissingStatements(ctx, work.store.Q(ctx), declarationParser)).visit(func(record queries.MissingStatementsRow) {
 		var pair [2]string
 		pair[0], pair[1] = record.ID, record.SyncCursor
 		todo = append(todo, pair)
-		return nil
 	})
 	if err != nil {
 		return err

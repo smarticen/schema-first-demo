@@ -1,10 +1,14 @@
+import { ui } from "@gen/pages/actions";
+import { AddRow, InputField, RemoveRow } from "../components/controls";
 import {
-  AddRow,
-  CheckField,
-  InputField,
-  RemoveRow,
-  SelectField,
-} from "../components/controls";
+  bind,
+  checklist,
+  fields,
+  editRows,
+  select,
+  type Blueprint,
+  type Row,
+} from "./draftFields";
 import {
   propertyControl,
   orderedProperty,
@@ -18,46 +22,37 @@ import {
   type PropertyDef,
   type QuestionDef,
 } from "@gen/metaschema/v1/metaschema_pb";
-import { freshKey, reorder, updateAt } from "../data/orderDraft";
+import { freshKey } from "../data/orderDraft";
 import {
   choiceTitles,
+  relationTitles,
   questionHints,
   questionTitle,
 } from "../data/questionTitle";
 
-type QuestionProps = {
-  q: QuestionDef;
+type QuestionProps = Row<QuestionDef> & {
   schema: MetaSchema;
   hint?: string;
   live?: QuestionDef;
-  change: (v: Partial<QuestionDef>) => void;
-  remove: () => void;
 };
-function primary(field: PropertyDef | undefined): Partial<QuestionDef> {
-  if (!field)
-    return { primaryKind: "none", primaryField: "", orderedSetId: "" };
-  if (propertyControl(field.valueType) === "text")
-    return {
-      primaryKind: "text",
-      primaryField: field.key,
-      orderedSetId: "",
-      ...(field.refRelationProp
-        ? { ownerRelation: field.refRelationProp.split(".")[0] }
-        : {}),
-    };
+function primary(field?: PropertyDef): Partial<QuestionDef> {
+  const member = field && orderedProperty(field.valueType);
+  const ownerRelation = member
+    ? field.ownerRelation
+    : field?.refRelationProp.split(".")[0];
   return {
-    primaryKind: "member",
-    primaryField: field.key,
-    orderedSetId: field.orderedSetId,
-    ownerRelation: field.ownerRelation,
+    primaryKind: member ? "member" : field ? "text" : "none",
+    primaryField: field?.key || "",
+    orderedSetId: member ? field.orderedSetId : "",
+    ...(member || ownerRelation ? { ownerRelation } : {}),
   };
 }
-function Question({ q, schema, live, change, remove, hint }: QuestionProps) {
+function Question(props: QuestionProps) {
+  const { item: q, schema, live, patch: change, remove, hint } = props;
+  const field = fields(props);
+  const axis = checklist(...field("axisIds"), !!live);
   const meaning = live && (live.meaning || live.label);
   const titles = choiceTitles(schema.properties);
-  const refs = schema.properties.filter(
-    (f) => propertyControl(f.valueType) === "relation" && f.targetType,
-  );
   const main = schema.properties.filter(
     (f) =>
       propertyControl(f.valueType) === "text" || orderedProperty(f.valueType),
@@ -71,6 +66,15 @@ function Question({ q, schema, live, change, remove, hint }: QuestionProps) {
   );
   const missing = q.axisIds.filter((key) => !axes.some((f) => f.key === key));
   const selected = main.find((f) => f.key === q.primaryField);
+  const options = new Map(
+    main.map((f) => [
+      f.key,
+      titles.get(f.key) +
+        " · " +
+        (orderedProperty(f.valueType) ? "有序成员" : "精确文本"),
+    ]),
+  );
+  const locked = !!live;
   function setMain(key: string) {
     change({
       ...primary(main.find((f) => f.key === key)),
@@ -85,8 +89,7 @@ function Question({ q, schema, live, change, remove, hint }: QuestionProps) {
           aria-label="问题名称"
           className="input grow"
           placeholder="例如，是否支持多人协作？"
-          value={q.label}
-          onChange={(e) => change({ label: e.target.value })}
+          {...bind(...field("label"))}
         />
         <RemoveRow size={15} label="移除问题" onClick={remove} />
       </div>
@@ -99,23 +102,16 @@ function Question({ q, schema, live, change, remove, hint }: QuestionProps) {
         <div className="question-meaning">
           <small>已发布的完整问句</small>
           <span>{meaning}</span>
-          {q.meaning && q.meaning !== meaning && (
-            <button
-              type="button"
-              className="plain-action"
-              onClick={() => change({ meaning })}
-            >
-              恢复原问句
-            </button>
-          )}
+          {q.meaning &&
+            q.meaning !== meaning &&
+            ui.plain("恢复原问句", () => change({ meaning }))}
         </div>
       ) : (
         <InputField
           label="完整问句"
           aria-label="完整问句"
-          value={q.meaning}
           placeholder={q.label || "留空时使用问题名称"}
-          onChange={(e) => change({ meaning: e.target.value })}
+          {...bind(...field("meaning"))}
         >
           <small>
             留空时沿用首次发布时的问题名称。发布后问句固定，可以另取简称。
@@ -123,81 +119,40 @@ function Question({ q, schema, live, change, remove, hint }: QuestionProps) {
         </InputField>
       )}
       <div className="row">
-        <SelectField
-          label="主条件"
-          value={q.primaryField}
-          disabled={!!live}
-          onChange={(e) => setMain(e.target.value)}
-        >
-          <option value="">明确无主条件</option>
-          {main.map((f) => (
-            <option value={f.key} key={f.key}>
-              {titles.get(f.key)} ·{" "}
-              {propertyControl(f.valueType) === "text"
-                ? "精确文本"
-                : "有序成员"}
-            </option>
-          ))}
-          {q.primaryField && !selected && (
-            <option value={q.primaryField}>原属性已移除</option>
-          )}
-        </SelectField>
-        <SelectField
-          label="问题所属对象"
-          value={q.ownerRelation}
-          disabled={
-            !!live || q.primaryKind === "member" || !!selected?.refRelationProp
-          }
-          onChange={(e) => change({ ownerRelation: e.target.value })}
-        >
-          <option value="">主题自身</option>
-          {refs.map((r) => (
-            <option value={r.key} key={r.key}>
-              {titles.get(r.key)}
-            </option>
-          ))}
-          {q.ownerRelation && !refs.some((r) => r.key === q.ownerRelation) && (
-            <option value={q.ownerRelation}>原关联已移除</option>
-          )}
-        </SelectField>
+        {select("主条件", q.primaryField, setMain, options, {
+          empty: "明确无主条件",
+          missing: "原属性已移除",
+          disabled: locked,
+        })}
+        {select(
+          "问题所属对象",
+          ...field("ownerRelation"),
+          relationTitles(schema, titles),
+          {
+            empty: "主题自身",
+            missing: "原关联已移除",
+            disabled:
+              locked ||
+              q.primaryKind === "member" ||
+              !!selected?.refRelationProp,
+          },
+        )}
       </div>
       {!!axes.length && (
         <div className="question-axes" role="group" aria-label="附加条件">
           <span>同时满足</span>
-          {axes.map((f) => (
-            <CheckField
-              key={f.key}
-              checked={q.axisIds.includes(f.key)}
-              disabled={!!live}
-              onChange={(e) =>
-                change({
-                  axisIds: e.target.checked
-                    ? [...q.axisIds, f.key]
-                    : q.axisIds.filter((id) => id !== f.key),
-                })
-              }
-            >
-              {titles.get(f.key)}
-            </CheckField>
-          ))}
+          {axes.map(({ key }) => axis(key, titles.get(key)!))}
         </div>
       )}
       {!!missing.length && (
         <small role="alert">
           已选附加条件中有属性发生变化。
-          {!live && (
-            <button
-              className="plain-action"
-              type="button"
-              onClick={() =>
-                change({
-                  axisIds: q.axisIds.filter((id) => !missing.includes(id)),
-                })
-              }
-            >
-              移除失效条件
-            </button>
-          )}
+          {!live &&
+            ui.plain("移除失效条件", () =>
+              change({
+                axisIds: q.axisIds.filter((id) => !missing.includes(id)),
+              }),
+            )}
         </small>
       )}
       {live && (
@@ -209,18 +164,17 @@ function Question({ q, schema, live, change, remove, hint }: QuestionProps) {
   );
 }
 
-type EditorProps = {
-  item: MetaSchema;
-  published: MetaSchema[];
-  types: MetaSchema[];
-  patch: (v: Partial<MetaSchema>) => void;
-};
-export function QuestionFields({ item, published, types, patch }: EditorProps) {
+export function QuestionFields(props: Blueprint) {
+  const { item, published, types } = props;
   const live = published.find((t) => t.id === item.id);
   const fixed = new Map(
     published.flatMap((t) => t.questions).map((q) => [q.id, q]),
   );
   const questions = item.questions;
+  const field = fields(props);
+  const { insert, at } = editRows(...field("questions"));
+  const add = () =>
+    insert(create(QuestionDefSchema, { id: freshKey(), primaryKind: "none" }));
   const hints = questionHints(item);
   const existing = live && questionHints(live);
   const removed =
@@ -256,21 +210,9 @@ export function QuestionFields({ item, published, types, patch }: EditorProps) {
       {removed.map((old) => (
         <div className="question-removed" key={old.id}>
           <span>将移除「{questionTitle(old, existing?.get(old.id))}」</span>
-          <button
-            type="button"
-            className="plain-action"
-            onClick={() => {
-              const restored = questions.slice();
-              restored.splice(
-                live?.questions.indexOf(old) ?? restored.length,
-                0,
-                old,
-              );
-              patch({ questions: restored });
-            }}
-          >
-            恢复问题
-          </button>
+          {ui.plain("恢复问题", () =>
+            insert(old, live?.questions.indexOf(old)),
+          )}
           <small>
             原声明若仍有效，先处理引用。发布后同名重建也不能沿用原标识。
           </small>
@@ -278,32 +220,14 @@ export function QuestionFields({ item, published, types, patch }: EditorProps) {
       ))}
       {questions.map((q, i) => (
         <Question
-          q={q}
           key={q.id}
           schema={item}
           hint={hints.get(q.id)}
           live={fixed.get(q.id)}
-          change={(v) =>
-            patch({ questions: updateAt(questions, i, { ...q, ...v }) })
-          }
-          remove={() => patch({ questions: reorder(questions, i) })}
+          {...at(i)}
         />
       ))}
-      <AddRow
-        onClick={() =>
-          patch({
-            questions: [
-              ...questions,
-              create(QuestionDefSchema, {
-                id: freshKey(),
-                primaryKind: "none",
-              }),
-            ],
-          })
-        }
-      >
-        新增问题
-      </AddRow>
+      <AddRow onClick={add}>新增问题</AddRow>
     </>
   );
 }

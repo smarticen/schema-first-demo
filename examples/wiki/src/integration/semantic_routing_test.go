@@ -2,10 +2,6 @@ package integration
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,23 +19,9 @@ func classifyingModel(t *testing.T, reply func(string) []float64) scenario {
 	// document. Here we observe only the compiler's classification calls.
 	t.Setenv("WIKI_EMBED_URL", "")
 	s := example(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var input struct{ Inputs []struct{ Text string } }
-		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-			http.Error(w, "input", http.StatusBadRequest)
-			return
-		}
-		var batch [][]float64
-		for _, row := range input.Inputs {
-			if v := reply(row.Text); v != nil {
-				batch = append(batch, v)
-			}
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"vectors": batch})
-	}))
-	t.Cleanup(server.Close)
-	t.Setenv("WIKI_EMBED_URL", server.URL)
-	t.Setenv("WIKI_EMBED_MODEL", "routing")
+	useLiteRTStub(t, "routing", func(_ context.Context, text string, _ int) []float64 {
+		return reply(text)
+	})
 	t.Setenv("WIKI_EMBED_BATCH_TIMEOUT", "2m")
 	t.Setenv("WIKI_CLASSIFY_MIN", "0.7")
 	t.Setenv("WIKI_CLASSIFY_GAP", "0.07")
@@ -188,18 +170,7 @@ func TestSemanticRoutingConcurrentRevision(t *testing.T) {
 	}
 }
 
-func TestSemanticRoutingNativeCLIP(t *testing.T) {
-	endpoint := os.Getenv("WIKI_TEST_CLIP_URL")
-	if endpoint == "" {
-		t.Skip("set WIKI_TEST_CLIP_URL to the reference encoder")
-	}
-	model := os.Getenv("WIKI_TEST_CLIP_MODEL")
-	if model == "" {
-		model = "cn-clip-b16-v1-1e714f39979de72da95299fb"
-	}
-	t.Setenv("WIKI_EMBED_URL", endpoint)
-	t.Setenv("WIKI_EMBED_MODEL", model)
-	t.Setenv("WIKI_EMBED_BATCH_TIMEOUT", "3m")
+func nativeSemanticRouting(t *testing.T) {
 	t.Setenv("WIKI_CLASSIFY_MIN", "0.5")
 	t.Setenv("WIKI_CLASSIFY_GAP", "0.05")
 	s := example(t)

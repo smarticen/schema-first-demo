@@ -31,7 +31,7 @@ func checkStateFields(c *Cell, msg protoreflect.MessageDescriptor) error {
 		var field protoreflect.FieldDescriptor
 		for i := 0; i < msg.Fields().Len(); i++ {
 			f := msg.Fields().Get(i)
-			opt, _ := sfopts.EffectiveFieldOptions(f)
+			opt, _ := sfopts.GetFieldContractOptions(f)
 			if string(f.Name()) != ref.name && opt.GetColumn() != ref.name {
 				continue
 			}

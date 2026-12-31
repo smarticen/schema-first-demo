@@ -1,16 +1,21 @@
+import { ui } from "@gen/pages/actions";
+import { AddRow, RemoveRow, InputField } from "../components/controls";
 import {
-  AddRow,
-  RemoveRow,
-  CheckField,
-  InputField,
-  NamedOptions,
-  SelectField,
-} from "../components/controls";
+  bind,
+  check,
+  editRows,
+  select,
+  suggestions,
+  topicNames,
+  checklist,
+  fields,
+  type Row,
+} from "./draftFields";
 import { propertyControl } from "@gen/wiki/rules";
 import { useState } from "react";
-import { create, fromJsonString } from "@bufbuild/protobuf";
+import { create, fromJson, type JsonObject } from "@bufbuild/protobuf";
 import { useQuery, useMutation } from "@connectrpc/connect-query";
-import { Plus, X } from "lucide-react";
+import { X } from "lucide-react";
 import {
   ClassifyDocumentRequestSchema,
   ClassificationSchema,
@@ -48,46 +53,34 @@ type Props = Pick<WorkspaceProps, "info" | "refresh" | "open" | "notify"> & {
 };
 export function parseTargets(item: Source, types: MetaSchema[]) {
   const config = item.config;
-  if (config["@targets"]) {
-    try {
-      return fromJsonString(
-        ClassifyDocumentRequestSchema,
-        '{"targets":' + config["@targets"] + "}",
-      ).targets;
-    } catch {
-      return undefined;
-    }
-  }
-  const schema = types.find((t) => t.id === config.schema_id);
-  if (!schema) return [];
-  const target = create(ClassificationSchema, {
-    schemaId: schema.id,
-    topic: config.topic,
-    eventId: config.event_id,
-  });
   try {
+    if (config["@targets"])
+      return fromJson(ClassifyDocumentRequestSchema, {
+        targets: JSON.parse(config["@targets"]),
+      }).targets;
+    const schema = types.find((t) => t.id === config.schema_id);
+    if (!schema) return [];
+    const target = create(ClassificationSchema, {
+      schemaId: schema.id,
+      topic: config.topic,
+      eventId: config.event_id,
+    });
     if (config["@values"]) target.values = parseAttributes(config["@values"]);
     for (const p of schema.properties)
       if (config[p.key] && !target.values[p.key])
         target.values[p.key] = packValues([{ value: config[p.key]! }]);
     const scopes = config["@scopes"] || config.scopes;
-    if (scopes) {
-      for (const [anchor, items] of Object.entries(
-        JSON.parse(scopes) as Record<string, unknown>,
-      )) {
-        const parsed = fromJsonString(
-          ClassificationSchema,
-          JSON.stringify({ conditions: items }),
-        );
-        target.conditions.push(
-          ...parsed.conditions.map((v) => ({ ...v, anchor })),
-        );
-      }
+    const groups: JsonObject = scopes ? JSON.parse(scopes) : {};
+    for (const [anchor, conditions] of Object.entries(groups)) {
+      const parsed = fromJson(ClassificationSchema, { conditions });
+      target.conditions.push(
+        ...parsed.conditions.map((v) => ({ ...v, anchor })),
+      );
     }
+    return [target];
   } catch {
     return undefined;
   }
-  return [target];
 }
 function replace(fields: Record<string, string>, key: string, value: string) {
   const next = { ...fields };
@@ -103,161 +96,147 @@ function excerpt(location: FileLocation) {
     formatSummary(text) || (location.mediaIds.length ? "附件" : "无文字预览")
   );
 }
-function Condition({
-  schema,
-  row,
-  locations,
-  patch,
-  remove,
-  subjects,
-  pages,
-}: {
-  schema: MetaSchema;
-  row: ContextRow;
-  locations: FileLocation[];
-  patch: (p: Partial<ContextRow>) => void;
-  remove: () => void;
-  subjects: string[];
-  pages: PageListing[];
-}) {
-  const dimensions = schema.properties.filter((f) => f.applicability);
+function caption(l: FileLocation, limit?: number) {
+  return locate(l.locator || l.anchor) + " · " + excerpt(l).slice(0, limit);
+}
+
+const policies = new Map([
+  ["value", "填写或沿用"],
+  ["unknown", "原文未明确"],
+  ["all", "定义范围内不限"],
+]);
+function conditionContext(
+  schema: MetaSchema | undefined,
+  item: Classification,
+  pages: PageListing[],
+  selected: FileLocation[],
+) {
+  const dimensions = schema?.properties.filter((f) => f.applicability) || [];
   const relation = dimensions.find(
     (f) => propertyControl(f.valueType) === "relation",
   );
+  const subjects = relation
+    ? attributeValues(item.values[relation.key]).filter(Boolean)
+    : [];
+  const candidates = pages.filter(
+    (p) => p.schemaId === relation?.targetType && !p.archived,
+  );
+  const anchors = new Map([["*", "全部选中段落"]]);
+  for (const l of selected) anchors.set(l.anchor, caption(l, 32));
+  return {
+    dimensions,
+    relation,
+    subjects,
+    candidates,
+    anchors,
+    pages,
+    space: schema?.spaceId || "",
+  };
+}
+
+type ConditionProps = Row<ContextRow> & {
+  context: ReturnType<typeof conditionContext>;
+};
+function Condition(props: ConditionProps) {
+  const { item: row, patch, remove, context } = props;
+  const { dimensions, relation, subjects, candidates, anchors, pages, space } =
+    context;
+  const field = fields(props);
   const isId = (value: string) => /^[0-9a-f-]{36}$/i.test(value);
   const stable = useOwner({
-    space: schema.spaceId,
+    space,
     id: isId(row.subject) ? row.subject : "",
     pages,
   });
-  const candidates = pages.filter(
-    (page) => page.schemaId === relation?.targetType && !page.archived,
-  );
   const byRef = (ref: string) =>
-    candidates.find((page) => page.topicId === ref || page.pageKey === ref);
+    candidates.find((p) => p.topicId === ref || p.pageKey === ref);
   const target =
     stable && stable.schemaId === relation?.targetType
       ? stable
       : byRef(row.subject);
+  const objects = new Map(
+    subjects.map((v) => {
+      const known = byRef(v) || (v === row.subject ? target : undefined);
+      return [v, known || isId(v) ? ownerCaption(known, candidates) : v];
+    }),
+  );
+  function policy(key: string, mode: string) {
+    const include = (list: string[], match: string) => {
+      const rest = list.filter((v) => v !== key);
+      return mode === match ? [...rest, key] : rest;
+    };
+    patch({
+      values: replace(row.values, key, ""),
+      unrestricted: include(row.unrestricted, "all"),
+      unknown: include(row.unknown, "unknown"),
+    });
+  }
   return (
     <section className="condition-row">
       <div className="bar">
-        <SelectField
-          label="适用位置"
-          value={row.anchor || "*"}
-          onChange={(e) => patch({ anchor: e.target.value })}
-        >
-          <option value="*">全部选中段落</option>
-          {row.anchor &&
-            row.anchor !== "*" &&
-            !locations.some((v) => v.anchor === row.anchor) && (
-              <option value={row.anchor} disabled>
-                {locate(row.anchor)} · 不在选中段落中，请重选
-              </option>
-            )}
-          {locations.map((v) => (
-            <option key={v.anchor} value={v.anchor}>
-              {locate(v.locator || v.anchor)} · {excerpt(v).slice(0, 32)}
-            </option>
-          ))}
-        </SelectField>
+        {select(
+          "适用位置",
+          row.anchor || "*",
+          (anchor) => patch({ anchor }),
+          anchors,
+          {
+            missing: locate(row.anchor) + " · 不在选中段落中，请重选",
+            disableMissing: true,
+          },
+        )}
         <RemoveRow icon={X} size={15} label="移除条件" onClick={remove} />
       </div>
       {dimensions.map((f) => {
+        const { key, label } = f;
         if (propertyControl(f.valueType) === "relation")
-          return (
-            <SelectField
-              key={f.key}
-              label={f.label}
-              value={row.subject}
-              onChange={(e) => patch({ subject: e.target.value })}
-            >
-              <option value="">请选择对应对象</option>
-              {subjects.map((v) => {
-                const known =
-                  byRef(v) || (v === row.subject ? target : undefined);
-                return (
-                  <option key={v} value={v}>
-                    {known || isId(v) ? ownerCaption(known, candidates) : v}
-                  </option>
-                );
-              })}
-              {row.subject && !subjects.includes(row.subject) && (
-                <option value={row.subject}>
-                  {ownerCaption(target, candidates)} · 请重选
-                </option>
-              )}
-            </SelectField>
-          );
-        const policy = row.unknown.includes(f.key)
+          return select(label, ...field("subject"), objects, {
+            key,
+            empty: "请选择对应对象",
+            missing: ownerCaption(target, candidates) + " · 请重选",
+          });
+        const mode = row.unknown.includes(key)
           ? "unknown"
-          : row.unrestricted.includes(f.key)
+          : row.unrestricted.includes(key)
             ? "all"
             : "value";
-        const value = row.values[f.key] || "";
+        const value = row.values[key] || "";
         const { options } = literalInput(f, value, target?.attributes || {});
-        const choose = (next: string) =>
-          patch({ values: replace(row.values, f.key, next) });
         const constrained = !!f.refRelationProp || f.valuePolicy === "strict";
+        const choose = (next: string) =>
+          patch({ values: replace(row.values, key, next) });
+        const disabled = mode !== "value";
+        const placeholder = "留空沿用上层范围";
         return (
-          <div key={f.key} className="row">
+          <div className="row" key={key}>
             <label className="control grow">
-              {f.label}
+              {label}
               {constrained && options.length ? (
-                <select
-                  aria-label={f.label}
-                  className="input"
-                  disabled={policy !== "value"}
-                  value={value}
-                  onChange={(e) => choose(e.target.value)}
-                >
-                  <option value="">留空沿用上层范围</option>
-                  {options.map((option) => (
-                    <option key={option} value={option}>
-                      {option}
-                    </option>
-                  ))}
-                  {value && !options.includes(value) && (
-                    <option value={value}>{value} · 请重选</option>
-                  )}
-                </select>
+                select(
+                  label,
+                  value,
+                  choose,
+                  new Map(options.map((v) => [v, v])),
+                  {
+                    inline: true,
+                    disabled,
+                    empty: placeholder,
+                    missing: value + " · 请重选",
+                  },
+                )
               ) : (
                 <input
                   type={
                     propertyControl(f.valueType) === "date" ? "date" : "text"
                   }
                   className="input"
-                  disabled={policy !== "value"}
-                  placeholder="留空沿用上层范围"
-                  value={value}
-                  onChange={(e) => choose(e.target.value)}
+                  {...{ disabled, placeholder }}
+                  {...bind(value, choose)}
                 />
               )}
             </label>
-            <SelectField
-              label="适用方式"
-              aria-label={f.label + "适用方式"}
-              value={policy}
-              onChange={(e) => {
-                const v = e.target.value;
-                const without = (a: string[]) => a.filter((k) => k !== f.key);
-                patch({
-                  values: replace(row.values, f.key, ""),
-                  unrestricted:
-                    v === "all"
-                      ? [...without(row.unrestricted), f.key]
-                      : without(row.unrestricted),
-                  unknown:
-                    v === "unknown"
-                      ? [...without(row.unknown), f.key]
-                      : without(row.unknown),
-                });
-              }}
-            >
-              <option value="value">填写或沿用</option>
-              <option value="unknown">原文未明确</option>
-              <option value="all">定义范围内不限</option>
-            </SelectField>
+            {select("适用方式", mode, (v) => policy(key, v), policies, {
+              name: label + "适用方式",
+            })}
           </div>
         );
       })}
@@ -266,74 +245,56 @@ function Condition({
 }
 type TargetProps = {
   item: Classification;
-  sourceTitle: string;
-  types: MetaSchema[];
-  locations: FileLocation[];
-  pages: PageListing[];
+  info: WorkspaceProps["info"];
+  source: { title: string; locations: FileLocation[] };
   patch: (p: Partial<Classification>, whole?: boolean) => void;
   selection: ReturnType<typeof targetSelection>;
   multiple: boolean;
 };
-function Target({
-  item,
-  sourceTitle,
-  types,
-  locations,
-  patch,
-  selection,
-  multiple,
-  pages,
-}: TargetProps) {
+function Target(props: TargetProps) {
+  const { item, patch, selection, info, source, multiple } = props;
+  const { schemas: types, pages } = info;
+  const { title: sourceTitle, locations } = source;
   const schema = types.find((t) => t.id === item.schemaId);
-  const applicable = schema?.properties.some((p) => p.applicability);
-  const owner = schema?.properties.find(
-    (f) => f.applicability && propertyControl(f.valueType) === "relation",
-  );
-  const subjects = owner
-    ? attributeValues(item.values[owner.key]).filter(Boolean)
-    : [];
   const { whole, selected, checked, missing, assertions, conditions } =
     selection;
   function pick(anchors: string[]) {
     patch({ anchors }, false);
   }
+  const evidence = checklist(checked, pick);
   const all = !!locations.length && selected.length === locations.length;
+  const context = conditionContext(schema, item, pages, selected);
+  const applicable = !!context.dimensions.length;
+  const field = fields(props);
+  const rows = editRows(...field("conditions"));
+  const add = () => rows.insert(create(ContextRowSchema, { anchor: "*" }));
+  const mark = (key: string, value: string) =>
+    patch({ assertionKeys: replace(item.assertionKeys, key, value) });
+  const count = Object.keys(item.assertionKeys).length;
+  const list = "subjects-" + item.key;
+  function choose(schemaId: string) {
+    patch(
+      create(ClassificationSchema, {
+        key: item.key,
+        schemaId,
+        anchors: item.anchors,
+      }),
+    );
+  }
   return (
     <div className="stack">
-      <SelectField
-        label="页面类型"
-        value={item.schemaId}
-        onChange={(e) =>
-          patch({
-            ...create(ClassificationSchema),
-            key: item.key,
-            schemaId: e.target.value,
-            anchors: item.anchors,
-          })
-        }
-      >
-        <option value="">请选择</option>
-        <NamedOptions items={types} />
-      </SelectField>
+      {select("页面类型", item.schemaId, choose, types, { empty: "请选择" })}
       {schema && (
         <>
           <InputField
             label="页面主题"
-            list={"subjects-" + item.key}
+            list={list}
             className="input target-title"
-            value={item.topic}
+            {...bind(...field("topic"))}
             placeholder={sourceTitle || "留空使用原稿标题"}
             title="留空使用原稿标题"
-            onChange={(e) => patch({ topic: e.target.value })}
           >
-            <datalist id={"subjects-" + item.key}>
-              {schema.instanceList
-                .split("\n")
-                .filter(Boolean)
-                .map((v) => (
-                  <option key={v} value={v.split("|")[0]} />
-                ))}
-            </datalist>
+            {suggestions(list, topicNames(schema))}
           </InputField>
           <details className="target-evidence" open={multiple || undefined}>
             <summary>
@@ -365,53 +326,25 @@ function Target({
               )}
             </summary>
             <div className="row">
-              {!multiple && (
-                <CheckField
-                  checked={whole}
-                  disabled={!!missing.length}
-                  onChange={(e) => patch({ anchors: [] }, e.target.checked)}
-                >
-                  整份原稿（含后续新增段落）
-                </CheckField>
-              )}
-              {!!locations.length && (
-                <button
-                  type="button"
-                  className="plain-action"
-                  disabled={!!missing.length}
-                  onClick={() =>
-                    pick(all ? [] : locations.map((l) => l.anchor))
-                  }
-                >
-                  {all ? "清空选择" : "全选当前段落"}
-                </button>
-              )}
+              {!multiple &&
+                check(
+                  "整份原稿（含后续新增段落）",
+                  whole,
+                  (whole) => patch({ anchors: [] }, whole),
+                  !!missing.length,
+                )}
+              {!!locations.length &&
+                ui.plain(
+                  all ? "清空选择" : "全选当前段落",
+                  () => pick(all ? [] : locations.map((l) => l.anchor)),
+                  { disabled: !!missing.length },
+                )}
             </div>
             <div className="anchor-list">
-              {missing.map((key) => (
-                <CheckField
-                  key={key}
-                  checked
-                  onChange={() => pick(item.anchors.filter((k) => k !== key))}
-                >
-                  {locate(key)} 已不存在，请重新选择
-                </CheckField>
-              ))}
-              {locations.map((l) => (
-                <CheckField
-                  key={l.anchor}
-                  checked={checked.has(l.anchor)}
-                  onChange={(e) =>
-                    pick(
-                      e.target.checked
-                        ? [...checked, l.anchor]
-                        : [...checked].filter((k) => k !== l.anchor),
-                    )
-                  }
-                >
-                  {locate(l.locator || l.anchor)} · {excerpt(l)}
-                </CheckField>
-              ))}
+              {missing.map((key) =>
+                evidence(key, locate(key) + " 已不存在，请重新选择"),
+              )}
+              {locations.map((l) => evidence(l.anchor, caption(l)))}
             </div>
           </details>
           {!whole && !selected.length && (
@@ -425,8 +358,7 @@ function Target({
           {schema.kind === "record" && (
             <InputField
               label="事件标识"
-              value={item.eventId}
-              onChange={(e) => patch({ eventId: e.target.value })}
+              {...bind(...field("eventId"))}
               placeholder="同一事件保持不变"
             />
           )}
@@ -437,49 +369,29 @@ function Target({
             }
           />
           <details open={!!assertions.length || undefined}>
-            <summary>
-              跨页面核对同一事实
-              {Object.keys(item.assertionKeys).length
-                ? " · " + Object.keys(item.assertionKeys).length
-                : ""}
-            </summary>
+            <summary>跨页面核对同一事实{count ? " · " + count : ""}</summary>
             <p className="muted">
               为同一事实填写相同的名称。系统会核对空间内适用范围相交的原稿，标出不一致的说法。每段只标记一项。
             </p>
             <div className="anchor-list">
               {selected.map((l) => (
-                <label key={l.anchor} className="control">
-                  {locate(l.locator || l.anchor)} · {excerpt(l).slice(0, 54)}
-                  <input
-                    className="input"
-                    value={item.assertionKeys[l.anchor] || ""}
-                    placeholder="例如　A 平台附件上限"
-                    maxLength={96}
-                    onChange={(e) =>
-                      patch({
-                        assertionKeys: replace(
-                          item.assertionKeys,
-                          l.anchor,
-                          e.target.value,
-                        ),
-                      })
-                    }
-                  />
-                </label>
+                <InputField
+                  key={l.anchor}
+                  label={caption(l, 54)}
+                  placeholder="例如　A 平台附件上限"
+                  maxLength={96}
+                  {...bind(item.assertionKeys[l.anchor] || "", (v) =>
+                    mark(l.anchor, v),
+                  )}
+                />
               ))}
-              {assertions.map((key) => (
-                <button
-                  key={key}
-                  className="plain-action"
-                  onClick={() =>
-                    patch({
-                      assertionKeys: replace(item.assertionKeys, key, ""),
-                    })
-                  }
-                >
-                  移除{locate(key)}的标记 · {item.assertionKeys[key]}
-                </button>
-              ))}
+              {assertions.map((key) =>
+                ui.plain(
+                  `移除${locate(key)}的标记 · ${item.assertionKeys[key]}`,
+                  () => mark(key, ""),
+                  { key },
+                ),
+              )}
             </div>
           </details>
           {(applicable || !!item.conditions.length) && (
@@ -487,36 +399,10 @@ function Target({
               <small className="muted">
                 请按对象分行填写，段落条件只能收窄原文范围。不限仍须遵守清单和日期规则。原文没有说明时，选「原文未明确」。
               </small>
-              {item.conditions.map((row, i) => (
-                <Condition
-                  {...{ schema, row, subjects, pages }}
-                  key={i}
-                  locations={selected}
-                  patch={(p) =>
-                    patch({
-                      conditions: item.conditions.map((q) =>
-                        q === row ? { ...q, ...p } : q,
-                      ),
-                    })
-                  }
-                  remove={() =>
-                    patch({
-                      conditions: item.conditions.filter((q) => q !== row),
-                    })
-                  }
-                />
+              {item.conditions.map((_, i) => (
+                <Condition key={i} context={context} {...rows.at(i)} />
               ))}
-              <AddRow
-                disabled={!selected.length || !applicable}
-                onClick={() =>
-                  patch({
-                    conditions: [
-                      ...item.conditions,
-                      create(ContextRowSchema, { anchor: "*" }),
-                    ],
-                  })
-                }
-              >
+              <AddRow disabled={!selected.length || !applicable} onClick={add}>
                 添加适用条件
               </AddRow>
             </>
@@ -554,10 +440,22 @@ export default function ClassificationEditor({
   if (error) return <p role="alert">{message(error)}</p>;
   if (!data) return <p>正在读取原稿…</p>;
   const { targets, whole } = draft;
+  const { locations } = data;
   const multiple = targets.length > 1;
-  const selections = targets.map((t) =>
-    targetSelection(t, whole, data.locations),
-  );
+  const selections = targets.map((t) => targetSelection(t, whole, locations));
+  function row(i: number, wholeDraft = whole) {
+    return editRows(targets, (targets) =>
+      change({ whole: wholeDraft, targets }),
+    ).at(i);
+  }
+  const ready = targets.every((t, i) => t.schemaId && selections[i]!.ready);
+  const submit = () =>
+    save.mutate({
+      spaceId: info.id,
+      sourceId: item.id,
+      baseVersion: item.syncCursor,
+      targets,
+    });
   return (
     <div className="stack">
       <strong>{item.name}</strong>
@@ -574,39 +472,25 @@ export default function ClassificationEditor({
               icon={X}
               size={15}
               label="取消此归类"
-              onClick={() =>
-                change({
-                  whole: false,
-                  targets: targets.filter((q) => q !== t),
-                })
-              }
+              onClick={row(i, false).remove}
             />
           </div>
           <Target
             item={t}
-            sourceTitle={data.title}
-            types={info.schemas}
-            pages={info.pages}
-            locations={data.locations}
-            multiple={multiple}
+            source={data}
+            {...{ info, multiple }}
             selection={selections[i]!}
-            patch={(patch, wholeDraft = whole) =>
-              change({
-                whole: wholeDraft,
-                targets: targets.map((v) => (v === t ? { ...t, ...patch } : v)),
-              })
-            }
+            patch={(p, wholeDraft) => row(i, wholeDraft).patch(p)}
           />
         </section>
       ))}
       {info.schemas.length ? (
-        <button
+        <AddRow
           className="plain-action"
-          onClick={() => change(addTarget(draft, data.locations))}
+          onClick={() => change(addTarget(draft, locations))}
         >
-          <Plus size={15} />
           指定目标页面
-        </button>
+        </AddRow>
       ) : (
         <p>请先在页面蓝图中添加类型。</p>
       )}
@@ -619,23 +503,7 @@ export default function ClassificationEditor({
         </small>
       )}
       {save.error && <p role="alert">{message(save.error)}</p>}
-      <button
-        className="btn btn-primary"
-        disabled={
-          save.isPending ||
-          targets.some((t, i) => !t.schemaId || !selections[i]!.ready)
-        }
-        onClick={() =>
-          save.mutate({
-            spaceId: info.id,
-            sourceId: item.id,
-            baseVersion: item.syncCursor,
-            targets,
-          })
-        }
-      >
-        保存归类
-      </button>
+      {ui.primary("保存归类", submit, { disabled: save.isPending || !ready })}
     </div>
   );
 }

@@ -3,15 +3,15 @@ package biz
 import (
 	"slices"
 	"strings"
+
+	"github.com/samber/lo"
+	"github.com/samber/lo/it"
 )
 
 func (s Snapshot) explicitCaption() string {
-	for _, mount := range s.Media {
-		if mount.ID == s.ID && mount.Anchor == mediaAnchor(s) {
-			return mount.Caption
-		}
-	}
-	return ""
+	anchor := mediaAnchor(s)
+	mount, _ := lo.Find(s.Media, func(m mediaObject) bool { return m.ID == s.ID && m.Anchor == anchor })
+	return mount.Caption
 }
 
 // Authenticated metadata only. Do not borrow the previous or next
@@ -31,22 +31,12 @@ func (s Snapshot) caption() string {
 func (s Snapshot) onlyMount(anchor string) bool {
 	// imageAt materializes the selected mount as Asset, so s.mediaRefs can
 	// contain the same ID twice. A different ID makes the label ambiguous.
-	for _, ref := range s.mediaRefs(anchor) {
-		if id, _, _ := splitRef(ref); id != s.ID {
-			return false
-		}
-	}
-	return true
+	return !slices.ContainsFunc(s.Media, func(m mediaObject) bool { return m.Anchor == anchor && m.ID != s.ID })
 }
 
 func multiStep(text string) bool {
-	count := 0
-	for line := range strings.SplitSeq(text, "\n") {
-		if bullet.MatchString(line) {
-			count++
-		}
-	}
-	return count > 1
+	bullets := it.Filter(strings.SplitSeq(text, "\n"), bullet.MatchString)
+	return it.NthOrEmpty(bullets, 1) != ""
 }
 
 // Numbered paragraphs may span more than one step. A paragraph-level
@@ -65,52 +55,50 @@ func (s Snapshot) paragraphMedia(anchor, text string) []string {
 	return refs
 }
 
-func (s Snapshot) entryMedia(anchor string, pieces []string, index int) []string {
-	if len(pieces) == 1 {
-		return s.paragraphMedia(anchor, pieces[0])
+// Resolve the original paragraph once, then assign each positioned
+// attachment only to the matching line of the extracted procedure.
+func (s Snapshot) attachMedia(anchor string, entries []*entry) {
+	if len(entries) == 1 {
+		entries[0].MediaRefs = s.paragraphMedia(anchor, entries[0].Text)
+		return
 	}
-	if len(s.Media) == 0 {
-		return nil
+	if len(s.Media) == 0 || len(entries) == 0 {
+		return
 	}
 	paragraph, err := s.Section(anchor)
 	if err != nil {
-		return nil
+		return
 	}
-	lines := strings.Split(paragraph, "\n")
-	offset := len(lines) - len(pieces)
-	if offset != 0 && (offset != 1 || !heading.MatchString(strings.TrimSpace(lines[0]))) {
-		return nil
+	lines, header := procedureLines(paragraph)
+	offset := len(lines) - len(entries)
+	if offset != 0 && offset != header {
+		return
 	}
-	line := index + 1 + offset
-	if strings.TrimSpace(bullet.ReplaceAllString(lines[line-1], "")) != pieces[index] {
-		return nil
-	}
-	var refs []string
-	for _, mount := range s.Media {
-		if mount.Anchor == anchor && mount.Line == line {
-			refs = append(refs, mount.ID+"@"+s.Cursor+"#"+anchor)
+	for _, m := range s.Media {
+		if m.Anchor != anchor || m.Line <= offset || m.Line > len(lines) {
+			continue
+		}
+		e := entries[m.Line-1-offset]
+		if stepText(lines[m.Line-1]) == e.Text {
+			e.MediaRefs = append(e.MediaRefs, m.ID+"@"+s.Cursor+"#"+anchor)
 		}
 	}
-	return refs
 }
 
 // Older projections could repeat a single paragraph-level attachment
 // on every step. A repeated original mount is at most reference material.
 func removeAmbiguousMounts(entries []*entry) {
 	owners := map[string]*entry{}
-	ambiguous := map[string]bool{}
 	for _, e := range entries {
 		for _, ref := range e.MediaRefs {
-			if prior := owners[ref]; prior != nil && prior != e {
-				ambiguous[ref] = true
+			if prior, ok := owners[ref]; ok && prior != e {
+				owners[ref] = nil // shared by distinct entries
+			} else {
+				owners[ref] = e
 			}
-			owners[ref] = e
 		}
 	}
-	if len(ambiguous) == 0 {
-		return
-	}
 	for _, e := range entries {
-		e.MediaRefs = slices.DeleteFunc(e.MediaRefs, func(ref string) bool { return ambiguous[ref] })
+		e.MediaRefs = slices.DeleteFunc(e.MediaRefs, func(ref string) bool { return owners[ref] == nil })
 	}
 }

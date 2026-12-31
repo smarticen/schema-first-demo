@@ -72,7 +72,7 @@ func addCell(dir string, spec cellSpec) error {
 	spec.Type, spec.Module = codegen.PascalName(spec.Name), cfg.GoModule
 	spec.Language = strings.TrimPrefix(cfg.language().String(), "TARGET_LANGUAGE_")
 	override := modelTemplateDir(root, cfg)
-	raw, err := codegen.RenderTemplate(override, "cell.proto.tmpl", spec)
+	raw, err := codegen.RenderTemplate(override, "proto/cell.proto.tmpl", spec)
 	if err != nil {
 		return err
 	}

@@ -67,9 +67,30 @@ func TestViewBindings(t *testing.T) {
 			t.Errorf("missing %q in %s", want, views)
 		}
 	}
-	write, notify, _ := strings.Cut(views, "await callUnaryMethod(")
+	write, notify, _ := strings.Cut(views, "const output = await callUnaryMethod(")
 	if strings.Contains(write, "invalidate(view)") || !strings.Contains(notify, "invalidate(view)") {
 		t.Fatal("invalidation must only run after a successful RPC")
+	}
+}
+
+func TestViewExplicitScalarPresence(t *testing.T) {
+	req := inventoryPlugin(t, []string{"stock_count", "constructor", "note_text"}, nil).Request
+	file := req.ProtoFile[0]
+	file.Syntax = proto.String("proto2")
+	for _, field := range file.MessageType[0].Field {
+		field.Label = descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum()
+	}
+	file.MessageType[0].Field[0].DefaultValue = proto.String("pending")
+	views := renderInventoryViews(t, req)
+	for _, want := range []string{
+		"  isFieldSet,",
+		`"stockCount": isFieldSet(value, services["store.v1.Inventory"].method.list.output.field.stockCount) ? value.stockCount : undefined`,
+		`"constructor$": isFieldSet(value, services["store.v1.Inventory"].method.list.output.field.constructor$) ? value.constructor$ : undefined`,
+		`"noteText": value.itemInfo.case === "noteText" ? value.itemInfo.value : undefined`,
+	} {
+		if !strings.Contains(views, want) {
+			t.Errorf("missing %q in %s", want, views)
+		}
 	}
 }
 
@@ -87,5 +108,120 @@ func TestInvalidViewBindings(t *testing.T) {
 		if err := generate(gen, "", tc.node); err == nil || !strings.Contains(err.Error(), tc.want) || len(gen.Response().File) != 0 {
 			t.Fatalf("want %q before emission, got %v", tc.want, err)
 		}
+	}
+}
+
+func inventoryReaders(t *testing.T, list, token bool, only string) *pluginpb.CodeGeneratorRequest {
+	t.Helper()
+	req := inventoryPlugin(t, []string{"stock_count"}, nil).Request
+	file := req.ProtoFile[0]
+	if only != "" {
+		for _, method := range file.Service[0].Method {
+			if method.GetName() == only {
+				file.Service[0].Method = []*descriptorpb.MethodDescriptorProto{method}
+				break
+			}
+		}
+	}
+	msg := file.MessageType[0]
+	if list {
+		msg.Field[0].Label = descriptorpb.FieldDescriptorProto_LABEL_REPEATED.Enum()
+	}
+	for i, name := range []string{"next_page_token", "page_token"} {
+		if i == 1 && !token {
+			continue
+		}
+		msg.Field = append(msg.Field, &descriptorpb.FieldDescriptorProto{Name: proto.String(name), Number: proto.Int32(int32(i + 4)), Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()})
+	}
+	return req
+}
+
+func renderInventoryViews(t *testing.T, req *pluginpb.CodeGeneratorRequest) string {
+	t.Helper()
+	gen, err := (protogen.Options{}).New(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Generate(gen, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range gen.Response().File {
+		if file.GetName() == "views.ts" {
+			return file.GetContent()
+		}
+	}
+	t.Fatal("no generated views")
+	return ""
+}
+
+func TestViewReadersInferOnlyPlainTokenCollections(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		list, token, want bool
+	}{
+		{"page", true, true, true}, {"scalar", false, true, false}, {"missing request token", true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			views := renderInventoryViews(t, inventoryReaders(t, tc.list, tc.token, ""))
+			if !strings.Contains(views, `async ["stock"]`) || !strings.Contains(views, "if (!enabled) return view.select(create(view.method.output))") ||
+				strings.Contains(views, "return collectPages(") != tc.want {
+				t.Fatal(views)
+			}
+			if tc.want {
+				for _, marker := range []string{
+					`Omit<MessageInitShape<D>, keyof Message | "pageToken">`,
+					`input: PageInput<typeof views["stock"]`,
+					"view.select(page).stockCount", "{ ...input, pageToken }, { signal }",
+				} {
+					if !strings.Contains(views, marker) {
+						t.Errorf("missing %q in %s", marker, views)
+					}
+				}
+			} else if strings.Contains(views, "type PageInput") || strings.Contains(views, "type Message,") {
+				t.Fatalf("single reads should not import pagination types: %s", views)
+			}
+		})
+	}
+}
+
+func TestOptionalPageTokensKeepSingleResponse(t *testing.T) {
+	for _, name := range []string{"page_token", "next_page_token"} {
+		t.Run(name, func(t *testing.T) {
+			req := inventoryReaders(t, true, true, "List")
+			msg := req.ProtoFile[0].MessageType[0]
+			for _, field := range msg.Field {
+				if field.GetName() == name {
+					field.Proto3Optional = proto.Bool(true)
+					field.OneofIndex = proto.Int32(int32(len(msg.OneofDecl)))
+					msg.OneofDecl = append(msg.OneofDecl, &descriptorpb.OneofDescriptorProto{Name: proto.String("_" + name)})
+				}
+			}
+			if src := renderInventoryViews(t, req); strings.Contains(src, "collectPages") || !strings.Contains(src, "return view.select(await callUnaryMethod") {
+				t.Fatal(src)
+			}
+		})
+	}
+}
+
+// A command-only, paged-only or single-read SDK should have no unused imports.
+func TestViewImportsFollowOperations(t *testing.T) {
+	for _, method := range []string{"Update", "List", "Get"} {
+		t.Run(method, func(t *testing.T) {
+			src := renderInventoryViews(t, inventoryReaders(t, true, true, method))
+			imports, _, _ := strings.Cut(src, "export const views")
+			for name, want := range map[string]bool{
+				"type DescMethodUnary": method == "Update",
+				"type DescMessage":     method != "Get",
+				"type MessageShape":    method != "Update",
+				"type Message,":        method == "List",
+				"collectPages":         method == "List",
+				"create,":              method == "Get",
+				"isFieldSet,":          false,
+			} {
+				if strings.Contains(imports, name) != want {
+					t.Errorf("expected import %q = %t for %s:\n%s", name, want, method, imports)
+				}
+			}
+		})
 	}
 }

@@ -82,7 +82,7 @@ func TestModelAddsRelatedTables(t *testing.T) {
 			case "renamed parent":
 				resources[1].Table = "staff"
 			case "template override":
-				putFixture(t, root, "resource_migration.sql.tmpl", "-- custom SQL")
+				putFixture(t, root, "sql/resource_migration.sql.tmpl", "-- custom SQL")
 			}
 			before := fixtureContent(t, first)
 			sum, err := os.ReadFile(filepath.Join(dir, "atlas.sum"))
@@ -114,8 +114,12 @@ func TestCheckGeneratedCRUDPaths(t *testing.T) {
 	putFixture(t, root, crudContracts, `{"book/v1/book.proto":"example"}`)
 	putFixture(t, root, standardProto.api+"/"+service, "// generated contract")
 	putFixture(t, root, "internal/service/crud_helpers_gen.go", "// generated helpers")
+	putFixture(t, root, "internal/biz/statements_gen.go", "// generated sqlc port")
+	putFixture(t, root, "internal/queries/querier.go", "// generated sqlc interface")
 	err := checkGenerated(root, "web")
-	if err == nil || !strings.Contains(err.Error(), service) || !strings.Contains(err.Error(), "crud_helpers_gen.go") || strings.Contains(err.Error(), "notes.proto") {
+	if err == nil || !strings.Contains(err.Error(), service) || !strings.Contains(err.Error(), "crud_helpers_gen.go") ||
+		!strings.Contains(err.Error(), "statements_gen.go") || !strings.Contains(err.Error(), "querier.go") ||
+		strings.Contains(err.Error(), "notes.proto") {
 		t.Fatalf("unexpected generated file set: %v", err)
 	}
 }

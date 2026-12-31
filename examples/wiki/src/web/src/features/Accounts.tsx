@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { guarded, ui } from "@gen/pages/actions";
+import { useEffectEvent, useEffect, useState, type ReactNode } from "react";
 import { create } from "@bufbuild/protobuf";
 import { useNavigate } from "react-router";
 import {
-  createConnectQueryKey,
+  createQueryOptions,
   useMutation,
   useQuery,
   useTransport,
@@ -11,27 +12,18 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Popover } from "radix-ui";
 import { ConfirmModal, Options } from "../components/controls";
 import {
-  ChangePasswordForm,
-  ForgotPasswordForm,
-  LoginAccountForm,
-  RegisterAccountForm,
-  ResetPasswordForm,
+  AuthForm,
+  ChangePasswordAction,
   labels,
   type AuthPage,
 } from "@gen/pages/views/accounts";
 import type { Account, Member } from "@gen/space/v1/space_pb";
 import {
   acceptInvitation,
-  changePassword,
   currentAccount,
-  forgotPassword,
   listDevLetters,
-  loginAccount,
-  inviteMember,
   logoutAccount,
   manageMember,
-  registerAccount,
-  resetPassword,
 } from "@gen/space/v1/space-SpaceService_connectquery";
 import { roleLabels as roles } from "@gen/wiki/rules";
 import { sessionChangeKey } from "../data/api";
@@ -91,60 +83,39 @@ export function Gate({ children }: { children: (user: Account) => ReactNode }) {
   const [error, fail] = useState("");
   const [email, edit] = useState("");
   // Keep the active session observer, but never share cached documents across accounts.
-  const changeAccount = useCallback(
-    (account?: Account) => {
-      const queryKey = createConnectQueryKey({
-        schema: currentAccount,
-        transport,
-        input: {},
-        cardinality: "finite",
-      });
-      const auth = cache.getQueryCache().find({ queryKey });
-      cache.removeQueries({ predicate: (query) => query !== auth });
-      cache.getMutationCache().clear();
-      cache.setQueryData(queryKey, create(currentAccount.output, { account }));
-    },
-    [cache, transport],
-  );
+  function changeAccount(account?: Account) {
+    const { queryKey } = createQueryOptions(currentAccount, {}, { transport });
+    const auth = cache.getQueryCache().find({ queryKey });
+    cache.removeQueries({ predicate: (query) => query !== auth });
+    cache.getMutationCache().clear();
+    cache.setQueryData(queryKey, create(currentAccount.output, { account }));
+  }
+  const expire = useEffectEvent(() => changeAccount());
   useEffect(() => {
-    const expire = () => changeAccount();
+    const controller = new AbortController();
+    const { signal } = controller;
     const switched = (event: StorageEvent) => {
       if (event.key === sessionChangeKey) expire();
     };
-    window.addEventListener("expired", expire);
-    window.addEventListener("storage", switched);
-    return () => {
-      window.removeEventListener("expired", expire);
-      window.removeEventListener("storage", switched);
-    };
-  }, [changeAccount]);
+    window.addEventListener("expired", expire, { signal });
+    window.addEventListener("storage", switched, { signal });
+    return () => controller.abort();
+  }, []);
 
-  const login = useMutation(loginAccount, { gcTime: 0 });
-  const register = useMutation(registerAccount, { gcTime: 0 });
-  const reset = useMutation(resetPassword, { gcTime: 0 });
-  const forgot = useMutation(forgotPassword);
-  async function submit<T>(request: Promise<T>, done: (value: T) => void) {
-    try {
-      done(await request);
-      show("login");
-    } catch (reason) {
-      fail(message(reason));
-    } finally {
-      login.reset();
-      register.reset();
-      reset.reset();
-    }
+  function switchPage(next: AuthPage, notice = "") {
+    show(next);
+    fail(notice);
   }
   function signedIn({ account }: { account?: Account }) {
     if (!account) throw Error("未获取到账号");
     changeAccount(account);
-    fail("");
+    switchPage("login");
   }
   function passwordChanged() {
     void navigate("/", { replace: true });
     localStorage.removeItem("spaceWikiID");
     changeAccount();
-    fail("密码已重置，请登录");
+    switchPage("login", "密码已重置，请登录");
   }
   if (session.isPending) return null;
   const user = session.data?.account;
@@ -152,46 +123,6 @@ export function Gate({ children }: { children: (user: Account) => ReactNode }) {
     if (params.has("invite")) return <Invitation user={user} />;
     return children(user);
   }
-  const status = {
-    busy: [login, register, reset, forgot].some((action) => action.isPending),
-    error: error && <small role="status">{error}</small>,
-  };
-  const address = { ...status, email, edit };
-  const forms = {
-    login: (
-      <LoginAccountForm
-        {...address}
-        onSubmit={(input) => submit(login.mutateAsync(input), signedIn)}
-      />
-    ),
-    register: (
-      <RegisterAccountForm
-        {...address}
-        onSubmit={(input) => submit(register.mutateAsync(input), signedIn)}
-      />
-    ),
-    forgot: (
-      <ForgotPasswordForm
-        {...address}
-        onSubmit={(input) =>
-          submit(forgot.mutateAsync(input), () =>
-            fail("如账号存在，请查收重置邮件"),
-          )
-        }
-      />
-    ),
-    reset: (
-      <ResetPasswordForm
-        {...status}
-        onSubmit={(input) =>
-          submit(
-            reset.mutateAsync({ ...input, token: params.get("reset") ?? "" }),
-            passwordChanged,
-          )
-        }
-      />
-    ),
-  } satisfies Record<AuthPage, ReactNode>;
   const links: AuthPage[] =
     page === "login" ? ["register", "forgot"] : ["login"];
   return (
@@ -200,16 +131,27 @@ export function Gate({ children }: { children: (user: Account) => ReactNode }) {
         <strong>Ares Wiki</strong>
         <h1>{labels[page]}</h1>
         {params.has("invite") && <small>请使用受邀邮箱登录或注册</small>}
-        {forms[page]}
+        <AuthForm
+          page={page}
+          email={email}
+          edit={edit}
+          error={error && <small role="status">{error}</small>}
+          onError={(reason) => fail(message(reason))}
+          actions={{
+            login: { onSaved: signedIn },
+            register: { onSaved: signedIn },
+            forgot: {
+              onSaved: () => switchPage("login", "如账号存在，请查收重置邮件"),
+            },
+            reset: {
+              input: { token: params.get("reset") ?? "" },
+              onSaved: passwordChanged,
+            },
+          }}
+        />
         <div className="row">
           {links.map((name) => (
-            <button
-              key={name}
-              onClick={() => {
-                show(name);
-                fail("");
-              }}
-            >
+            <button key={name} onClick={() => switchPage(name)}>
               {labels[name]}
             </button>
           ))}
@@ -219,17 +161,19 @@ export function Gate({ children }: { children: (user: Account) => ReactNode }) {
     </main>
   );
 }
-function useLogout() {
+function useEndSession(reason: "logout" | "password") {
   const cache = useQueryClient();
-  return useMutation(logoutAccount, {
-    onSuccess: async () => {
-      await clearDrafts().catch(() => undefined);
-      cache.clear();
-      localStorage.removeItem("spaceWikiID");
-      if (params.has("invite")) location.reload();
-      else location.replace("/");
-    },
-  });
+  return async () => {
+    await clearDrafts().catch(() => undefined);
+    cache.clear();
+    if (reason === "logout") localStorage.removeItem("spaceWikiID");
+    if (reason === "password" || params.has("invite")) location.reload();
+    else location.replace("/");
+  };
+}
+
+export function useLogout() {
+  return useMutation(logoutAccount, { onSuccess: useEndSession("logout") });
 }
 
 function Invitation({ user }: Pick<WorkspaceProps, "user">) {
@@ -246,13 +190,11 @@ function Invitation({ user }: Pick<WorkspaceProps, "user">) {
         <h1>加入知识空间</h1>
         {user.email}
         {accept.error?.rawMessage || logout.error?.rawMessage}
-        <button
-          className="btn btn-primary"
-          disabled={accept.isPending}
-          onClick={() => accept.mutate({ token: params.get("invite") ?? "" })}
-        >
-          接受邀请
-        </button>
+        {ui.primary(
+          "接受邀请",
+          () => accept.mutate({ token: params.get("invite") ?? "" }),
+          { disabled: accept.isPending },
+        )}
         <button disabled={logout.isPending} onClick={() => logout.mutate({})}>
           切换账号
         </button>
@@ -267,6 +209,8 @@ export function Profile({
   notify,
 }: Pick<WorkspaceProps, "user" | "open" | "notify">) {
   const logout = useLogout();
+  const signOut = () =>
+    logout.mutate({}, { onError: (error) => notify(message(error)) });
   return (
     <div className="profile">
       <Popover.Root>
@@ -284,21 +228,12 @@ export function Profile({
           >
             <small>{user.email}</small>
             <Mailbox />
-            <Popover.Close onClick={() => open({ kind: "接受邀请" })}>
-              接受邀请
-            </Popover.Close>
-            <Popover.Close onClick={() => open({ kind: "修改密码" })}>
-              修改密码
-            </Popover.Close>
-            <button
-              disabled={logout.isPending}
-              onClick={() =>
-                logout.mutate(
-                  {},
-                  { onError: (error) => notify(message(error)) },
-                )
-              }
-            >
+            {(["接受邀请", "修改密码"] as const).map((kind) => (
+              <Popover.Close key={kind} onClick={() => open({ kind })}>
+                {kind}
+              </Popover.Close>
+            ))}
+            <button disabled={logout.isPending} onClick={signOut}>
               退出登录
             </button>
           </Popover.Content>
@@ -309,28 +244,19 @@ export function Profile({
 }
 
 export function ChangeSecret() {
-  const cache = useQueryClient();
-  const update = useMutation(changePassword, {
-    gcTime: 0,
-    onSuccess: async () => {
-      await clearDrafts().catch(() => undefined);
-      cache.clear();
-      location.reload();
-    },
-  });
-  return (
-    <ChangePasswordForm
-      busy={update.isPending}
-      error={update.error?.rawMessage}
-      onSubmit={update.mutate}
-    />
-  );
+  const onSaved = useEndSession("password");
+  return <ChangePasswordAction onSaved={onSaved} />;
 }
 const memberActions = {
   cancel: "撤销邀请",
   remove: "移除成员",
   transfer: "转让所有权",
   role: "修改权限",
+};
+type MemberAction = keyof typeof memberActions;
+type Decision = Pick<Member, "email" | "invitationId"> & {
+  action: MemberAction;
+  role?: Member["role"];
 };
 export function Members({
   info,
@@ -345,69 +271,51 @@ export function Members({
     onSuccess: () => refresh(),
     onError: (error) => notify(message(error)),
   });
-  const [decision, review] = useState<{
-    member: Member;
-    action: keyof typeof memberActions;
-    role?: Member["role"];
-  } | null>(null);
+  const [decision, review] = useState<Decision>();
+  const disabled = update.isPending;
   return (
     <div className="stack">
       <div className="bar">
         <h2>空间成员 · {roles[role]}</h2>
-        {info.can(inviteMember) && (
-          <button
-            className="btn btn-primary"
-            onClick={() => open({ kind: "邀请成员" })}
-          >
-            邀请成员
-          </button>
-        )}
+        {guarded.invite(info, () => open({ kind: "邀请成员" }))}
       </div>
-      {members.map((member) => {
-        const pending = !!member.invitationId,
+      {members.map(({ email, invitationId, role, name }) => {
+        const ask = (action: MemberAction, role?: string) =>
+          review({ email, invitationId, action, role });
+        const pending = !!invitationId,
           can =
             manage &&
-            member.email !== user.email &&
-            (owner || (pending && member.role === "viewer"));
+            email !== user.email &&
+            (owner || (pending && role === "viewer"));
         return (
-          <div key={member.invitationId || member.email} className="line">
-            <strong>{pending ? "待接受" : member.name}</strong>
-            <small>{member.email}</small>
+          <div key={invitationId || email} className="line">
+            <strong>{pending ? "待接受" : name}</strong>
+            <small>{email}</small>
             <div className="ml-auto flex flex-wrap items-center gap-3">
               {can && !pending ? (
                 <select
                   className="input"
-                  disabled={update.isPending}
-                  aria-label={member.name + "的权限"}
-                  value={member.role}
-                  onChange={(event) =>
-                    review({ member, action: "role", role: event.target.value })
-                  }
+                  disabled={disabled}
+                  aria-label={name + "的权限"}
+                  value={role}
+                  onChange={(event) => ask("role", event.target.value)}
                 >
                   <Options items={roles} />
                 </select>
               ) : (
-                roles[member.role]
+                roles[role]
               )}
-              {owner && can && !pending && member.role !== "owner" && (
-                <button
-                  disabled={update.isPending}
-                  onClick={() => review({ member, action: "transfer" })}
-                >
+              {owner && can && !pending && role !== "owner" && (
+                <button disabled={disabled} onClick={() => ask("transfer")}>
                   转让
                 </button>
               )}
-              {can && (
-                <button
-                  disabled={update.isPending}
-                  className="btn btn-danger"
-                  onClick={() =>
-                    review({ member, action: pending ? "cancel" : "remove" })
-                  }
-                >
-                  {pending ? "撤销邀请" : "移除"}
-                </button>
-              )}
+              {can &&
+                ui.danger(
+                  pending ? memberActions.cancel : "移除",
+                  () => ask(pending ? "cancel" : "remove"),
+                  { disabled },
+                )}
             </div>
           </div>
         );
@@ -415,23 +323,14 @@ export function Members({
       {decision && (
         <ConfirmModal
           open
-          onClose={() => review(null)}
+          onClose={() => review(undefined)}
           title={"确认" + memberActions[decision.action] + "？"}
           name={
-            decision.member.email +
-            (decision.role ? " · " + roles[decision.role] : "")
+            decision.email + (decision.role ? " · " + roles[decision.role] : "")
           }
           action="确认"
           tone="primary"
-          onConfirm={() =>
-            update.mutate({
-              spaceId: info.id,
-              email: decision.member.email,
-              invitationId: decision.member.invitationId,
-              action: decision.action,
-              role: decision.role,
-            })
-          }
+          onConfirm={() => update.mutate({ spaceId: info.id, ...decision })}
         />
       )}
     </div>

@@ -79,22 +79,18 @@ func (work *Workspace) AuthorizeDownload(ctx context.Context, values url.Values,
 	return context.WithValue(ctx, grantKey{}, g), nil
 }
 
-func downloadGrant(ctx context.Context, values url.Values) (grant, error) {
+func downloadGrant(ctx context.Context, values url.Values) error {
 	g, ok := ctx.Value(grantKey{}).(grant)
-	if !ok || !ValidLink(values) || ctx.Value(downloadKey{}) != values.Encode() || g.space != values.Get("space") {
-		return grant{}, Denied()
-	}
-	return g, nil
+	return requireAccess(ok && ValidLink(values) && ctx.Value(downloadKey{}) == values.Encode() && g.space == values.Get("space"))
 }
 
 // CheckDownload always uses the grant held when the request started. A
 // withdrawn grant followed by a new one cannot restart the original stream.
 func (work *Workspace) CheckDownload(ctx context.Context, values url.Values) error {
-	g, err := downloadGrant(ctx, values)
-	if err != nil {
+	if err := downloadGrant(ctx, values); err != nil {
 		return err
 	}
-	if err = work.checkResult(ctx, g, true); err != nil {
+	if err := work.checkResult(ctx, true); err != nil {
 		return err
 	}
 	if values.Has("share") {
@@ -104,7 +100,7 @@ func (work *Workspace) CheckDownload(ctx context.Context, values url.Values) err
 }
 
 func (work *Workspace) Download(ctx context.Context, values url.Values) ([]byte, string, string, error) {
-	if _, err := downloadGrant(ctx, values); err != nil {
+	if err := downloadGrant(ctx, values); err != nil {
 		return nil, "", "", err
 	}
 	body, name, kind, err := work.downloadContent(ctx, values)

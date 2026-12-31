@@ -6,12 +6,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/samber/lo"
+
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 )
 
 // Only fields we actually change are journalled. A matching definition at
 // the destination belongs to its author and is never removed on rollback.
-type inboundEdit struct{ consumer, kind, owner, key string }
 type inboundMerge struct {
 	source, target      *blueprint
 	types, changed      definitions
@@ -19,12 +20,16 @@ type inboundMerge struct {
 	warnings, conflicts []string
 }
 
+func (e *evolution) newInbound(source, target *blueprint) *inboundMerge {
+	return &inboundMerge{source: source, target: target, types: maps.Clone(e.queued), changed: definitions{}}
+}
+
 func (e *evolution) inboundPlan(source *blueprint, move retirement) *inboundMerge {
 	target := e.queued[move.target]
 	if move.strategy != "merge" || target == nil || source.Id == target.Id || source.Kind != "entity" || target.Kind != "entity" {
 		return nil
 	}
-	m := &inboundMerge{source: source, target: target, types: maps.Clone(e.queued), changed: definitions{}}
+	m := e.newInbound(source, target)
 	for _, id := range slices.Sorted(maps.Keys(e.queued)) {
 		if id != source.Id {
 			m.redirect(e, e.queued[id])
@@ -65,7 +70,7 @@ func (m *inboundMerge) redirect(e *evolution, t *blueprint) {
 		copy := *f
 		copy.TargetType = m.target.Id
 		m.edit(t.Id).Properties[i] = &copy
-		m.edits = append(m.edits, inboundEdit{t.Id, "relation", "", f.Key})
+		m.edits = append(m.edits, inboundEdit{ConsumerSchema: t.Id, SlotKind: "relation", SlotID: f.Key})
 		m.warnings = append(m.warnings, t.Title+" · "+relationName(f)+" 将从「"+m.source.Title+"」改为「"+m.target.Title+"」")
 		for _, other := range t.Properties {
 			relation, key, ok := strings.Cut(other.RefRelationProp, ".")
@@ -94,16 +99,12 @@ func (m *inboundMerge) copyChoice(e *evolution, key, uses string) {
 	}
 	dest := m.edit(to.Id)
 	dest.Properties = append(dest.Properties, from)
-	m.edits = append(m.edits, inboundEdit{to.Id, "property", "", from.Key})
+	m.edits = append(m.edits, inboundEdit{ConsumerSchema: to.Id, SlotKind: "property", SlotID: from.Key})
 	m.warnings = append(m.warnings, "在「"+to.Title+"」沿用原属性「"+from.Label+"」，仅从原稿取值")
 }
 
 func (e *evolution) canCarryChoice(source string, to *blueprint, from, found *property) bool {
-	if found != nil && !reflect.DeepEqual(found, from) {
-		return false
-	}
-	for _, id := range []string{source, to.Id} {
-		prior := propertyByKey(e.published[id], from.Key)
+	for _, prior := range []*property{found, propertyByKey(e.published[source], from.Key), propertyByKey(e.published[to.Id], from.Key)} {
 		if prior != nil && !reflect.DeepEqual(prior, from) {
 			return false
 		}
@@ -146,19 +147,13 @@ func ownerType(t *blueprint, f *property) string {
 	if f.OwnerRelation == "" {
 		return t.Id
 	}
-	if ref := propertyByKey(t, f.OwnerRelation); ref != nil {
-		return ref.TargetType
-	}
-	return ""
+	return lo.FromPtr(propertyByKey(t, f.OwnerRelation)).TargetType
 }
 
 func scopedSet(t *blueprint, owner, key string) *meta.OrderedSet {
-	for _, set := range t.OrderedSets {
-		if set.OwnerId == owner && set.Id == key {
-			return set
-		}
-	}
-	return nil
+	return lo.FindOrElse(t.OrderedSets, nil, func(set *meta.OrderedSet) bool {
+		return set.OwnerId == owner && set.Id == key
+	})
 }
 
 func (m *inboundMerge) carryOrder(set *meta.OrderedSet, used bool) {
@@ -174,7 +169,9 @@ func (m *inboundMerge) carryOrder(set *meta.OrderedSet, used bool) {
 	}
 	t := m.edit(dest.Id)
 	t.OrderedSets = append(t.OrderedSets, set)
-	m.edits = append(m.edits, inboundEdit{dest.Id, "ordered_set", set.OwnerId, set.Id})
+	m.edits = append(m.edits, inboundEdit{
+		ConsumerSchema: dest.Id, SlotKind: "ordered_set", OwnerID: set.OwnerId, SlotID: set.Id,
+	})
 	m.warnings = append(m.warnings, "在「"+dest.Title+"」沿用清单「"+set.Label+"」，所属对象 "+set.OwnerId+"、分支和成员不变")
 }
 
@@ -188,6 +185,6 @@ func (m *inboundMerge) report(e *evolution, change *meta.SchemaChange) {
 	// to the same destination, but must never accept each other's receipt.
 	after := maps.Clone(m.types)
 	delete(after, m.source.Id)
-	change.CoverageToken = digest(string(definitionJSON([]any{"inbound-v1", m.source.Id, m.target.Id,
-		e.reviewToken(m.source.Id, after), semantic(e.queued), e.versions, e.topicTypes})))
+	change.CoverageToken = digestJSON([]any{"inbound-v1", m.source.Id, m.target.Id,
+		e.reviewToken(m.source.Id, after), semantic(e.queued), e.versions, e.topicTypes})
 }

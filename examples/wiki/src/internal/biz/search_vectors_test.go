@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 	"testing"
+	"testing/synctest"
 
 	retrieve "example.com/wiki/internal/biz/contracts/retrieval"
 	queries "example.com/wiki/internal/queries"
@@ -35,6 +36,9 @@ func (f *embeddingQueries) IndexEpoch(_ context.Context, space string) (string, 
 	return f.token, nil
 }
 func (f *embeddingQueries) EmbeddingDimension(context.Context, queries.EmbeddingDimensionParams) (int64, error) {
+	if len(f.rows) != 0 {
+		return int64(len(f.rows[0].Embedding) / 4), nil
+	}
 	return 0, nil
 }
 func (f *embeddingQueries) NewEmbedding(_ context.Context, arg queries.NewEmbeddingParams) error {
@@ -49,6 +53,38 @@ func (f *embeddingQueries) MatchEmbeddings(_ context.Context, arg queries.MatchE
 		return nil, errors.New("unexpected vector source")
 	}
 	return f.rows, nil
+}
+
+func TestQueryChecksSharedFillDimension(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &embeddingFixture{}
+		work := &Workspace{store: f, indexer: &indexWorker{}}
+		provider := &encoder{model: "local"}
+		key, _ := work.fillTask(t.Context(), "docs", provider, 0)
+		commit := make(chan struct{})
+		ready := work.indexer.fill.DoChan(key, func() (any, error) {
+			<-commit
+			f.db.rows = []queries.MatchEmbeddingsRow{{ID: 1, Embedding: encodeVector([]float64{1, 0})}}
+			return 1, nil
+		})
+		// Both queries see an empty index and join the same background fill.
+		matching := &searchSet{req: &retrieve.SearchKnowledgeRequest{SpaceId: "docs"}}
+		other := &searchSet{req: matching.req}
+		go work.applyQueryVector(t.Context(), matching, provider, []float64{1, 0})
+		go work.applyQueryVector(t.Context(), other, provider, []float64{1, 0, 0})
+		synctest.Wait()
+		close(commit)
+		if result := <-ready; !result.Shared {
+			t.Fatal("queries did not join background fill")
+		}
+		synctest.Wait()
+		if matching.mode != "+multimodal-rrf" || len(matching.semantic) != 2 {
+			t.Fatalf("matching query lost semantic ranking: %q", matching.mode)
+		}
+		if other.mode != "+encoder-mismatch" || other.semantic != nil {
+			t.Fatalf("incompatible query retained semantic ranking: %q", other.mode)
+		}
+	})
 }
 
 func TestEmbeddingRejectsSupersededBatch(t *testing.T) {
@@ -98,27 +134,31 @@ func TestLocalCosineRanking512(t *testing.T) {
 					t.Fatalf("lost lexical score for %d", id)
 				}
 			}
-			for channel := range 2 {
-				var got, want []int64
-				expected := func(id int64) float64 { return math.Cos((float64(id-1) - pos) * step) }
-				for i := channel; i < size; i += 2 {
-					id := int64(i + 1)
-					if expected(id) >= q.threshold {
-						want = append(want, id)
-					}
-					if s := q.signals[id]; s != nil && s.semantic != 0 {
-						got = append(got, id)
-						if math.Abs(s.semantic-expected(id)) > 2e-6 {
-							t.Fatalf("id=%d score=%v want=%v", id, s.semantic, expected(id))
-						}
-					}
-				}
-				slices.SortFunc(want, func(a, b int64) int { return cmp.Compare(expected(b), expected(a)) })
-				slices.SortFunc(got, func(a, b int64) int { return cmp.Compare(q.get(b).semantic, q.get(a).semantic) })
-				if len(want) < 10 || !slices.Equal(got, want) {
-					t.Fatalf("probe=%v channel=%d order=%v want=%v", pos, channel, got, want)
+			checkCosineRanking(t, q, pos, step, size)
+		}
+	}
+}
+
+func checkCosineRanking(t *testing.T, q *searchSet, pos, step float64, size int) {
+	for channel := range 2 {
+		var got, want []int64
+		expected := func(id int64) float64 { return math.Cos((float64(id-1) - pos) * step) }
+		for i := channel; i < size; i += 2 {
+			id := int64(i + 1)
+			if expected(id) >= q.threshold {
+				want = append(want, id)
+			}
+			if s := q.signals[id]; s != nil && s.semantic != 0 {
+				got = append(got, id)
+				if math.Abs(s.semantic-expected(id)) > 2e-6 {
+					t.Fatalf("id=%d score=%v want=%v", id, s.semantic, expected(id))
 				}
 			}
+		}
+		slices.SortFunc(want, func(a, b int64) int { return cmp.Compare(expected(b), expected(a)) })
+		slices.SortFunc(got, func(a, b int64) int { return cmp.Compare(q.get(b).semantic, q.get(a).semantic) })
+		if len(want) < 10 || !slices.Equal(got, want) {
+			t.Fatalf("probe=%v channel=%d order=%v want=%v", pos, channel, got, want)
 		}
 	}
 }

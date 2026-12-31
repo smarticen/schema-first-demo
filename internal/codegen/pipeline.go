@@ -17,6 +17,12 @@ type GoPipeline struct {
 	Steps               []GoPipelineStep
 }
 
+// PipelineDispatch binds a validated behavior to its complete typed plan.
+type PipelineDispatch struct {
+	Actor    *ServiceModel
+	Pipeline GoPipeline
+}
+
 type GoPipelineStep struct {
 	Name, Input, Output       string
 	Parallelism, NextCapacity uint32
@@ -32,12 +38,11 @@ func (p *ProjectModel) projectLocalWorkers(files []*protogen.File) error {
 			continue
 		}
 		sup := s.Cell.Supervision
-		if sup.Strategy > sfarchv2.SupervisionStrategy_SUPERVISION_STRATEGY_ONE_FOR_ONE ||
-			sup.SupervisorCell != "" || sup.FailureThreshold != 0 || sup.ResetTimeoutMS != 0 {
-			p.PipelineWarnings = append(p.PipelineWarnings, fmt.Sprintf("[WARN] Go cell %s: group supervision, parent links and circuit breakers need application wiring; suture uses a failure threshold and decay", s.FullName))
+		if !sup.OneForOne() {
+			p.PipelineWarnings = append(p.PipelineWarnings, fmt.Sprintf("[WARN] Go cell %s: group supervision, parent links and circuit breakers need application wiring; Proto.Actor uses one-for-one restart limits", s.FullName))
 		}
 	}
-	if !p.NeedsStreams() && !p.NeedsSuture() {
+	if !p.NeedsStreams() && !p.NeedsActors() {
 		return nil
 	}
 	messages := make(map[string]*protogen.Message)
@@ -108,6 +113,11 @@ func (p *ProjectModel) projectLocalWorkers(files []*protogen.File) error {
 		out.Input = out.Steps[0].Input
 		out.Output = out.Steps[len(out.Steps)-1].Output
 		p.LocalPipelines = append(p.LocalPipelines, out)
+		for _, owner := range p.SingleWriterCells() {
+			if d := owner.Cell.PipelineDispatch; d != nil && d.Pipeline == plan.Name {
+				p.LocalDispatches = append(p.LocalDispatches, PipelineDispatch{owner, out})
+			}
+		}
 	}
 	return p.projectActors(messages, message)
 }

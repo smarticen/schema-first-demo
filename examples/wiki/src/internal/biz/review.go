@@ -10,54 +10,33 @@ import (
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
 	queries "example.com/wiki/internal/queries"
 	"github.com/go-kratos/kratos/v3/errors"
+	"github.com/samber/lo"
 )
 
 type review struct{ fingerprint, decision, reason string }
 
-func (p *publicationPlan) loadFence(ctx context.Context, db gen.Statements) error {
-	cutEpochsRow, err := db.Q(ctx).CutEpochs(ctx, p.space)
+func (p *publicationPlan) loadFence(ctx context.Context, work *Workspace) error {
+	cut, err := work.cut(ctx, p.space)
 	if err != nil {
 		return err
 	}
-	p.generation = cutEpochsRow.Generation
-	p.inputs = cutEpochsRow.InputGeneration
-	p.access = cutEpochsRow.PermissionEpoch
-	p.publishedInput = cutEpochsRow.PublishedInput
-	err = readRows(db.Q(ctx).RetiredEntries(ctx, p.space)).each(func(record queries.RetiredEntriesRow) error {
-		if p.retiredEntries[record.PageKey] == nil {
-			p.retiredEntries[record.PageKey] = map[string]bool{}
-		}
-		p.retiredEntries[record.PageKey][record.EntryID] = true
-		return nil
+	p.generation, p.inputs, p.access, p.publishedInput = cut.Generation, cut.Inputs, cut.Permission, cut.Published
+	q := work.store.Q(ctx)
+	p.retiredEntries, err = queryMap(readRows(q.RetiredEntries(ctx, p.space)), func(r queries.RetiredEntriesRow) ([2]string, bool) {
+		return [2]string{r.PageKey, r.EntryID}, true
 	})
 	if err != nil {
 		return err
 	}
-	return readRows(db.Q(ctx).PageReviews(ctx, p.space)).each(func(record queries.PageReviewsRow) error {
-		var k [2]string
-		var r review
-		k[0] = record.PageKey
-		k[1] = record.EntryID
-		r.fingerprint = record.Fingerprint
-		r.decision = record.Decision
-		r.reason = record.Reason
-		p.reviews[k] = r
-		return nil
+	p.reviews, err = queryMap(readRows(q.PageReviews(ctx, p.space)), func(r queries.PageReviewsRow) ([2]string, review) {
+		return [2]string{r.PageKey, r.EntryID}, review{r.Fingerprint, r.Decision, r.Reason}
 	})
+	return err
 }
 
 func (p *publicationPlan) commitFence(ctx context.Context, db gen.Statements) error {
-	result, err := db.Q(ctx).CommitGeneration(ctx, queries.CommitGenerationParams{
-		SpaceID:         p.space,
-		Generation:      p.generation,
-		InputGeneration: p.inputs,
-		ActiveRun:       p.runID,
-		PermissionEpoch: p.access,
-	})
-	if err != nil {
-		return err
-	}
-	n, err := result.RowsAffected()
+	n, err := ops.SpaceID(p.space).ActiveRun(p.runID).Generation(p.generation).
+		InputGeneration(p.inputs).PermissionEpoch(p.access).CommitGeneration(ctx, db.Q(ctx))
 	if err != nil {
 		return err
 	}
@@ -72,17 +51,14 @@ func fingerprint(e *entry) string {
 	copy := *e
 	copy.Text = quotedText(e)
 	copy.Quality, copy.ReviewNote, copy.Facts = "", "", nil
-	return digest(string(definitionJSON(copy)))
+	return digestJSON(copy)
 }
 func (r review) apply(e *entry) {
 	if e.Quality == "conflict" {
 		return
 	}
 	e.Quality, e.ReviewNote = "quoted", ""
-	if r.fingerprint != fingerprint(e) {
-		return
-	}
-	if r.decision == "questioned" {
+	if r.decision == "questioned" && r.fingerprint == fingerprint(e) {
 		e.Quality, e.ReviewNote = "questioned", r.reason
 	}
 }
@@ -106,17 +82,15 @@ func (work *Workspace) ReviewEntry(ctx context.Context, req *wiki.ReviewEntryReq
 		if current.Archived || current.Quality != "current" {
 			return invalid("请先解决原稿冲突或等待刷新完成")
 		}
-		for _, e := range current.Entries {
-			if e.Id != req.EntryId {
-				continue
-			}
-			if err := work.recordReview(ctx, req, e); err != nil {
-				return err
-			}
-			result.Quality = e.Quality
-			return work.saveReview(ctx, current)
+		e, ok := lo.Find(current.Entries, func(e *entry) bool { return e.Id == req.EntryId })
+		if !ok {
+			return gen.ErrWikiPageNotFound
 		}
-		return gen.ErrWikiPageNotFound
+		if err := work.recordReview(ctx, req, e); err != nil {
+			return err
+		}
+		result.Quality = e.Quality
+		return work.saveReview(ctx, current)
 	})
 	return result, err
 }
@@ -145,15 +119,10 @@ func (work *Workspace) recordReview(ctx context.Context, req *wiki.ReviewEntryRe
 		if err := ops.SpaceID(req.SpaceId).PageKey(req.PageKey).InvalidReview(ctx, work.store.Q(ctx), e.Id); err != nil {
 			return err
 		}
-	} else if err := work.store.Q(ctx).WriteReview(ctx, queries.WriteReviewParams{
-		SpaceID:     req.SpaceId,
-		PageKey:     req.PageKey,
-		EntryID:     e.Id,
-		Fingerprint: r.fingerprint,
-		Decision:    r.decision,
-		Reason:      r.reason,
-		Author:      email,
-	}); err != nil {
+	} else if err := ops.SpaceID(req.SpaceId).PageKey(req.PageKey).
+		Author(email).Decision(r.decision).EntryID(e.Id).
+		Fingerprint(r.fingerprint).Reason(r.reason).
+		WriteReview(ctx, work.store.Q(ctx)); err != nil {
 		return err
 	}
 	r.apply(e)

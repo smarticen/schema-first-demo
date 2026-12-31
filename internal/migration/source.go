@@ -7,8 +7,9 @@ import (
 	"path"
 )
 
-// SourceSQLDir selects one complete set of SQL inputs. A legacy migration
-// history must never be replayed with queries from a dialect subdirectory.
+// SourceSQLDir prefers schema/sql/<dialect> when present. Single-dialect
+// projects can keep their SQL directly in schema/sql. Never borrow inputs
+// from a sibling dialect.
 func SourceSQLDir(tree fs.FS, dialect string) (string, error) {
 	const base = "schema/sql"
 	switch dialect {
@@ -35,7 +36,7 @@ func SourceSQLDir(tree fs.FS, dialect string) (string, error) {
 	var sibling bool
 	for _, entry := range entries {
 		switch entry.Name() {
-		case "migrations", "queries", "schema", "sqlc_schema.sql":
+		case "migrations", "queries", "sqlc_schema.sql":
 			return base, nil
 		case "sqlite", "postgres", "mysql":
 			sibling = true

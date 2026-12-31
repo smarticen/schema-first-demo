@@ -1,6 +1,21 @@
 package biz
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
+
+func TestEqualParagraphsUseLastDistinctVersion(t *testing.T) {
+	source := []string{"z@1#p1", "b@3#p1", "z@1#p2"}
+	if !slices.Equal(versionsInOrder(source), []string{"z@1", "b@3"}) ||
+		!slices.Equal(distinctVersions(source), []string{"b@3", "z@1"}) {
+		t.Fatal("citation precedence must be independent of the sorted version inventory")
+	}
+	refs, err := Cite("same", Snapshot{ID: "z", Cursor: "1", Content: "same"}, Snapshot{ID: "b", Cursor: "3", Content: "same"})
+	if err != nil || !slices.Equal(refs, []string{"b@3#p1"}) {
+		t.Fatal(refs, err)
+	}
+}
 
 func TestParagraphSources(test *testing.T) {
 	first := Snapshot{ID: "first", Cursor: "1", Content: "intro\n\nfirst paragraph"}

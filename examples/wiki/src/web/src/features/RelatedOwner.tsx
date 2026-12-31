@@ -1,48 +1,39 @@
+import { ui } from "@gen/pages/actions";
 import { SelectField } from "../components/controls";
-import { useLookups } from "../data/queryAccess";
-import { readPublishedPage } from "@gen/wiki/v1/wiki-WikiService_connectquery";
+import { usePageTitleLookup } from "../data/pageTitles";
 import type { WorkspaceInfo } from "../app/workspace";
 import { linkedOwners, matchesLink, ownerCaption } from "../data/orderDraft";
 import { useOrderPage } from "./OrderPage";
 
 type RelationProps = {
-  info: WorkspaceInfo;
+  info: Pick<WorkspaceInfo, "id" | "pages">;
   choices: string[];
   selected: string;
   choose: (value: string) => void;
   label: string;
   targetType: string;
+  retrySelected?: () => void;
 };
 
 export function RelatedOwner({
-  info,
+  info: { id, pages },
   choices,
   selected,
   choose,
   label,
   targetType,
+  retrySelected,
 }: RelationProps) {
   const page = useOrderPage(choices, "已关联对象");
   const visible = page.entries.map((e) => e.value);
   if (selected && !visible.includes(selected)) visible.unshift(selected);
-  const { known, missing } = linkedOwners(
-    choices,
-    visible,
-    info.pages,
-    targetType,
-  );
-  const lookups = useLookups(
-    readPublishedPage,
-    missing.map((pageKey) => ({ spaceId: info.id, pageKey })),
-  );
-  const pending = new Set<string>();
-  for (const [index, response] of lookups.entries()) {
-    const key = missing[index]!;
-    if (response.isPending) pending.add(key);
-    else if (!response.isError && matchesLink(response.data, key, targetType))
-      known.set(key, response.data);
-  }
-  const failed = lookups.filter((r) => r.isError);
+  const { known, missing } = linkedOwners(choices, visible, pages, targetType);
+  const lookup = usePageTitleLookup(id, missing, { poll: false });
+  for (const [key, item] of lookup.pages)
+    if (matchesLink(item, key, targetType)) known.set(key, item);
+  if (retrySelected) known.delete(selected);
+  // An exact directory lookup omits unavailable pages instead of returning 404.
+  const incomplete = !lookup.pending && lookup.pages.size < missing.length;
   return (
     <>
       <SelectField
@@ -56,10 +47,8 @@ export function RelatedOwner({
         {visible.map((key) => {
           const item = known.get(key);
           const caption = item
-            ? page.controls
-              ? item.title + " · 编号 " + item.topicId
-              : ownerCaption(item, known.values())
-            : pending.has(key)
+            ? ownerCaption(item, known.values(), !!page.controls)
+            : lookup.pending && missing.includes(key)
               ? "正在读取关联对象…"
               : "关联对象待核对";
           return (
@@ -70,17 +59,11 @@ export function RelatedOwner({
         })}
       </SelectField>
       {page.controls}
-      {!!failed.length && (
-        <button
-          type="button"
-          className="plain-action"
-          onClick={() => {
-            for (const r of failed) void r.refetch();
-          }}
-        >
-          重新读取关联对象
-        </button>
-      )}
+      {(incomplete || retrySelected) &&
+        ui.plain("重新读取关联对象", () => {
+          if (incomplete) lookup.refetch();
+          retrySelected?.();
+        })}
     </>
   );
 }

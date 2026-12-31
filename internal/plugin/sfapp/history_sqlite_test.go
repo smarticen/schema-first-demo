@@ -28,8 +28,10 @@ func TestSQLiteIncrementalHistory(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	plain := historyResources(true)
 	plain[1].Fields[1].Reference = nil
+	plain[1].Fields[0].Name = "caption"
+	plain[1].Fields[0].Column.ColumnName = "caption"
 	for i, resources := range [][]*codegen.ResourceSpec{
-		historyResources(false), historyResources(true), plain[1:], plain[1:], nil,
+		historyResources(false), historyResources(true), plain[1:], plain[1:], nil, nil,
 	} {
 		next := t.TempDir()
 		if err := renderProjectMigrations(next, cfg, resources); err != nil {
@@ -40,7 +42,7 @@ func TestSQLiteIncrementalHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 		migrations, err := filepath.Glob(filepath.Join(dir, "migrations", "*.sql"))
-		if err != nil || len(migrations) != []int{1, 2, 3, 3, 4}[i] {
+		if err != nil || len(migrations) != []int{1, 2, 3, 3, 4, 4}[i] {
 			t.Fatalf("unexpected history at step %d: %v %v", i, migrations, err)
 		}
 		switch i {
@@ -57,7 +59,7 @@ func TestSQLiteIncrementalHistory(t *testing.T) {
 				t.Fatal(err)
 			}
 			var title string
-			if err := db.QueryRow("SELECT title FROM documents WHERE id='one'").Scan(&title); err != nil || title != "old" {
+			if err := db.QueryRow("SELECT caption FROM documents WHERE id='one'").Scan(&title); err != nil || title != "old" {
 				t.Fatalf("lost row: %s %v", title, err)
 			}
 		}

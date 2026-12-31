@@ -5,9 +5,11 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 
 	ops "example.com/wiki/gen/operations"
 	queries "example.com/wiki/internal/queries"
+	"github.com/samber/lo"
 	"golang.org/x/sync/errgroup"
 
 	"example.com/wiki/app/internal/connector"
@@ -20,15 +22,9 @@ func isRoot(s *gen.Source) bool {
 	return connector.Known(s.SourceType) && !storedDocument(s)
 }
 func sameBinding(a, b *gen.Source) bool {
-	if a.SourceType != b.SourceType {
-		return false
-	}
-	for _, k := range []string{"connection", "root", "prefix"} {
-		if a.Config[k] != b.Config[k] {
-			return false
-		}
-	}
-	return true
+	return a.SourceType == b.SourceType && lo.EveryBy([]string{"connection", "root", "prefix"}, func(k string) bool {
+		return a.Config[k] == b.Config[k]
+	})
 }
 func validateRoot(s *gen.Source) error {
 	for key := range s.Config {
@@ -61,54 +57,42 @@ type importRun struct {
 	count           int32
 }
 
-func (work *Workspace) importer(ctx context.Context, root *gen.Source, full bool) (*importRun, error) {
-	r := &importRun{work: work, root: root, id: root.ID.String(), docs: map[string]*source.ConnectorItem{},
-		known: map[string]string{}, seen: map[string]string{}, problems: map[string]bool{}}
-	items, err := work.connectorItems(ctx, r.id)
+func (r *importRun) load(ctx context.Context, full bool) error {
+	items, err := r.work.activeConnectorItems(ctx, r.id)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	for _, v := range items {
-		if v.State != "active" {
-			continue
-		}
-		r.docs[v.ExternalId] = v
-		r.known[v.ExternalId] = v.Version
-		if full {
-			r.known[v.ExternalId] = ""
-		}
-	}
-	r.originals = map[string]string{}
-	err = readRows(work.store.Q(ctx).MirrorFiles(ctx, r.id)).each(func(record queries.MirrorFilesRow) error {
+	r.docs = lo.KeyBy(items, func(v *source.ConnectorItem) string { return v.ExternalId })
+	r.known = lo.SliceToMap(items, func(v *source.ConnectorItem) (string, string) {
+		return v.ExternalId, lo.Ternary(full, "", v.Version)
+	})
+	r.originals = make(map[string]string, len(items))
+	err = readRows(r.work.store.Q(ctx).MirrorFiles(ctx, r.id)).each(func(record queries.MirrorFilesRow) error {
 		r.originals[record.ExternalID] = record.Digest
-		if record.Parser != ingest.Revision {
-			if record.Parser != "wiki-parser/1" && record.Parser != "wiki-parser/2" && record.Parser != "wiki-parser/3" {
-				return invalid("已保存的解析代次不可用，请核对服务版本")
-			}
+		switch record.Parser {
+		case ingest.Revision:
+		case "wiki-parser/1", "wiki-parser/2", "wiki-parser/3":
 			r.retry(record.ExternalID)
+		default:
+			return invalid("已保存的解析代次不可用，请核对服务版本")
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if err = r.retryFailures(ctx); err != nil {
-		return nil, err
+	// The recent list presented by DescribeConnector is bounded. Retry all
+	// unresolved items, including those with no previously known document.
+	r.problems, err = querySet(r.work.store.Q(ctx).RetryConnectorIssues(ctx, r.id))
+	if err != nil {
+		return err
 	}
-	return r, nil
-}
-
-// The recent list presented by DescribeConnector is deliberately bounded.
-// A complete walk must account for every unresolved item, even when a past
-// failure had no known document or when the remote item has since vanished.
-func (r *importRun) retryFailures(ctx context.Context) error {
-	return readRows(r.work.store.Q(ctx).RetryConnectorIssues(ctx, r.id)).each(func(record string) error {
-		r.problems[record] = true
-		if record != "" {
-			r.retry(record)
+	for key := range r.problems {
+		if key != "" {
+			r.retry(key)
 		}
-		return nil
-	})
+	}
+	return r.begin(ctx)
 }
 
 func (r *importRun) retry(key string) {
@@ -127,14 +111,6 @@ func (r *importRun) retry(key string) {
 	}
 }
 
-func (work *Workspace) pull(ctx context.Context, input *gen.Source, full bool) (Snapshot, int32, error) {
-	batch, err := work.newBatch(ctx, input.SpaceId)
-	if err != nil {
-		return Snapshot{}, 0, err
-	}
-	return batch.pull(ctx, input, full)
-}
-
 func (batch *syncBatch) pull(ctx context.Context, input *gen.Source, full bool) (Snapshot, int32, error) {
 	work := batch.work
 	result := Snapshot{Space: input.SpaceId, ID: input.ID.String(), Cursor: input.SyncCursor}
@@ -149,25 +125,25 @@ func (batch *syncBatch) pull(ctx context.Context, input *gen.Source, full bool) 
 	if root.Config["paused"] == "true" {
 		return result, 0, nil
 	}
+	r := &importRun{batch: batch, work: work, root: root, id: root.ID.String()}
 	client, err := connector.Open(root.SpaceId, root.SourceType, root.Config)
 	if err != nil {
-		return result, 0, batch.openingFailure(ctx, root, err)
+		// Do not record a failure for a connection changed while it was opening.
+		if writeErr := r.transaction(ctx, func(ctx context.Context) error {
+			return r.parentIssue(ctx, "", err)
+		}); writeErr != nil {
+			return result, 0, writeErr
+		}
+		return result, 0, invalid(err.Error())
 	}
-	r, err := work.importer(ctx, root, full)
-	if err != nil {
+	if err = r.load(ctx, full); err != nil {
 		return result, 0, err
 	}
-	if err = r.begin(ctx, batch); err != nil {
-		return result, 0, err
-	}
-	err = client.Walk(ctx, r.known, connector.Sink{
-		ObservePage:    func(items []connector.Item) error { return r.observePage(ctx, items) },
-		Observe:        func(item connector.Item) error { return r.observe(ctx, item) },
-		Accept:         func(item connector.Item) error { return r.take(ctx, item) },
-		Suspend:        func(parent string) error { return r.suspendBranch(ctx, parent) },
-		SuspendMissing: func(confirmed map[string]bool) error { return r.suspendMissing(ctx, confirmed) },
-		Reuse:          r.reuse,
-	})
+	sink := r.sink(ctx)
+	sink.Observe = func(item connector.Item) error { return r.observe(ctx, item) }
+	sink.Accept = func(item connector.Item) error { return r.take(ctx, item) }
+	sink.Reuse = r.reuse
+	err = client.Walk(ctx, r.known, sink)
 	if err == nil {
 		err = r.confirm(ctx, client)
 	}
@@ -175,16 +151,18 @@ func (batch *syncBatch) pull(ctx context.Context, input *gen.Source, full bool) 
 	return result, r.count, err
 }
 
-// Do not record a failure for a connection changed while it was opening.
-func (batch *syncBatch) openingFailure(ctx context.Context, root *gen.Source, problem error) error {
-	r := importRun{batch: batch, work: batch.work, root: root, id: root.ID.String()}
-	err := r.transaction(ctx, func(ctx context.Context) error {
-		return ops.ParentID(r.id).ExternalID("").ParentIssue(ctx, batch.work.store.Q(ctx), encodeProblem(problem))
-	})
-	if err != nil {
-		return err
+// Both traversals enforce the same page and access barriers. Only the
+// initial traversal may accept a new revision or reuse a previous parse.
+func (r *importRun) sink(ctx context.Context) connector.Sink {
+	return connector.Sink{
+		ObservePage:    func(items []connector.Item) error { return r.observePage(ctx, items) },
+		Suspend:        func(parent string) error { return r.suspendBranches(ctx, []string{parent}) },
+		SuspendMissing: func(confirmed map[string]bool) error { return r.suspendMissing(ctx, confirmed) },
 	}
-	return invalid(problem.Error())
+}
+
+func (r *importRun) parentIssue(ctx context.Context, key string, problem error) error {
+	return ops.ParentID(r.id).ExternalID(key).ParentIssue(ctx, r.work.store.Q(ctx), encodeProblem(problem))
 }
 
 func (r *importRun) transaction(ctx context.Context, action func(context.Context) error) error {
@@ -210,16 +188,13 @@ func (r *importRun) finish(ctx context.Context, walkErr error) (string, error) {
 		if walkErr != nil {
 			return r.incomplete(ctx, walkErr)
 		}
-		if err := r.clearProblems(ctx); err != nil {
+		if err := r.clearProblems(ctx); err != nil || len(r.problems) > 0 {
 			return err
-		}
-		if len(r.problems) > 0 {
-			return nil
 		}
 		if err := r.release(ctx); err != nil {
 			return err
 		}
-		cursor = digest(string(definitionJSON(r.seen)))
+		cursor = digestJSON(r.seen)
 		if r.root.SyncCursor == cursor {
 			return nil
 		}
@@ -257,23 +232,15 @@ func (r *importRun) resolve(ctx context.Context, key string) error {
 
 func (r *importRun) retireMissing(ctx context.Context, all bool) error {
 	var lost []*gen.Source
+	var err error
 	if all {
-		docs, err := r.work.family(ctx, r.root)
-		if err != nil {
-			return err
-		}
-		lost = docs
+		lost, err = r.work.family(ctx, r.root)
 	} else {
-		for k, item := range r.docs {
-			if _, exists := r.seen[k]; exists {
-				continue
-			}
-			doc, err := r.owned(ctx, item)
-			if err != nil {
-				return err
-			}
-			lost = append(lost, doc)
-		}
+		keys := lo.FilterKeys(r.docs, func(key string, _ *source.ConnectorItem) bool { return !lo.HasKey(r.seen, key) })
+		lost, err = r.ownedDocuments(ctx, keys)
+	}
+	if err != nil {
+		return err
 	}
 	r.count += int32(min(len(lost), connector.MaxLimit))
 	return r.work.withdrawGroup(ctx, r.root, lost)
@@ -295,11 +262,15 @@ func (work *Workspace) synchronize(ctx context.Context, run *Run, full bool, ids
 	if len(sources) == 0 {
 		return nil, "", nil
 	}
-	progress := &progressWriter{run: run, db: work.store}
-	for _, root := range sources {
-		run.Sources = append(run.Sources, SourceProgress{ID: root.ID.String(), State: "running"})
+	// Only IDs are durable. Historical titles and paths can become private.
+	run.Sources = lo.Map(sources, func(root *gen.Source, _ int) SourceProgress {
+		return SourceProgress{ID: root.ID.String(), State: gen.RefreshStateRunning}
+	})
+	var mu sync.Mutex
+	save := func() error {
+		return updateOneRun(ops.SpaceID(space).ID(run.ID).SetSourceProgress(ctx, work.store.Q(ctx), definitionText(run.Sources)))
 	}
-	if err := progress.save(ctx); err != nil {
+	if err := save(); err != nil {
 		return nil, "", err
 	}
 	group := new(errgroup.Group)
@@ -311,7 +282,10 @@ func (work *Workspace) synchronize(ctx context.Context, run *Run, full bool, ids
 			if e != nil {
 				failures[i] = root.Name + " · " + problemMessage(e)
 			}
-			return progress.complete(ctx, i, e)
+			mu.Lock()
+			defer mu.Unlock()
+			run.Sources[i].State = lo.Ternary(e == nil, gen.RefreshStateSucceeded, gen.RefreshStateFailed)
+			return save()
 		})
 	}
 	if err = group.Wait(); err != nil {
@@ -320,7 +294,7 @@ func (work *Workspace) synchronize(ctx context.Context, run *Run, full bool, ids
 	var failed, notes []string
 	for i, msg := range failures {
 		if msg != "" {
-			failed = append(failed, sources[i].ID.String())
+			failed = append(failed, run.Sources[i].ID)
 			notes = append(notes, msg)
 		}
 	}
@@ -333,13 +307,10 @@ func (work *Workspace) originals(ctx context.Context, space string) ([]*gen.Sour
 		return nil, err
 	}
 	n, err := work.store.Q(ctx).OriginalCount(ctx, space)
-	if err != nil {
-		return nil, err
+	if err == nil && n != int64(len(sources)) {
+		err = invalid("原稿清单不完整，已中止发布")
 	}
-	if n != int64(len(sources)) {
-		return nil, invalid("原稿清单不完整，已中止发布")
-	}
-	return sources, nil
+	return discardOnError(sources, err)
 }
 func forceSync(full bool, ids []string, id string) bool {
 	return full && (ids == nil || slices.Contains(ids, "*") || slices.Contains(ids, id))

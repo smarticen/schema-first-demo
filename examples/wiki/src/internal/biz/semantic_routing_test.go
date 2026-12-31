@@ -58,7 +58,7 @@ func checkSemanticChoice(t *testing.T, s typeSelector, ids []string, values map[
 }
 
 func TestSemanticClassificationOptIn(t *testing.T) {
-	t.Setenv("WIKI_EMBED_URL", "http://localhost/unused")
+	t.Setenv("WIKI_EMBED_URL", "http://localhost/v1/embeddings")
 	t.Setenv("WIKI_EMBED_MODEL", "test")
 	t.Setenv("WIKI_CLASSIFY_MIN", "")
 	if typeSelection() != nil {

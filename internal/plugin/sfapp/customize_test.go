@@ -2,8 +2,9 @@ package sfapp
 
 import (
 	"bytes"
+	"io/fs"
+	"maps"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/plugin/sfgo"
 	"schema-first-demo/internal/plugin/sftypescript"
+	"schema-first-demo/templates"
 
 	"google.golang.org/protobuf/compiler/protogen"
 	"google.golang.org/protobuf/proto"
@@ -40,12 +42,12 @@ service FeedService {
 			t.Fatal(err)
 		}
 		files := map[string][]byte{}
-		opts := codegen.Options{GoModule: "example.org/demo", DB: "none"}
+		opts := codegen.Options{GoModule: "example.org/demo", DB: "none", TemplateDir: cfg.TemplateDir}
 		goPlan, err := sfgo.Prepare(opts, fds)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := goPlan.EmitWithStubs(cfg.splitHandlers(""), func(name string, body []byte) error {
+		if err := goPlan.Emit(cfg.splitHandlers(), func(name string, body []byte) error {
 			files[name] = body
 			return nil
 		}); err != nil {
@@ -59,7 +61,7 @@ service FeedService {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := webPlan.RenderWithStubs("", cfg.splitHandlers("web/server/handlers")); err != nil {
+		if err := webPlan.Render(cfg.TemplateDir, cfg.splitHandlers()); err != nil {
 			t.Fatal(err)
 		}
 		for _, file := range gen.Response().File {
@@ -75,10 +77,28 @@ service FeedService {
 	}
 	original := render(Config{}, extra)
 	both := render(cfg, extra)
-	for _, name := range []string{"internal/service/feed.go", "web/server/handlers/feed.v1.FeedService.ts"} {
-		if len(original[name]) == 0 || !bytes.Equal(cfg.legacyFiles[name], original[name]) || bytes.Equal(both[name], original[name]) {
-			t.Fatalf("unexpected inline adoption state for %s", name)
-		}
+	exported := cfg
+	exported.TemplateDir = t.TempDir()
+	tree, err := fs.Sub(templates.FS, "codegen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(exported.TemplateDir, tree); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.EqualFunc(both, render(exported, extra), bytes.Equal) {
+		t.Fatal("exporting the built-in templates changed managed RPC files")
+	}
+	for name, method := range map[string]string{
+		"internal/service/feed.go":                   "GetFeed(ctx",
+		"web/server/handlers/feed.v1.FeedService.ts": "getFeed(_request",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !bytes.Contains(original[name], []byte(method)) || len(both[name]) == 0 || bytes.Contains(both[name], []byte(method)) {
+				t.Fatalf("expected %s only in the standalone service file", method)
+			}
+			checkUntrackedConflict(t, name, original[name], both[name])
+		})
 	}
 	first := render(cfg, "")
 	for _, method := range []string{"GetFeed", "Watch", "Upload", "Chat"} {
@@ -126,14 +146,10 @@ func TestManagedCRUDWithAdditionalRPC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{legacyFiles: make(map[string][]byte)}
-	if err := plan.RenderWithStubs("", cfg.splitHandlers("")); err != nil {
+	if err := plan.Render("", true); err != nil {
 		t.Fatal(err)
 	}
 	const service = "meter.v1.MeterService"
-	if !bytes.Contains(cfg.legacyFiles[service+".ts"], []byte("watchMeter(_request")) {
-		t.Fatal("missing ordinary RPC in the inline handler")
-	}
 	files := map[string]string{}
 	for _, f := range request.Response().File {
 		if name, ok := strings.CutPrefix(f.GetName(), "__sf_node/handlers/"+service); ok {
@@ -142,18 +158,5 @@ func TestManagedCRUDWithAdditionalRPC(t *testing.T) {
 	}
 	if len(files) != 2 || !strings.Contains(files[".ts"], "records.create(") || !strings.Contains(files[".ts"], "watchMeter: handler0(options)") || !strings.Contains(files["/rpc_watchMeter.ts"], "/WatchMeter") {
 		t.Fatalf("expected stock CRUD operations and one extra handler, got %v", files)
-	}
-}
-
-func TestManagedServiceOverridesOwnTheirMethods(t *testing.T) {
-	cfg := Config{Project: "out", TemplateDir: t.TempDir()}
-	if err := cfg.defaults(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cfg.TemplateDir, "node_handler.ts.tmpl"), []byte("custom"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if cfg.splitHandlers("web/server/handlers", "node_handler.ts.tmpl") != nil || cfg.splitHandlers("", "service_noncrud.go.tmpl") == nil {
-		t.Fatal("a custom Node template should own only its own method layout")
 	}
 }

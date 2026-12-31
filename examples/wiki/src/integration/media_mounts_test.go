@@ -1,10 +1,8 @@
 package integration
 
 import (
+	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 
@@ -69,30 +67,12 @@ func TestSemanticMediaOrderAndRemoval(t *testing.T) {
 	s := example(t)
 	doc := mountPair(s, "![封面]("+shapeData(t, false)+") ![录屏]("+movingSquare(t)+")")
 	s.refresh("succeeded")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Inputs []struct {
-				Text   string
-				Images []string
-			}
+	useLiteRTStub(t, "mount-test", func(_ context.Context, text string, images int) []float64 {
+		if text == "运动轨迹" || images > 1 && strings.HasPrefix(text, "录屏\n") {
+			return []float64{0, 1}
 		}
-		if json.NewDecoder(r.Body).Decode(&req) != nil {
-			w.WriteHeader(400)
-			return
-		}
-		var vectors [][]float64
-		for _, input := range req.Inputs {
-			v := []float64{1, 0}
-			if input.Text == "运动轨迹" || len(input.Images) > 1 && strings.HasPrefix(input.Text, "录屏\n") {
-				v = []float64{0, 1}
-			}
-			vectors = append(vectors, v)
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"vectors": vectors})
-	}))
-	defer server.Close()
-	t.Setenv("WIKI_EMBED_URL", server.URL)
-	t.Setenv("WIKI_EMBED_MODEL", "mount-test")
+		return []float64{1, 0}
+	})
 	t.Setenv("WIKI_EMBED_THRESHOLD", "0.999")
 	req := &retrieve.SearchKnowledgeRequest{Query: "运动轨迹"}
 	assertFirstMount(s, doc.Id+"~2", s.query(req), "录屏")
@@ -136,18 +116,8 @@ func assertFirstMount(s scenario, id string, h *retrieve.SearchKnowledgeResponse
 	}
 }
 
-func TestNativeMultiAttachment(t *testing.T) {
-	endpoint := os.Getenv("WIKI_TEST_CLIP_URL")
-	if endpoint == "" {
-		t.Skip("set WIKI_TEST_CLIP_URL to the reference encoder")
-	}
-	model := os.Getenv("WIKI_TEST_CLIP_MODEL")
-	if model == "" {
-		model = "cn-clip-b16-v1-1e714f39979de72da95299fb"
-	}
-	t.Setenv("WIKI_EMBED_QUERY_TIMEOUT", "90s")
-	t.Setenv("WIKI_EMBED_BATCH_TIMEOUT", "3m")
-	s := embeddingFixture(t, endpoint, model)
+func nativeMultiAttachment(t *testing.T) {
+	s := example(t)
 	doc := mountPair(s, "![图案]("+shapeData(t, false)+") ![图案]("+movingSquare(t)+")")
 	s.refresh("succeeded")
 	waitForEmbeddings(s, 2)
@@ -161,7 +131,7 @@ func TestNativeMultiAttachment(t *testing.T) {
 }
 
 func TestMixedPageIndependentRecall(t *testing.T) {
-	s := embeddingFixture(t, "", "")
+	s := example(t)
 	kind := s.schema(&gen.MetaSchema{Title: "操作", SchemaKey: "operations"})
 	a := s.source("不可用", "HIDE_803", kind, map[string]string{"topic": "备份"})
 	b := s.source("独立原件", "KEEP_802", kind, map[string]string{"topic": "备份"})

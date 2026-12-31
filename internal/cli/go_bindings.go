@@ -21,7 +21,7 @@ const bindingManifest = ".sf/go-bindings.json"
 
 // Buf does not remove a .pb.go file when its plugin stops emitting it.
 // Stage application bindings until all plans succeed. Buf's --clean would
-// also erase hand-written Go files and, in legacy layouts, the input protos.
+// also erase hand-written Go files alongside generated bindings.
 func generateGoBindings(root string, env []string, apiPlan string, imports map[string]bool) error {
 	work, err := os.MkdirTemp(filepath.Join(root, ".sf"), "bindings-*")
 	if err != nil {

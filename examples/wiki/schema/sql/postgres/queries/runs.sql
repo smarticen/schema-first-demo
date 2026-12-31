@@ -1,4 +1,4 @@
--- name: FinishRefreshRun :execresult
+-- name: FinishRefreshRun :execrows
 UPDATE refresh_runs SET phase=$1,state=$2,failed_count=$3,error_summary=$4,finished_at=$5
 WHERE id=$6 AND space_id=$7 AND state='running';
 

@@ -12,15 +12,16 @@ ON CONFLICT DO NOTHING;
 -- name: MatchIdentifier :many
 SELECT c.id,search_lex.title,search_lex.fragment FROM search_lex JOIN search_chunks c ON c.id=search_lex.rowid
 WHERE to_tsvector('simple',search_lex.title || ' ' || search_lex.fragment) @@ wiki_lex_query($1) AND c.space_id=$2
-  AND (strpos(search_lex.title,CAST($3 AS TEXT))>0 OR strpos(search_lex.fragment,CAST($4 AS TEXT))>0);
+  AND (strpos(search_lex.title,CAST($3 AS TEXT))>0 OR strpos(search_lex.fragment,CAST($3 AS TEXT))>0);
 
 -- name: NewEmbedding :exec
 INSERT INTO search_embeddings(chunk_id,model,embedding) SELECT id,$1,$2 FROM search_chunks WHERE id=$3 AND space_id=$4
 ON CONFLICT DO NOTHING;
 
 -- name: SearchRows :many
-SELECT c.id,c.channel,c.subject,c.item,c.cursor,c.payload,coalesce(w.id,''),coalesce(w.schema_id,''),
-  coalesce(w.attributes,'{}'),CAST(coalesce(w.quality,'') AS TEXT) AS quality,coalesce(m.source_type,''),coalesce(m.attributes,'{}'),CAST(coalesce(w.title,'') AS TEXT) AS title,
+SELECT c.id,c.channel,c.subject,c.item,c.cursor,c.payload,coalesce(w.id,'') AS page_id,coalesce(w.schema_id,'') AS schema_id,
+  CAST(coalesce(w.attributes,'{}') AS TEXT) AS page_attributes,CAST(coalesce(w.quality,'') AS TEXT) AS quality,
+  coalesce(m.source_type,'') AS source_type,coalesce(m.attributes,'{}') AS source_attributes,CAST(coalesce(w.title,'') AS TEXT) AS page_title,
   CAST((c.channel='raw' AND NOT EXISTS(SELECT 1 FROM publications pub WHERE pub.source_id=c.subject AND pub.cursor=c.cursor) AND NOT EXISTS(SELECT 1 FROM publication_routes pr WHERE pr.source_id=c.subject AND pr.cursor=c.cursor)) AS BOOLEAN) AS unpublished
 FROM search_chunks c
 LEFT JOIN deliverable_pages w ON c.channel='wiki' AND w.space_id=c.space_id AND w.page_key=c.subject AND w.status=1 AND w.archived=0

@@ -160,7 +160,7 @@ service WikiService {
     option (google.api.http) = {get: "/v1/spaces/{space_id}/case-reviews"};
     option (sf.arch.v2.port) = {
       operation: { kind: KIND_QUERY delivery_guard: "CheckInboxDelivery" }
-      policy: {auth: {permissions: ["space:token"] scope_field: "space_id"}}
+      policy: {transaction: "atomic" auth: {permissions: ["space:token"] scope_field: "space_id"}}
     };
   }
   rpc ReviewCase(ReviewCaseRequest) returns (ReviewCaseResponse) {

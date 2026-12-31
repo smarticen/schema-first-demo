@@ -34,6 +34,7 @@ option (sf.arch.v2.file_arch) = {
             "refresh.v1.RefreshService",
             "compiler.v1.CompilerService",
             "retrieval.v1.RetrievalService",
+            "retrieval.v1.EmbeddingIndexService",
             "audit.v1.AuditService"
           ]
         }

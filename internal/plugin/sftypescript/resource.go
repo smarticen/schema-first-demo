@@ -7,7 +7,6 @@ import (
 	"schema-first-demo/internal/codegen"
 	"schema-first-demo/internal/sfopts"
 
-	"go.einride.tech/aip/reflect/aipreflect"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
@@ -16,18 +15,8 @@ type resourceModel struct {
 	codegen.ResourceSpec
 	Module, MessageModule   string
 	Property, Items, Schema string
-	Dialect                 string
 	Methods                 []method // Additional RPCs on an explicit CRUD service.
 	Split                   bool
-}
-
-// The SQLite filename outlives the API spelling. Preserve the original
-// single-resource file even when that resource is renamed or joined by others.
-func (r *resourceModel) DatabaseName() string {
-	if r.Identity == "" || r.Identity == r.ResourceType {
-		return r.Name
-	}
-	return codegen.ResourceDomain(aipreflect.ResourceType(r.Identity).Type())
 }
 
 func (r *resourceModel) customMethods(methods []method) []method {
@@ -42,11 +31,14 @@ func (r *resourceModel) customMethods(methods []method) []method {
 	return extra
 }
 
-// Preserve the single-resource fields used by existing template overrides.
 type resourceSet struct {
-	*resourceModel
 	Resources []*resourceModel
+	Dialect   string
 }
+
+// The catalog and column checks are shared by every table.
+func (resourceSet) StorageCatalog() string     { return codegen.ResourceSpec{}.StorageCatalog() }
+func (resourceSet) StorageColumnCheck() string { return codegen.ResourceSpec{}.StorageColumnCheck() }
 
 // Shared descriptor and reference checks live in codegen.StarterResources.
 // A service and its state may be emitted from separate files in one package.
@@ -65,7 +57,7 @@ func resourceBinding(svc protoreflect.ServiceDescriptor, spec *codegen.ResourceS
 		if (f.Kind() == protoreflect.Int64Kind || f.Kind() == protoreflect.Uint64Kind) && f.Options().(*descriptorpb.FieldOptions).GetJstype() == descriptorpb.FieldOptions_JS_STRING {
 			return nil, fmt.Errorf("%s uses jstype=JS_STRING but the starter requires bigint", f.FullName())
 		}
-		opts, _ := sfopts.EffectiveFieldOptions(f)
+		opts, _ := sfopts.GetFieldContractOptions(f)
 		if node && (opts.GetSqlType() != "" || opts.GetJson()) {
 			return nil, fmt.Errorf("custom storage for %s requires a custom Node handler", f.FullName())
 		}
@@ -88,10 +80,6 @@ func resourceBinding(svc protoreflect.ServiceDescriptor, spec *codegen.ResourceS
 
 func sdkModule(file protoreflect.FileDescriptor) string {
 	return "./" + strings.TrimSuffix(file.Path(), ".proto") + "_pb.js"
-}
-
-func esMethod(name string) string {
-	return safeProperty(strings.ToLower(name[:1]) + name[1:])
 }
 
 func esProperty(name string) string {

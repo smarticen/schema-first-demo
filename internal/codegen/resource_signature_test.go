@@ -38,7 +38,7 @@ func TestStorageSignatureAndRegistration(t *testing.T) {
 	}
 	render := func() string {
 		t.Helper()
-		b, err := RenderTemplate("", "resource_migration.sql.tmpl", r)
+		b, err := RenderTemplate("", "sql/resource_migration.sql.tmpl", r)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -7,11 +7,10 @@
   max-width: var(--text-width);
 }
 .space-paper [data-label] {
-  position: absolute;
+  @apply absolute overflow-hidden;
   width: 1px;
   height: 1px;
   clip-path: inset(50%);
-  overflow: hidden;
 }
 .space-paper [data-field] :is(input, textarea),
 .space-paper h2,
@@ -33,14 +32,12 @@
 .space-paper [data-field="name"] input,
 .space-paper h2,
 .source-title input {
-  @apply paper-heading;
-  height: auto;
+  @apply paper-heading h-auto;
 }
 .space-paper [data-field="description"] :is(input, textarea) {
-  field-sizing: content;
+  @apply field-sizing-content resize-y;
   min-height: 42px;
   max-height: 40vh;
-  resize: vertical;
 }
 .space-paper [data-field] :is(input, textarea):hover,
 .claim-value textarea:hover,
@@ -50,8 +47,7 @@
 .space-paper [data-field] :is(input, textarea):focus,
 .source-title input:focus,
 .claim-value textarea:focus {
-  outline: none;
-  background: var(--bg-subtle);
+  @apply reset-outline surface-subtle;
   box-shadow: inset 2px 0 var(--accent);
 }
 .space-details:not([data-local]) .space-paper > div:has(button[type="submit"]) {
@@ -65,15 +61,13 @@
   display: none;
 }
 .source-paper > .bar {
-  @apply text-detail;
-  margin-bottom: 4px;
+  @apply text-detail mb-tight;
 }
 .source-paper > .bar button {
   margin-left: auto;
 }
 .source-prose {
-  position: relative;
-  min-width: 0;
+  @apply relative min-w-zero;
 }
 .source-prose .cm-editor,
 .source-prose .cm-content {
@@ -87,8 +81,7 @@
 }
 .source-claim {
   margin: 14px 0;
-  @apply grid wrap-anywhere;
-  gap: 7px;
+  @apply grid wrap-anywhere gap-row;
   padding: 4px 0 5px 16px;
   border-left: 3px solid var(--fg);
 }
@@ -108,15 +101,11 @@
   @apply text-quiet text-control;
 }
 .claim-value textarea {
-  font-weight: 550;
+  @apply weight-label field-sizing-content min-h-target resize-y;
   margin-left: -6px;
-  field-sizing: content;
-  min-height: 36px;
-  resize: vertical;
 }
 .source-paper > textarea {
-  font-family: var(--mono);
-  @apply text-detail;
+  @apply font-code text-detail;
 }
 .paper-dialog:has(.source-paper-form) {
   width: min(710px, calc(100vw - 28px));
@@ -126,10 +115,8 @@
   min-height: 36px;
 }
 .source-claim select {
-  margin-left: 8px;
+  @apply ml-control surface-subtle text-ink;
   border: none;
-  background: var(--bg-subtle);
-  color: var(--fg);
   max-width: 9em;
 }
 .check-evidence {
@@ -138,9 +125,8 @@
   overflow-wrap: anywhere;
 }
 .check-evidence p {
-  white-space: pre-wrap;
+  @apply whitespace-pre-wrap overflow-auto;
   max-height: 12em;
-  overflow: auto;
 }
 
 .source-media {

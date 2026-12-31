@@ -1,4 +1,4 @@
-import { NamedOptions, SelectField } from "../components/controls";
+import { select } from "./draftFields";
 import { useState } from "react";
 import type {
   OrderedSet,
@@ -8,39 +8,33 @@ import { membership } from "../data/attributeValues";
 
 type Props = { set: OrderedSet; range: OrderedRange };
 export function RangeProbe({ set, range }: Props) {
-  const [path, select] = useState(
+  const [path, setPath] = useState(
     set.branches.length === 1 ? range.branchId : "",
   );
   const [member, choose] = useState("");
   const branch = set.branches.find((b) => b.id === path);
   const status = membership(set, range, path, member);
   return (
-    <details className="range-probe">
+    <details className="text-subtitle text-detail">
       <summary>试选一个成员</summary>
-      <div className="row">
-        <SelectField
-          label="核对分支"
-          value={path}
-          onChange={(e) => {
-            select(e.target.value);
+      <div className="row mt-row">
+        {select(
+          "核对分支",
+          path,
+          (next) => {
+            setPath(next);
             choose("");
-          }}
-        >
-          <option value="">请选择分支</option>
-          <NamedOptions items={set.branches} />
-        </SelectField>
-        <SelectField
-          label="核对成员"
-          disabled={!branch}
-          value={member}
-          onChange={(e) => choose(e.target.value)}
-        >
-          <option value="">请选择成员</option>
-          <NamedOptions items={branch?.members} />
-        </SelectField>
+          },
+          set.branches,
+          { empty: "请选择分支" },
+        )}
+        {select("核对成员", member, choose, branch?.members, {
+          empty: "请选择成员",
+          disabled: !branch,
+        })}
       </div>
       {member && (
-        <p role="status">
+        <p className="mt-row" role="status">
           {status === "inside" && "区间内。这里只核对清单范围。"}
           {status === "outside" &&
             "区间外。此段未覆盖该成员，仍需查阅其他声明。"}

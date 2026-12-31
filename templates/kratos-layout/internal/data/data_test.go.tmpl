@@ -4,7 +4,7 @@ import (
 	stdsql "database/sql"
 	_ "embed"
 {{if ne .DB "sqlite"}}	"os"
-	"strings"
+{{end}}{{if or (ne .DB "sqlite") .SQLCAlternative}}	"strings"
 {{end}}	"testing"
 
 {{if eq .DB "sqlite"}}	"{{.GoModule}}/internal/conf"
@@ -19,6 +19,25 @@ import (
 
 //go:embed sql/snapshot/schema.sql
 var testSchema string
+{{if .SQLCAlternative}}
+func TestDatabaseDriverSelection(t *testing.T) {
+	// Reject an invalid pool size before Ping, without a database server.
+	t.Setenv("SF_DB_POOL_SIZE", "1")
+	for driver, want := range map[string]string{
+		"postgres": "SF_DB_POOL_SIZE must be at least 2",
+		"pgx": "SF_DB_POOL_SIZE must be at least 2",
+		"mysql": "unsupported database driver",
+	} {
+		_, closeDB, err := NewData(&conf.Data{Database: &conf.Data_Database{
+			Driver: driver, Source: "postgres://127.0.0.1/pool_test?sslmode=disable",
+		}})
+		if closeDB != nil { closeDB() }
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("driver %q: got %v, want %s", driver, err, want)
+		}
+	}
+}
+{{end}}
 {{if eq .DB "sqlite"}}
 func TestSQLiteConnectionDefaults(t *testing.T) {
 	t.Setenv("SF_DB_POOL_SIZE", "32")

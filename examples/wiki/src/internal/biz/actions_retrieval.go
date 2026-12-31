@@ -1,9 +1,12 @@
 package biz
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
+
+	"github.com/samber/lo"
 
 	ops "example.com/wiki/gen/operations"
 	gen "example.com/wiki/internal/biz"
@@ -12,13 +15,10 @@ import (
 
 // Zero in a request selects the default. A zero result rejects an invalid limit.
 func searchLimit(requested int) int {
-	if requested == 0 {
-		return 10
-	}
-	if requested < 1 || requested > 100 {
+	if requested < 0 || requested > 100 {
 		return 0
 	}
-	return requested
+	return cmp.Or(requested, 10)
 }
 
 func (work *Workspace) SearchKnowledge(ctx context.Context, req *retrieve.SearchKnowledgeRequest) (*retrieve.SearchKnowledgeResponse, error) {
@@ -35,9 +35,7 @@ func (work *Workspace) SearchKnowledge(ctx context.Context, req *retrieve.Search
 	}
 	// Run the encoder before opening the read transaction. Recheck access and
 	// the input asset against the same database snapshot used to rank candidates.
-	if req.Fact != nil && strings.TrimSpace(req.Query) == "" && req.ImageData == "" && req.ImageAssetId == "" {
-		q.mode = "fact"
-	} else if err = work.prepareEmbedding(ctx, q); err != nil {
+	if err = work.prepareEmbedding(ctx, q); err != nil {
 		return nil, err
 	}
 	var result *retrieve.SearchKnowledgeResponse
@@ -58,10 +56,7 @@ func (work *Workspace) SearchKnowledge(ctx context.Context, req *retrieve.Search
 		}
 		return q.attachDecision(result)
 	})
-	if err != nil {
-		return nil, err
-	}
-	return result, nil
+	return discardOnError(result, err)
 }
 
 func (work *Workspace) hydrate(ctx context.Context, q *searchSet, result *retrieve.SearchKnowledgeResponse) error {
@@ -71,15 +66,15 @@ func (work *Workspace) hydrate(ctx context.Context, q *searchSet, result *retrie
 			if err != nil {
 				return err
 			}
-			for _, key := range links {
-				h.LinkedPages = uniqueAppend(h.LinkedPages, key)
+			if len(links) > 0 {
+				h.LinkedPages = lo.Uniq(links)
 			}
 		}
-		if snap, err := work.Read(ctx, q.req.SpaceId, h.SourceId, h.Version); err == nil {
-			h.Locator = snap.location(h.Anchor)
-		} else {
+		snap, err := work.Read(ctx, q.req.SpaceId, h.SourceId, h.Version)
+		if err != nil {
 			return err
 		}
+		h.Locator = snap.location(h.Anchor)
 		for _, ref := range h.CitationIds {
 			key, anchor, _ := strings.Cut(ref, "#")
 			source := q.sources[key]

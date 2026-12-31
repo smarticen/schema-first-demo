@@ -54,7 +54,7 @@ func TestStandaloneWebLayout(t *testing.T) {
 			if (tc.view == sftypescript.CRUD || tc.view == sftypescript.Pages) && !strings.Contains(string(files["index.html"]), "A &amp; B") {
 				t.Error("missing escaped project title")
 			}
-			raw, err := webPackage(files["package.json"], layout)
+			raw, err := webPackage(files["package.json"], layout, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -75,4 +75,21 @@ func TestStandaloneWebLayout(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProjectRejectsUntrackedWebPackage(t *testing.T) {
+	layout := sftypescript.WebLayout{Node: true, View: sftypescript.Console, DB: "none"}
+	raw := []byte(`{"scripts":{"build":"tsc"}}`)
+	standalone, err := webPackage(raw, layout, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	managed, err := webPackage(raw, layout, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(managed), `"prebuild"`) || strings.Contains(string(standalone), `"prebuild"`) {
+		t.Fatal("only managed builds should clean .build")
+	}
+	checkUntrackedConflict(t, "web/package.json", standalone, managed)
 }

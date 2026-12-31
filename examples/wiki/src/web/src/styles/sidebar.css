@@ -1,3 +1,5 @@
+@reference "./theme.css";
+
 .sidebar-resize {
   display: none;
 }
@@ -16,30 +18,20 @@
     inset: -8px -2px -8px -17px;
   }
   .collapsed > .sidebar.peek {
-    display: flex;
-    position: fixed;
+    @apply flex fixed h-auto rounded-sheet surface-card;
     inset: calc(var(--bar-height, 45px) + 3px) auto 10px 8px;
-    height: auto;
     max-height: calc(100dvh - var(--bar-height, 45px) - 13px);
-    border-radius: 10px;
     box-shadow: var(--shadow-modal);
-    background: var(--bg-card);
   }
   .shell:not(.collapsed) > .sidebar > .sidebar-resize {
-    display: block;
-    position: absolute;
+    @apply block absolute w-item cursor-col-resize reset-outline;
     inset: 0 -4px 0 auto;
-    width: 9px;
-    cursor: col-resize;
     touch-action: none;
-    outline: none;
   }
   .sidebar-resize::before {
     content: "";
-    display: block;
+    @apply block w-xs h-full;
     margin-inline: auto;
-    width: 2px;
-    height: 100%;
     transition: background-color 120ms;
   }
   .sidebar-resize:hover::before {

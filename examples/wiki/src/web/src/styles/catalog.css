@@ -6,10 +6,6 @@
 .catalog > button {
   justify-self: start;
 }
-.catalog-row {
-  border-top: 1px solid var(--border);
-  padding-block: 3px;
-}
 .catalog-entry,
 .catalog-aliases,
 .catalog-alias {
@@ -23,8 +19,7 @@
   @apply inset-panel max-w-full;
 }
 .catalog input.input {
-  background: transparent;
-  padding: 4px 6px;
+  @apply surface-clear pad-compact;
   flex: 1 1 auto;
 }
 .catalog input.input:not(:focus) {
@@ -39,12 +34,10 @@
   max-width: min(24em, 100% - 40px);
 }
 .catalog small[role] {
-  color: var(--danger);
-  margin-left: 6px;
+  @apply text-danger ml-compact;
 }
 @media (pointer: coarse) {
   .catalog .icon-btn {
-    width: 36px;
-    height: 36px;
+    @apply w-target h-target;
   }
 }

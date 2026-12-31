@@ -99,12 +99,24 @@ func renderExportMarkdown(site docSite, public bool) string {
 		if len(site.Workflows) > 0 {
 			add("workflows", "关键业务流程", ref.workflowsMarkdown(site))
 		}
-		add("rbac", "RBAC 与策略矩阵", ref.Docs.rbacMarkdown())
+		if len(ref.Docs.Operations) != 0 {
+			add("operations", "操作与视图", ref.Docs.operationMarkdown())
+		}
+		add("rbac", "RBAC 与策略矩阵", ref.policyMarkdown())
 	}
 	add("api", "API 接口", ref.apiMarkdown())
 	add("models", "数据模型", ref.modelsMarkdown())
 	if !public && ref.Docs != nil {
 		add("events", "领域事件目录", ref.Docs.eventMarkdown())
+		var execution strings.Builder
+		for _, svc := range ref.Docs.Services {
+			if md := executionMarkdown(svc); md != "" {
+				fmt.Fprintf(&execution, "\n## %s\n\n%s\n", contractLabel(svc.FullName), md)
+			}
+		}
+		if execution.Len() > 0 {
+			add("execution", "端口与执行机制", "# 端口与执行机制\n"+execution.String())
+		}
 	}
 	if ref.Docs != nil {
 		add("errors", "错误目录", ref.Docs.errorMarkdown())

@@ -41,6 +41,25 @@ func runParser(ctx context.Context, raw []byte, cmd *exec.Cmd) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
+// A file-producing parser owns its working directory until all bounded
+// reads finish. Cleanup also runs on process failure and cancellation.
+func withParserDir(ctx context.Context, cmd *exec.Cmd, run func(string) error) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp("", "wiki-"+filepath.Base(cmd.Path)+"-")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cleanup := os.RemoveAll(dir); cleanup != nil {
+			err = errors.Join(err, cleanup)
+		}
+	}()
+	cmd.Dir = dir
+	return run(dir)
+}
+
 // An earlier request or refresh deadline always takes precedence.
 func parserTimeout(key string, fallback time.Duration) time.Duration {
 	d, err := time.ParseDuration(strings.TrimSpace(os.Getenv(key)))
@@ -55,7 +74,7 @@ func legacyOffice(parent context.Context, name string, raw []byte, d *Document) 
 	defer cancel()
 	ext, typ := "doc", "application/msword"
 	if strings.EqualFold(filepath.Ext(name), ".ppt") {
-		ext, typ = "ppt", "application/vnd.ms-powerpoint"
+		ext, typ = "ppt", legacySlidesType
 	}
 	converted, err := convertOffice(ctx, raw, ext, ext+"x")
 	if err != nil {
@@ -71,30 +90,29 @@ func legacyOffice(parent context.Context, name string, raw []byte, d *Document) 
 // Only fixed in-process extensions and filters reach the converter.
 // Use a fresh, private profile, temporary files and home for every call.
 func convertOffice(ctx context.Context, raw []byte, ext, filter string) ([]byte, error) {
-	dir, err := os.MkdirTemp("", "wiki-office-")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	file := filepath.Join(dir, "original."+ext)
-	if err = os.WriteFile(file, raw, 0600); err != nil {
-		return nil, err
-	}
-	profile := (&url.URL{Scheme: "file", Path: filepath.Join(dir, "profile")}).String()
 	cmd := exec.CommandContext(ctx, "soffice", "--headless", "--norestore")
-	cmd.Dir = dir
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "TMPDIR=" + dir, "LANG=C.UTF-8", "SAL_USE_VCLPLUGIN=svp"}
-	cmd.Args = append(cmd.Args, "-env:UserInstallation="+profile, "--convert-to", filter, "--outdir", ".", "original."+ext)
-	if _, err = runParser(ctx, nil, cmd); err != nil {
-		return nil, err
-	}
-	target, _, _ := strings.Cut(filter, ":")
-	converted, err := readLimitedFile(dir, "original."+target)
-	if err != nil {
-		return nil, errors.New("请确认已安装 LibreOffice，或上传 XML 格式的 Office 文档")
-	}
-	return converted, nil
+	var converted []byte
+	err := withParserDir(ctx, cmd, func(dir string) error {
+		filename := "original." + ext
+		if err := os.WriteFile(filepath.Join(dir, filename), raw, 0600); err != nil {
+			return err
+		}
+		profile := (&url.URL{Scheme: "file", Path: filepath.Join(dir, "profile")}).String()
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "TMPDIR=" + dir, "LANG=C.UTF-8", "SAL_USE_VCLPLUGIN=svp"}
+		cmd.Args = append(cmd.Args, "-env:UserInstallation="+profile, "--convert-to", filter, "--outdir", ".", filename)
+		if _, err := runParser(ctx, nil, cmd); err != nil {
+			return err
+		}
+		target, _, _ := strings.Cut(filter, ":")
+		var err error
+		if converted, err = readLimitedFile(dir, "original."+target); err != nil {
+			return errors.New("请确认已安装 LibreOffice，或上传 XML 格式的 Office 文档")
+		}
+		return nil
+	})
+	return converted, err
 }
+
 func readLimitedFile(dir, name string) ([]byte, error) {
 	f, err := os.OpenInRoot(dir, name)
 	if err != nil {
@@ -117,7 +135,7 @@ func readLimitedFile(dir, name string) ([]byte, error) {
 func pdfDocument(parent context.Context, _ string, raw []byte, d *Document) error {
 	ctx, cancel := context.WithTimeout(parent, parserTimeout("WIKI_PDF_TIMEOUT", 90*time.Second))
 	defer cancel()
-	d.MIME = "application/pdf"
+	d.MIME = pdfType
 	text, err := runParser(ctx, raw, exec.CommandContext(ctx, "pdftotext", "-layout", "-enc", "UTF-8", "-", "-"))
 	if err != nil {
 		return err
@@ -138,8 +156,9 @@ func pdfDocument(parent context.Context, _ string, raw []byte, d *Document) erro
 	for i, value := range pages {
 		// Selectable headers, footers and watermarks don't imply a text
 		// layer for the body. OCR raster-heavy pages once, not per picture.
-		if strings.TrimSpace(value) == "" || figures.raster[i+1] >= 90000 {
-			scan, err := recognize(ctx, raw, i+1, strings.TrimSpace(value) != "")
+		native := strings.TrimSpace(value) != ""
+		if !native || figures.raster[i+1] >= 90000 {
+			scan, err := recognize(ctx, raw, i+1, native)
 			if err != nil {
 				return err
 			}
@@ -158,7 +177,7 @@ type pdfMedia struct {
 func imagePages(raw []byte) (pdfMedia, error) {
 	media := pdfMedia{pages: map[int]int{}, raster: map[int]int{}}
 	pixels := 0
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		row := strings.Fields(line)
 		if len(row) < 5 {
 			continue
@@ -189,34 +208,30 @@ func pdfFigures(ctx context.Context, raw []byte, d *Document, anchors, pages map
 	if len(pages) == 0 {
 		return nil
 	}
-	dir, err := os.MkdirTemp("", "wiki-pdf-")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
 	cmd := exec.CommandContext(ctx, "pdfimages", "-png", "-j", "-", "img")
-	cmd.Dir = dir
-	if _, err = runParser(ctx, raw, cmd); err != nil {
-		return err
-	}
-	files, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	for _, f := range files {
-		var id int
-		if _, err = fmt.Sscanf(f.Name(), "img-%d", &id); err != nil || pages[id] == 0 {
-			continue
+	return withParserDir(ctx, cmd, func(dir string) error {
+		if _, err := runParser(ctx, raw, cmd); err != nil {
+			return err
 		}
-		data, err := readLimitedFile(dir, f.Name())
+		files, err := os.ReadDir(dir)
 		if err != nil {
 			return err
 		}
-		page := pages[id]
-		if anchors[page] == 0 {
-			anchors[page] = d.add("页面插图", fmt.Sprintf("page=%d", page))
+		for _, f := range files {
+			var id int
+			if _, err = fmt.Sscanf(f.Name(), "img-%d", &id); err != nil || pages[id] == 0 {
+				continue
+			}
+			data, err := readLimitedFile(dir, f.Name())
+			if err != nil {
+				return err
+			}
+			page := pages[id]
+			if anchors[page] == 0 {
+				anchors[page] = d.add("页面插图", fmt.Sprintf("page=%d", page))
+			}
+			d.picture(anchors[page], data)
 		}
-		d.picture(anchors[page], data)
-	}
-	return nil
+		return nil
+	})
 }

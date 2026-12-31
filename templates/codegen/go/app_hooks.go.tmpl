@@ -213,6 +213,7 @@ func access(app biz.{{.Bindings.Application}}) middleware.Middleware {
 				info.ReplyHeader().Set("set-cookie", cookie.String())
 			}()
 {{- end}}
+			ctx = biz.WithRPCOperation(ctx, info.Operation())
 			ctx, err := app.{{.Bindings.Middleware}}(ctx, msg.ProtoReflect(), token, info.RequestHeader().Get("authorization"))
 			if err != nil {
 				return nil, err

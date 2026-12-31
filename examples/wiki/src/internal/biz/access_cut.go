@@ -10,6 +10,7 @@ import (
 	ops "example.com/wiki/gen/operations"
 	wiki "example.com/wiki/internal/biz/contracts/wiki_page"
 	kerrors "github.com/go-kratos/kratos/v3/errors"
+	"github.com/samber/lo"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -23,15 +24,9 @@ type readCut struct {
 }
 
 func (work *Workspace) cut(ctx context.Context, space string) (readCut, error) {
-	var c readCut
-	cutEpochsRow, err := work.store.Q(ctx).CutEpochs(ctx, space)
-	if err == nil {
-		c.Generation = cutEpochsRow.Generation
-		c.Inputs = cutEpochsRow.InputGeneration
-		c.Permission = cutEpochsRow.PermissionEpoch
-		c.Published = cutEpochsRow.PublishedInput
-	}
-	return c, err
+	row, err := work.store.Q(ctx).CutEpochs(ctx, space)
+	return discardOnError(readCut{Generation: row.Generation, Inputs: row.InputGeneration,
+		Permission: row.PermissionEpoch, Published: row.PublishedInput}, err)
 }
 
 func (work *Workspace) recheck(ctx context.Context, space string) error {
@@ -50,29 +45,22 @@ func (work *Workspace) recheck(ctx context.Context, space string) error {
 		return work.recheckAgent(ctx, token, g)
 	}
 	if g.session == "" {
-		return nil
-	} // Case operations verify their folder grant in the write transaction.
-	role, err := ops.SpaceID(space).SessionGrant(ctx, work.store.Q(ctx), g.session)
+		return nil // Case operations check the folder grant in their write transaction.
+	}
+	role, err := ops.SpaceID(g.space).SessionGrant(ctx, work.store.Q(ctx), g.session)
 	if err != nil || role != g.role {
 		return Denied()
 	}
 	c, err := work.cut(ctx, space)
-	if err != nil || c.Permission != g.at.Permission {
-		return Denied()
-	}
-	return nil
+	return requireAccess(err == nil && c.Permission == g.at.Permission)
 }
 
 func (work *Workspace) recheckAgent(ctx context.Context, token string, g grant) error {
-	if len(g.permissions) == 0 {
-		return Denied()
-	}
-	for _, scope := range g.permissions {
-		if valid, err := ops.SpaceID(g.space).Digest(token).VerifyAgent(ctx, work.store.Q(ctx), textParam(scope)); err != nil || !valid {
-			return Denied()
-		}
-	}
-	return nil
+	agent := ops.SpaceID(g.space).Digest(token)
+	return requireAccess(len(g.permissions) > 0 && lo.EveryBy(g.permissions, func(scope string) bool {
+		valid, err := agent.VerifyAgent(ctx, work.store.Q(ctx), textParam(scope))
+		return err == nil && valid
+	}))
 }
 
 func (work *Workspace) CheckAccountDelivery(ctx context.Context, _, _ protoreflect.Message) error {
@@ -83,21 +71,25 @@ func (work *Workspace) CheckAccountDelivery(ctx context.Context, _, _ protorefle
 }
 
 func (work *Workspace) CheckContentDelivery(ctx context.Context, _, _ protoreflect.Message) error {
-	if g, _ := ctx.Value(grantKey{}).(grant); g.space != "" {
-		return work.checkResult(ctx, g, true)
-	}
-	return nil
+	return work.checkResult(ctx, true)
 }
 
 func (work *Workspace) CheckPermissionDelivery(ctx context.Context, _, _ protoreflect.Message) error {
-	if g, _ := ctx.Value(grantKey{}).(grant); g.space != "" {
-		return work.checkResult(ctx, g, false)
-	}
-	return nil
+	return work.checkResult(ctx, false)
 }
 
-func (work *Workspace) checkResult(ctx context.Context, g grant, content bool) error {
+func (work *Workspace) withDeliveryGrant(ctx context.Context, check func(context.Context, grant) error) error {
+	g, _ := ctx.Value(grantKey{}).(grant)
+	if g.space == "" {
+		return nil
+	}
 	return work.store.InTx(ctx, func(ctx context.Context) error {
+		return check(ctx, g)
+	})
+}
+
+func (work *Workspace) checkResult(ctx context.Context, content bool) error {
+	return work.withDeliveryGrant(ctx, func(ctx context.Context, g grant) error {
 		if err := work.recheck(ctx, g.space); err != nil {
 			return err
 		}
@@ -125,9 +117,7 @@ func (work *Workspace) directoryBinding(ctx context.Context, req *wiki.BrowseDir
 	query := *req
 	query.Cursor = ""
 	key := digest(g.id + "\n" + g.session + "\n" + User(ctx).Email)
-	tag := hmac.New(sha256.New, []byte(key))
-	tag.Write(definitionJSON([]any{query, c}))
-	return hex.EncodeToString(tag.Sum(nil)), nil
+	return cursorTag(key, definitionJSON([]any{query, c})), nil
 }
 
 func cursorPage(cursor, binding string) (string, error) {
@@ -141,7 +131,11 @@ func cursorPage(cursor, binding string) (string, error) {
 	return id, nil
 }
 func pageCursorTag(id, binding string) string {
-	tag := hmac.New(sha256.New, []byte(binding))
-	tag.Write([]byte(id))
+	return cursorTag(binding, []byte(id))
+}
+
+func cursorTag(key string, payload []byte) string {
+	tag := hmac.New(sha256.New, []byte(key))
+	tag.Write(payload)
 	return hex.EncodeToString(tag.Sum(nil))
 }

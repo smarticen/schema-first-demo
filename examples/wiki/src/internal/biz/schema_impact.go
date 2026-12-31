@@ -1,8 +1,11 @@
 package biz
 
 import (
+	"cmp"
 	"maps"
 	"slices"
+
+	"github.com/samber/lo"
 
 	meta "example.com/wiki/internal/biz/contracts/meta_schema"
 )
@@ -18,19 +21,15 @@ func (e *evolution) dependencyGraph(target definitions) map[string][]string {
 
 func appendDependencies(reverse map[string][]string, graph definitions, topics map[string]string) {
 	for id, t := range graph {
+		// List storage and ownership can belong to different types.
 		targets := map[string]bool{}
-		for _, f := range t.Properties {
-			if f != nil && f.TargetType != "" {
-				targets[f.TargetType] = true
-			}
+		for _, f := range lo.Compact(t.Properties) {
+			targets[f.TargetType] = true
 		}
-		// Lists can be maintained on a different type than their owners,
-		// even before a relation property has been bound to the list.
-		for _, set := range t.OrderedSets {
-			if set != nil && topics[set.OwnerId] != "" {
-				targets[topics[set.OwnerId]] = true
-			}
+		for _, set := range lo.Compact(t.OrderedSets) {
+			targets[topics[set.OwnerId]] = true
 		}
+		delete(targets, "")
 		for next := range targets {
 			reverse[next] = append(reverse[next], id)
 		}
@@ -54,16 +53,11 @@ func includeDependents(ids map[string]bool, reverse map[string][]string) {
 // Preview the complete proposed batch. Changes in questions, ordered sets
 // and ranges require checking all candidates, even unclassified carriers.
 func (e *evolution) affectedTypes(change *meta.SchemaChange, types definitions) (map[string]bool, bool) {
-	all := definitions{}
-	maps.Copy(all, e.published)
-	maps.Copy(all, types)
+	all := lo.Assign(e.published, types)
 	seen := map[string]bool{}
 	for id := range all {
 		if criteriaChanged(e.published[id], types[id]) {
-			for key := range all {
-				seen[key] = true
-			}
-			return seen, true
+			return lo.MapValues(all, func(*blueprint, string) bool { return true }), true
 		}
 		if e.change(id, types[id], e.retired[id]).Strategy != "unchanged" {
 			seen[id] = true
@@ -112,15 +106,12 @@ func (e *evolution) visiblePageKeys(id string) []string {
 	if !slices.Contains(keys, "") {
 		return keys
 	}
-	return slices.DeleteFunc(slices.Clone(keys), func(key string) bool { return key == "" })
+	return lo.Compact(keys)
 }
 
 func (e *evolution) appendImpact(change *meta.SchemaChange, types definitions, id string) {
 	current := types[id]
-	titleSource := current
-	if titleSource == nil {
-		titleSource = e.published[id]
-	}
+	titleSource := cmp.Or(current, e.published[id])
 	if titleSource == nil {
 		return
 	}

@@ -13,9 +13,10 @@ import (
 )
 
 type pipelineSpec struct {
-	Name, Type string
-	Capacity   uint32
-	Stages     []pipelineStage
+	Coordinator bool
+	Name, Type  string
+	Capacity    uint32
+	Stages      []pipelineStage
 }
 
 type pipelineStage struct {
@@ -66,12 +67,19 @@ func pipelineDefinition(name, stages string, capacity uint32) (pipelineSpec, err
 func newAddPipelineCmd() *cobra.Command {
 	var dir, stages string
 	var capacity uint32
+	var coordinator bool
 	cmd := &cobra.Command{
 		Use:   "pipeline <name>",
 		Short: "Create a bounded in-process pipeline over references to resident batches",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
-			spec, err := pipelineDefinition(args[0], stages, capacity)
+		RunE: func(cmd *cobra.Command, args []string) error {
+			steps := stages
+			if coordinator && !cmd.Flags().Changed("stages") {
+				// A superseded computation can still finish. Publishing belongs
+				// after the actor has accepted a result for its current generation.
+				steps = "inspect:2,compute:4"
+			}
+			spec, err := pipelineDefinition(args[0], steps, capacity)
 			if err != nil {
 				return err
 			}
@@ -83,7 +91,18 @@ func newAddPipelineCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			raw, err := codegen.RenderTemplate(modelTemplateDir(root, cfg), "pipeline.proto.tmpl", spec)
+			if coordinator {
+				if !cfg.plan().GoModule() {
+					return fmt.Errorf("--coordinator requires a Go backend")
+				}
+				for _, stage := range spec.Stages {
+					if stage.Service == spec.Type+"CoordinatorService" {
+						return fmt.Errorf("stage %q conflicts with the generated coordinator", stage.Name)
+					}
+				}
+				spec.Coordinator = true
+			}
+			raw, err := codegen.RenderTemplate(modelTemplateDir(root, cfg), "proto/pipeline.proto.tmpl", spec)
 			if err != nil {
 				return err
 			}
@@ -94,6 +113,8 @@ func newAddPipelineCmd() *cobra.Command {
 			entry := spec.Stages[0].Service
 			if cfg.plan().NodeServer() {
 				fmt.Printf("Run sf generate, edit %s/server/cells/ and call options.cells[%q].send(ref, signal).\n", cfg.Web.Dir, spec.Name+".v1."+entry)
+			} else if coordinator {
+				fmt.Printf("Run sf generate and pass your kernels to biz.New%sCoordinatorDispatch to get Proto.Actor props and a shared pipeline.\n", spec.Type)
 			} else {
 				fmt.Printf("Run sf generate and pass your kernels to biz.New%sLocalPipeline in RegisterArchitecture.\n", strings.TrimSuffix(entry, "Service"))
 			}
@@ -101,7 +122,8 @@ func newAddPipelineCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVarP(&dir, "dir", "d", ".", "project or schema-only directory")
-	cmd.Flags().StringVar(&stages, "stages", "inspect:2,compute:4,publish:1", "ordered stages, each with an optional worker count")
+	cmd.Flags().StringVar(&stages, "stages", "inspect:2,compute:4,publish:1", "ordered stages with optional worker counts (coordinator default inspect:2,compute:4)")
+	cmd.Flags().BoolVar(&coordinator, "coordinator", false, "generate a Proto.Actor coordinator and state machine for the latest request (Go)")
 	cmd.Flags().Uint32Var(&capacity, "capacity", 64, "maximum number of waiting batches at each input")
 	return cmd
 }

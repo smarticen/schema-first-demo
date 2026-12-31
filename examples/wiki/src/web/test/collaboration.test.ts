@@ -11,6 +11,7 @@ import {
   position,
   patchText,
   readComments,
+  remoteCarets,
 } from "../src/data/collaboration";
 import {
   localDraft,
@@ -399,4 +400,24 @@ test("a fresh reader cannot auto-apply the held delta even without IndexedDB", a
   assert.deepEqual(next.approve("new"), delta);
   next.confirm(Y.encodeSnapshot(Y.snapshot(d)));
   assert(!kept.value);
+});
+
+test("光标仅投影同一共享文本的其他成员，跟随远端位移", () => {
+  const doc = new Y.Doc(),
+    text = doc.getText("body");
+  text.insert(0, "甲乙");
+  const point = {
+    client: "2",
+    author: "访客",
+    focus: "r",
+    cursor: commentAnchor("r", text, 1, 1).start,
+  };
+  const self = { ...point, client: "1" };
+  const carets = remoteCarets([point, self, { ...point, cursor: "!" }], self);
+  text.insert(0, "🌙");
+  assert.deepEqual(carets({ id: "r", text }), [
+    { client: "2", author: "访客", offset: 3 },
+  ]);
+  assert.deepEqual(carets({ id: "r", text: doc.getText("other") }), []);
+  assert.deepEqual(carets({ id: "other", text }), []);
 });

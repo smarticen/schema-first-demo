@@ -2,6 +2,7 @@ package archir
 
 import (
 	"fmt"
+	"slices"
 
 	v2 "schema-first-demo/gen/go/sf/arch/v2"
 	"schema-first-demo/internal/sfopts"
@@ -79,11 +80,18 @@ func (arch *Architecture) collectInputs(files []protoreflect.FileDescriptor, inc
 		}
 		if path := svc.ParentFile().Path(); !inputs[path] {
 			c.importedFrom = path
+		} else if err := c.collectQueries(); err != nil {
+			return nil, err
 		}
+		c.inferEffectDependencies()
+		slices.Sort(c.DependsOn)
 		arch.Cells = append(arch.Cells, c)
 		arch.CellByFullName[name] = c
 		pending = append(pending, c.DependsOn...)
 		pending = append(pending, c.Supervision.SupervisorCell)
+		if c.IsInput() && c.PipelineDispatch != nil {
+			pending = append(pending, c.PipelineDispatch.Pipeline)
+		}
 	}
 	return manifests, nil
 }

@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/samber/lo"
+
 	gen "example.com/wiki/internal/biz"
 )
 
@@ -44,35 +46,23 @@ func (p *publicationPlan) placementCandidate(old, now scopePlacement) bool {
 	if old.page.SchemaId != now.page.SchemaId && !p.mergedInto(old.page.SchemaId, now.page.SchemaId) {
 		return false
 	}
-	for body := range old.paragraphs {
-		if now.paragraphs[body] {
-			return true
-		}
-	}
-	return false
-}
-
-func (p *publicationPlan) historicalPlacements(root Snapshot) ([]scopePlacement, error) {
-	parts, err := root.routes()
-	if err != nil {
-		return nil, err
-	}
-	var old []scopePlacement
-	for _, s := range parts {
-		pub := p.pointers[s.pointer()]
-		page := p.byID[pub.ID]
-		if page != nil && !page.Archived && page.SchemaId != "" && page.TopicId != "" && pub.Cursor == s.Cursor {
-			old = append(old, p.makePlacement(s, page, nil))
-		}
-	}
-	return old, nil
+	_, overlap := lo.FindKeyBy(old.paragraphs, func(body string, _ bool) bool { return now.paragraphs[body] })
+	return overlap
 }
 
 func (p *publicationPlan) matchPlacementSource(root Snapshot, current []scopePlacement) error {
-	old, err := p.historicalPlacements(root)
+	parts, err := root.routes()
 	if err != nil {
 		return err
 	}
+	old := lo.FilterMap(parts, func(s Snapshot, _ int) (scopePlacement, bool) {
+		pub := p.pointers[s.pointer()]
+		page := p.byID[pub.ID]
+		if page == nil || page.Archived || page.SchemaId == "" || page.TopicId == "" || pub.Cursor != s.Cursor {
+			return scopePlacement{}, false
+		}
+		return p.makePlacement(s, page, nil), true
+	})
 	return p.pairPlacements(old, current)
 }
 
@@ -179,8 +169,5 @@ func (p *publicationPlan) projectPlacements(previous Snapshot, parts []Snapshot,
 }
 
 func (p *publicationPlan) scopePointer(s Snapshot) string {
-	if prior, ok := p.priorPlacements[s.pointer()]; ok {
-		return prior.pointer()
-	}
-	return s.pointer()
+	return lo.ValueOr(p.priorPlacements, s.pointer(), s).pointer()
 }
