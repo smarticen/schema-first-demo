@@ -1,0 +1,32 @@
+{
+  "type": "object",
+  "required": ["items"],
+  "additionalProperties": false,
+  "properties": {
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "words", "hint", "tone", "shortcuts"],
+        "properties": {
+          "kind": {
+            "type": "string", "pattern": "^[\\p{L}][\\p{L}0-9_-]{0,23}$",
+            "not": {"enum": ["标题", "段落", "列表", "待办", "表格", "代码"]}
+          },
+          "words": {
+            "type": "array", "minItems": 1, "uniqueItems": true,
+            "items": {"type": "string", "pattern": "^[^\\s/]{1,31}$"}
+          },
+          "hint": {"type": "string", "minLength": 1},
+          "tone": {"enum": ["info", "warning"]},
+          "shortcuts": {
+            "type": "array", "uniqueItems": true,
+            "items": {"type": "string", "pattern": "^[^\\s/]{1,8}$"}
+          }
+        }
+      }
+    }
+  }
+}

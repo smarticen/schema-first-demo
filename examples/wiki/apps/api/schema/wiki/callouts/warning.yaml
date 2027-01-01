@@ -1,0 +1,5 @@
+kind: 警告
+words: [风险, warning, caution]
+hint: 标出操作前需要注意的风险
+tone: warning
+shortcuts: ["!!"]

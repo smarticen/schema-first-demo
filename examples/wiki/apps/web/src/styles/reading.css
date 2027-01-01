@@ -1,0 +1,131 @@
+.reading-header {
+  @apply pb-section rule-bottom;
+}
+.reading-layout {
+  @apply grid gap-section pt-section;
+  grid-template-columns: minmax(155px, 24%) minmax(0, 1fr);
+}
+.reading-index,
+.reading-choices {
+  @apply control-stack gap-xs min-w-zero overflow-auto;
+  max-height: 60dvh;
+}
+.reading-choices {
+  max-height: 42dvh;
+}
+.reading-index a,
+.reading-choices > button {
+  @apply control-row gap-control min-w-zero rounded-control px-field py-control text-subtitle;
+}
+.reading-index svg,
+.reading-choices svg {
+  @apply flex-none;
+}
+.reading-index a:hover,
+.reading-choices button:enabled:hover,
+.reading-tools button[aria-pressed]:hover {
+  @apply bg-hover;
+}
+.reading-index [aria-current],
+.reading-tools button[aria-pressed="true"] {
+  @apply text-accent bg-accent-soft font-medium;
+}
+.reading-choices > button > :last-child {
+  @apply ml-auto flex-none text-quiet text-detail;
+}
+.reading-detail {
+  @apply min-w-zero pl-section;
+  border-inline-start: 1px solid var(--border);
+}
+.reading-heading,
+.reading-progress {
+  @apply control-row gap-tight;
+}
+.reading-heading h2 {
+  @apply mr-auto py-tight;
+}
+.reading-progress {
+  @apply text-detail text-quiet gap-field mt-group whitespace-nowrap;
+}
+.reading-progress progress {
+  @apply flex-1 min-w-zero h-tight bg-subtle;
+  appearance: none;
+  border: none;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.reading-progress progress::-webkit-progress-bar {
+  background: var(--bg-subtle);
+}
+.reading-progress progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.reading-progress progress::-moz-progress-bar {
+  background: var(--accent);
+}
+.reading-tools {
+  @apply mt-shelf pb-field rule-bottom;
+}
+.reading-tools button[aria-pressed] {
+  @apply text-detail py-compact px-control rounded-control;
+}
+.reading-detail ul {
+  @apply list-none p-zero;
+}
+.reading-row {
+  @apply control-row gap-control rule-bottom text-section;
+  min-height: 54px;
+}
+.reading-row [role="checkbox"] {
+  @apply control-row justify-center text-quiet h-target w-bar shrink-0;
+}
+.reading-row a {
+  @apply py-group flex-1 min-w-zero;
+}
+.reading-row[data-read="true"] button[role="checkbox"] {
+  @apply text-ok;
+}
+.reading-row[data-read="true"] a {
+  @apply text-quiet;
+}
+.reading-row a:hover {
+  @apply text-accent underline;
+}
+.reading-empty {
+  @apply control-stack items-center gap-field text-center text-quiet;
+  padding: 58px 0;
+}
+.reading-start {
+  padding-top: 12vh;
+}
+.reading-start > svg {
+  @apply text-accent;
+}
+.reading-start h2 {
+  @apply text-ink;
+}
+.reading-start .btn {
+  @apply mt-group;
+}
+@media (max-width: 960px) {
+  .reading-layout {
+    grid-template-columns: minmax(0, 1fr);
+    @apply pt-group gap-group;
+  }
+  .reading-detail {
+    @apply pl-zero;
+    border-inline-start: none;
+  }
+  .reading-index {
+    @apply flex-row pb-tight;
+  }
+  .reading-index a {
+    @apply shrink-0;
+    max-width: 85%;
+  }
+  .reading-row [role="checkbox"],
+  .reading-row .icon-btn {
+    width: 36px;
+    height: 42px;
+  }
+}

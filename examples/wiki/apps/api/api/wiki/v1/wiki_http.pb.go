@@ -19,13 +19,18 @@ var _ = new(context.Context)
 const _ = http.SupportPackageIsVersion3
 
 const OperationWikiServiceBrowseDirectory = "/wiki.v1.WikiService/BrowseDirectory"
+const OperationWikiServiceChangeReadingListPage = "/wiki.v1.WikiService/ChangeReadingListPage"
+const OperationWikiServiceCreateReadingList = "/wiki.v1.WikiService/CreateReadingList"
 const OperationWikiServiceCreateWikiPage = "/wiki.v1.WikiService/CreateWikiPage"
+const OperationWikiServiceDeleteReadingList = "/wiki.v1.WikiService/DeleteReadingList"
 const OperationWikiServiceDeleteWikiPage = "/wiki.v1.WikiService/DeleteWikiPage"
 const OperationWikiServiceDocumentStatus = "/wiki.v1.WikiService/DocumentStatus"
 const OperationWikiServiceGetPageGraph = "/wiki.v1.WikiService/GetPageGraph"
+const OperationWikiServiceGetReadingList = "/wiki.v1.WikiService/GetReadingList"
 const OperationWikiServiceGetWikiPage = "/wiki.v1.WikiService/GetWikiPage"
 const OperationWikiServiceListCaseReviews = "/wiki.v1.WikiService/ListCaseReviews"
 const OperationWikiServiceListLibrary = "/wiki.v1.WikiService/ListLibrary"
+const OperationWikiServiceListReadingLists = "/wiki.v1.WikiService/ListReadingLists"
 const OperationWikiServiceListWikiPages = "/wiki.v1.WikiService/ListWikiPages"
 const OperationWikiServiceReadPublishedPage = "/wiki.v1.WikiService/ReadPublishedPage"
 const OperationWikiServiceReviewCase = "/wiki.v1.WikiService/ReviewCase"
@@ -34,6 +39,7 @@ const OperationWikiServiceSaveCompleteDocument = "/wiki.v1.WikiService/SaveCompl
 const OperationWikiServiceSaveLibraryItem = "/wiki.v1.WikiService/SaveLibraryItem"
 const OperationWikiServiceSpaceGraph = "/wiki.v1.WikiService/SpaceGraph"
 const OperationWikiServiceSyncDocument = "/wiki.v1.WikiService/SyncDocument"
+const OperationWikiServiceUpdateReadingList = "/wiki.v1.WikiService/UpdateReadingList"
 const OperationWikiServiceUpdateWikiPage = "/wiki.v1.WikiService/UpdateWikiPage"
 const OperationWikiServiceUploadDocument = "/wiki.v1.WikiService/UploadDocument"
 const OperationWikiServiceWriteCase = "/wiki.v1.WikiService/WriteCase"
@@ -41,8 +47,12 @@ const OperationWikiServiceWriteCase = "/wiki.v1.WikiService/WriteCase"
 type WikiServiceHTTPServer interface {
 	// BrowseDirectory Count types or browse a bounded page of titles and facets.
 	BrowseDirectory(context.Context, *BrowseDirectoryRequest) (*BrowseDirectoryResponse, error)
+	ChangeReadingListPage(context.Context, *ChangeReadingListPageRequest) (*ReadingList, error)
+	// CreateReadingList Reading lists are personal, even in shared spaces.
+	CreateReadingList(context.Context, *CreateReadingListRequest) (*ReadingList, error)
 	// CreateWikiPage CreateWikiPage inserts a compiled wiki page snapshot inside a space.
 	CreateWikiPage(context.Context, *CreateWikiPageRequest) (*WikiPage, error)
+	DeleteReadingList(context.Context, *DeleteReadingListRequest) (*emptypb.Empty, error)
 	// DeleteWikiPage DeleteWikiPage soft-deletes a compiled wiki page.
 	DeleteWikiPage(context.Context, *DeleteWikiPageRequest) (*emptypb.Empty, error)
 	// DocumentStatus Discovery and durable Yjs snapshot, including the delete set.
@@ -50,11 +60,13 @@ type WikiServiceHTTPServer interface {
 	DocumentStatus(context.Context, *DocumentStatusRequest) (*DocumentStatusResponse, error)
 	// GetPageGraph GetPageGraph returns outbound and inbound citations for a compiled wiki page.
 	GetPageGraph(context.Context, *GetPageGraphRequest) (*GetPageGraphResponse, error)
+	GetReadingList(context.Context, *GetReadingListRequest) (*ReadingList, error)
 	// GetWikiPage GetWikiPage reads a single compiled wiki page by ID.
 	GetWikiPage(context.Context, *GetWikiPageRequest) (*WikiPage, error)
 	// ListCaseReviews Only an active space administrator can inspect or sign off a proposal.
 	ListCaseReviews(context.Context, *ListCaseReviewsRequest) (*ListCaseReviewsResponse, error)
 	ListLibrary(context.Context, *ListLibraryRequest) (*ListLibraryResponse, error)
+	ListReadingLists(context.Context, *ListReadingListsRequest) (*ListReadingListsResponse, error)
 	// ListWikiPages ListWikiPages lists compiled wiki pages within a space.
 	ListWikiPages(context.Context, *ListWikiPagesRequest) (*WikiPageSet, error)
 	// ReadPublishedPage Read a stable key, following validated in-space redirects.
@@ -68,6 +80,7 @@ type WikiServiceHTTPServer interface {
 	SpaceGraph(context.Context, *SpaceGraphRequest) (*SpaceGraphResponse, error)
 	// SyncDocument Compatibility endpoint for draft deltas. No source revision is created.
 	SyncDocument(context.Context, *SyncDocumentRequest) (*SyncDocumentResponse, error)
+	UpdateReadingList(context.Context, *UpdateReadingListRequest) (*ReadingList, error)
 	// UpdateWikiPage UpdateWikiPage atomically updates a compiled wiki page with optimistic locking.
 	UpdateWikiPage(context.Context, *UpdateWikiPageRequest) (*WikiPage, error)
 	UploadDocument(context.Context, *UploadDocumentRequest) (*UploadDocumentResponse, error)
@@ -77,6 +90,12 @@ type WikiServiceHTTPServer interface {
 
 func RegisterWikiServiceHTTPServer(s *http.Server, srv WikiServiceHTTPServer) {
 	r := s.Route("/")
+	r.Handle("POST", "/v1/spaces/{space_id}/reading-lists", _WikiService_CreateReadingList0_HTTP_Handler(srv))
+	r.Handle("GET", "/v1/spaces/{space_id}/reading-lists/{id}", _WikiService_GetReadingList0_HTTP_Handler(srv))
+	r.Handle("GET", "/v1/spaces/{space_id}/reading-lists", _WikiService_ListReadingLists0_HTTP_Handler(srv))
+	r.Handle("PATCH", "/v1/spaces/{space_id}/reading-lists/{id}", _WikiService_UpdateReadingList0_HTTP_Handler(srv))
+	r.Handle("DELETE", "/v1/spaces/{space_id}/reading-lists/{id}", _WikiService_DeleteReadingList0_HTTP_Handler(srv))
+	r.Handle("POST", "/v1/spaces/{space_id}/reading-lists/{id}/pages/{page_id}", _WikiService_ChangeReadingListPage0_HTTP_Handler(srv))
 	r.Handle("POST", "/v1/wiki-pages", _WikiService_CreateWikiPage0_HTTP_Handler(srv))
 	r.Handle("GET", "/v1/wiki-pages/{id}", _WikiService_GetWikiPage0_HTTP_Handler(srv))
 	r.Handle("GET", "/v1/wiki-pages", _WikiService_ListWikiPages0_HTTP_Handler(srv))
@@ -96,6 +115,138 @@ func RegisterWikiServiceHTTPServer(s *http.Server, srv WikiServiceHTTPServer) {
 	r.Handle("GET", "/v1/spaces/{space_id}/graph", _WikiService_SpaceGraph0_HTTP_Handler(srv))
 	r.Handle("GET", "/v1/wiki-pages/{id}/graph", _WikiService_GetPageGraph0_HTTP_Handler(srv))
 	r.Handle("POST", "/v1/spaces/{space_id}/reviews", _WikiService_ReviewEntry0_HTTP_Handler(srv))
+}
+
+func _WikiService_CreateReadingList0_HTTP_Handler(srv WikiServiceHTTPServer) func(ctx http.Context) error {
+	return func(ctx http.Context) error {
+		var in CreateReadingListRequest
+		if err := ctx.Bind(&in); err != nil {
+			return err
+		}
+		if err := ctx.BindVars(&in); err != nil {
+			return err
+		}
+		http.SetOperation(ctx, OperationWikiServiceCreateReadingList)
+		h := ctx.Middleware(func(ctx context.Context, req interface{}) (interface{}, error) {
+			return srv.CreateReadingList(ctx, req.(*CreateReadingListRequest))
+		})
+		out, err := h(ctx, &in)
+		if err != nil {
+			return err
+		}
+		reply := out.(*ReadingList)
+		return ctx.Result(200, reply)
+	}
+}
+
+func _WikiService_GetReadingList0_HTTP_Handler(srv WikiServiceHTTPServer) func(ctx http.Context) error {
+	return func(ctx http.Context) error {
+		var in GetReadingListRequest
+		if err := ctx.BindQuery(&in); err != nil {
+			return err
+		}
+		if err := ctx.BindVars(&in); err != nil {
+			return err
+		}
+		http.SetOperation(ctx, OperationWikiServiceGetReadingList)
+		h := ctx.Middleware(func(ctx context.Context, req interface{}) (interface{}, error) {
+			return srv.GetReadingList(ctx, req.(*GetReadingListRequest))
+		})
+		out, err := h(ctx, &in)
+		if err != nil {
+			return err
+		}
+		reply := out.(*ReadingList)
+		return ctx.Result(200, reply)
+	}
+}
+
+func _WikiService_ListReadingLists0_HTTP_Handler(srv WikiServiceHTTPServer) func(ctx http.Context) error {
+	return func(ctx http.Context) error {
+		var in ListReadingListsRequest
+		if err := ctx.BindQuery(&in); err != nil {
+			return err
+		}
+		if err := ctx.BindVars(&in); err != nil {
+			return err
+		}
+		http.SetOperation(ctx, OperationWikiServiceListReadingLists)
+		h := ctx.Middleware(func(ctx context.Context, req interface{}) (interface{}, error) {
+			return srv.ListReadingLists(ctx, req.(*ListReadingListsRequest))
+		})
+		out, err := h(ctx, &in)
+		if err != nil {
+			return err
+		}
+		reply := out.(*ListReadingListsResponse)
+		return ctx.Result(200, reply)
+	}
+}
+
+func _WikiService_UpdateReadingList0_HTTP_Handler(srv WikiServiceHTTPServer) func(ctx http.Context) error {
+	return func(ctx http.Context) error {
+		var in UpdateReadingListRequest
+		if err := ctx.Bind(&in); err != nil {
+			return err
+		}
+		if err := ctx.BindVars(&in); err != nil {
+			return err
+		}
+		http.SetOperation(ctx, OperationWikiServiceUpdateReadingList)
+		h := ctx.Middleware(func(ctx context.Context, req interface{}) (interface{}, error) {
+			return srv.UpdateReadingList(ctx, req.(*UpdateReadingListRequest))
+		})
+		out, err := h(ctx, &in)
+		if err != nil {
+			return err
+		}
+		reply := out.(*ReadingList)
+		return ctx.Result(200, reply)
+	}
+}
+
+func _WikiService_DeleteReadingList0_HTTP_Handler(srv WikiServiceHTTPServer) func(ctx http.Context) error {
+	return func(ctx http.Context) error {
+		var in DeleteReadingListRequest
+		if err := ctx.BindQuery(&in); err != nil {
+			return err
+		}
+		if err := ctx.BindVars(&in); err != nil {
+			return err
+		}
+		http.SetOperation(ctx, OperationWikiServiceDeleteReadingList)
+		h := ctx.Middleware(func(ctx context.Context, req interface{}) (interface{}, error) {
+			return srv.DeleteReadingList(ctx, req.(*DeleteReadingListRequest))
+		})
+		out, err := h(ctx, &in)
+		if err != nil {
+			return err
+		}
+		reply := out.(*emptypb.Empty)
+		return ctx.Result(200, reply)
+	}
+}
+
+func _WikiService_ChangeReadingListPage0_HTTP_Handler(srv WikiServiceHTTPServer) func(ctx http.Context) error {
+	return func(ctx http.Context) error {
+		var in ChangeReadingListPageRequest
+		if err := ctx.Bind(&in); err != nil {
+			return err
+		}
+		if err := ctx.BindVars(&in); err != nil {
+			return err
+		}
+		http.SetOperation(ctx, OperationWikiServiceChangeReadingListPage)
+		h := ctx.Middleware(func(ctx context.Context, req interface{}) (interface{}, error) {
+			return srv.ChangeReadingListPage(ctx, req.(*ChangeReadingListPageRequest))
+		})
+		out, err := h(ctx, &in)
+		if err != nil {
+			return err
+		}
+		reply := out.(*ReadingList)
+		return ctx.Result(200, reply)
+	}
 }
 
 func _WikiService_CreateWikiPage0_HTTP_Handler(srv WikiServiceHTTPServer) func(ctx http.Context) error {
@@ -519,8 +670,12 @@ func _WikiService_ReviewEntry0_HTTP_Handler(srv WikiServiceHTTPServer) func(ctx 
 type WikiServiceHTTPClient interface {
 	// BrowseDirectory Count types or browse a bounded page of titles and facets.
 	BrowseDirectory(ctx context.Context, req *BrowseDirectoryRequest, opts ...http.CallOption) (rsp *BrowseDirectoryResponse, err error)
+	ChangeReadingListPage(ctx context.Context, req *ChangeReadingListPageRequest, opts ...http.CallOption) (rsp *ReadingList, err error)
+	// CreateReadingList Reading lists are personal, even in shared spaces.
+	CreateReadingList(ctx context.Context, req *CreateReadingListRequest, opts ...http.CallOption) (rsp *ReadingList, err error)
 	// CreateWikiPage CreateWikiPage inserts a compiled wiki page snapshot inside a space.
 	CreateWikiPage(ctx context.Context, req *CreateWikiPageRequest, opts ...http.CallOption) (rsp *WikiPage, err error)
+	DeleteReadingList(ctx context.Context, req *DeleteReadingListRequest, opts ...http.CallOption) (rsp *emptypb.Empty, err error)
 	// DeleteWikiPage DeleteWikiPage soft-deletes a compiled wiki page.
 	DeleteWikiPage(ctx context.Context, req *DeleteWikiPageRequest, opts ...http.CallOption) (rsp *emptypb.Empty, err error)
 	// DocumentStatus Discovery and durable Yjs snapshot, including the delete set.
@@ -528,11 +683,13 @@ type WikiServiceHTTPClient interface {
 	DocumentStatus(ctx context.Context, req *DocumentStatusRequest, opts ...http.CallOption) (rsp *DocumentStatusResponse, err error)
 	// GetPageGraph GetPageGraph returns outbound and inbound citations for a compiled wiki page.
 	GetPageGraph(ctx context.Context, req *GetPageGraphRequest, opts ...http.CallOption) (rsp *GetPageGraphResponse, err error)
+	GetReadingList(ctx context.Context, req *GetReadingListRequest, opts ...http.CallOption) (rsp *ReadingList, err error)
 	// GetWikiPage GetWikiPage reads a single compiled wiki page by ID.
 	GetWikiPage(ctx context.Context, req *GetWikiPageRequest, opts ...http.CallOption) (rsp *WikiPage, err error)
 	// ListCaseReviews Only an active space administrator can inspect or sign off a proposal.
 	ListCaseReviews(ctx context.Context, req *ListCaseReviewsRequest, opts ...http.CallOption) (rsp *ListCaseReviewsResponse, err error)
 	ListLibrary(ctx context.Context, req *ListLibraryRequest, opts ...http.CallOption) (rsp *ListLibraryResponse, err error)
+	ListReadingLists(ctx context.Context, req *ListReadingListsRequest, opts ...http.CallOption) (rsp *ListReadingListsResponse, err error)
 	// ListWikiPages ListWikiPages lists compiled wiki pages within a space.
 	ListWikiPages(ctx context.Context, req *ListWikiPagesRequest, opts ...http.CallOption) (rsp *WikiPageSet, err error)
 	// ReadPublishedPage Read a stable key, following validated in-space redirects.
@@ -546,6 +703,7 @@ type WikiServiceHTTPClient interface {
 	SpaceGraph(ctx context.Context, req *SpaceGraphRequest, opts ...http.CallOption) (rsp *SpaceGraphResponse, err error)
 	// SyncDocument Compatibility endpoint for draft deltas. No source revision is created.
 	SyncDocument(ctx context.Context, req *SyncDocumentRequest, opts ...http.CallOption) (rsp *SyncDocumentResponse, err error)
+	UpdateReadingList(ctx context.Context, req *UpdateReadingListRequest, opts ...http.CallOption) (rsp *ReadingList, err error)
 	// UpdateWikiPage UpdateWikiPage atomically updates a compiled wiki page with optimistic locking.
 	UpdateWikiPage(ctx context.Context, req *UpdateWikiPageRequest, opts ...http.CallOption) (rsp *WikiPage, err error)
 	UploadDocument(ctx context.Context, req *UploadDocumentRequest, opts ...http.CallOption) (rsp *UploadDocumentResponse, err error)
@@ -578,6 +736,41 @@ func (c *WikiServiceHTTPClientImpl) BrowseDirectory(ctx context.Context, in *Bro
 	return &out, nil
 }
 
+func (c *WikiServiceHTTPClientImpl) ChangeReadingListPage(ctx context.Context, in *ChangeReadingListPageRequest, opts ...http.CallOption) (*ReadingList, error) {
+	var out ReadingList
+	pattern := "/v1/spaces/{space_id}/reading-lists/{id}/pages/{page_id}"
+	path := http.BuildPath(pattern, in)
+	opts = append([]http.CallOption{
+		http.Accept("application/protojson"),
+		http.ContentType("application/protojson"),
+		http.Operation(OperationWikiServiceChangeReadingListPage),
+		http.PathTemplate(pattern),
+	}, opts...)
+	err := c.cc.Invoke(ctx, "POST", path, in, &out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// CreateReadingList Reading lists are personal, even in shared spaces.
+func (c *WikiServiceHTTPClientImpl) CreateReadingList(ctx context.Context, in *CreateReadingListRequest, opts ...http.CallOption) (*ReadingList, error) {
+	var out ReadingList
+	pattern := "/v1/spaces/{space_id}/reading-lists"
+	path := http.BuildPath(pattern, in)
+	opts = append([]http.CallOption{
+		http.Accept("application/protojson"),
+		http.ContentType("application/protojson"),
+		http.Operation(OperationWikiServiceCreateReadingList),
+		http.PathTemplate(pattern),
+	}, opts...)
+	err := c.cc.Invoke(ctx, "POST", path, in, &out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // CreateWikiPage CreateWikiPage inserts a compiled wiki page snapshot inside a space.
 func (c *WikiServiceHTTPClientImpl) CreateWikiPage(ctx context.Context, in *CreateWikiPageRequest, opts ...http.CallOption) (*WikiPage, error) {
 	var out WikiPage
@@ -590,6 +783,22 @@ func (c *WikiServiceHTTPClientImpl) CreateWikiPage(ctx context.Context, in *Crea
 		http.PathTemplate(pattern),
 	}, opts...)
 	err := c.cc.Invoke(ctx, "POST", path, in.WikiPage, &out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *WikiServiceHTTPClientImpl) DeleteReadingList(ctx context.Context, in *DeleteReadingListRequest, opts ...http.CallOption) (*emptypb.Empty, error) {
+	var out emptypb.Empty
+	pattern := "/v1/spaces/{space_id}/reading-lists/{id}"
+	path := http.BuildPath(pattern, in, http.WithQueryParams())
+	opts = append([]http.CallOption{
+		http.Accept("application/protojson"),
+		http.Operation(OperationWikiServiceDeleteReadingList),
+		http.PathTemplate(pattern),
+	}, opts...)
+	err := c.cc.Invoke(ctx, "DELETE", path, nil, &out, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -648,6 +857,22 @@ func (c *WikiServiceHTTPClientImpl) GetPageGraph(ctx context.Context, in *GetPag
 	return &out, nil
 }
 
+func (c *WikiServiceHTTPClientImpl) GetReadingList(ctx context.Context, in *GetReadingListRequest, opts ...http.CallOption) (*ReadingList, error) {
+	var out ReadingList
+	pattern := "/v1/spaces/{space_id}/reading-lists/{id}"
+	path := http.BuildPath(pattern, in, http.WithQueryParams())
+	opts = append([]http.CallOption{
+		http.Accept("application/protojson"),
+		http.Operation(OperationWikiServiceGetReadingList),
+		http.PathTemplate(pattern),
+	}, opts...)
+	err := c.cc.Invoke(ctx, "GET", path, nil, &out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // GetWikiPage GetWikiPage reads a single compiled wiki page by ID.
 func (c *WikiServiceHTTPClientImpl) GetWikiPage(ctx context.Context, in *GetWikiPageRequest, opts ...http.CallOption) (*WikiPage, error) {
 	var out WikiPage
@@ -689,6 +914,22 @@ func (c *WikiServiceHTTPClientImpl) ListLibrary(ctx context.Context, in *ListLib
 	opts = append([]http.CallOption{
 		http.Accept("application/protojson"),
 		http.Operation(OperationWikiServiceListLibrary),
+		http.PathTemplate(pattern),
+	}, opts...)
+	err := c.cc.Invoke(ctx, "GET", path, nil, &out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *WikiServiceHTTPClientImpl) ListReadingLists(ctx context.Context, in *ListReadingListsRequest, opts ...http.CallOption) (*ListReadingListsResponse, error) {
+	var out ListReadingListsResponse
+	pattern := "/v1/spaces/{space_id}/reading-lists"
+	path := http.BuildPath(pattern, in, http.WithQueryParams())
+	opts = append([]http.CallOption{
+		http.Accept("application/protojson"),
+		http.Operation(OperationWikiServiceListReadingLists),
 		http.PathTemplate(pattern),
 	}, opts...)
 	err := c.cc.Invoke(ctx, "GET", path, nil, &out, opts...)
@@ -830,6 +1071,23 @@ func (c *WikiServiceHTTPClientImpl) SyncDocument(ctx context.Context, in *SyncDo
 		http.PathTemplate(pattern),
 	}, opts...)
 	err := c.cc.Invoke(ctx, "POST", path, in, &out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *WikiServiceHTTPClientImpl) UpdateReadingList(ctx context.Context, in *UpdateReadingListRequest, opts ...http.CallOption) (*ReadingList, error) {
+	var out ReadingList
+	pattern := "/v1/spaces/{space_id}/reading-lists/{id}"
+	path := http.BuildPath(pattern, in)
+	opts = append([]http.CallOption{
+		http.Accept("application/protojson"),
+		http.ContentType("application/protojson"),
+		http.Operation(OperationWikiServiceUpdateReadingList),
+		http.PathTemplate(pattern),
+	}, opts...)
+	err := c.cc.Invoke(ctx, "PATCH", path, in, &out, opts...)
 	if err != nil {
 		return nil, err
 	}

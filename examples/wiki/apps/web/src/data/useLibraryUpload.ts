@@ -5,8 +5,7 @@ import type { LibraryItem } from "@client/wiki/v1/wiki_pb";
 import { message, type WorkspaceProps } from "../app/workspace";
 import { useViewDelivery } from "../app/useViewDelivery";
 
-export const formats =
-  ".txt,.md,.markdown,.html,.htm,.csv,.tsv,.xlsx,.pdf,.ppt,.pptx,.doc,.docx,.jpg,.jpeg,.png,.gif,.webp";
+export { uploadFormats as formats } from "@client/wiki/rules";
 
 export function useLibraryUpload({
   space,

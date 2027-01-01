@@ -20,7 +20,7 @@ export function extensions(elements: {
   library: ReactNode;
   graph: ReactNode;
   ask: ReactNode;
-
+  reading: ReactNode;
 }) {
   return [
     {
@@ -34,6 +34,12 @@ export function extensions(elements: {
       title: "文档库",
       method: views.library.method,
       element: elements.library,
+    },
+    {
+      name: "reading-lists",
+      title: "阅读清单",
+      method: services["wiki.v1.WikiService"].method.listReadingLists,
+      element: elements.reading,
     },
     {
       name: "graph",

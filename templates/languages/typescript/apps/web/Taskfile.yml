@@ -1,0 +1,7 @@
+version: "3"
+
+tasks:
+  check:
+    desc: 检查页面类型，保留现有构建产物
+    cmds:
+      - tsc -p . --noEmit

@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-import { useQuery } from "@connectrpc/connect-query";
+import { useState } from "react";
 import { Dialog } from "radix-ui";
 import {
   type LucideIcon,
@@ -9,18 +8,9 @@ import {
   ArrowUpRight,
   CornerDownLeft,
 } from "lucide-react";
-import { browseDirectory } from "@client/wiki/v1/wiki-WikiService_connectquery";
-import { activeRead, visibleData } from "../data/queryAccess";
+import { useDirectorySearch } from "../data/useDirectorySearch";
 import { message, type WorkspaceProps } from "./workspace";
 
-export function useDelayed<T>(value: T, wait = 200) {
-  const [delayed, set] = useState(() => value);
-  useEffect(() => {
-    const timer = setTimeout(() => set(() => value), wait);
-    return () => clearTimeout(timer);
-  }, [value, wait]);
-  return delayed;
-}
 type Target = {
   id: string;
   name: string;
@@ -37,20 +27,16 @@ export default function QuickFind({
 }: Pick<WorkspaceProps, "info" | "view" | "go" | "groups"> & {
   close: () => void;
 }) {
-  const [text, change] = useState(""),
-    [index, select] = useState(0);
-  const term = text.trim();
-  const query = useDelayed(term, 120);
+  const [index, select] = useState(0);
   const library = view === "library";
-  const typing = term !== query;
-  const enabled = !library && !typing;
-  const result = useQuery(
-    browseDirectory,
-    { spaceId: info.id, query, nodeType: "*", limit: 8 },
-    { ...activeRead, enabled },
-  );
-  const data = visibleData(result, enabled);
-  const error = enabled && result.error;
+  const {
+    term: text,
+    change,
+    typing,
+    data,
+    error,
+  } = useDirectorySearch(info.id, { limit: 8, enabled: !library, delay: 120 });
+  const term = text.trim();
   const needle = term.toLocaleLowerCase();
   const choices: Target[] = library
     ? info.libraryDocs

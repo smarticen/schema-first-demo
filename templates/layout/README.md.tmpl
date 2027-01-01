@@ -16,3 +16,9 @@
 用 `sf template list --kind app` 查看应用模板。用 `sf add app api apps/api --lang go` 添加 API，再用 `sf add module fsm apps/api/internal/state --lang go` 添加内部模块。项目自有的应用模板和模块模板分别放在 `templates/apps/` 和 `templates/modules/`。
 
 共享包的位置由项目的模块或工作区决定。两个服务可以直接引用同一份源码。按需保留 `packages/` 或 `libs/`，也可以使用项目现有的目录。
+
+## 修改和验证
+
+按[开发约定](AGENTS.md)先找组件入口、契约和相邻测试。内置语言应用支持在组件内运行 `task check`，例如从仓库根目录执行 `task --dir apps/api check`。组件说明也列出了对应的原生命令。
+
+当一组实现和测试需要反复添加时，用 `sf template extract` 把选定文件提取到项目的 `templates/`。用 `sf add module` 的 `--check` 对照原例，`--dry-run` 预览新文件，再按需接入组件。

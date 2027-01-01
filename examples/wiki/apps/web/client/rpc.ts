@@ -141,6 +141,10 @@ export type Principal = Readonly<{
 
 export type Grants = Required<Pick<Principal, "roles" | "permissions">>;
 
+export function operationOf(method: DescMethod | string) {
+  return typeof method === "string" ? method : "/" + method.parent.typeName + "/" + method.name;
+}
+
 export function createAccess(policies: Readonly<Record<string, Policy>>, roleGrants: ReadonlyMap<string, Grants>) {
   const hasRoleModel = roleGrants.size > 0;
 
@@ -170,10 +174,6 @@ export function createAccess(policies: Readonly<Record<string, Policy>>, roleGra
 
   function resolvePrincipal(identity: Principal): Required<Principal> {
     return { id: identity.id, ...expandGrants(identity), scopes: strings(identity.scopes) };
-  }
-
-  function operationOf(method: DescMethod | string) {
-    return typeof method === "string" ? method : "/" + method.parent.typeName + "/" + method.name;
   }
 
   // One CASL rule per RPC. Compile the policy index once and evaluate the

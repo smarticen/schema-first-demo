@@ -18,7 +18,7 @@ import (
 func newAddCmd(kind scaffold.Kind, preset, short, example string) *cobra.Command {
 	var dir, purpose, data, schema, language, name string
 	selected := preset
-	var addMissing bool
+	var mode addMode
 	cmd := &cobra.Command{
 		Short:   short,
 		Example: example,
@@ -52,7 +52,7 @@ func newAddCmd(kind scaffold.Kind, preset, short, example string) *cobra.Command
 				}
 				opts.Data = value
 			}
-			return addComponent(dir, opts, addMissing, cmd.OutOrStdout())
+			return addComponent(dir, opts, mode, cmd.OutOrStdout())
 		},
 	}
 	if preset == "" {
@@ -69,11 +69,17 @@ func newAddCmd(kind scaffold.Kind, preset, short, example string) *cobra.Command
 	cmd.Flags().StringVar(&purpose, "purpose", "", "responsibility of this app or module")
 	cmd.Flags().StringVar(&data, "data", "", "project-relative YAML or JSON input")
 	cmd.Flags().StringVar(&schema, "data-schema", "", "project-relative JSON Schema for the input")
-	cmd.Flags().BoolVar(&addMissing, "add-missing", false, "only add missing files, leave existing files untouched")
+	cmd.Flags().BoolVar(&mode.addMissing, "add-missing", false, "only add missing files, leave existing files untouched")
+	cmd.Flags().BoolVar(&mode.dryRun, "dry-run", false, "show the selected template and file plan without writing")
+	cmd.Flags().BoolVar(&mode.check, "check", false, "compare rendered files with an existing instance without writing")
+	cmd.MarkFlagsMutuallyExclusive("check", "add-missing")
+	cmd.MarkFlagsMutuallyExclusive("check", "dry-run")
 	return cmd
 }
 
-func addComponent(dir string, opts scaffold.Component, addMissing bool, out io.Writer) error {
+type addMode struct{ addMissing, dryRun, check bool }
+
+func addComponent(dir string, opts scaffold.Component, mode addMode, out io.Writer) error {
 	if !scaffold.ValidPath(opts.Path) || scaffold.Deferred(opts.Path+"/") {
 		return fmt.Errorf("invalid output directory %q", opts.Path)
 	}
@@ -92,13 +98,21 @@ func addComponent(dir string, opts scaffold.Component, addMissing bool, out io.W
 	if exists && !info.IsDir() {
 		return fmt.Errorf("expected a directory at %s", dest)
 	}
-	if exists && !addMissing {
+	if exists && !mode.addMissing && !mode.check {
 		return fmt.Errorf("%s already exists, use --add-missing to add missing files", dest)
 	}
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && (mode.check || !os.IsNotExist(err)) {
 		return err
 	}
-
+	if mode.dryRun || mode.check {
+		label := source.Source
+		if !source.Local {
+			label = "built-in/" + label
+		}
+		if _, err := fmt.Fprintf(out, "[ADD] template %s\n", label); err != nil {
+			return err
+		}
+	}
 	var output *os.Root
 	if exists {
 		output, err = root.OpenRoot(dest)
@@ -108,7 +122,7 @@ func addComponent(dir string, opts scaffold.Component, addMissing bool, out io.W
 		defer func() { _ = output.Close() }()
 	}
 	files, err := scaffold.Expand(source.Files, opts, func(name string) (bool, error) {
-		if !exists {
+		if !exists || mode.check {
 			return false, nil
 		}
 		info, err := output.Lstat(filepath.FromSlash(name))
@@ -121,32 +135,36 @@ func addComponent(dir string, opts scaffold.Component, addMissing bool, out io.W
 		if !info.Mode().IsRegular() {
 			return false, fmt.Errorf("expected file at %s", name)
 		}
+		if mode.dryRun {
+			_, err = fmt.Fprintf(out, "[ADD] keep %s\n", filepath.Join(dir, dest, name))
+			return true, err
+		}
 		return true, nil
 	})
 	if err != nil {
 		return err
 	}
-	if !exists {
-		if err := root.MkdirAll(filepath.Dir(dest), 0755); err != nil {
-			return err
+	if mode.check {
+		if err := scaffold.Check(output, files); err != nil {
+			return fmt.Errorf("check %s: %w", dest, err)
 		}
-		if err := root.Mkdir(dest, 0755); err != nil {
-			return err
-		}
-		output, err = root.OpenRoot(dest)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = output.Close() }()
+		_, err := fmt.Fprintf(out, "[ADD] verified %d files in %s\n", len(files), dest)
+		return err
 	}
-	if err := scaffold.Create(output, files); err != nil {
-		if !exists {
-			_ = root.Remove(dest)
-		}
+	action := "created"
+	switch {
+	case mode.dryRun:
+		action = "would create"
+	case exists:
+		err = scaffold.Create(output, files)
+	default:
+		err = scaffold.CreateDirectory(root, dest, files)
+	}
+	if err != nil {
 		return err
 	}
 	for _, file := range files {
-		if _, err := fmt.Fprintf(out, "[ADD] created %s\n", filepath.Join(dir, dest, filepath.FromSlash(file.Path))); err != nil {
+		if _, err := fmt.Fprintf(out, "[ADD] %s %s\n", action, filepath.Join(dir, dest, file.Path)); err != nil {
 			return err
 		}
 	}

@@ -13,3 +13,14 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
       - run: go build -o ./bin/ ./cmd/sf
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Verify fresh applications
+        run: |
+          go install github.com/go-task/task/v3/cmd/task@v3.55.0
+          npm install -g --ignore-scripts --no-audit --no-fund typescript@7.1.2
+          task check:starters

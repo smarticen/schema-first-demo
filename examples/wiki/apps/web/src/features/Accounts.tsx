@@ -1,3 +1,4 @@
+import { BookOpenText } from "lucide-react";
 import { guarded, ui } from "@client/pages/actions";
 import { useEffectEvent, useEffect, useState, type ReactNode } from "react";
 import { create } from "@bufbuild/protobuf";
@@ -128,7 +129,10 @@ export function Gate({ children }: { children: (user: Account) => ReactNode }) {
   return (
     <main className="sign-in">
       <div className="panel stack">
-        <strong>Ares Wiki</strong>
+        <div className="space-cover" aria-hidden="true" />
+        <strong className="brand">
+          <BookOpenText size={21} /> Ares Wiki
+        </strong>
         <h1>{labels[page]}</h1>
         {params.has("invite") && <small>请使用受邀邮箱登录或注册</small>}
         <AuthForm

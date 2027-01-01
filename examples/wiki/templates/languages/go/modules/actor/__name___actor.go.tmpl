@@ -1,0 +1,20 @@
+package domain
+
+import (
+	"context"
+	"errors"
+
+	"example.com/wiki/internal/workers"
+)
+
+// Register{{pascal .Name}}Writer must run before its producers are registered.
+// The returned function waits for write to release the caller's transaction.
+func Register{{pascal .Name}}Writer(rt *workers.Runtime, write func(context.Context, *{{pascal .Name}}Command) error) func(context.Context, *{{pascal .Name}}Command) error {
+	send := workers.RegisterWriter(rt, workers.Supervisor(5, 60), 64, write)
+	return func(ctx context.Context, cmd *{{pascal .Name}}Command) error {
+		if cmd == nil {
+			return errors.New("nil {{.Name}} command")
+		}
+		return send(ctx, cmd)
+	}
+}

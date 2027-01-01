@@ -16,8 +16,11 @@ import {
   Files,
   Folder,
   Home,
+  Image as ImageIcon,
   Library,
   Link2,
+  ListChecks,
+  ListPlus,
   Menu as Bars,
   Network,
   PanelLeft,
@@ -32,6 +35,11 @@ import { Profile } from "../features/Accounts";
 import { ThemeButton, useStars } from "../features/Home";
 import QuickFind from "./QuickFind";
 import { phoneSidebar, SidebarResize, useSidebar } from "./Sidebar";
+import { readPreference, remember } from "../data/preferences";
+
+const findShortcut = /Mac|iPhone|iPad/.test(navigator.platform)
+  ? "⌘ K"
+  : "Ctrl K";
 
 function Switcher({ space, spaces, info, switchSpace, open }: WorkspaceProps) {
   return (
@@ -68,6 +76,7 @@ function Controls(
   props: WorkspaceProps & {
     stars: ReturnType<typeof useStars>;
     find: () => void;
+    cover?: { hidden: boolean; toggle(): void };
   },
 ) {
   const { info, space, view, go, open, notify, selected, stars, find } = props;
@@ -180,6 +189,16 @@ function Controls(
               () => open({ kind: "来源", docs: reading.sourceRefs }),
               { icon: Files },
             )}
+            {!archived &&
+              navigation.some((entry) => entry.name === "reading-lists") &&
+              ui.icon(
+                <ListPlus size={18} />,
+                () => open({ kind: "加入阅读清单" }),
+                {
+                  "aria-label": "加入阅读清单",
+                  title: "加入阅读清单",
+                },
+              )}
             {stars.button(reading.pageKey, { archived: reading.archived })}
           </>
         )}
@@ -192,12 +211,18 @@ function Controls(
         >
           {menuItem(
             <>
-              查找 <kbd>⌘ K</kbd>
+              查找 <kbd>{findShortcut}</kbd>
             </>,
             find,
             { icon: Search },
           )}
           {menuItem("复制链接", () => void copy(), { icon: Link2 })}
+          {props.cover &&
+            menuItem(
+              props.cover.hidden ? "显示总览封面" : "隐藏总览封面",
+              props.cover.toggle,
+              { icon: ImageIcon },
+            )}
           {reading &&
             graph &&
             menuItem("查看关系图", () => go("graph", reading.id), {
@@ -231,6 +256,13 @@ export default function Shell(props: WorkspaceProps & { children: ReactNode }) {
   const { user, space, view, selected, page, children } = props;
   const navigation = useAppNavigation();
   const [finder, find] = useState(false);
+  const [hideCover, setHideCover] = useState(
+    () => readPreference("wikiCover") === "hidden",
+  );
+  function toggleCover() {
+    remember("wikiCover", hideCover ? undefined : "hidden");
+    setHideCover(!hideCover);
+  }
   const sidebar = useSidebar();
   const { tiny, peek, mobile, menuButton, dismiss } = sidebar;
   const library = view === "library";
@@ -348,13 +380,14 @@ export default function Shell(props: WorkspaceProps & { children: ReactNode }) {
           <button className="nav-btn" onClick={() => find(true)}>
             <Search size={17} />
             {label}
-            <kbd>⌘ K</kbd>
+            <kbd>{findShortcut}</kbd>
           </button>
           <nav className="view-switch" aria-label="工作区切换">
             {top("WikiPage", BookOpen, "知识库", !library && "location")}
             {top("library", Files, undefined, library && "location")}
           </nav>
           {!library && top("ask", TextSearch, "知识检索")}
+          {!library && top("reading-lists", ListChecks)}
           {!library && top("graph", Network)}
         </div>
         <nav className="sidebar-tree">
@@ -439,9 +472,21 @@ export default function Shell(props: WorkspaceProps & { children: ReactNode }) {
               <PanelLeft size={17} />
             </button>
           )}
-          <Controls {...props} stars={stars} find={() => find(true)} />
+          <Controls
+            {...props}
+            stars={stars}
+            find={() => find(true)}
+            cover={
+              overview ? { hidden: hideCover, toggle: toggleCover } : undefined
+            }
+          />
         </header>
-        <main className="min-w-0 flex-1">{children}</main>
+        <main
+          className="min-w-0 flex-1"
+          data-compact={(overview && hideCover) || undefined}
+        >
+          {children}
+        </main>
       </div>
       {finder && <QuickFind {...props} close={() => find(false)} />}
     </div>

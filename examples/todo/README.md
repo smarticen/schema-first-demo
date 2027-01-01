@@ -24,13 +24,18 @@
 
 ## 复用事件订阅方式
 
-[本地模板](templates/languages/go/modules/created-subscriber/)复用应用已有的单写者订阅接口。先在本目录创建模块，再在 `RegisterWorkers` 中调用新模块的 `Register`，传入处理函数。
+[本地模板](templates/languages/go/modules/created-subscriber/)来自正在运行的[审计订阅](apps/api/internal/audit/)。队列和事件复制由[领域模块](apps/api/internal/domain/workers.go)实现。每个订阅有独立的处理函数和序号。先核对原例，预览新模块，再创建并测试。
 
 ```sh
+sf add module created-subscriber apps/api/internal/audit --lang go --check
+sf add module created-subscriber apps/api/internal/metrics --lang go --purpose "统计新建任务" --dry-run
 sf add module created-subscriber apps/api/internal/metrics --lang go --purpose "统计新建任务"
+task check:go -- ./internal/metrics ./internal/audit -count=1 -v
 ```
 
-普通业务开发无需安装脚手架。只有添加模块时才用到上面的命令。
+测试覆盖顺序、事件副本隔离、正常停机和停机后拒收。要启用统计，给业务处理函数补测试，然后在 [RegisterWorkers](apps/api/internal/biz/todo.go) 中调用 `metrics.Register(rt, app.events, handle)`。需要订阅内序号时参考 `audit.RegisterOrdered`。普通业务开发无需安装脚手架。
+
+在脚手架仓库根运行 `task check:patterns`，会从 `audit/subscriber.go` 和 `audit/subscriber_test.go` 重新提取候选模板，在临时副本中验证新订阅。提取时只替换小写包名 `audit`，保留事件契约中的 `domain.AuditEventName`。
 
 ## 修改与生成
 
@@ -38,9 +43,9 @@ sf add module created-subscriber apps/api/internal/metrics --lang go --purpose "
 
 | 修改 | 应用目录命令 |
 | --- | --- |
-| Go 业务、网页 | `task check:go`、`task check:web`。热更新用 `task dev:web` |
-| [服务协议](contracts/api/)或配置 | `task api` 更新 Go、TypeScript 和 [OpenAPI](contracts/openapi.yaml) |
-| SQL | `task sql` 更新 [sqlc 查询](apps/api/internal/data/db/)，由应用决定何时调用 |
+| Go 业务、网页 | `task check` 依次运行 `check:go`、`check:web`、`test:web`。热更新用 `task dev:web` |
+| [服务协议](contracts/api/)或配置 | `task check:proto` 与 HEAD 比较兼容性，可指定 `BASE=origin/main`。用 `task api` 更新 Go、TypeScript 和 [OpenAPI](contracts/openapi.yaml) |
+| SQL | `task check:sql` 在内存库回放迁移并编译查询，再用 `task sql` 更新 [sqlc 查询](apps/api/internal/data/db/) |
 | 注入关系 | `task wire` |
 | 运行前构建或全量检查 | `task build` 或 `task verify` |
 

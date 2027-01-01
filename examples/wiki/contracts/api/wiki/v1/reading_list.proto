@@ -1,0 +1,99 @@
+syntax = "proto3";
+
+package wiki.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "example.com/wiki/api/wiki/v1;wikiv1";
+
+// Private to the signed-in member of this space. The owner is never an input.
+message ReadingList {
+  string id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  string space_id = 2;
+  string title = 3;
+  int64 version = 4;
+  google.protobuf.Timestamp created_at = 5;
+  google.protobuf.Timestamp updated_at = 6;
+  // Populated on detail and write responses. Only currently visible pages are returned.
+  repeated ReadingListPage pages = 7;
+}
+
+message ReadingListPage {
+  string page_id = 1;
+  string title = 2;
+  bool read = 3;
+  // The current canonical reader URL uses this key, not the storage ID.
+  string page_key = 4;
+}
+
+message CreateReadingListRequest {
+  string space_id = 1 [(buf.validate.field).string.uuid = true];
+  string title = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 80
+    pattern: "\\S"
+  }];
+  // Optionally save the current page in the same transaction as the new list.
+  string first_page_id = 3 [(buf.validate.field) = {
+    ignore: IGNORE_IF_ZERO_VALUE
+    string: {uuid: true}
+  }];
+}
+
+message GetReadingListRequest {
+  string space_id = 1 [(buf.validate.field).string.uuid = true];
+  string id = 2 [(buf.validate.field).string.uuid = true];
+}
+
+message ListReadingListsRequest {
+  string space_id = 1 [(buf.validate.field).string.uuid = true];
+  int32 page_size = 2 [(buf.validate.field).int32 = {
+    gte: 0
+    lte: 100
+  }];
+  string page_token = 3 [(buf.validate.field).string.max_len = 1024];
+}
+
+message ListReadingListsResponse {
+  repeated ReadingList reading_lists = 1;
+  string next_page_token = 2;
+}
+
+// Rename only. Page membership and reading progress use explicit operations.
+message UpdateReadingListRequest {
+  string space_id = 1 [(buf.validate.field).string.uuid = true];
+  string id = 2 [(buf.validate.field).string.uuid = true];
+  int64 version = 3 [(buf.validate.field).int64.gt = 0];
+  string title = 4 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 80
+    pattern: "\\S"
+  }];
+}
+
+message DeleteReadingListRequest {
+  string space_id = 1 [(buf.validate.field).string.uuid = true];
+  string id = 2 [(buf.validate.field).string.uuid = true];
+  int64 version = 3 [(buf.validate.field).int64.gt = 0];
+}
+
+enum ReadingListPageAction {
+  READING_LIST_PAGE_ACTION_UNSPECIFIED = 0;
+  READING_LIST_PAGE_ACTION_ADD = 1;
+  READING_LIST_PAGE_ACTION_MARK_READ = 2;
+  READING_LIST_PAGE_ACTION_MARK_UNREAD = 3;
+  READING_LIST_PAGE_ACTION_REMOVE = 4;
+}
+
+message ChangeReadingListPageRequest {
+  string space_id = 1 [(buf.validate.field).string.uuid = true];
+  string id = 2 [(buf.validate.field).string.uuid = true];
+  int64 version = 3 [(buf.validate.field).int64.gt = 0];
+  string page_id = 4 [(buf.validate.field).string.uuid = true];
+  ReadingListPageAction action = 5 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+}

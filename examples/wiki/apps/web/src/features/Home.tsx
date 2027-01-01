@@ -175,6 +175,7 @@ export default function Home({ user }: { user: Account }) {
         </Popup>
       </header>
       <main className="shelf-main">
+        <div className="space-cover" aria-hidden="true" />
         <div className="bar">
           <h1 className="doc-title">我的空间</h1>
           {ui.primary("新建空间", () => create(true), { icon: Plus })}

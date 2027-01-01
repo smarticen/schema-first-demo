@@ -4,11 +4,12 @@ import (
 	"context"
 	"testing"
 
-	"example.com/wiki/internal/domain"
 	"example.com/wiki/internal/biz"
+	"example.com/wiki/internal/domain"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
 	pb "google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/dynamicpb"
 )
@@ -16,20 +17,31 @@ import (
 // In-process tests have only a request. Reject ambiguous inputs instead of guessing the RPC.
 func checkDelivery(work domain.Application, ctx context.Context, request protoreflect.Message) error {
 	input := request.Descriptor()
-	services := input.ParentFile().Services()
+	// A request may live in an imported file alongside the service definition.
+	parent := input.ParentFile()
+	files := []protoreflect.FileDescriptor{parent}
+	protoregistry.GlobalFiles.RangeFilesByPackage(parent.Package(), func(file protoreflect.FileDescriptor) bool {
+		if file != parent {
+			files = append(files, file)
+		}
+		return true
+	})
 	var path string
-	for i := range services.Len() {
-		service := services.Get(i)
-		methods := service.Methods()
-		for j := range methods.Len() {
-			method := methods.Get(j)
-			if method.Input() != input {
-				continue
+	for _, file := range files {
+		services := file.Services()
+		for i := range services.Len() {
+			service := services.Get(i)
+			methods := service.Methods()
+			for j := range methods.Len() {
+				method := methods.Get(j)
+				if method.Input() != input {
+					continue
+				}
+				if path != "" {
+					return biz.Denied()
+				}
+				path = "/" + string(service.FullName()) + "/" + string(method.Name())
 			}
-			if path != "" {
-				return biz.Denied()
-			}
-			path = "/" + string(service.FullName()) + "/" + string(method.Name())
 		}
 	}
 	if path == "" {

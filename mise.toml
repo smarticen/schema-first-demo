@@ -1,6 +1,8 @@
 [tools]
 go = "1.26.11"
 node = "22"
+python = "3.13"
+"npm:typescript" = "7.1.2"
 buf = "1.76.0"
 sqlc = "1.32.0"
 atlas = "1.4.0"

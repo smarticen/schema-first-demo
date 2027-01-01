@@ -60,6 +60,7 @@ type Workspace struct {
 	domain.TransactionEffects
 	indexer      *indexWorker
 	store        Store
+	readerLists  domain.ReaderLists
 	spaces       domain.SpaceActions
 	sources      domain.SourceActions
 	pages        domain.WikiPageActions
@@ -77,11 +78,12 @@ type Workspace struct {
 func Build(d domain.Dependencies) domain.Application {
 	work := &Workspace{
 
-		spaces:  d.Space,
-		sources: d.Source,
-		pages:   d.WikiPage,
-		schemas: d.MetaSchema,
-		active:  make(map[string]*refreshLease),
+		readerLists: d.ReaderLists,
+		spaces:      d.Space,
+		sources:     d.Source,
+		pages:       d.WikiPage,
+		schemas:     d.MetaSchema,
+		active:      make(map[string]*refreshLease),
 	}
 	work.store = &State{Statements: d.Statements, afterChange: work.invalidateCopies}
 	work.TransactionEffects = domain.BindTransactionEffects(work.store, work)

@@ -1,3 +1,41 @@
+/* The shelf, workspace and published pages share one paper palette. */
+body {
+  --notebook: #315f58;
+}
+body[data-theme="dark"] {
+  --notebook: #9bcec2;
+}
+.space-cover {
+  background: var(--bg-subtle) url("/landscape.webp") center / cover no-repeat;
+  height: clamp(136px, 13vw, 225px);
+}
+body[data-theme="dark"] .space-cover {
+  filter: brightness(0.72);
+}
+svg.page-symbol {
+  color: var(--fg-muted);
+  flex: none;
+}
+svg.page-symbol[data-type="sky"] {
+  color: light-dark(#3478ae, #86bced);
+}
+svg.page-symbol[data-type="water"] {
+  color: light-dark(#237c83, #6dc5bc);
+}
+svg.page-symbol[data-type="birds"] {
+  color: light-dark(#ae5d3d, #e69272);
+}
+svg.page-symbol[data-type="plants"] {
+  color: light-dark(#548149, #96c68a);
+}
+svg.page-symbol[data-type="notes"] {
+  color: light-dark(#93691c, #e1b255);
+}
+@media (max-width: 640px) {
+  .space-cover {
+    height: 112px;
+  }
+}
 /* Application frame and navigation */
 .shell {
   @apply flex w-full;
@@ -36,6 +74,10 @@
   width: 22px;
   height: 22px;
   border-radius: 5px;
+}
+.space-avatar {
+  background: color-mix(in srgb, var(--notebook) 12%, var(--bg));
+  color: var(--notebook);
 }
 .space-picker svg {
   @apply text-quiet ml-auto;
@@ -263,8 +305,21 @@
 }
 .shelf-main {
   max-width: 814px;
-  margin: clamp(38px, 11vh, 146px) auto;
+  margin: clamp(24px, 5vh, 72px) auto;
   padding: 0 36px;
+}
+.shelf-main > .space-cover,
+.sign-in .space-cover {
+  border-radius: 10px;
+  margin-bottom: 26px;
+}
+.sign-in .space-cover {
+  height: 112px;
+  margin-bottom: 8px;
+}
+.brand svg,
+.space-glyph svg {
+  color: var(--notebook);
 }
 .shelf-find {
   @apply rule-strong gap-control text-control rounded-control surface-base;
@@ -294,7 +349,7 @@
   width: 38px;
   height: 38px;
   border-radius: 9px;
-  background: var(--bg-subtle);
+  background: color-mix(in srgb, var(--notebook) 9%, var(--bg));
 }
 .space-name,
 .invite-line span {
@@ -323,8 +378,9 @@
   @apply surface-base grid-center;
 }
 .sign-in > .panel {
-  width: min(92vw, 390px);
+  width: min(100%, 416px);
   @apply surface-base p-tool reset-border;
+  min-width: 0;
 }
 .sign-in h1 {
   font-size: 31px;

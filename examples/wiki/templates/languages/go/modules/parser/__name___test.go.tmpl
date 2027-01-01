@@ -1,0 +1,7 @@
+package ingest
+
+import "testing"
+
+func Test{{pascal .Name}}ParserCancellation(t *testing.T) {
+	checkParserCancellation(t, parse{{pascal .Name}})
+}

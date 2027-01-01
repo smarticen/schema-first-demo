@@ -3,6 +3,9 @@
 
 import type { LibraryItem } from "@client/wiki/v1/wiki_pb";
 
+// Derived from the file parsers registered in internal/ingest.
+export const uploadFormats = ".csv,.doc,.docx,.gif,.htm,.html,.jpeg,.jpg,.jsonl,.log,.markdown,.md,.ndjson,.pdf,.png,.ppt,.pptx,.tsv,.txt,.webp,.xlsx";
+
 export function changedName(base: LibraryItem, current: LibraryItem) {
   return current.etag !== base.etag
     || current.id !== base.id
@@ -189,6 +192,11 @@ export const contractErrorLabels = new Map<string, string>([
   ["err.meta_schema.invalid_argument", "蓝图内容不完整，请核对页面类型、属性和板块。"],
   ["err.meta_schema.not_found", "找不到这份页面蓝图，请重新加载页面类型。"],
   ["err.meta_schema.version_conflict", "这份蓝图已有新修改，请先核对最新保存的内容。"],
+  ["err.reading_list.duplicate_title", "已有同名清单，请换个名称。"],
+  ["err.reading_list.invalid_argument", "请检查清单名称和页面。"],
+  ["err.reading_list.not_found", "找不到这份清单，可能已删除。"],
+  ["err.reading_list.page_unavailable", "这篇页面已移除或暂时无法访问。"],
+  ["err.reading_list.version_conflict", "清单已更新，请核对最新内容后再试。"],
   ["err.source.invalid_argument", "请核对来源名称、连接设置和原文内容。"],
   ["err.source.not_found", "这份原件已移除或暂时无法访问。"],
   ["err.space.invalid_argument", "请核对空间名称和更新计划。"],

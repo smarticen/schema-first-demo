@@ -10,7 +10,7 @@ import { file_errors_errors } from "../../errors/errors_pb.js";
  * Describes the file wiki/v1/error_reason.proto.
  */
 export const file_wiki_v1_error_reason: GenFile = /*@__PURE__*/
-  fileDesc("Chp3aWtpL3YxL2Vycm9yX3JlYXNvbi5wcm90bxIHd2lraS52MSqTAQoLRXJyb3JSZWFzb24SGQoVV0lLSV9QQUdFX1VOU1BFQ0lGSUVEEAASHQoTV0lLSV9QQUdFX05PVF9GT1VORBABGgSoRZQDEiQKGldJS0lfUEFHRV9JTlZBTElEX0FSR1VNRU5UEAIaBKhFkAMSJAoaV0lLSV9QQUdFX1ZFUlNJT05fQ09ORkxJQ1QQAxoEqEWZA0IlWiNleGFtcGxlLmNvbS93aWtpL2FwaS93aWtpL3YxO3dpa2l2MWIGcHJvdG8z", [file_errors_errors]);
+  fileDesc("Chp3aWtpL3YxL2Vycm9yX3JlYXNvbi5wcm90bxIHd2lraS52MSrYAgoLRXJyb3JSZWFzb24SGQoVV0lLSV9QQUdFX1VOU1BFQ0lGSUVEEAASHQoTV0lLSV9QQUdFX05PVF9GT1VORBABGgSoRZQDEiQKGldJS0lfUEFHRV9JTlZBTElEX0FSR1VNRU5UEAIaBKhFkAMSJAoaV0lLSV9QQUdFX1ZFUlNJT05fQ09ORkxJQ1QQAxoEqEWZAxIgChZSRUFESU5HX0xJU1RfTk9UX0ZPVU5EEAQaBKhFlAMSJwodUkVBRElOR19MSVNUX0lOVkFMSURfQVJHVU1FTlQQBRoEqEWQAxInCh1SRUFESU5HX0xJU1RfVkVSU0lPTl9DT05GTElDVBAGGgSoRZkDEiYKHFJFQURJTkdfTElTVF9EVVBMSUNBVEVfVElUTEUQBxoEqEWZAxInCh1SRUFESU5HX0xJU1RfUEFHRV9VTkFWQUlMQUJMRRAIGgSoRZQDQiVaI2V4YW1wbGUuY29tL3dpa2kvYXBpL3dpa2kvdjE7d2lraXYxYgZwcm90bzM", [file_errors_errors]);
 
 /**
  * @generated from enum wiki.v1.ErrorReason
@@ -35,6 +35,31 @@ export enum ErrorReason {
    * @generated from enum value: WIKI_PAGE_VERSION_CONFLICT = 3;
    */
   WIKI_PAGE_VERSION_CONFLICT = 3,
+
+  /**
+   * @generated from enum value: READING_LIST_NOT_FOUND = 4;
+   */
+  READING_LIST_NOT_FOUND = 4,
+
+  /**
+   * @generated from enum value: READING_LIST_INVALID_ARGUMENT = 5;
+   */
+  READING_LIST_INVALID_ARGUMENT = 5,
+
+  /**
+   * @generated from enum value: READING_LIST_VERSION_CONFLICT = 6;
+   */
+  READING_LIST_VERSION_CONFLICT = 6,
+
+  /**
+   * @generated from enum value: READING_LIST_DUPLICATE_TITLE = 7;
+   */
+  READING_LIST_DUPLICATE_TITLE = 7,
+
+  /**
+   * @generated from enum value: READING_LIST_PAGE_UNAVAILABLE = 8;
+   */
+  READING_LIST_PAGE_UNAVAILABLE = 8,
 }
 
 /**

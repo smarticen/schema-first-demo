@@ -1,4 +1,4 @@
-import { invite, textEnd } from "./workspaceSteps";
+import { createSampleDocument, invite, removeMemberAndRecheck, reviewVisibleTab, textEnd, expectStableAfterReply } from "./workspaceSteps";
 import { fromBinary } from "@bufbuild/protobuf";
 import {
   BrowseDirectoryRequestSchema,
@@ -393,6 +393,50 @@ async function publish(p: Page) {
   await tab(p, "自动更新").click();
   await submitAndWait(p, "已完成");
 }
+
+test("扩展验证 · 从检索结果定位到日志原行", async ({ page: p }) => {
+  await register(p, "星野");
+  await create(p, "故障排查");
+  await link(p, "文档库").click();
+  const picker = p.getByLabel("上传文件", { exact: true }).last();
+  await expect(picker).toHaveAttribute("accept", /\.jsonl/);
+  const record = '{"code":"OBS_8721","message":"同步超时"}';
+  await picker.setInputFiles({
+    name: "同步记录.jsonl",
+    mimeType: "application/x-ndjson",
+    buffer: Buffer.from('{"event":"start"}\r\n\r\n' + record + "\n"),
+  });
+  const preview = p.locator(".file-preview");
+  await preview.getByLabel("原文位置").selectOption("p2");
+  await expect(preview.locator(".excerpt")).toContainText("行 3");
+  await expect(preview.locator(".excerpt")).toContainText(record);
+  await link(p, "知识库").click();
+  await search(p, "OBS_8721");
+  const raw = p.locator(".result-item").filter({ hasText: "OBS_8721" }).first();
+  await raw.locator(".result-citations button").first().click();
+  const excerpt = p.getByRole("dialog").locator(".excerpt");
+  await expect(excerpt).toContainText("行 3");
+  await expect(excerpt).toContainText(record);
+  await expect(excerpt).not.toContainText("start");
+});
+
+test("扩展验证 · 警告区块在保存修订后保留类型和内容", async ({ page: p }) => {
+  await createSampleDocument(p, "小夏", "排障手册");
+  const first = paragraph(p);
+  await first.fill("/warning");
+  await expect(p.getByRole("option", { name: "警告", exact: true })).toBeVisible();
+  await first.press("Enter");
+  await expect(first).toHaveClass(/\bbn-warning\b/);
+  const message = "切换主节点前，请先确认备份已完成。";
+  await first.fill(message);
+  await saved(p);
+  await btn(p, "保存完整修订").click();
+  await expect(p.locator(".edit-toolbar [role=status]")).toContainText("已完整保存");
+  await p.reload();
+  await expect(p.locator(".warning-caption")).toHaveText("警告");
+  await expect(first).toHaveClass(/\bbn-warning\b/);
+  await expect(first).toHaveValue(message);
+});
 
 test("表格上传、检索和反馈都使用同一份原件", async ({ page: p }) => {
   await register(p, "安若");
@@ -1208,59 +1252,32 @@ test("切换空间并返回后不再跳转到旧上传的回执", async ({ page:
   const heading = p.locator(".lib-home h1");
   await expect(heading).toHaveText("文档库");
   const address = p.url();
-  let release!: () => void;
-  const hold = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let committed!: () => void;
-  const ready = new Promise<void>((resolve) => {
-    committed = resolve;
-  });
-  const endpoint = "**/UploadDocument";
-  await p.route(
-    endpoint,
-    async (route) => {
-      const response = await route.fetch({ timeout: 180_000 });
-      expect(response.ok()).toBeTruthy();
-      committed();
-      await hold;
-      await route.fulfill({ response });
+  await expectStableAfterReply(
+    p,
+    "**/UploadDocument",
+    () =>
+      p
+        .getByLabel("上传文件", { exact: true })
+        .last()
+        .setInputFiles({
+          name: "观察回执.md",
+          mimeType: "text/markdown",
+          buffer: Buffer.from("# 观察回执\n这是原空间中成功上传的完整材料。"),
+        }),
+    async () => {
+      await p.locator(".space-picker").click();
+      await p.getByRole("menuitem").filter({ hasText: "自然观察手册" }).click();
+      await expect(p.locator(".space-picker")).toContainText("自然观察手册");
+      await p.goBack();
     },
-    { times: 1 },
+    async () => {
+      await expect(p).toHaveURL(address);
+      await expect(heading).toHaveText("文档库");
+      await expect(
+        p.locator(".lib-file-main").filter({ hasText: "观察回执" }),
+      ).toBeVisible();
+    },
   );
-  try {
-    await p
-      .getByLabel("上传文件", { exact: true })
-      .last()
-      .setInputFiles({
-        name: "观察回执.md",
-        mimeType: "text/markdown",
-        buffer: Buffer.from("# 观察回执\n这是原空间中成功上传的完整材料。"),
-      });
-    await ready;
-    await p.locator(".space-picker").click();
-    await p.getByRole("menuitem").filter({ hasText: "自然观察手册" }).click();
-    await expect(p.locator(".space-picker")).toContainText("自然观察手册");
-    await p.goBack();
-    await expect(p).toHaveURL(address);
-    await expect(heading).toHaveText("文档库");
-    await expect(
-      p.locator(".lib-file-main").filter({ hasText: "观察回执" }),
-    ).toBeVisible();
-    const delivered = p.waitForResponse(endpoint);
-    release();
-    await (await delivered).finished();
-    await p.evaluate(
-      () =>
-        new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        ),
-    );
-    await expect(p).toHaveURL(address);
-    await expect(heading).toHaveText("文档库");
-  } finally {
-    release();
-  }
 });
 
 test("收藏、相关页面与反向引用都跳转到当前可见的内容", async ({ page: p }) => {
@@ -1640,19 +1657,6 @@ test("关系图只有一个制表焦点，方向键选择后可直接移出", as
   await p.keyboard.press("ArrowUp");
   await expect(nodes.first()).toBeFocused();
 });
-
-async function removeMemberAndRecheck(p: Page, q: Page) {
-  await btn(p, "移除").click();
-  await btn(p, "确认").click();
-  await expect(btn(p, "移除")).toHaveCount(0);
-  await reviewVisibleTab(q);
-  await expect(q.locator(".sidebar")).toHaveCount(0);
-}
-
-async function reviewVisibleTab(p: Page) {
-  await p.bringToFront();
-  await p.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-}
 
 test("快速搜索重查失权不显示旧标题，窄屏图谱跟随指针", async ({ page: p }) => {
   await register(p, "查找复核");

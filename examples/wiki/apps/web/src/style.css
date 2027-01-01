@@ -4,6 +4,7 @@
 @import "./styles/components.css" layer(components);
 @import "./styles/workspace.css" layer(components);
 @import "./styles/knowledge.css" layer(components);
+@import "./styles/reading.css" layer(components);
 @import "./styles/governance.css" layer(components);
 @import "./styles/library.css" layer(components);
 @import "tailwindcss/utilities.css" layer(utilities) source(none);

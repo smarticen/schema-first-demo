@@ -1,3 +1,4 @@
+import { PageTypeIcon } from "../components/PageType";
 import { ui } from "@client/pages/actions";
 import { wikiLabels } from "../data/summary";
 import { trustedIllustration } from "../data/liveIllustration";
@@ -225,10 +226,10 @@ function PageProperties({ schema, props, original }: PageContent) {
     <div className="page-metadata" role="group" aria-label="页面属性">
       {schema && (
         <button onClick={() => props.go("overview", schema.schemaKey)}>
+          <PageTypeIcon type={schema.schemaKey} />
           {schema.title}
         </button>
       )}
-      <OriginalLink doc={original} spaceId={space.id} />
       {schema?.properties.map((f) => {
         const value = page.attributes[f.key];
         if (!value) return null;
@@ -261,7 +262,8 @@ function PageProperties({ schema, props, original }: PageContent) {
           </span>
         );
       })}
-      <span>更新于 {stamp(page.updatedAt)}</span>
+      <span className="modified">更新于 {stamp(page.updatedAt)}</span>
+      <OriginalLink doc={original} spaceId={space.id} />
     </div>
   );
 }
@@ -461,7 +463,8 @@ export function Reader(input: Reading) {
       <PageProperties {...{ schema, props, original }} />
       {page.quality === "current" &&
         page.entries.some((e) => e.quality === "quoted") && (
-          <p className="muted text-sm">
+          <p className="excerpt-note">
+            <Quote size={15} aria-hidden />
             原文摘录保留了出处和适用条件。确定答案会单独标注。
           </p>
         )}

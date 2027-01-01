@@ -1,0 +1,9 @@
+package domain
+
+import "testing"
+
+func Test{{pascal .Name}}ResourceGuards(t *testing.T) {
+	var actions {{pascal .Name}}Actions = New{{pascal .Name}}Usecase(nil)
+	checkResourceGuards(t, Err{{pascal .Name}}InvalidArgument,
+		actions.Get{{pascal .Name}}, actions.Create{{pascal .Name}}, actions.Update{{pascal .Name}}, actions.Delete{{pascal .Name}})
+}

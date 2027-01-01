@@ -19,6 +19,7 @@ import (
 )
 
 type Application interface {
+	PersonalReadingLists
 	ListDevLetters(context.Context, *space.ListDevLettersRequest) (*space.ListDevLettersResponse, error)
 	ForgotPassword(context.Context, *space.ForgotPasswordRequest) (*space.ForgotPasswordResponse, error)
 	ResetPassword(context.Context, *space.ResetPasswordRequest) (*space.ResetPasswordResponse, error)
@@ -104,7 +105,8 @@ type Application interface {
 	Collaboration() http.Handler
 }
 
-// RPCInfo describes the declared endpoint. Resource and CRUDRole are empty outside generated CRUD services.
+// RPCInfo describes the declared endpoint. CRUDRole selects object-based scope
+// resolution. Member-specific operations take the space from the request.
 type RPCInfo struct {
 	Method, Resource, CRUDRole, ScopeField string
 	Input                                  protoreflect.FullName
@@ -117,6 +119,12 @@ func WithRPCOperation(ctx context.Context, path string) context.Context {
 }
 
 var rpcByPath = map[string]RPCInfo{
+	"/wiki.v1.WikiService/CreateReadingList":     {Method: "CreateReadingList", Input: "wiki.v1.CreateReadingListRequest", Resource: "reading_list", ScopeField: "space_id"},
+	"/wiki.v1.WikiService/GetReadingList":        {Method: "GetReadingList", Input: "wiki.v1.GetReadingListRequest", Resource: "reading_list", ScopeField: "space_id"},
+	"/wiki.v1.WikiService/ListReadingLists":      {Method: "ListReadingLists", Input: "wiki.v1.ListReadingListsRequest", Resource: "reading_list", ScopeField: "space_id"},
+	"/wiki.v1.WikiService/UpdateReadingList":     {Method: "UpdateReadingList", Input: "wiki.v1.UpdateReadingListRequest", Resource: "reading_list", ScopeField: "space_id"},
+	"/wiki.v1.WikiService/DeleteReadingList":     {Method: "DeleteReadingList", Input: "wiki.v1.DeleteReadingListRequest", Resource: "reading_list", ScopeField: "space_id"},
+	"/wiki.v1.WikiService/ChangeReadingListPage": {Method: "ChangeReadingListPage", Input: "wiki.v1.ChangeReadingListPageRequest", Resource: "reading_list", ScopeField: "space_id"},
 	"/space.v1.SpaceService/ListDevLetters": {Method: "ListDevLetters", Input: "space.v1.ListDevLettersRequest",
 		Resource: "space", CRUDRole: "",
 		ScopeField: "", Public: true,
@@ -442,6 +450,11 @@ func OperationDeliveryGuard(app Application, operation string) func(context.Cont
 		return app.CheckHomeDelivery
 	case "/space.v1.SpaceService/MySpaces":
 		return app.CheckHomeDelivery
+	case "/wiki.v1.WikiService/GetReadingList", "/wiki.v1.WikiService/CreateReadingList",
+		"/wiki.v1.WikiService/UpdateReadingList", "/wiki.v1.WikiService/ChangeReadingListPage":
+		return app.CheckContentDelivery
+	case "/wiki.v1.WikiService/ListReadingLists", "/wiki.v1.WikiService/DeleteReadingList":
+		return app.CheckPermissionDelivery
 	case "/wiki.v1.WikiService/BrowseDirectory":
 		return app.CheckContentDelivery
 	case "/wiki.v1.WikiService/DocumentStatus":
@@ -481,38 +494,6 @@ func CheckOperationDelivery(ctx context.Context, app Application, operation stri
 const CollaborationPrefix = "/live/"
 const SessionCookieName = "wiki_session"
 
-type SpaceActions interface {
-	Transaction
-	CreateSpace(context.Context, *Space) (*Space, error)
-	GetSpace(context.Context, uuid.UUID) (*Space, error)
-	ListSpaces(context.Context, ...aipquery.ListOption) ([]*Space, error)
-	UpdateSpace(context.Context, *Space) (*Space, error)
-	DeleteSpace(context.Context, uuid.UUID) error
-}
-type MetaSchemaActions interface {
-	Transaction
-	CreateMetaSchema(context.Context, *MetaSchema) (*MetaSchema, error)
-	GetMetaSchema(context.Context, uuid.UUID) (*MetaSchema, error)
-	ListMetaSchemas(context.Context, ...aipquery.ListOption) ([]*MetaSchema, error)
-	UpdateMetaSchema(context.Context, *MetaSchema) (*MetaSchema, error)
-	DeleteMetaSchema(context.Context, uuid.UUID) error
-}
-type SourceActions interface {
-	Transaction
-	CreateSource(context.Context, *Source) (*Source, error)
-	GetSource(context.Context, uuid.UUID) (*Source, error)
-	ListSources(context.Context, ...aipquery.ListOption) ([]*Source, error)
-	UpdateSource(context.Context, *Source) (*Source, error)
-	DeleteSource(context.Context, uuid.UUID) error
-}
-type WikiPageActions interface {
-	Transaction
-	CreateWikiPage(context.Context, *WikiPage) (*WikiPage, error)
-	GetWikiPage(context.Context, uuid.UUID) (*WikiPage, error)
-	ListWikiPages(context.Context, ...aipquery.ListOption) ([]*WikiPage, error)
-	UpdateWikiPage(context.Context, *WikiPage) (*WikiPage, error)
-	DeleteWikiPage(context.Context, uuid.UUID) error
-}
 type SessionState struct {
 	Token   string
 	Changed bool

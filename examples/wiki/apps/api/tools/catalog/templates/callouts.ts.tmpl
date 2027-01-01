@@ -1,0 +1,11 @@
+export const callouts = {
+{{- range .Data.items}}
+  [{{toJSON .kind}}]: {
+    words: {{toJSON .words}},
+    hint: {{toJSON .hint}},
+    shortcuts: {{toJSON .shortcuts}},
+    tone: {{toJSON .tone}},
+    className: {{if eq .tone "warning"}}"bn-callout bn-warning"{{else}}"bn-callout"{{end}},
+  },
+{{- end}}
+} as const;

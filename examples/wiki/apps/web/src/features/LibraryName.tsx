@@ -6,7 +6,7 @@ import { changedName } from "@client/wiki/rules";
 import type { LibraryItem } from "@client/wiki/v1/wiki_pb";
 import { Check, Pencil, X } from "lucide-react";
 import { message, type WorkspaceProps } from "../app/workspace";
-import { requireCurrentAccount } from "../data/api";
+import { memberWrite } from "../data/api";
 import { lostAccess } from "../data/queryAccess";
 
 export type NameDraft = { base: LibraryItem; value: string };
@@ -27,9 +27,7 @@ type Props = Pick<WorkspaceProps, "info" | "refresh"> & {
 
 export function useDirectoryMutation(principal: string, onError?: () => void) {
   return useMutation(saveLibraryItem, {
-    networkMode: "always",
-    retry: false,
-    onMutate: () => requireCurrentAccount(principal),
+    ...memberWrite(principal),
     onError,
   });
 }

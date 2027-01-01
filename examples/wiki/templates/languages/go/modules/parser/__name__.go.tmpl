@@ -1,0 +1,15 @@
+package ingest
+
+import (
+	"context"
+	"errors"
+)
+
+// parse{{pascal .Name}} receives borrowed bytes. Populate d.MIME and call d.add
+// with a stable source locator for each part. Register extensions in formats.
+func parse{{pascal .Name}}(ctx context.Context, name string, raw []byte, d *Document) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return errors.New("尚未实现该格式的解析")
+}

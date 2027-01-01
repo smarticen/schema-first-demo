@@ -9,6 +9,9 @@
 
 import type { LibraryItem } from "@client/wiki/v1/wiki_pb";
 
+// Derived from the file parsers registered in internal/ingest.
+export const uploadFormats = {{toJSON uploadFormats}};
+
 export function changedName(base: LibraryItem, current: LibraryItem) {
   return current.etag !== base.etag
 {{- range .Data.directory_version}}

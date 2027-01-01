@@ -18,10 +18,10 @@ plugins:
     strategy: all
     out: contracts
     opt: [fq_schema_naming=true, default_response=false]
-  - local: apps/web/node_modules/.bin/protoc-gen-es
+  - local: [node, "apps/web/node_modules/@bufbuild/protoc-gen-es/bin/protoc-gen-es"]
     out: apps/web/client
     include_imports: true
     opt: [target=ts, import_extension=js]
-  - local: apps/web/node_modules/.bin/protoc-gen-connect-query
+  - local: [node, "apps/web/node_modules/@connectrpc/protoc-gen-connect-query/bin/protoc-gen-connect-query"]
     out: apps/web/client
     opt: [target=ts, import_extension=js]

@@ -11,8 +11,6 @@ import (
 	db "example.com/wiki/internal/queries"
 	kratoserrors "github.com/go-kratos/kratos/v3/errors"
 	"github.com/google/uuid"
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // The INSERT and both SELECTs share one projection. Its sqlc parameter type
@@ -57,7 +55,7 @@ func (r *spaceRepo) writeError(err error) error {
 	if r.data.dialect == "postgres" {
 		return resourceWriteError(err, false, domain.ErrSpaceInvalidArgument)
 	}
-	if e, ok := errors.AsType[*sqlite.Error](err); ok && e.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
+	if uniqueViolation(err) {
 		return domain.ErrSpaceInvalidArgument
 	}
 	return err

@@ -4,6 +4,7 @@
   box-sizing: border-box;
 }
 body {
+  color-scheme: light;
   /* Shared measurements for content, editing and preview. */
   --text-width: 720px;
   --page-inset: 16px;
@@ -30,7 +31,7 @@ body {
   --border-strong: #dad9d6;
   --fg: oklch(29.28% 0.0018 106.84);
   --fg-secondary: #615f58;
-  --fg-muted: #77756e;
+  --fg-muted: #6d6b64;
   --accent: #1f73b7;
   --accent-soft: #ecf4fa;
   --ok: #267452;

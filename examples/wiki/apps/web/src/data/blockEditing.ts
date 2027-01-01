@@ -1,4 +1,5 @@
 import * as Y from "yjs";
+import { callouts } from "@client/wiki/callouts";
 import { block } from "./collaboration";
 import { insertBlocks, orderedBlocks, removeBlocks } from "./blockOrder";
 
@@ -36,6 +37,8 @@ export function localDraftText(
     if (entry.kind === "待办")
       lines.push((entry.node.get("done") ? "[x] " : "[ ] ") + value);
     else if (entry.kind === "列表") lines.push("• " + value);
+    else if (calloutOf(entry.kind)?.tone === "warning")
+      lines.push(entry.kind + "：" + value);
     else lines.push(value);
   }
   if (comments.length) {
@@ -113,7 +116,7 @@ export const formats = {
   标题: format("heading title", "标出一个小节", ["#"], "bn-h"),
   列表: format("bullet list", "逐项列出要点", ["-", "*"]),
   待办: format("清单 todo task checkbox", "添加可勾选的任务", ["[]", "[ ]"]),
-  提示: format("提示框 callout quote", "突出一段重要说明", [">"], "bn-callout"),
+  ...callouts,
   代码: format("代码块 code", "保留空格和缩进", ["```"], "bn-code"),
   表格: format("table grid", "逐格记录和比较数据"),
 };
@@ -126,8 +129,8 @@ export function slashChoices(value: string) {
   const query = value.slice(1).trim().toLowerCase();
   return blockKinds.filter(
     (label) =>
-      label.includes(query) ||
-      formats[label].words.some((word) => word.startsWith(query)),
+      label.toLowerCase().includes(query) ||
+      formats[label].words.some((word) => word.toLowerCase().startsWith(query)),
   );
 }
 const markdown = new Map(
@@ -137,6 +140,14 @@ const markdown = new Map(
 );
 export function typedShortcut(value: string, key: string | null) {
   if (key === " ") return markdown.get(value);
+}
+
+export function isCallout(kind: string): kind is keyof typeof callouts {
+  return Object.hasOwn(callouts, kind);
+}
+
+export function calloutOf(kind: string) {
+  return isCallout(kind) ? callouts[kind] : undefined;
 }
 
 export function blockClass(kind: string) {

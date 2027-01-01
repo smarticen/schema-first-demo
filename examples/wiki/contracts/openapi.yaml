@@ -1309,6 +1309,165 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/wiki.v1.WikiPage'
+    /v1/spaces/{spaceId}/reading-lists:
+        get:
+            tags:
+                - WikiService
+            operationId: WikiService_ListReadingLists
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: pageSize
+                  in: query
+                  schema:
+                    type: integer
+                    format: int32
+                - name: pageToken
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.ListReadingListsResponse'
+        post:
+            tags:
+                - WikiService
+            description: Reading lists are personal, even in shared spaces.
+            operationId: WikiService_CreateReadingList
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/wiki.v1.CreateReadingListRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.ReadingList'
+    /v1/spaces/{spaceId}/reading-lists/{id}:
+        get:
+            tags:
+                - WikiService
+            operationId: WikiService_GetReadingList
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.ReadingList'
+        delete:
+            tags:
+                - WikiService
+            operationId: WikiService_DeleteReadingList
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: version
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content: {}
+        patch:
+            tags:
+                - WikiService
+            operationId: WikiService_UpdateReadingList
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/wiki.v1.UpdateReadingListRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.ReadingList'
+    /v1/spaces/{spaceId}/reading-lists/{id}/pages/{pageId}:
+        post:
+            tags:
+                - WikiService
+            operationId: WikiService_ChangeReadingListPage
+            parameters:
+                - name: spaceId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+                - name: pageId
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/wiki.v1.ChangeReadingListPageRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/wiki.v1.ReadingList'
     /v1/spaces/{spaceId}/refresh:
         post:
             tags:
@@ -2939,6 +3098,20 @@ components:
                     description: A stale proposal can only be discarded. Its body must stay hidden.
                 submittedAt:
                     type: string
+        wiki.v1.ChangeReadingListPageRequest:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                id:
+                    type: string
+                version:
+                    type: string
+                pageId:
+                    type: string
+                action:
+                    type: integer
+                    format: enum
         wiki.v1.Collaborator:
             type: object
             properties:
@@ -2948,6 +3121,16 @@ components:
                     type: string
                 focus:
                     type: string
+        wiki.v1.CreateReadingListRequest:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                title:
+                    type: string
+                firstPageId:
+                    type: string
+                    description: Optionally save the current page in the same transaction as the new list.
         wiki.v1.DirectoryGroup:
             type: object
             properties:
@@ -3133,6 +3316,15 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/wiki.v1.LibraryItem'
+        wiki.v1.ListReadingListsResponse:
+            type: object
+            properties:
+                readingLists:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/wiki.v1.ReadingList'
+                nextPageToken:
+                    type: string
         wiki.v1.PageEdge:
             type: object
             properties:
@@ -3168,6 +3360,41 @@ components:
                     type: boolean
                 topicId:
                     type: string
+        wiki.v1.ReadingList:
+            type: object
+            properties:
+                id:
+                    type: string
+                spaceId:
+                    type: string
+                title:
+                    type: string
+                version:
+                    type: string
+                createdAt:
+                    type: string
+                    format: date-time
+                updatedAt:
+                    type: string
+                    format: date-time
+                pages:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/wiki.v1.ReadingListPage'
+                    description: Populated on detail and write responses. Only currently visible pages are returned.
+            description: Private to the signed-in member of this space. The owner is never an input.
+        wiki.v1.ReadingListPage:
+            type: object
+            properties:
+                pageId:
+                    type: string
+                title:
+                    type: string
+                read:
+                    type: boolean
+                pageKey:
+                    type: string
+                    description: The current canonical reader URL uses this key, not the storage ID.
         wiki.v1.ReviewCaseRequest:
             type: object
             properties:
@@ -3295,6 +3522,18 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/wiki.v1.Collaborator'
+        wiki.v1.UpdateReadingListRequest:
+            type: object
+            properties:
+                spaceId:
+                    type: string
+                id:
+                    type: string
+                version:
+                    type: string
+                title:
+                    type: string
+            description: Rename only. Page membership and reading progress use explicit operations.
         wiki.v1.UploadDocumentRequest:
             type: object
             properties:

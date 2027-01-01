@@ -6,12 +6,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	todov1 "example.com/todo/api/todo/v1"
+	app "example.com/todo/internal/biz"
 	"example.com/todo/internal/conf"
 	"example.com/todo/internal/data"
 	"example.com/todo/internal/domain"
 	"example.com/todo/internal/service"
 	migrations "example.com/todo/schema/sql"
-	app "example.com/todo/internal/biz"
 	kratoserrors "github.com/go-kratos/kratos/v3/errors"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
@@ -99,6 +99,10 @@ func TestTodoAndAuditBehavior(t *testing.T) {
 	rt := domain.NewApplicationRuntimes(application)[0]
 	done := make(chan error, 1)
 	ctx := t.Context()
+	// Match apphost: the first post-commit delivery must not race actor startup.
+	if err := rt.PrepareWorkers(ctx); err != nil {
+		t.Fatal(err)
+	}
 	go func() { done <- rt.Start(ctx) }()
 
 	var created []*todov1.Todo

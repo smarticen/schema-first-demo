@@ -6,30 +6,18 @@ import {
   useState,
   type PointerEvent,
 } from "react";
+import { readPreference, remember } from "../data/preferences";
 import "../styles/sidebar.css";
 
 export const phoneSidebar = "(max-width: 820px)";
-function read(key: string) {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-function remember(key: string, value?: string) {
-  try {
-    if (value) localStorage.setItem(key, value);
-    else localStorage.removeItem(key);
-  } catch {
-    // The controls still work for this tab if browser storage is disabled.
-  }
-}
 
 export function useSidebar() {
   const panel = useRef<HTMLElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const [mobile, menu] = useState(false);
-  const [tiny, collapse] = useState(() => read("wikiSidebar") === "closed");
+  const [tiny, collapse] = useState(
+    () => readPreference("wikiSidebar") === "closed",
+  );
   const [peek, reveal] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const timer = useRef<number | undefined>(undefined);
@@ -171,7 +159,7 @@ export function SidebarResize() {
   }
   useLayoutEffect(() => {
     const nav = grip.current!.parentElement!;
-    const saved = Number(read(widthKey));
+    const saved = Number(readPreference(widthKey));
     if (Number.isFinite(saved) && saved >= minimum)
       apply(String(Math.min(420, Math.round(saved))));
     function update() {
@@ -232,6 +220,9 @@ export function SidebarResize() {
       onDoubleClick={() => choose()}
       onPointerDown={(event) => {
         if (!event.isPrimary || event.button !== 0 || drag.current) return;
+        // A link can move under the original press as the sidebar grows.
+        // Prevent its native drag from cancelling the resize.
+        event.preventDefault();
         const nav = event.currentTarget.parentElement!;
         event.currentTarget.focus({ preventScroll: true });
         event.currentTarget.setPointerCapture(event.pointerId);

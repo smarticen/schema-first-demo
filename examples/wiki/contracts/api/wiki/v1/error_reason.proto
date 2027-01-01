@@ -11,4 +11,9 @@ enum ErrorReason {
   WIKI_PAGE_NOT_FOUND = 1 [(errors.code) = 404];
   WIKI_PAGE_INVALID_ARGUMENT = 2 [(errors.code) = 400];
   WIKI_PAGE_VERSION_CONFLICT = 3 [(errors.code) = 409];
+  READING_LIST_NOT_FOUND = 4 [(errors.code) = 404];
+  READING_LIST_INVALID_ARGUMENT = 5 [(errors.code) = 400];
+  READING_LIST_VERSION_CONFLICT = 6 [(errors.code) = 409];
+  READING_LIST_DUPLICATE_TITLE = 7 [(errors.code) = 409];
+  READING_LIST_PAGE_UNAVAILABLE = 8 [(errors.code) = 404];
 }

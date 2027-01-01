@@ -1,3 +1,4 @@
+import { PageTypeIcon } from "../components/PageType";
 import { ui } from "@client/pages/actions";
 import { catalog, propertyControl, orderedProperty } from "@client/wiki/rules";
 import { InputField, PageTurns } from "../components/controls";
@@ -7,10 +8,13 @@ import { useQuery } from "@connectrpc/connect-query";
 import {
   ChevronRight,
   FileText,
-  Library,
+  BookOpenText,
+  Clock3,
+  Link2,
+  ListFilter,
   List,
   Network,
-  PanelsTopLeft,
+  Files,
   Search,
 } from "lucide-react";
 import { pageLink } from "@client/pages/App";
@@ -19,14 +23,17 @@ import {
   spaceGraph,
 } from "@client/wiki/v1/wiki-WikiService_connectquery";
 import { createMetaSchema } from "@client/metaschema/v1/metaschema-MetaSchemaService_connectquery";
-import type { MetaSchema, PropertyDef } from "@client/metaschema/v1/metaschema_pb";
+import type {
+  MetaSchema,
+  PropertyDef,
+} from "@client/metaschema/v1/metaschema_pb";
 import type { PageListing } from "@client/wiki/v1/wiki_pb";
 import {
   message,
   type WorkspaceProps,
   type WorkspaceInfo,
 } from "../app/workspace";
-import { useDelayed } from "../app/QuickFind";
+import { useDelayed } from "../data/useDirectorySearch";
 import { activeRead, visibleData } from "../data/queryAccess";
 import { stamp } from "../data/api";
 import { formatSummary } from "../data/summary";
@@ -254,6 +261,7 @@ export function PageLinks({
 }
 
 function Collection({ info, selected, groups, go }: WorkspaceProps) {
+  const [expanded, expand] = useState(false);
   const archived = selected === "~archive";
   const [type = "", link = ""] = selected.split("|", 2);
   const outgoing = link.startsWith("from:");
@@ -274,6 +282,7 @@ function Collection({ info, selected, groups, go }: WorkspaceProps) {
   const [composing, compose] = useState(false);
   const query = useDelayed(text.trim());
   const filters = useDelayed(fields);
+  const count = Object.keys(fields).length;
   const typing = composing || text.trim() !== query || fields !== filters;
   const result = useQuery(
     browseDirectory,
@@ -295,7 +304,11 @@ function Collection({ info, selected, groups, go }: WorkspaceProps) {
   const error = typing ? null : result.error;
   return (
     <article className="wide-container collection">
+      <Link className="back-directory" to={pageLink("overview", "", info.id)}>
+        <List size={16} /> 页面目录 <ChevronRight size={14} />
+      </Link>
       <h1 className="doc-title">
+        {group && <PageTypeIcon type={group.key} size={34} />}
         {archived ? "归档" : group?.name || "全部页面"}
       </h1>
       {target && !linked && (
@@ -315,24 +328,46 @@ function Collection({ info, selected, groups, go }: WorkspaceProps) {
         </p>
       )}
       <div
-        className="facets"
+        className="collection-tools"
         onCompositionStartCapture={() => compose(true)}
         onCompositionEndCapture={() => compose(false)}
       >
-        <InputField
-          label="查找"
-          type="search"
-          placeholder="标题或摘要"
-          {...bind(text, resetPage(setText))}
-        />
-        {schema && (
-          <Facets
-            key={schema.id}
-            {...{ info, schema }}
-            value={fields}
-            onChange={resetPage(set)}
-          />
-        )}
+        <div className="bar">
+          <label className="shelf-find">
+            <Search size={16} />
+            <input
+              type="search"
+              aria-label="查找"
+              placeholder="查找标题或摘要"
+              {...bind(text, resetPage(setText))}
+            />
+          </label>
+          {!!schema?.properties.length && (
+            <button
+              type="button"
+              className="plain-action"
+              aria-expanded={expanded}
+              aria-controls="page-filters"
+              onClick={() => expand(!expanded)}
+            >
+              <ListFilter size={16} /> 筛选
+              {count > 0 && <span aria-label={count + " 个条件"}>{count}</span>}
+            </button>
+          )}
+          {count > 0 && ui.link("清除筛选", () => resetPage(set)({}))}
+        </div>
+        <div id="page-filters" hidden={!expanded}>
+          {schema && expanded && (
+            <div className="facets">
+              <Facets
+                key={schema.id}
+                {...{ info, schema }}
+                value={fields}
+                onChange={resetPage(set)}
+              />
+            </div>
+          )}
+        </div>
       </div>
       <div className="bar list-header">
         <span role="status">
@@ -379,99 +414,122 @@ export function Overview(props: WorkspaceProps) {
     )
     .slice(0, 8);
   return (
-    <article className="wide-container overview">
-      <header className="mb-[29px]">
-        <div className="title-mark">
-          <Library size={36} strokeWidth={1.45} />
+    <>
+      <div className="space-cover" aria-hidden="true" />
+      <article className="wide-container overview">
+        <header>
+          <div className="title-mark" aria-hidden="true">
+            <BookOpenText size={39} strokeWidth={1.65} />
+          </div>
+          <h1 className="doc-title">{space.name}</h1>
+          {space.description && (
+            <p className="text-section text-quiet mt-group leading-[1.7]">
+              {space.description}
+            </p>
+          )}
+        </header>
+        <div className="bar view-tabs">
+          <span aria-current="page">
+            <List size={16} /> 页面目录
+          </span>
+          {!!total &&
+            ui.plain("全部页面", () => go("overview", "~all"), {
+              icon: Files,
+              size: 16,
+            })}
+          {info.can(spaceGraph) &&
+            ui.plain("关系图谱", () => go("graph"), {
+              icon: Network,
+              size: 16,
+            })}
+          {ui.plain(
+            <span className="search-label">检索知识</span>,
+            () => go("ask"),
+            {
+              "aria-label": "检索知识",
+              title: "检索知识",
+              icon: Search,
+              size: 16,
+              className: "plain-action push",
+            },
+          )}
         </div>
-        <h1 className="doc-title">{space.name}</h1>
-        {space.description && (
-          <p className="text-section text-quiet mt-group leading-[1.7]">
-            {space.description}
-          </p>
+        {!total && (
+          <div className="py-[38px] px-zero control-stack gap-section-sm">
+            <h2>这里将展示整理好的知识</h2>
+            <p className="text-quiet">
+              在文档库准备原稿，设置页面类型并刷新后，内容会按类型归入目录。
+            </p>
+            <div className="row">
+              {ui.outline("打开文档库", () => go("library"))}
+              {info.can(createMetaSchema) &&
+                ui.primary(
+                  info.schemas.length ? "查看刷新设置" : "设置页面类型",
+                  () => go(info.schemas.length ? "refresh" : "blueprints"),
+                )}
+            </div>
+          </div>
         )}
-      </header>
-      <div className="bar view-tabs">
-        {ui.plain("页面目录", undefined, {
-          icon: List,
-          size: 16,
-          "aria-pressed": true,
-        })}
-        {info.can(spaceGraph) &&
-          ui.plain("关系图谱", () => go("graph"), { icon: Network, size: 16 })}
-        {ui.plain("检索知识", () => go("ask"), {
-          icon: Search,
-          size: 16,
-          className: "plain-action push",
-        })}
-      </div>
-      {!total && (
-        <div className="py-[38px] px-zero control-stack gap-section-sm">
-          <h2>这里将展示整理好的知识</h2>
-          <p className="text-quiet">
-            在文档库准备原稿，设置页面类型并刷新后，内容会按类型归入目录。
-          </p>
-          <div className="row">
-            {ui.outline("打开文档库", () => go("library"))}
-            {info.can(createMetaSchema) &&
-              ui.primary(
-                info.schemas.length ? "查看刷新设置" : "设置页面类型",
-                () => go(info.schemas.length ? "refresh" : "blueprints"),
-              )}
+        {!!groups.length && (
+          <div className="directory-grid">
+            {groups.map((t) => (
+              <Link
+                key={t.id}
+                className="category"
+                to={pageLink("overview", t.key, space.id)}
+              >
+                <PageTypeIcon type={t.key} size={19} />
+                <span className="truncate">{t.name}</span>
+                <span className="category-count">
+                  {t.count}
+                  <span className="sr-only"> 篇</span>
+                </span>
+              </Link>
+            ))}
           </div>
+        )}
+        <div className="overview-pages">
+          {!!recent.length && (
+            <section aria-label="最近更新">
+              <div className="bar section-title">
+                <h2>
+                  <Clock3 size={17} /> 最近更新
+                </h2>
+                {ui.secondary(
+                  <>
+                    全部 {total} 篇 <ChevronRight size={14} />
+                  </>,
+                  () => go("overview", "~all"),
+                )}
+              </div>
+              <PageLinks info={info} pages={recent} />
+            </section>
+          )}
+          {!!info.directory.frequentEntities.length && (
+            <section aria-label="常被引用的页面" className="frequent-pages">
+              <div className="bar section-title">
+                <h2>
+                  <Link2 size={18} /> 常被引用
+                </h2>
+                <span className="quiet-caption">引用页数</span>
+              </div>
+              {info.directory.frequentEntities.map((entity) => (
+                <Link
+                  key={entity.topicId}
+                  to={pageLink("WikiPage", entity.pageKey, space.id)}
+                  title={
+                    entity.title + " · " + entity.referringPages + " 篇页面引用"
+                  }
+                >
+                  <FileText size={16} />
+                  <span className="truncate">{entity.title}</span>
+                  <small>{entity.referringPages}</small>
+                </Link>
+              ))}
+            </section>
+          )}
         </div>
-      )}
-      {!!groups.length && (
-        <div className="directory-grid">
-          {groups.map((t) => (
-            <Link
-              key={t.id}
-              className="category"
-              to={pageLink("overview", t.key, space.id)}
-            >
-              <PanelsTopLeft size={17} />
-              <span className="truncate">{t.name}</span>
-              <span>{t.count}</span>
-              <ChevronRight size={14} />
-            </Link>
-          ))}
-        </div>
-      )}
-      {!!info.directory.frequentEntities.length && (
-        <section
-          className="gap-tight py-control px-zero row-wrap"
-          aria-label="常被引用的页面"
-        >
-          <h2 className="weight-medium mr-compact quiet-detail">常被引用</h2>
-          {info.directory.frequentEntities.map((entity) => (
-            <Link
-              className="plain-action text-detail max-w-[min(240px,100%)]"
-              key={entity.topicId}
-              to={pageLink("WikiPage", entity.pageKey, space.id)}
-              title={
-                entity.title + " · " + entity.referringPages + " 篇页面引用"
-              }
-            >
-              <span className="truncate">{entity.title}</span>
-              <small className="quiet-caption">{entity.referringPages}</small>
-            </Link>
-          ))}
-        </section>
-      )}
-      {!!recent.length && (
-        <>
-          <div className="bar section-title">
-            <h2>最近更新</h2>
-            {ui.secondary(
-              <>
-                全部 {total} 篇 <ChevronRight size={14} />
-              </>,
-              () => go("overview", "~all"),
-            )}
-          </div>
-          <PageLinks info={info} pages={recent} />
-        </>
-      )}
-    </article>
+      </article>
+    </>
   );
 }

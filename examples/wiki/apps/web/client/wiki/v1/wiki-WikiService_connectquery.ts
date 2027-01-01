@@ -5,6 +5,38 @@
 import { WikiService } from "./wiki_pb.js";
 
 /**
+ * Reading lists are personal, even in shared spaces.
+ *
+ * @generated from rpc wiki.v1.WikiService.CreateReadingList
+ */
+export const createReadingList = WikiService.method.createReadingList;
+
+/**
+ * @generated from rpc wiki.v1.WikiService.GetReadingList
+ */
+export const getReadingList = WikiService.method.getReadingList;
+
+/**
+ * @generated from rpc wiki.v1.WikiService.ListReadingLists
+ */
+export const listReadingLists = WikiService.method.listReadingLists;
+
+/**
+ * @generated from rpc wiki.v1.WikiService.UpdateReadingList
+ */
+export const updateReadingList = WikiService.method.updateReadingList;
+
+/**
+ * @generated from rpc wiki.v1.WikiService.DeleteReadingList
+ */
+export const deleteReadingList = WikiService.method.deleteReadingList;
+
+/**
+ * @generated from rpc wiki.v1.WikiService.ChangeReadingListPage
+ */
+export const changeReadingListPage = WikiService.method.changeReadingListPage;
+
+/**
  * CreateWikiPage inserts a compiled wiki page snapshot inside a space.
  *
  * @generated from rpc wiki.v1.WikiService.CreateWikiPage

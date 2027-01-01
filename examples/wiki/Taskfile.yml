@@ -17,8 +17,14 @@ tasks:
   deps:
     desc: 按锁文件安装前端依赖
     dir: apps/web
+    run: once
     status:
-      - test -x node_modules/.bin/protoc-gen-es && test -x node_modules/.bin/protoc-gen-connect-query && test -x node_modules/.bin/vite
+      - test -f node_modules/@bufbuild/protoc-gen-es/bin/protoc-gen-es
+      - test -f node_modules/@connectrpc/protoc-gen-connect-query/bin/protoc-gen-connect-query
+      - |
+        for tool in tsc tsx vite; do
+          {{if eq OS "windows"}}test -f "node_modules/.bin/$tool.cmd"{{else}}test -x "node_modules/.bin/$tool"{{end}} || exit 1
+        done
       - test -f node_modules/.package-lock.json && ! test package.json -nt node_modules/.package-lock.json && ! test package-lock.json -nt node_modules/.package-lock.json
     cmds:
       - npm ci --include=dev --ignore-scripts --no-fund --no-audit
@@ -37,7 +43,7 @@ tasks:
       - go -C apps/api run ./tools/queries
 
   catalog:
-    desc: 从 Wiki 规则和入门内容生成服务端、网页与参考文档
+    desc: 从 Wiki 规则、解析器、提示区块和入门内容生成服务端、网页与参考文档
     cmds:
       - go -C apps/api run ./tools/catalog
 
@@ -60,6 +66,49 @@ tasks:
       - task: check:web
       - task: web:bundle
 
+  check:
+    desc: 使用现有绑定运行 Go 内部测试、网页类型检查和前端测试
+    cmds:
+      - task: check:go
+      - task: check:web
+      - task: test:web
+
+  check:bindings:
+    desc: 按当前协议逐项核对服务注册、策略、客户端和资源测试
+    deps: [deps]
+    dir: apps/web
+    cmds:
+      - |
+        set -eo pipefail
+        go -C ../api test -count=1 -json ./internal/server ./internal/domain ./internal/data ./internal/biz ./tests/integration -run '^Test(PublishedRPCBindings|DeliveryPolicy|ReadingList)' |
+          node --import tsx test/resources.ts
+
+  check:resources:
+    desc: 从迁移、协议到网页检查资源接入
+    cmds:
+      - task: check:sql
+      - task: check:proto
+      - task: check:bindings
+      - task: check:web
+      - task: test:web
+
+  check:proto:
+    desc: 检查协议，并与指定 Git 提交比较兼容性（默认 BASE=HEAD）
+    cmds:
+      - buf lint
+      - |
+        set -eo pipefail
+        base=$(git rev-parse --verify --end-of-options {{printf "%s^{commit}" (.BASE | default "HEAD") | shellQuote}})
+        git archive --format=tar "$base" -- buf.yaml buf.lock contracts/api contracts/third_party apps/api/proto |
+          buf breaking --against '-#format=tar'
+
+  check:sql:
+    desc: 回放 SQLite 迁移，核对 PostgreSQL 校验和并编译两种方言的查询
+    cmds:
+      - atlas migrate validate --dir file://apps/api/schema/sql/sqlite/migrations --dev-url "sqlite://dev?mode=memory"
+      - atlas migrate validate --dir file://apps/api/schema/sql/postgres/migrations
+      - cd apps/api && sqlc compile
+
   check:go:
     desc: 运行 Go 包测试，可在 -- 后指定包和参数
     cmds:
@@ -70,6 +119,12 @@ tasks:
     deps: [deps]
     cmds:
       - npm --prefix apps/web run check
+
+  test:web:
+    desc: 运行网页行为测试
+    deps: [deps]
+    cmds:
+      - npm --prefix apps/web test
 
   web:bundle:
     internal: true
@@ -139,10 +194,12 @@ tasks:
   verify:
     desc: 更新绑定并检查应用、构建服务
     cmds:
+      - task: check:sql
       - task: generate
       - task: lint
+      - task: check:bindings
       - task: docs:check
-      - npm --prefix apps/web test
+      - task: test:web
       - go -C apps/api test -timeout 30m ./...
       - go -C apps/api build -tags embed_web -o ../../bin/ ./cmd/server
 
@@ -152,10 +209,10 @@ tasks:
       - sh docs/acceptance.sh
 
   test:browser:
-    desc: 在临时数据库中运行浏览器测试
+    desc: 在临时数据库中运行浏览器测试，可在 -- 后指定 Playwright 参数
     deps: [build]
     cmds:
-      - npm --prefix apps/web run test:browser
+      - npm --prefix apps/web run test:browser --{{range .CLI_ARGS_LIST}} {{. | shellQuote}}{{end}}
 
   model:serve:
     desc: 启动 LiteRT-LM 图文向量服务
