@@ -46,3 +46,63 @@ func IsWikiPageVersionConflict(err error) bool {
 func ErrorWikiPageVersionConflict(format string, args ...interface{}) *errors.Error {
 	return errors.New(409, ErrorReason_WIKI_PAGE_VERSION_CONFLICT.String(), fmt.Sprintf(format, args...))
 }
+
+func IsReadingListNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	e := errors.FromError(err)
+	return e.Reason == ErrorReason_READING_LIST_NOT_FOUND.String() && e.Code == 404
+}
+
+func ErrorReadingListNotFound(format string, args ...interface{}) *errors.Error {
+	return errors.New(404, ErrorReason_READING_LIST_NOT_FOUND.String(), fmt.Sprintf(format, args...))
+}
+
+func IsReadingListInvalidArgument(err error) bool {
+	if err == nil {
+		return false
+	}
+	e := errors.FromError(err)
+	return e.Reason == ErrorReason_READING_LIST_INVALID_ARGUMENT.String() && e.Code == 400
+}
+
+func ErrorReadingListInvalidArgument(format string, args ...interface{}) *errors.Error {
+	return errors.New(400, ErrorReason_READING_LIST_INVALID_ARGUMENT.String(), fmt.Sprintf(format, args...))
+}
+
+func IsReadingListVersionConflict(err error) bool {
+	if err == nil {
+		return false
+	}
+	e := errors.FromError(err)
+	return e.Reason == ErrorReason_READING_LIST_VERSION_CONFLICT.String() && e.Code == 409
+}
+
+func ErrorReadingListVersionConflict(format string, args ...interface{}) *errors.Error {
+	return errors.New(409, ErrorReason_READING_LIST_VERSION_CONFLICT.String(), fmt.Sprintf(format, args...))
+}
+
+func IsReadingListDuplicateTitle(err error) bool {
+	if err == nil {
+		return false
+	}
+	e := errors.FromError(err)
+	return e.Reason == ErrorReason_READING_LIST_DUPLICATE_TITLE.String() && e.Code == 409
+}
+
+func ErrorReadingListDuplicateTitle(format string, args ...interface{}) *errors.Error {
+	return errors.New(409, ErrorReason_READING_LIST_DUPLICATE_TITLE.String(), fmt.Sprintf(format, args...))
+}
+
+func IsReadingListPageUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	e := errors.FromError(err)
+	return e.Reason == ErrorReason_READING_LIST_PAGE_UNAVAILABLE.String() && e.Code == 404
+}
+
+func ErrorReadingListPageUnavailable(format string, args ...interface{}) *errors.Error {
+	return errors.New(404, ErrorReason_READING_LIST_PAGE_UNAVAILABLE.String(), fmt.Sprintf(format, args...))
+}

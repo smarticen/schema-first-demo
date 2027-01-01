@@ -1,5 +1,4 @@
-import { invite } from "./workspaceSteps";
-import { randomUUID } from "node:crypto";
+import { invite, registerSample as register } from "./workspaceSteps";
 import { fromBinary } from "@bufbuild/protobuf";
 import { SearchKnowledgeRequestSchema } from "@client/retrieval/v1/retrieval_pb";
 import { expect, test, type Page } from "@playwright/test";
@@ -12,17 +11,6 @@ const link = (page: Page, name: string) =>
 const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 const original = (page: Page) => link(page, "编辑原稿「" + docTitle + "」");
-
-async function register(page: Page, name: string) {
-  const email = randomUUID() + "@example.org";
-  const account = await page.request.post("/v1/auth/register", {
-    data: { name, email, passphrase: "Test-" + randomUUID() },
-    timeout: 100_000,
-  });
-  expect(account.ok()).toBeTruthy();
-  await page.goto("/");
-  return email;
-}
 
 async function search(page: Page) {
   await link(page, "知识检索").click();

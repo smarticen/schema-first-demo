@@ -126,8 +126,6 @@ func render(node *crdt.YMap) (Line, error) {
 		value = "# " + value
 	case "列表":
 		value = "- " + value
-	case "提示":
-		value = "> " + value
 	case "代码":
 		value = "```\n" + value + "\n```"
 	case "待办":
@@ -137,7 +135,11 @@ func render(node *crdt.YMap) (Line, error) {
 		}
 		value = "- [" + mark + "] " + value
 	default:
-		return Line{}, ErrUpdate
+		prefix, ok := calloutPrefix(kind)
+		if !ok {
+			return Line{}, ErrUpdate
+		}
+		value = prefix + value
 	}
 	return Line{id, kind, value}, nil
 }

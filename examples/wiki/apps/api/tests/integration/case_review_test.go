@@ -1,16 +1,14 @@
 package integration
 
 import (
-	"net/http"
 	"strings"
 	"testing"
 
 	pb "example.com/wiki/api/wiki/v1"
-	space "example.com/wiki/internal/domain/contracts/space"
-	wiki "example.com/wiki/internal/domain/contracts/wiki_page"
 	"example.com/wiki/internal/biz"
 	"example.com/wiki/internal/document"
-	khttp "github.com/go-kratos/kratos/v3/transport/http"
+	space "example.com/wiki/internal/domain/contracts/space"
+	wiki "example.com/wiki/internal/domain/contracts/wiki_page"
 )
 
 type proposalDesk struct {
@@ -34,18 +32,14 @@ func newProposalDesk(t *testing.T) proposalDesk {
 	return proposalDesk{caseWriter{l, folder, g.Token}, f, owner, editor, g.TokenId}
 }
 
-func reviewHeader(session string) khttp.CallOption {
-	h := http.Header{"Cookie": {"wiki_session=" + session}}
-	return khttp.Header(&h)
-}
 func (d proposalDesk) inbox() []*pb.CaseReview {
 	d.Helper()
-	list, err := d.client.ListCaseReviews(d.ctx, &pb.ListCaseReviewsRequest{SpaceId: d.space}, reviewHeader(d.owner))
+	list, err := d.client.ListCaseReviews(d.ctx, &pb.ListCaseReviewsRequest{SpaceId: d.space}, memberSession(d.owner))
 	checkCall(d.T, err)
 	return list.Items
 }
 func (d proposalDesk) decide(item *pb.CaseReview, session string, approve bool) error {
-	_, err := d.client.ReviewCase(d.ctx, &pb.ReviewCaseRequest{SpaceId: d.space, Id: item.Id, Tag: item.Tag, Approve: approve}, reviewHeader(session))
+	_, err := d.client.ReviewCase(d.ctx, &pb.ReviewCaseRequest{SpaceId: d.space, Id: item.Id, Tag: item.Tag, Approve: approve}, memberSession(session))
 	return err
 }
 func (d proposalDesk) countRows(sql string, want int) {

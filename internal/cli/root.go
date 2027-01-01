@@ -18,8 +18,11 @@ func Execute() {
 
 func NewRootCommand() *cobra.Command {
 	root := &cobra.Command{
-		Use:          "sf",
-		Short:        "Create projects, apps and modules from directory templates",
+		Use:   "sf",
+		Short: "Create projects and reuse tested app and module templates",
+		Example: "  sf template list --kind module --lang go\n" +
+			"  sf template extract templates/modules/record --from src --name invoice --example receipt invoice.txt invoice_test.txt\n" +
+			"  sf add module record src --name order --add-missing --dry-run",
 		SilenceUsage: true, SilenceErrors: true,
 	}
 	add := &cobra.Command{

@@ -19,17 +19,18 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	pb "example.com/wiki/api/wiki/v1"
+	"example.com/wiki/internal/biz"
 	"example.com/wiki/internal/conf"
+	"example.com/wiki/internal/document"
 	"example.com/wiki/internal/server"
 	"example.com/wiki/internal/service"
-	"example.com/wiki/internal/biz"
-	"example.com/wiki/internal/document"
 )
 
 type liveTest struct {
 	*testing.T
 	ctx       context.Context
 	client    pb.WikiServiceHTTPClient
+	registrar *server.Registrar
 	space, id string
 	url       string
 	work      *biz.Workspace
@@ -55,7 +56,7 @@ func newLiveTest(t *testing.T) (liveTest, *fixture, string, string) {
 		t.Fatal(err)
 	}
 	opts := server.NewServerOptions(slog.Default(), work)
-	registrar := server.NewRegistrar(opts, service.NewSpaceService(store.deps.Space, work), service.NewMetaSchemaService(store.deps.MetaSchema, work), nil, service.NewSourceService(store.deps.Source, work), service.NewWikiService(store.deps.WikiPage, work), service.NewRetrievalService(work))
+	registrar := server.NewRegistrar(opts, service.NewSpaceService(store.deps.Space, work), service.NewMetaSchemaService(store.deps.MetaSchema, work), service.NewRefreshService(work), service.NewSourceService(store.deps.Source, work), service.NewWikiService(store.deps.WikiPage, work), service.NewRetrievalService(work))
 	protoValidator, err := server.NewProtoValidator()
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +71,7 @@ func newLiveTest(t *testing.T) (liveTest, *fixture, string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := liveTest{T: t, ctx: ctx, url: srv.URL, work: work, client: pb.NewWikiServiceHTTPClient(transport)}
+	l := liveTest{T: t, registrar: registrar, ctx: ctx, url: srv.URL, work: work, client: pb.NewWikiServiceHTTPClient(transport)}
 	if err = store.db.QueryRowContext(ctx, "SELECT space_id,id FROM library_items JOIN members USING(space_id) WHERE email='a@example.org' LIMIT 1").Scan(&l.space, &l.id); err != nil {
 		t.Fatal(err)
 	}

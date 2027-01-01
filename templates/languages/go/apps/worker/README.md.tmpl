@@ -15,4 +15,6 @@
 
 ## 本地开发
 
+在本目录运行 `task check` 执行 `go vet ./...` 和 `go test ./...`。用 `go test ./cmd/worker -run TestRun -count=1` 核对[顺序和中途失败时已交付的结果](cmd/worker/main_test.go)。
+
 运行 `go run ./cmd/worker` 启动[处理进程](cmd/worker/main.go)。示例按顺序从标准输入读取每行一个 JSON 值，写出紧凑格式的 JSON。读到文件末尾时退出，遇到首个错误时停止。单行大小沿用 Go `bufio.Scanner` 的默认上限。

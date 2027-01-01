@@ -1,6 +1,30 @@
-# sf · 项目布局、应用与模块模板
+# sf · 按项目约定扩展应用
 
-`sf new` 创建项目布局，`sf add app` 添加独立运行的应用，`sf add module` 添加应用内部的模块。API、Web、Worker 都是应用模板。团队可以直接在仓库里添加新模板。
+`sf` 让开发者和 AI 按项目现有框架新增模块。框架提供运行时和接口，项目模板提供新增实例的标准写法与测试入口。构建、类型检查、测试和协议兼容性检查沿用项目工具。
+
+## 在已有项目中新增模块
+
+先找应用已经提供的扩展入口，核对同类实现如何注册、谁负责生命周期、哪些行为需要测试。以 Wiki 的 Actor 为例，在仓库根目录安装命令后进入项目预览。
+
+```sh
+go install ./cmd/sf
+cd examples/wiki
+sf template list --kind module --lang go
+sf add module actor apps/api/internal/domain --lang go --name revision_log --add-missing --dry-run
+```
+
+Wiki 中的 `actor` 使用项目的 Proto.Actor 运行时。去掉 `--dry-run` 可创建命令类型、写入者注册函数和契约测试入口。业务字段和实际处理器由应用定义。接入步骤见 [Wiki Actor](examples/wiki/README.md#新增-actor-写入者)。
+
+| 扩展入口 | 模板负责 | 产品验证 |
+| --- | --- | --- |
+| Wiki [Actor 写入者](examples/wiki/apps/api/internal/workers/writer.go) | 命令、注册、回执与取消测试入口 | [发布审计](examples/wiki/apps/api/tests/integration/workspace_test.go)失败时回滚发布 |
+| Wiki [资源用例](examples/wiki/README.md#新增资源用例) | 仓储接口、事务与参数保护 | [阅读清单](examples/wiki/apps/api/tests/integration/reading_list_test.go)验证权限、进度和并发修改 |
+| Wiki [来源连接器](examples/wiki/README.md#新增来源连接器) | `Connector` 实现和遍历取消测试 | 来源的授权范围和完整性由各连接器验证 |
+| Wiki [文件解析器](examples/wiki/README.md#新增文件解析器) | `Parser` 入口和取消测试，注册表同步上传选项 | 日志按原始行号检索，替换文件后仍可打开历史引用 |
+| Wiki [提示区块](examples/wiki/README.md#新增提示区块) | YAML 定义经 `task catalog` 生成编辑器配置和 Go 快照规则 | 警告区块在完整保存和重新打开后保留类型与内容 |
+| Todo [创建事件订阅](examples/todo/README.md#复用事件订阅方式) | 订阅入口和共享测试 | 按序处理、消息副本和停机 |
+
+在仓库根运行 `task check:patterns`，用 Go、Task、Atlas 和 sqlc 在临时副本中验证新增实例和真实应用行为。参见[模板选择和演进](docs/development-workflow-plan.md#从现有实现提取范式)。
 
 ## 快速体验
 
@@ -16,13 +40,14 @@ sf add app worker apps/reports --lang python --purpose "消费订单事件并汇
 sf add lib libs/pricing --purpose "订单与报表共用的计价规则"
 sf add module fsm apps/orders/internal/state --lang go
 sf add module pipeline apps/reports/batches --lang python
+task --dir apps/orders check
 ```
 
 以 `sf add app api apps/orders --lang go` 为例，`api` 选择模板，`apps/orders` 指定输出目录，`go` 选择语言实现。也可以写成 `sf add app apps/orders --template api --lang go`。查看可用模板用 `sf template list --kind app`。
 
 ## 项目布局
 
-`sf new` 创建[默认目录](templates/layout/)和项目 README。具体组件由 `sf add` 按需添加。
+`sf new` 创建[默认目录](templates/layout/)、项目 README 和[开发指引](templates/layout/AGENTS.md)。`sf add app` 添加独立应用，`sf add module` 添加内部模块。内置 Go、Python 和 TypeScript 应用都可以在组件目录执行 `task check`。
 
 | 目录 | 放什么 |
 | --- | --- |
@@ -78,7 +103,7 @@ sf add module subscriber apps/inventory/internal/receipts --lang go
 | 项目 | 运行组件 | 项目模板 |
 | --- | --- | --- |
 | [Todo](examples/todo/) | [API](examples/todo/apps/api/)和[网页](examples/todo/apps/web/) | [任务创建事件订阅](examples/todo/templates/languages/go/modules/created-subscriber/) |
-| [Wiki](examples/wiki/) | [API](examples/wiki/apps/api/)、[网页](examples/wiki/apps/web/)和可选的[图文向量服务](examples/wiki/apps/embedding/) | [来源连接器](examples/wiki/templates/languages/go/modules/connector/) |
+| [Wiki](examples/wiki/) | [API](examples/wiki/apps/api/)、[网页](examples/wiki/apps/web/)和可选的[图文向量服务](examples/wiki/apps/embedding/) | [资源用例](examples/wiki/templates/languages/go/modules/resource/)和[来源连接器](examples/wiki/templates/languages/go/modules/connector/) |
 
 进入任一项目运行 `task dev`，也可以在两个终端分别运行 `task dev:api` 和 `task dev:web`。各项目独立管理依赖、契约、任务和迁移历史。日常构建直接使用仓库中的绑定，修改接口或 SQL 时再调用相应工具。
 

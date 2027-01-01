@@ -1,0 +1,6 @@
+# Existing persisted Yjs kind and Markdown output.
+kind: 提示
+words: [提示框, callout, quote]
+hint: 突出一段重要说明
+tone: info
+shortcuts: [">"]

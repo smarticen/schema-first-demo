@@ -40,6 +40,7 @@ export type EditorDialog =
 export type WorkspaceDialog =
   | EditorDialog
   | { kind: "管理文档"; item: LibraryItem }
+  | { kind: "加入阅读清单" }
   | { kind: "新建空间" }
   | { kind: "修改密码" };
 

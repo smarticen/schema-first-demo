@@ -63,6 +63,13 @@ type WikiServiceMethodPolicy struct {
 
 // WikiServicePolicies maps Kratos operation names to their declared policies.
 var WikiServicePolicies = map[string]WikiServiceMethodPolicy{
+	// A reader can manage personal lists, without permission to edit the wiki.
+	WikiService_CreateReadingList_FullMethodName:     {Permissions: []string{"wiki:read"}, ScopeField: "space_id"},
+	WikiService_GetReadingList_FullMethodName:        {Permissions: []string{"wiki:read"}, ScopeField: "space_id"},
+	WikiService_ListReadingLists_FullMethodName:      {Permissions: []string{"wiki:read"}, ScopeField: "space_id"},
+	WikiService_UpdateReadingList_FullMethodName:     {Permissions: []string{"wiki:read"}, ScopeField: "space_id"},
+	WikiService_DeleteReadingList_FullMethodName:     {Permissions: []string{"wiki:read"}, ScopeField: "space_id"},
+	WikiService_ChangeReadingListPage_FullMethodName: {Permissions: []string{"wiki:read"}, ScopeField: "space_id"},
 	"/wiki.v1.WikiService/CreateWikiPage": {
 		Public:      false,
 		Permissions: []string{"wiki:publish"},

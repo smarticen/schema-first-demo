@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts",
     "build": "vite build",
     "dev": "vite"
   },
@@ -30,6 +31,7 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.4.0",
     "tailwindcss": "4.3.5",
+    "tsx": "4.23.16",
     "typescript": "7.1.2",
     "vite": "8.4.6",
     "vite-plugin-checker": "1.2.0"

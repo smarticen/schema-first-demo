@@ -1,0 +1,27 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestHealth(t *testing.T) {
+	handler := routes()
+	for _, tc := range []struct {
+		method, path string
+		want         int
+	}{
+		{"GET", "/healthz", http.StatusNoContent},
+		{"POST", "/healthz", http.StatusMethodNotAllowed},
+		{"GET", "/missing", http.StatusNotFound},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			reply := httptest.NewRecorder()
+			handler.ServeHTTP(reply, httptest.NewRequest(tc.method, tc.path, nil))
+			if reply.Code != tc.want {
+				t.Errorf("got %d, want %d", reply.Code, tc.want)
+			}
+		})
+	}
+}

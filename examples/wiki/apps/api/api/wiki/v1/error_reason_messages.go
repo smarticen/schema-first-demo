@@ -18,3 +18,23 @@ func DefaultErrorWikiPageInvalidArgument() *errors.Error {
 func DefaultErrorWikiPageVersionConflict() *errors.Error {
 	return ErrorWikiPageVersionConflict("%s", "wiki page version conflict").WithMetadata(map[string]string{"i18n_key": "err.wiki_page.version_conflict", "retryable": "true"})
 }
+
+func DefaultErrorReadingListNotFound() *errors.Error {
+	return ErrorReadingListNotFound("%s", "reading list not found").WithMetadata(map[string]string{"i18n_key": "err.reading_list.not_found"})
+}
+
+func DefaultErrorReadingListInvalidArgument() *errors.Error {
+	return ErrorReadingListInvalidArgument("%s", "invalid reading list argument").WithMetadata(map[string]string{"i18n_key": "err.reading_list.invalid_argument"})
+}
+
+func DefaultErrorReadingListVersionConflict() *errors.Error {
+	return ErrorReadingListVersionConflict("%s", "reading list version conflict").WithMetadata(map[string]string{"i18n_key": "err.reading_list.version_conflict"})
+}
+
+func DefaultErrorReadingListDuplicateTitle() *errors.Error {
+	return ErrorReadingListDuplicateTitle("%s", "duplicate reading list title").WithMetadata(map[string]string{"i18n_key": "err.reading_list.duplicate_title"})
+}
+
+func DefaultErrorReadingListPageUnavailable() *errors.Error {
+	return ErrorReadingListPageUnavailable("%s", "reading list page unavailable").WithMetadata(map[string]string{"i18n_key": "err.reading_list.page_unavailable"})
+}

@@ -29,6 +29,7 @@ func wireApp(confServer *conf.Server, confData *conf.Data, logger *slog.Logger, 
 	if err != nil {
 		return nil, nil, err
 	}
+	readerLists := data.NewReaderLists(dataData)
 	spaceRepo := data.NewSpaceRepo(dataData)
 	spaceUsecase := domain.NewSpaceUsecase(spaceRepo)
 	metaSchemaRepo := data.NewMetaSchemaRepo(dataData)
@@ -39,6 +40,7 @@ func wireApp(confServer *conf.Server, confData *conf.Data, logger *slog.Logger, 
 	wikiPageUsecase := domain.NewWikiPageUsecase(wikiPageRepo)
 	dependencies := domain.Dependencies{
 		Statements:     dataData,
+		ReaderLists:    readerLists,
 		Space:          spaceUsecase,
 		SpaceRepo:      spaceRepo,
 		MetaSchema:     metaSchemaUsecase,

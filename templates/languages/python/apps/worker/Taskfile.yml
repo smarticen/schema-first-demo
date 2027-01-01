@@ -1,0 +1,7 @@
+version: "3"
+
+tasks:
+  check:
+    desc: 运行 Worker 和模块的 unittest 测试
+    cmds:
+      - python -B -m unittest -v

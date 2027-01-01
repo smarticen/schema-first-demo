@@ -10,11 +10,40 @@ import "google/protobuf/empty.proto";
 import "google/protobuf/field_mask.proto";
 import "google/protobuf/timestamp.proto";
 import "metaschema/v1/facts.proto";
+import "wiki/v1/reading_list.proto";
 
 option go_package = "example.com/wiki/api/wiki/v1;wikiv1";
 
 // WikiService serves compiled, strongly typed wiki pages and page-reference graphs.
 service WikiService {
+  // Reading lists are personal, even in shared spaces.
+  rpc CreateReadingList(CreateReadingListRequest) returns (ReadingList) {
+    option (google.api.http) = {
+      post: "/v1/spaces/{space_id}/reading-lists"
+      body: "*"
+    };
+  }
+  rpc GetReadingList(GetReadingListRequest) returns (ReadingList) {
+    option (google.api.http) = {get: "/v1/spaces/{space_id}/reading-lists/{id}"};
+  }
+  rpc ListReadingLists(ListReadingListsRequest) returns (ListReadingListsResponse) {
+    option (google.api.http) = {get: "/v1/spaces/{space_id}/reading-lists"};
+  }
+  rpc UpdateReadingList(UpdateReadingListRequest) returns (ReadingList) {
+    option (google.api.http) = {
+      patch: "/v1/spaces/{space_id}/reading-lists/{id}"
+      body: "*"
+    };
+  }
+  rpc DeleteReadingList(DeleteReadingListRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {delete: "/v1/spaces/{space_id}/reading-lists/{id}"};
+  }
+  rpc ChangeReadingListPage(ChangeReadingListPageRequest) returns (ReadingList) {
+    option (google.api.http) = {
+      post: "/v1/spaces/{space_id}/reading-lists/{id}/pages/{page_id}"
+      body: "*"
+    };
+  }
   // CreateWikiPage inserts a compiled wiki page snapshot inside a space.
   rpc CreateWikiPage(CreateWikiPageRequest) returns (WikiPage) {
     option (google.api.http) = {

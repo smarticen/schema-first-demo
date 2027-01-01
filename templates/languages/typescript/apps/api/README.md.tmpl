@@ -18,3 +18,5 @@
 ## 本地开发
 
 将 [handle](src/handler.ts) 接到项目的 Fetch 兼容运行时。`GET /healthz` 返回 204。运行 `tsc -p .` 检查类型。
+
+本地验证使用 PATH 中的 `tsc` 和 Node.js 22.18+ 或 24。在本目录执行 `task check`，或在类型检查后运行 `node --experimental-strip-types --test "test/*.test.mjs"`。新增路由时补充[请求测试](test/handler.test.mjs)。

@@ -21,6 +21,7 @@ type Querier interface {
 	AddChange(ctx context.Context, arg AddChangeParams) error
 	AddInvitedMember(ctx context.Context, arg AddInvitedMemberParams) (sql.Result, error)
 	AddIssue(ctx context.Context, arg AddIssueParams) error
+	AddReadingListPage(ctx context.Context, arg AddReadingListPageParams) (int64, error)
 	AddSpaceOwner(ctx context.Context, arg AddSpaceOwnerParams) error
 	AgentTokens(ctx context.Context, spaceID string) ([]AgentTokensRow, error)
 	AppendMutationIfAbsent(ctx context.Context, arg AppendMutationIfAbsentParams) error
@@ -61,6 +62,7 @@ type Querier interface {
 	CreateInvitation(ctx context.Context, arg CreateInvitationParams) error
 	CreateMetaSchema(ctx context.Context, arg CreateMetaSchemaParams) error
 	CreatePersonalSpace(ctx context.Context, arg CreatePersonalSpaceParams) error
+	CreateReadingList(ctx context.Context, arg CreateReadingListParams) (ReadingList, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
 	CreateSource(ctx context.Context, arg CreateSourceParams) error
 	CreateSpace(ctx context.Context, arg CreateSpaceParams) error
@@ -70,6 +72,7 @@ type Querier interface {
 	DecideCase(ctx context.Context, arg DecideCaseParams) (string, error)
 	DeleteIssues(ctx context.Context, arg DeleteIssuesParams) error
 	DeleteLibraryItem(ctx context.Context, arg DeleteLibraryItemParams) error
+	DeleteReadingList(ctx context.Context, arg DeleteReadingListParams) (int64, error)
 	DeliveryChanges(ctx context.Context, spaceID string) ([]DeliveryChangesRow, error)
 	DemoteOwner(ctx context.Context, arg DemoteOwnerParams) (sql.Result, error)
 	DirectoryBoundary(ctx context.Context, arg DirectoryBoundaryParams) (string, error)
@@ -101,6 +104,7 @@ type Querier interface {
 	GetMetaSchemaByID(ctx context.Context, id string) (GetMetaSchemaByIDRow, error)
 	GetPageSpace(ctx context.Context, id string) (string, error)
 	GetPublication(ctx context.Context, sourceID string) (GetPublicationRow, error)
+	GetReadingList(ctx context.Context, arg GetReadingListParams) (ReadingList, error)
 	GetRunSpace(ctx context.Context, id string) (string, error)
 	GetSchemaSpace(ctx context.Context, id string) (string, error)
 	GetSessionAccount(ctx context.Context, digest string) (GetSessionAccountRow, error)
@@ -144,6 +148,7 @@ type Querier interface {
 	ListLibraryItems(ctx context.Context, arg ListLibraryItemsParams) ([]ListLibraryItemsRow, error)
 	ListPagesUsingSchema(ctx context.Context, schemaID string) ([]string, error)
 	ListPresence(ctx context.Context, itemID string) ([]ListPresenceRow, error)
+	ListReadingLists(ctx context.Context, arg ListReadingListsParams) ([]ReadingList, error)
 	ListRefreshRuns(ctx context.Context, arg ListRefreshRunsParams) ([]RefreshRun, error)
 	ListSpaceRoster(ctx context.Context, arg ListSpaceRosterParams) ([]ListSpaceRosterRow, error)
 	Listing(ctx context.Context, arg ListingParams) ([]ListingRow, error)
@@ -201,6 +206,7 @@ type Querier interface {
 	PublishedReferences(ctx context.Context, spaceID string) ([]PublishedReferencesRow, error)
 	RawObservation(ctx context.Context, arg RawObservationParams) (RawObservationRow, error)
 	ReadEvidence(ctx context.Context, arg ReadEvidenceParams) ([]ReadEvidenceRow, error)
+	ReadingListPages(ctx context.Context, arg ReadingListPagesParams) ([]ReadingListPagesRow, error)
 	RecordAuditEvent(ctx context.Context, arg RecordAuditEventParams) error
 	RecordRefreshFailure(ctx context.Context, arg RecordRefreshFailureParams) error
 	RecordStatements(ctx context.Context, arg RecordStatementsParams) error
@@ -220,6 +226,7 @@ type Querier interface {
 	RemoveIssuePage(ctx context.Context, arg RemoveIssuePageParams) error
 	RemoveMember(ctx context.Context, arg RemoveMemberParams) (sql.Result, error)
 	RemoveParentIssues(ctx context.Context, parentID string) error
+	RemoveReadingListPage(ctx context.Context, arg RemoveReadingListPageParams) (int64, error)
 	RemoveReviews(ctx context.Context, arg RemoveReviewsParams) error
 	RenameTopic(ctx context.Context, arg RenameTopicParams) error
 	ResetVerifier(ctx context.Context, arg ResetVerifierParams) error
@@ -257,6 +264,7 @@ type Querier interface {
 	ServingTopics(ctx context.Context, spaceID string) ([]ServingTopicsRow, error)
 	SessionGrant(ctx context.Context, arg SessionGrantParams) (string, error)
 	SetMemberRole(ctx context.Context, arg SetMemberRoleParams) (sql.Result, error)
+	SetReadingListPageRead(ctx context.Context, arg SetReadingListPageReadParams) (int64, error)
 	SetRunPhase(ctx context.Context, arg SetRunPhaseParams) (int64, error)
 	SetSourceMetadata(ctx context.Context, arg SetSourceMetadataParams) error
 	SetSourceProgress(ctx context.Context, arg SetSourceProgressParams) (int64, error)
@@ -282,6 +290,7 @@ type Querier interface {
 	UnindexedCurrent(ctx context.Context, spaceID string) ([]string, error)
 	UpdateLibraryItem(ctx context.Context, arg UpdateLibraryItemParams) error
 	UpdateMetaSchema(ctx context.Context, arg UpdateMetaSchemaParams) (int64, error)
+	UpdateReadingList(ctx context.Context, arg UpdateReadingListParams) (ReadingList, error)
 	UpdateSource(ctx context.Context, arg UpdateSourceParams) (int64, error)
 	UpdateSpace(ctx context.Context, arg UpdateSpaceParams) (int64, error)
 	UpdateWikiPage(ctx context.Context, arg UpdateWikiPageParams) (int64, error)

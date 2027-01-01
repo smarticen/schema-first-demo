@@ -25,6 +25,7 @@
 | [蓝图](contracts/api/metaschema/v1/metaschema.proto)与[刷新](contracts/api/refresh/v1/refresh.proto) | 保存目标结构、冻结输入、调度编译 | [流水线](apps/api/internal/biz/pipeline.go)合并同一空间的刷新请求 |
 | [发布](apps/api/internal/biz/publication.go)和[审计](apps/api/internal/biz/architecture.go) | 将候选页面变成可见版本 | 进程内的单写者在提交前确认审计，失败时整批回滚 |
 | [页面](contracts/api/wiki/v1/wiki.proto)与[检索](contracts/api/retrieval/v1/retrieval.proto) | 返回可见内容、证据与原稿 | [检索实现](docs/retrieval.md)遵循实时授权和来源状态 |
+| [阅读清单](contracts/api/wiki/v1/reading_list.proto) | 在空间内收集页面和记录进度 | [清单用例](apps/api/internal/biz/reading_list.go)从会话确定成员，按当前发布结果返回标题和链接 |
 | [协作编辑](docs/collaboration.md) | 共享编辑房间与持久化 | [实时服务](apps/api/internal/realtime/)通过 `/live/` 使用 WebSocket |
 
 [应用业务](apps/api/internal/biz/)决定谁可以做什么、何时写入。[领域模块](apps/api/internal/domain/)提供状态转移、读写接口、后台任务和事务边界。[服务适配](apps/api/internal/service/)与[数据访问](apps/api/internal/data/)分别转换外部请求和存储结果。浏览器的[页面组件](apps/web/client/pages/)和[工作区](apps/web/src/app/KnowledgeBase.tsx)随应用维护。
@@ -35,13 +36,78 @@
 
 | 修改 | 应用目录命令 | 更新范围 |
 | --- | --- | --- |
-| 协议或配置 | `task api` | [Buf 计划](buf.gen.yaml)生成 Go 与前端绑定、OpenAPI |
-| SQL | `task sql` | [sqlc](apps/api/sqlc.yaml)产生查询方法，[本地工具](apps/api/tools/queries/)将 PostgreSQL 语句接到相同的查询接口 |
-| [Wiki 规则和起始内容](apps/api/schema/wiki/) | `task catalog` | [应用模板](apps/api/tools/catalog/templates/)更新 [Go 规则](apps/api/internal/wikirules/)、[网页取值表](apps/web/client/wiki/)和 [Agent 参考](docs/agent/) |
+| 协议或配置 | `task check:proto`、`task api` | 先与 HEAD 比较兼容性，可用 `BASE=origin/main` 指定基线。[Buf 计划](buf.gen.yaml)生成 Go 与前端绑定、OpenAPI |
+| SQL | `task check:sql`、`task sql` | Atlas 回放 SQLite 迁移并核对 PostgreSQL 校验和。[sqlc](apps/api/sqlc.yaml)编译并生成查询方法，[本地工具](apps/api/tools/queries/)将 PostgreSQL 语句接到相同的查询接口 |
+| [Wiki 规则、提示区块和起始内容](apps/api/schema/wiki/)、[解析器注册表](apps/api/internal/ingest/ingest.go) | `task catalog` | [应用模板](apps/api/tools/catalog/templates/)更新 [Go 规则](apps/api/internal/wikirules/)、[网页取值表](apps/web/client/wiki/)和 [Agent 参考](docs/agent/) |
 | Go 依赖注入 | `task wire` | [启动接线](apps/api/internal/bootstrap/) |
-| 日常业务与页面 | `task check:go`、`task check:web`、`npm --prefix apps/web test` | 直接使用仓库里的源码 |
+| 日常业务与页面 | `task check` | 依次运行 `check:go`、`check:web` 和 `test:web`，使用已有绑定 |
 
 `task generate:code` 依次运行前三项。更新时提交输入和对应生成文件。服务端策略、消息、页面、查询到业务对象的转换都由应用维护。全量检查用 `task verify`，浏览器测试用 `task test:browser`。
+
+### 体验阅读清单
+
+运行 `task dev` 后注册账号，打开「自然观察手册」的「天空观察 → 月相记录方法」。点右上角「加入阅读清单」，输入「周末阅读」并创建。再从侧栏进入「阅读清单」，添加「辨认云的形态」，勾选第一篇并刷新浏览器。应当保留「已读 1 / 2」，筛选「未读」只剩第二篇。删除清单不会删除知识页。
+
+每名空间成员都能管理自己的清单。清单跨设备保存在服务端。同一篇文章可以在两份清单中分别标记进度。删除其中一份清单，另一份清单和浏览器中的星标收藏都应保留。成员被移出空间后，所属清单和进度随成员记录删除。详见[交互约定](docs/interaction.md)。
+
+```sh
+task check:resources
+task test:browser -- reading-lists
+```
+
+### 新增 Actor 写入者
+
+Wiki 的 [actor 模板](templates/languages/go/modules/actor/) 用于进程内串行写入且调用方必须等待结果的场景。现有发布审计使用这一约定。[框架](apps/api/internal/workers/writer.go)管理队列、取消、回执和停机。[应用](apps/api/internal/biz/architecture.go)提供写入函数，决定写入失败是否中止事务。
+
+在 Wiki 根目录运行以下命令。`revision_log` 是预览用名称。实际接入时替换成业务名称并去掉 `--dry-run`。
+
+```sh
+sf template list --kind module --lang go
+sf add module actor apps/api/internal/domain --lang go --name revision_log --add-missing --dry-run
+```
+
+| 文件 | 框架约定 | 发布审计实例 |
+| --- | --- | --- |
+| `*_command.go` | 定义一次写入需要的字段。发送方持有命令，返回前保持内容不变 | [AuditCommand](apps/api/internal/domain/audit_command.go) |
+| `*_actor.go` | 注册到调用方传入的 `workers.Runtime`，返回有类型的发送函数 | [RegisterAuditWriter](apps/api/internal/domain/audit_actor.go) |
+| `*_actor_test.go` | 调用[共享行为测试](apps/api/internal/domain/actor_contract_test.go)，检查取消、事务上下文、回执、错误和停机 | [TestAuditActor](apps/api/internal/domain/audit_actor_test.go) |
+
+在 `Workspace.RegisterWorkers` 中先注册写入者，再注册依赖它的生产者。运行时逆序停机，先排空生产者。默认每个 Actor 同时处理一条命令，另有 64 个等待位置。队列满时等待或响应取消。处理器返回前释放对事务和命令的引用，失败消息不会自动重放。监督策略沿用审计的 60 秒内最多重启 5 次。
+
+```sh
+task check:go -- ./internal/domain ./internal/workers -run 'Actor|Worker' -count=1
+task check:go -- ./tests/integration -run TestAuditFailureRollsBackPublication -count=1
+```
+
+新增写入者还要用实际调用方测试业务失败的后果。已有的[发布测试](apps/api/tests/integration/workspace_test.go)会使审计写入失败，并检查没有发布半成品。仓库根的 `task check:patterns` 只在临时副本添加 `revision_log`，正式应用没有注册该实例。
+
+### 新增资源用例
+
+先从用户操作确定要保护的行为。[阅读清单](apps/api/internal/biz/reading_list.go)复用已有的成员鉴权与版本检查，自己维护页面顺序、进度和可见性。阅读进度只属于当前清单，重复加入时保留已读状态和原顺序。移出后再加入时从未读开始，排在末尾。
+
+UUID 主键的资源可以使用 [resource 模板](templates/languages/go/modules/resource/)。它提供用例、仓储接口和[参数保护测试](apps/api/internal/domain/resource_contract_test.go)入口。业务提供包含 `ID uuid.UUID` 的模型、`Err…InvalidArgument` 和仓储实现。下面的名字来自[临时测试输入](apps/api/tests/testdata/saved_filter/)。
+
+```sh
+sf add module resource apps/api/internal/domain --lang go --name saved_filter --add-missing --dry-run
+```
+
+Wiki 的[个人清单仓储](apps/api/internal/data/reading_list_records.go)按成员和空间隔离，并检查版本。已有代码可以独立修改，由[仓储测试](apps/api/internal/data/reading_list_records_test.go)、[接口测试](apps/api/tests/integration/reading_list_test.go)和[浏览器用例](apps/web/e2e/reading-lists.spec.ts)保护功能。改变共享导航、权限或检索时运行完整的 `task test:browser`。
+
+### 从用例接到页面
+
+1. 按[数据库说明](#数据库与运行)追加迁移。在[SQLite](apps/api/schema/sql/sqlite/migrations/002_reading_lists.sql)和[PostgreSQL](apps/api/schema/sql/postgres/migrations/002_reading_lists.sql)核对键和删除语义。清单的[页面关系查询](apps/api/schema/sql/queries/shared_reading_list_pages.sql)与清单列表查询分开。先运行 `task check:sql` 和 `task sql`。
+2. 在[请求消息](contracts/api/wiki/v1/reading_list.proto)与[现有服务](contracts/api/wiki/v1/wiki.proto)定义契约，更新错误、[规则](apps/api/schema/wiki/rules.yaml)与[客户端错误映射](apps/web/client/resourceErrors.ts)。运行 `task check:proto`、`task api`、`task catalog`。
+3. 在[事务](apps/api/internal/biz/reading_list.go)内复核会话成员权限，用 [MemberScope](apps/api/internal/domain/member_scope.go) 绑定空间、成员和版本。组装[专有仓储](apps/api/internal/data/reading_list.go)和[服务适配](apps/api/internal/service/reading_list.go)，接入依赖后执行 `task wire`。新建清单与首篇文章一起提交，页面不可见时整体回滚。
+4. 明确[服务端策略](apps/api/api/wiki/v1/wiki_policy.go)、[结果交付检查](apps/api/internal/domain/application.go)、[Connect 路由](apps/api/internal/server/connect.go)和[浏览器权限](apps/web/client/sdk.ts)。在[工作区](apps/web/src/app/KnowledgeBase.tsx)挂载[阅读清单](apps/web/src/features/ReadingLists.tsx)，沿用目录搜索、账号核对和过期响应保护。
+5. 执行 `task check:resources`，再用 `task test:browser -- reading-lists` 验证页面。新资源替换浏览器用例名。[接口测试](apps/api/tests/integration/reading_list_test.go)覆盖并发、撤权和来源撤回。[expectStableAfterReply](apps/web/e2e/workspaceSteps.ts)在服务端提交后暂缓响应，先执行另一标签页的删除或切换空间，再在放行响应前后运行同一个断言。
+
+### 自动发现接入遗漏
+
+`task check:resources` 依次检查迁移、协议兼容性、服务和客户端接入、网页类型及测试。可用 `BASE=origin/main` 指定协议基线。只排查接线时运行 `task check:bindings`，该步骤也在 `task verify` 中执行。
+
+- [后端测试](apps/api/internal/server/bindings_test.go)从公开的服务描述出发，逐个核对 gRPC、Connect、HTTP 注解路由、请求验证、操作映射和策略。
+- [跨端检查](apps/web/test/resources.ts)用 Buf 读取当前协议，将每条 RPC 的路径和输入输出类型与 Go 通过的子测试、浏览器 SDK 和策略对照。漏注册整项服务、跳过所选测试或客户端仍缺方法都会报错。
+- [网页测试](apps/web/test/rpc-bindings.test.ts)把清单入口、查询方法与本空间读者权限一起核对。业务权限、页面入口和验收场景需要资源作者明确。接入其他资源时，在 `check:bindings` 的 Go 测试筛选和跨端检查的 `required` 中加入必跑测试，并增加相应页面断言。
 
 ### 新增来源连接器
 
@@ -52,6 +118,40 @@ sf add module connector apps/api/internal/connector --lang go --name handbook --
 ```
 
 新建连接器实现 `Connector.Walk`，默认返回 `ErrIncomplete`。按生成的模块说明实现分页读取，更新来源规则，并在 `client.connector` 中接入。脚手架仅用于创建模块。
+
+### 新增文件解析器
+
+同一来源可能包含多种文件。已有连接器能拿到字节，只缺格式支持时，在 [ingest](apps/api/internal/ingest/ingest.go) 添加解析器。示例命令都在 Wiki 根目录执行，先预览，确定名称后去掉 `--dry-run`。
+
+```sh
+sf add module parser apps/api/internal/ingest --lang go --name records --add-missing --dry-run
+```
+
+1. [模板](templates/languages/go/modules/parser/)创建符合 `Parser` 签名的处理函数和取消测试。输入由调用方持有。检查取消，设置 MIME，用 `d.add` 记录可稳定回查的原文位置。未实现或无法完整解析时返回错误。
+2. 在 `ingest.formats` 注册扩展名。仅当内容完全由文件本身决定时设置 `selfContained`。运行 `task catalog` 同步网页上传选项。外部来源也按同一注册表识别文件，仍受各自的授权和抓取范围限制。
+3. 用真实文件验证上传、检索和历史引用。参考[日志解析器](apps/api/internal/ingest/event_log.go)和[替换测试](apps/api/tests/integration/event_log_test.go)。改变既有格式解析结果时还应评估 `ingest.Revision` 和存量文件重处理。
+
+在文档库上传 UTF-8 的 `.log`、`.jsonl` 或 `.ndjson`。文件上限 12 MiB，最多 10,000 条非空记录。空行不创建记录，原文位置仍按文件行号计算。后两种格式每个非空行须为一个合法的 JSON 值。错误会指出行号并中止替换。
+
+### 新增提示区块
+
+沿用现有文本编辑、撤销和协作行为，只增加提示含义时，用[区块模板](templates/languages/yaml/modules/callout/)。表格、待办等需要独立数据结构或交互的区块仍有各自的实现。
+
+```sh
+sf template list --kind module --lang yaml
+sf add module callout apps/api/schema/wiki/callouts --lang yaml --name notice --purpose "标明适用范围" --add-missing --dry-run
+```
+
+参照[提示](apps/api/schema/wiki/callouts/hint.yaml)和[警告](apps/api/schema/wiki/callouts/warning.yaml)填写名称、搜索别名、菜单说明、样式和快捷键。`kind` 写入 Yjs 文档，发布后须保持兼容。运行 `task catalog` 校验定义并生成编辑器选项和服务端快照格式。原有 `>` 加空格仍生成提示。输入 `/警告`、`/warning` 或 `!!` 加空格创建警告，完整保存后引用中也能看到警告标记。
+
+两类扩展的验证入口如下。
+
+```sh
+task catalog
+task check
+go -C apps/api test ./tools/catalog ./tests/integration -run 'Test(Callout|EventLog)'
+task test:browser -- --grep 扩展验证
+```
 
 ## 数据库与运行
 

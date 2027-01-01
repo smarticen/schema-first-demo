@@ -12,7 +12,7 @@ import { spaceGraph } from "@client/wiki/v1/wiki-WikiService_connectquery";
 import { message, type WorkspaceProps } from "../app/workspace";
 import { pollingRead, visibleData } from "../data/queryAccess";
 import { graphHighlights, graphRequest, graphView } from "../data/graph";
-import { useDelayed } from "../app/QuickFind";
+import { useDelayed } from "../data/useDirectorySearch";
 import {
   type SimulationNodeDatum,
   forceSimulation,

@@ -14,16 +14,33 @@ tasks:
     cmds:
       - go install ./cmd/sf
 
-  verify:
-    desc: 检查和测试脚手架
+  check:
+    desc: 检查脚手架并在临时 Go 项目中运行模板测试
     cmds:
       - go vet ./...
       - go test ./...
+
+  check:starters:
+    desc: 在新项目中逐个运行 Go、Python 和 TypeScript 应用的 task check
+    cmds:
+      - go test -tags=starters -count=1 -v ./tests
+
+  check:patterns:
+    desc: 在临时副本里核对示例范式并测试新的资源、订阅和连接器
+    cmds:
+      - go test -tags=examples -count=1 -v ./tests
+
+  verify:
+    desc: 检查、测试并构建脚手架
+    cmds:
+      - task: check
       - task: build
 
   verify:all:
     desc: 在各自的 Go 模块内检查脚手架、Todo 和 Wiki
     cmds:
       - task: verify
+      - task: check:starters
+      - task: check:patterns
       - task --dir examples/todo verify
       - task --dir examples/wiki verify

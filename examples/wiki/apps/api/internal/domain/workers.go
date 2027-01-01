@@ -35,23 +35,6 @@ func NewAuditSupervisor[S, M any](kernel workers.ActorKernel[S, M], mailboxCapac
 	return sup, rt
 }
 
-// AuditCommand is used only inside the Wiki process.
-type AuditCommand struct {
-	SpaceID, Actor, Action, TargetID string
-}
-
-// RegisterAuditWriter binds an in-process append to its declared input.
-// The caller decides whether a failed acknowledgement aborts its transaction.
-func RegisterAuditWriter(rt *workers.Runtime, write func(context.Context, *AuditCommand) error) func(context.Context, *AuditCommand) error {
-	send := workers.RegisterWriter(rt, workers.Supervisor(5, 60), 64, write)
-	return func(ctx context.Context, cmd *AuditCommand) error {
-		if cmd == nil {
-			return errors.New("nil audit command")
-		}
-		return send(ctx, cmd)
-	}
-}
-
 // LocalPipeline runs a bounded chain of go-streams worker pools. A single
 // response destination follows the request through every stage. Only references
 // cross the queues. Handlers must release the input before returning.

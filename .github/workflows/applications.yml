@@ -15,6 +15,8 @@ jobs:
         working-directory: examples/${{ matrix.app }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/setup-go@v5
         with:
           go-version-file: examples/${{ matrix.app }}/apps/api/go.mod
@@ -29,7 +31,14 @@ jobs:
           go install github.com/go-task/task/v3/cmd/task@v3.55.0
           go install github.com/bufbuild/buf/cmd/buf@v1.76.0
           go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0
+          curl -fsSL https://release.ariga.io/atlas/atlas-linux-amd64-v1.4.0 -o "$(go env GOPATH)/bin/atlas"
+          chmod +x "$(go env GOPATH)/bin/atlas"
           task tools
+      - name: Check published API compatibility
+        if: github.event_name == 'pull_request'
+        run: task check:proto BASE=${{ github.event.pull_request.base.sha }}
+      - name: Replay project patterns and exercise new instances
+        run: go -C ../.. test -tags=examples -count=1 ./tests -run '^TestPatterns$/^${{ matrix.app }}$'
       - run: task verify
       - name: Check for uncommitted generated files
         run: |
@@ -38,9 +47,7 @@ jobs:
       - name: Exercise concurrent editing and browsers
         if: matrix.app == 'wiki' && github.event_name == 'workflow_dispatch'
         run: |
-          go -C apps/api test -race -timeout 30m ./tests/integration -run TestLiveDocument
-          curl -fsSL https://release.ariga.io/atlas/atlas-linux-amd64-v1.4.0 -o "$(go env GOPATH)/bin/atlas"
-          chmod +x "$(go env GOPATH)/bin/atlas"
+          go -C apps/api test -race -timeout 30m ./tests/integration -run 'TestLiveDocument|TestReadingList'
           cd apps/web
           npx --no-install playwright install --with-deps chromium
           npm run test:browser -- --workers=2 --fully-parallel

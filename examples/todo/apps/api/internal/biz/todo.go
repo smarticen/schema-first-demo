@@ -8,6 +8,7 @@ import (
 	"time"
 
 	todov1 "example.com/todo/api/todo/v1"
+	"example.com/todo/internal/audit"
 	"example.com/todo/internal/domain"
 	"example.com/todo/internal/workers"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -60,15 +61,9 @@ func (app *application) notifyCreated(ctx context.Context, saved *domain.Todo) {
 }
 
 func (app *application) RegisterWorkers(rt *workers.Runtime) {
-	domain.SubscribeTodoCreated(rt, app.events, uint64(0), recordCreated)
+	audit.RegisterOrdered(rt, app.events, recordCreated)
 }
 
-func nextOrdinal(count uint64) uint64 {
-	return count + 1
-}
-
-func recordCreated(ctx context.Context, count uint64, event *todov1.TodoCreatedEvent) uint64 {
-	count = nextOrdinal(count)
+func recordCreated(ctx context.Context, count uint64, event *todov1.TodoCreatedEvent) {
 	slog.InfoContext(ctx, "todo.created", "ordinal", count, "todo_id", event.Id, "created_at", event.CreatedAt.AsTime())
-	return count
 }

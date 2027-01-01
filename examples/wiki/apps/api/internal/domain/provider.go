@@ -21,7 +21,8 @@ var ProviderSet = wire.NewSet(
 // Dependencies contains the services and persistence ports available to the
 // application. Wire builds them before entering the application constructor.
 type Dependencies struct {
-	Statements Statements
+	Statements  Statements
+	ReaderLists ReaderLists
 
 	Space     SpaceActions
 	SpaceRepo SpaceRepo

@@ -2,7 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -66,6 +68,9 @@ func TestDefaultProjectLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, root := range []string{project, exported} {
+		if _, err := os.Stat(filepath.Join(root, "AGENTS.md")); err != nil {
+			t.Errorf("missing development instructions in %s: %v", root, err)
+		}
 		for _, name := range []string{"apps", "packages", "libs", "contracts", "deploy", "tools", "tests", "templates"} {
 			dir := filepath.Join(root, name)
 			if info, err := os.Stat(dir); err != nil || !info.IsDir() {
@@ -75,6 +80,44 @@ func TestDefaultProjectLayout(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(root, "services")); !os.IsNotExist(err) {
 			t.Errorf("unexpected services directory in %s: %v", root, err)
 		}
+	}
+}
+
+// A starter is useful only if its tests exercise the code that sf actually wrote.
+// Keep this independent of Task, the example projects and the surrounding Go workspace.
+func TestGoStarters(t *testing.T) {
+	project := t.TempDir()
+	for _, app := range []string{"api", "worker"} {
+		t.Run(app, func(t *testing.T) {
+			dir := "services/" + app
+			if err := runCLI("add", "app", app, dir, "--lang", "go", "-d", project); err != nil {
+				t.Fatal(err)
+			}
+			if app == "api" {
+				for _, pattern := range []string{"actor", "composition", "effect", "fsm", "pipeline", "transaction"} {
+					if err := runCLI("add", "module", pattern, dir+"/internal/"+pattern, "--lang", "go", "-d", project); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			cmd := exec.Command("go", "test", "-json", "-count=1", "-timeout=30s", "./...")
+			cmd.Dir = filepath.Join(project, dir)
+			cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off", "GOTOOLCHAIN=local")
+			output, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("go test: %v\n%s", err, output)
+			}
+			for line := range bytes.Lines(output) {
+				var event struct{ Action, Package, Test string }
+				if err := json.Unmarshal(line, &event); err != nil {
+					t.Fatal(err)
+				}
+				if event.Action == "pass" && event.Test != "" && strings.Contains(event.Package, "/cmd/") {
+					return
+				}
+			}
+			t.Error("no application entry test passed")
+		})
 	}
 }
 

@@ -11,7 +11,7 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { Link2, MessageSquare, Plus, Undo2, Redo2 } from "lucide-react";
+import { Link2, MessageSquare, Plus, Undo2, Redo2, TriangleAlert } from "lucide-react";
 import BlockTools, { FormatLabel } from "./BlockTools";
 import { capturedInput, composingKey, useTextSelection } from "./capturedInput";
 import {
@@ -29,13 +29,14 @@ import {
   saveLibraryItem,
 } from "@client/wiki/v1/wiki-WikiService_connectquery";
 import type { LibraryItem } from "@client/wiki/v1/wiki_pb";
-import { requireCurrentAccount } from "../data/api";
+import { memberWrite } from "../data/api";
 import type { DraftBuffer } from "../data/drafts";
 import DocumentComments, { type CommentDraft } from "./DocumentComments";
 import DraftRecoveryPanel from "./DraftRecoveryPanel";
 import { useBlockSelection } from "./useBlockSelection";
 import {
   blockClass,
+  calloutOf,
   formats as blockFormats,
   codeIndent,
   editBlocks,
@@ -193,10 +194,10 @@ function Editor({
     if (patch.revision && (!patch.grant || kept.title?.grant !== patch.grant))
       kept.title = undefined;
   });
-  const complete = useMutation(saveCompleteDocument, {
-    networkMode: "always",
-    onMutate: () => requireCurrentAccount(info.principal.id),
-  });
+  const complete = useMutation(
+    saveCompleteDocument,
+    memberWrite(info.principal.id),
+  );
   // Observe current grants without reconnecting and losing unacknowledged edits.
   const principal = useEffectEvent(() => info.principal);
   const { doc, blocks, entries, discussion, tableAt, readTable } =
@@ -577,7 +578,7 @@ function hint(kind: string) {
   if (kind === "代码")
     return "输入代码，Ctrl / ⌘ + Enter 新建段落，Esc 后按 Tab 移出";
   if (kind === "待办") return "待办事项";
-  if (kind === "标题" || kind === "提示") return kind;
+  if (kind === "标题" || calloutOf(kind)) return kind;
   return "输入文字，按 / 选择段落类型";
 }
 
@@ -940,6 +941,12 @@ function TextBlock({
               )}
             </button>
           ))}
+        </div>
+      )}
+      {calloutOf(kind)?.tone === "warning" && (
+        <div className="warning-caption">
+          <TriangleAlert size={15} aria-hidden="true" />
+          {kind}
         </div>
       )}
       <div className="edit-line">

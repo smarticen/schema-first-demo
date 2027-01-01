@@ -159,3 +159,8 @@ error_labels:
   err.wiki_page.not_found: 该页面已移除或暂时无法访问。
   err.wiki_page.invalid_argument: 页面内容不完整，请核对原文和引用。
   err.wiki_page.version_conflict: 该页面已有新修改，请重新加载后再试。
+  err.reading_list.not_found: 找不到这份清单，可能已删除。
+  err.reading_list.invalid_argument: 请检查清单名称和页面。
+  err.reading_list.version_conflict: 清单已更新，请核对最新内容后再试。
+  err.reading_list.duplicate_title: 已有同名清单，请换个名称。
+  err.reading_list.page_unavailable: 这篇页面已移除或暂时无法访问。

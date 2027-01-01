@@ -17,4 +17,6 @@
 
 ## 本地开发
 
+在本目录运行 `task check` 执行 `go vet ./...` 和 `go test ./...`。用 `go test ./cmd/server -run TestHealth -count=1` 单独验证路由、方法和状态码。新端点的测试跟随[路由测试](cmd/server/main_test.go)维护。
+
 运行 `go run ./cmd/server` 启动[HTTP 服务](cmd/server/main.go)。访问 `GET http://127.0.0.1:8080/healthz` 返回 204。

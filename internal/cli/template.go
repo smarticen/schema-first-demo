@@ -15,7 +15,7 @@ import (
 )
 
 func newTemplateCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "template", Short: "Manage layouts, app templates and module templates"}
+	cmd := &cobra.Command{Use: "template", Short: "Find, extract and customize templates"}
 	var dir, filter, listKind string
 	list := &cobra.Command{
 		Use: "list", Short: "List templates by kind, name, language and source", Args: cobra.NoArgs,
@@ -65,7 +65,60 @@ func newTemplateCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.AddCommand(list, init, export)
+	cmd.AddCommand(list, init, export, newExtractCmd())
+	return cmd
+}
+
+func newExtractCmd() *cobra.Command {
+	var dir, from, name string
+	var examples []string
+	var pascal bool
+	cmd := &cobra.Command{
+		Use:   "extract <dir> <file>...",
+		Short: "Extract a reusable template from selected source files and tests",
+		Args:  cobra.MinimumNArgs(2),
+		Example: "  sf template extract templates/languages/go/modules/resource --from internal/domain " +
+			"--name invoice --pascal --example receipt invoice.go invoice_test.go",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dest := filepath.ToSlash(args[0])
+			from = filepath.ToSlash(from)
+			if !scaffold.ValidPath(dest) || (from != "." && !scaffold.ValidPath(from)) {
+				return fmt.Errorf("expected project-relative template and source directories")
+			}
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = root.Close() }()
+			source, err := root.OpenRoot(filepath.FromSlash(from))
+			if err != nil {
+				return err
+			}
+			defer func() { _ = source.Close() }()
+			var paths []string
+			for _, file := range args[1:] {
+				paths = append(paths, filepath.ToSlash(file))
+			}
+			files, err := scaffold.Extract(source, paths, name, pascal, examples...)
+			if err != nil {
+				return err
+			}
+			if err := scaffold.CreateDirectory(root, filepath.FromSlash(dest), files); err != nil {
+				return err
+			}
+			cmd.Printf("[EXTRACT] verified %d files per instance across %d instances\n", len(files), len(examples)+1)
+			for _, file := range files {
+				cmd.Printf("[EXTRACT] created %s\n", filepath.Join(dir, dest, file.Path))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&dir, "dir", "d", ".", "project root")
+	cmd.Flags().StringVar(&from, "from", ".", "source directory relative to the project root")
+	cmd.Flags().StringVar(&name, "name", "", "original literal name in paths and text")
+	_ = cmd.MarkFlagRequired("name")
+	cmd.Flags().StringArrayVar(&examples, "example", nil, "require a matching instance in the source directory (repeatable)")
+	cmd.Flags().BoolVar(&pascal, "pascal", false, "also replace the PascalCase name in text")
 	return cmd
 }
 

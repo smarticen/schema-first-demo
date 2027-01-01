@@ -197,8 +197,8 @@ func newTestData(test testing.TB) *fixture {
 	}
 	test.Cleanup(cleanup)
 	d := domain.Dependencies{
-		Statements: port,
-		SpaceRepo:  data.NewSpaceRepo(port), SourceRepo: data.NewSourceRepo(port),
+		Statements: port, ReaderLists: data.NewReaderLists(port),
+		SpaceRepo: data.NewSpaceRepo(port), SourceRepo: data.NewSourceRepo(port),
 		WikiPageRepo: data.NewWikiPageRepo(port), MetaSchemaRepo: data.NewMetaSchemaRepo(port),
 	}
 	spaces := domain.NewSpaceUsecase(d.SpaceRepo)

@@ -12,7 +12,6 @@ import {
 } from "./draftFields";
 import "../styles/blueprint.css";
 import type { pointOptions } from "../data/attributeValues";
-import { useQuery } from "@connectrpc/connect-query";
 import { Popover } from "radix-ui";
 import { Check, ChevronDown, CopyPlus, GitBranch, Search } from "lucide-react";
 import { browseDirectory } from "@client/wiki/v1/wiki-WikiService_connectquery";
@@ -23,7 +22,7 @@ import type {
   OrderedBranch,
 } from "@client/metaschema/v1/metaschema_pb";
 import type { Moves } from "../data/mergeDefinitions";
-import { useDelayed } from "../app/QuickFind";
+import { useDirectorySearch } from "../data/useDirectorySearch";
 import { activeRead, visibleData, useLookups } from "../data/queryAccess";
 import { useOrderPage } from "./OrderPage";
 import {
@@ -129,26 +128,13 @@ function typeName(props: PickerProps, page: PageListing) {
   return props.types.find((t) => t.id === effectiveType(props, page))?.title;
 }
 function OwnerResults(props: PickerProps) {
-  const [term, setTerm] = useState("");
   const [kind, setKind] = useState("*");
-  const [history, setHistory] = useState<string[]>([]);
-  const query = useDelayed(term.trim());
-  const typing = term.trim() !== query;
-  const cursor = history.at(-1) || "";
   const target = props.targetType || kind;
   const receiving = [...(props.moves?.values() || [])].includes(target);
-  const result = useQuery(
-    browseDirectory,
-    {
-      spaceId: props.space,
-      nodeType: receiving ? "*" : target,
-      query,
-      cursor,
-      limit: 30,
-    },
-    { ...activeRead, enabled: !typing },
-  );
-  const data = visibleData(result, !typing);
+  const search = useDirectorySearch(props.space, {
+    nodeType: receiving ? "*" : target,
+  });
+  const { term, query, data, previous, next, error } = search;
   const rows = (data?.items || []).filter(
     (p) =>
       p.topicId &&
@@ -156,22 +142,13 @@ function OwnerResults(props: PickerProps) {
       !p.archived &&
       (target === "*" || target === effectiveType(props, p)),
   );
-  const next = data?.nextCursor;
   const available = props.types.filter((t) => t.id);
-  const filter = (change: (next: string) => void) => (next: string) => {
-    change(next);
-    setHistory([]);
-  };
   function status() {
-    if (typing || result.isPending) return "查找中…";
-    if (result.isError) return cursor ? "目录可能已更新" : "暂时无法读取页面";
-    if (next || cursor) return "本页没有可选对象";
+    if (search.pending) return "查找中…";
+    if (error) return previous ? "目录可能已更新" : "暂时无法读取页面";
+    if (next || previous) return "本页没有可选对象";
     if (query || kind !== "*") return "没有匹配的对象";
     return "先添加原稿并刷新空间，登记所属对象。";
-  }
-  function retry() {
-    if (cursor) setHistory([]);
-    else void result.refetch();
   }
   return (
     <>
@@ -181,24 +158,27 @@ function OwnerResults(props: PickerProps) {
           className="input"
           aria-label={"搜索" + (props.label || "所属对象")}
           placeholder="按页面名称查找"
-          {...bind(term, filter(setTerm))}
+          {...bind(term, search.change)}
         />
         {!props.targetType &&
           available.length > 1 &&
           select(
             "筛选对象类型",
             kind,
-            filter(setKind),
+            (kind) => {
+              setKind(kind);
+              search.reset();
+            },
             [{ id: "*", title: "全部类型" }, ...available],
             { inline: true },
           )}
       </div>
-      <div className="owner-list" key={cursor}>
+      <div className="owner-list" key={search.page}>
         {rows.map((p) => {
           const caption = ownerCaption(
             p,
             rows,
-            props.identify || !!cursor || !!next,
+            props.identify || !!previous || !!next,
           );
           const assigned =
             p.topicId !== props.id && props.assigned?.has(p.topicId);
@@ -224,24 +204,17 @@ function OwnerResults(props: PickerProps) {
         {!rows.length && (
           <small role="status">
             {status()}
-            {result.isError &&
-              !typing &&
-              ui.plain(cursor ? "从首页重试" : "重试", retry)}
+            {error && ui.plain(previous ? "从首页重试" : "重试", search.retry)}
           </small>
         )}
       </div>
-      {data && (cursor || next) && (
+      {data && (previous || next) && (
         <div className="owner-pagination">
           <small>
-            第 {history.length + 1} 页
+            第 {search.page} 页
             {receiving ? " · 按合并后类型筛选" : " · 共 " + data.total + " 项"}
           </small>
-          <PageTurns
-            previous={
-              cursor ? () => setHistory(history.slice(0, -1)) : undefined
-            }
-            next={next ? () => setHistory([...history, next]) : undefined}
-          />
+          <PageTurns previous={previous} next={next} />
         </div>
       )}
     </>

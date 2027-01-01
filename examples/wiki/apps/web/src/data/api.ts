@@ -70,6 +70,16 @@ export async function requireCurrentAccount(expected: string) {
   }
 }
 
+// A write prepared for one account must not resume under another tab's login.
+export function memberWrite(principal: string) {
+  return {
+    networkMode: "always",
+    retry: false,
+    gcTime: 0,
+    onMutate: () => requireCurrentAccount(principal),
+  } as const;
+}
+
 export function directoryPage(page: PageListing) {
   return { ...page, typeId: page.schemaId || "sources" };
 }

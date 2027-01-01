@@ -1,0 +1,25 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestRun(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, output string
+		wantErr             bool
+	}{
+		{"ordered", " [1, 2] \nfalse", "[1,2]\nfalse\n", false},
+		{"stop on invalid JSON", "1\n{\n3\n", "1\n", true},
+		{"empty input", "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var output strings.Builder
+			err := run(strings.NewReader(tc.input), &output)
+			if (err != nil) != tc.wantErr || output.String() != tc.output {
+				t.Fatalf("got %q, %v, want %q, error=%t", output.String(), err, tc.output, tc.wantErr)
+			}
+		})
+	}
+}

@@ -48,6 +48,9 @@ const EditItem = lazy(async () => ({
 }));
 const Library = lazy(loadLibrary);
 const Graph = lazy(() => import("../features/Graph"));
+const loadLists = () => import("../features/ReadingLists");
+const ReadingLists = lazy(loadLists);
+const SavePage = lazy(async () => ({ default: (await loadLists()).SavePage }));
 
 export function Workspace({ user }: { user: Account }) {
   const { pathname, hash } = useLocation();
@@ -231,6 +234,13 @@ function OpenSpace({
     view,
   };
   function modal(dialog: WorkspaceDialog) {
+    if (dialog.kind === "加入阅读清单") {
+      return page && !page.archived ? (
+        <Suspense fallback={null}>
+          <SavePage {...props} page={page} close={() => open(null)} />
+        </Suspense>
+      ) : null;
+    }
     if (dialog.kind === "管理文档") {
       return (
         <Suspense fallback={null}>
@@ -318,6 +328,7 @@ function OpenSpace({
             fetching={access.fetchingLibrary}
           />
         ),
+        reading: <ReadingLists {...props} />,
         graph: <Graph key={selected} {...props} />,
         ask: <Ask key={id + "/" + selected} {...props} />,
       })}

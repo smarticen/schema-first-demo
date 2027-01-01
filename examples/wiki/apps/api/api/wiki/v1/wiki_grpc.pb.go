@@ -20,25 +20,31 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	WikiService_CreateWikiPage_FullMethodName       = "/wiki.v1.WikiService/CreateWikiPage"
-	WikiService_GetWikiPage_FullMethodName          = "/wiki.v1.WikiService/GetWikiPage"
-	WikiService_ListWikiPages_FullMethodName        = "/wiki.v1.WikiService/ListWikiPages"
-	WikiService_UpdateWikiPage_FullMethodName       = "/wiki.v1.WikiService/UpdateWikiPage"
-	WikiService_DeleteWikiPage_FullMethodName       = "/wiki.v1.WikiService/DeleteWikiPage"
-	WikiService_ReadPublishedPage_FullMethodName    = "/wiki.v1.WikiService/ReadPublishedPage"
-	WikiService_BrowseDirectory_FullMethodName      = "/wiki.v1.WikiService/BrowseDirectory"
-	WikiService_ListLibrary_FullMethodName          = "/wiki.v1.WikiService/ListLibrary"
-	WikiService_SaveLibraryItem_FullMethodName      = "/wiki.v1.WikiService/SaveLibraryItem"
-	WikiService_UploadDocument_FullMethodName       = "/wiki.v1.WikiService/UploadDocument"
-	WikiService_WriteCase_FullMethodName            = "/wiki.v1.WikiService/WriteCase"
-	WikiService_ListCaseReviews_FullMethodName      = "/wiki.v1.WikiService/ListCaseReviews"
-	WikiService_ReviewCase_FullMethodName           = "/wiki.v1.WikiService/ReviewCase"
-	WikiService_DocumentStatus_FullMethodName       = "/wiki.v1.WikiService/DocumentStatus"
-	WikiService_SaveCompleteDocument_FullMethodName = "/wiki.v1.WikiService/SaveCompleteDocument"
-	WikiService_SyncDocument_FullMethodName         = "/wiki.v1.WikiService/SyncDocument"
-	WikiService_SpaceGraph_FullMethodName           = "/wiki.v1.WikiService/SpaceGraph"
-	WikiService_GetPageGraph_FullMethodName         = "/wiki.v1.WikiService/GetPageGraph"
-	WikiService_ReviewEntry_FullMethodName          = "/wiki.v1.WikiService/ReviewEntry"
+	WikiService_CreateReadingList_FullMethodName     = "/wiki.v1.WikiService/CreateReadingList"
+	WikiService_GetReadingList_FullMethodName        = "/wiki.v1.WikiService/GetReadingList"
+	WikiService_ListReadingLists_FullMethodName      = "/wiki.v1.WikiService/ListReadingLists"
+	WikiService_UpdateReadingList_FullMethodName     = "/wiki.v1.WikiService/UpdateReadingList"
+	WikiService_DeleteReadingList_FullMethodName     = "/wiki.v1.WikiService/DeleteReadingList"
+	WikiService_ChangeReadingListPage_FullMethodName = "/wiki.v1.WikiService/ChangeReadingListPage"
+	WikiService_CreateWikiPage_FullMethodName        = "/wiki.v1.WikiService/CreateWikiPage"
+	WikiService_GetWikiPage_FullMethodName           = "/wiki.v1.WikiService/GetWikiPage"
+	WikiService_ListWikiPages_FullMethodName         = "/wiki.v1.WikiService/ListWikiPages"
+	WikiService_UpdateWikiPage_FullMethodName        = "/wiki.v1.WikiService/UpdateWikiPage"
+	WikiService_DeleteWikiPage_FullMethodName        = "/wiki.v1.WikiService/DeleteWikiPage"
+	WikiService_ReadPublishedPage_FullMethodName     = "/wiki.v1.WikiService/ReadPublishedPage"
+	WikiService_BrowseDirectory_FullMethodName       = "/wiki.v1.WikiService/BrowseDirectory"
+	WikiService_ListLibrary_FullMethodName           = "/wiki.v1.WikiService/ListLibrary"
+	WikiService_SaveLibraryItem_FullMethodName       = "/wiki.v1.WikiService/SaveLibraryItem"
+	WikiService_UploadDocument_FullMethodName        = "/wiki.v1.WikiService/UploadDocument"
+	WikiService_WriteCase_FullMethodName             = "/wiki.v1.WikiService/WriteCase"
+	WikiService_ListCaseReviews_FullMethodName       = "/wiki.v1.WikiService/ListCaseReviews"
+	WikiService_ReviewCase_FullMethodName            = "/wiki.v1.WikiService/ReviewCase"
+	WikiService_DocumentStatus_FullMethodName        = "/wiki.v1.WikiService/DocumentStatus"
+	WikiService_SaveCompleteDocument_FullMethodName  = "/wiki.v1.WikiService/SaveCompleteDocument"
+	WikiService_SyncDocument_FullMethodName          = "/wiki.v1.WikiService/SyncDocument"
+	WikiService_SpaceGraph_FullMethodName            = "/wiki.v1.WikiService/SpaceGraph"
+	WikiService_GetPageGraph_FullMethodName          = "/wiki.v1.WikiService/GetPageGraph"
+	WikiService_ReviewEntry_FullMethodName           = "/wiki.v1.WikiService/ReviewEntry"
 )
 
 // WikiServiceClient is the client API for WikiService service.
@@ -47,6 +53,13 @@ const (
 //
 // WikiService serves compiled, strongly typed wiki pages and page-reference graphs.
 type WikiServiceClient interface {
+	// Reading lists are personal, even in shared spaces.
+	CreateReadingList(ctx context.Context, in *CreateReadingListRequest, opts ...grpc.CallOption) (*ReadingList, error)
+	GetReadingList(ctx context.Context, in *GetReadingListRequest, opts ...grpc.CallOption) (*ReadingList, error)
+	ListReadingLists(ctx context.Context, in *ListReadingListsRequest, opts ...grpc.CallOption) (*ListReadingListsResponse, error)
+	UpdateReadingList(ctx context.Context, in *UpdateReadingListRequest, opts ...grpc.CallOption) (*ReadingList, error)
+	DeleteReadingList(ctx context.Context, in *DeleteReadingListRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	ChangeReadingListPage(ctx context.Context, in *ChangeReadingListPageRequest, opts ...grpc.CallOption) (*ReadingList, error)
 	// CreateWikiPage inserts a compiled wiki page snapshot inside a space.
 	CreateWikiPage(ctx context.Context, in *CreateWikiPageRequest, opts ...grpc.CallOption) (*WikiPage, error)
 	// GetWikiPage reads a single compiled wiki page by ID.
@@ -89,6 +102,66 @@ type wikiServiceClient struct {
 
 func NewWikiServiceClient(cc grpc.ClientConnInterface) WikiServiceClient {
 	return &wikiServiceClient{cc}
+}
+
+func (c *wikiServiceClient) CreateReadingList(ctx context.Context, in *CreateReadingListRequest, opts ...grpc.CallOption) (*ReadingList, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadingList)
+	err := c.cc.Invoke(ctx, WikiService_CreateReadingList_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *wikiServiceClient) GetReadingList(ctx context.Context, in *GetReadingListRequest, opts ...grpc.CallOption) (*ReadingList, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadingList)
+	err := c.cc.Invoke(ctx, WikiService_GetReadingList_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *wikiServiceClient) ListReadingLists(ctx context.Context, in *ListReadingListsRequest, opts ...grpc.CallOption) (*ListReadingListsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListReadingListsResponse)
+	err := c.cc.Invoke(ctx, WikiService_ListReadingLists_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *wikiServiceClient) UpdateReadingList(ctx context.Context, in *UpdateReadingListRequest, opts ...grpc.CallOption) (*ReadingList, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadingList)
+	err := c.cc.Invoke(ctx, WikiService_UpdateReadingList_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *wikiServiceClient) DeleteReadingList(ctx context.Context, in *DeleteReadingListRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(emptypb.Empty)
+	err := c.cc.Invoke(ctx, WikiService_DeleteReadingList_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *wikiServiceClient) ChangeReadingListPage(ctx context.Context, in *ChangeReadingListPageRequest, opts ...grpc.CallOption) (*ReadingList, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadingList)
+	err := c.cc.Invoke(ctx, WikiService_ChangeReadingListPage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *wikiServiceClient) CreateWikiPage(ctx context.Context, in *CreateWikiPageRequest, opts ...grpc.CallOption) (*WikiPage, error) {
@@ -287,6 +360,13 @@ func (c *wikiServiceClient) ReviewEntry(ctx context.Context, in *ReviewEntryRequ
 //
 // WikiService serves compiled, strongly typed wiki pages and page-reference graphs.
 type WikiServiceServer interface {
+	// Reading lists are personal, even in shared spaces.
+	CreateReadingList(context.Context, *CreateReadingListRequest) (*ReadingList, error)
+	GetReadingList(context.Context, *GetReadingListRequest) (*ReadingList, error)
+	ListReadingLists(context.Context, *ListReadingListsRequest) (*ListReadingListsResponse, error)
+	UpdateReadingList(context.Context, *UpdateReadingListRequest) (*ReadingList, error)
+	DeleteReadingList(context.Context, *DeleteReadingListRequest) (*emptypb.Empty, error)
+	ChangeReadingListPage(context.Context, *ChangeReadingListPageRequest) (*ReadingList, error)
 	// CreateWikiPage inserts a compiled wiki page snapshot inside a space.
 	CreateWikiPage(context.Context, *CreateWikiPageRequest) (*WikiPage, error)
 	// GetWikiPage reads a single compiled wiki page by ID.
@@ -331,6 +411,24 @@ type WikiServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedWikiServiceServer struct{}
 
+func (UnimplementedWikiServiceServer) CreateReadingList(context.Context, *CreateReadingListRequest) (*ReadingList, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateReadingList not implemented")
+}
+func (UnimplementedWikiServiceServer) GetReadingList(context.Context, *GetReadingListRequest) (*ReadingList, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetReadingList not implemented")
+}
+func (UnimplementedWikiServiceServer) ListReadingLists(context.Context, *ListReadingListsRequest) (*ListReadingListsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListReadingLists not implemented")
+}
+func (UnimplementedWikiServiceServer) UpdateReadingList(context.Context, *UpdateReadingListRequest) (*ReadingList, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateReadingList not implemented")
+}
+func (UnimplementedWikiServiceServer) DeleteReadingList(context.Context, *DeleteReadingListRequest) (*emptypb.Empty, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteReadingList not implemented")
+}
+func (UnimplementedWikiServiceServer) ChangeReadingListPage(context.Context, *ChangeReadingListPageRequest) (*ReadingList, error) {
+	return nil, status.Error(codes.Unimplemented, "method ChangeReadingListPage not implemented")
+}
 func (UnimplementedWikiServiceServer) CreateWikiPage(context.Context, *CreateWikiPageRequest) (*WikiPage, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateWikiPage not implemented")
 }
@@ -407,6 +505,114 @@ func RegisterWikiServiceServer(s grpc.ServiceRegistrar, srv WikiServiceServer) {
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&WikiService_ServiceDesc, srv)
+}
+
+func _WikiService_CreateReadingList_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateReadingListRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WikiServiceServer).CreateReadingList(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WikiService_CreateReadingList_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WikiServiceServer).CreateReadingList(ctx, req.(*CreateReadingListRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _WikiService_GetReadingList_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetReadingListRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WikiServiceServer).GetReadingList(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WikiService_GetReadingList_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WikiServiceServer).GetReadingList(ctx, req.(*GetReadingListRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _WikiService_ListReadingLists_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListReadingListsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WikiServiceServer).ListReadingLists(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WikiService_ListReadingLists_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WikiServiceServer).ListReadingLists(ctx, req.(*ListReadingListsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _WikiService_UpdateReadingList_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateReadingListRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WikiServiceServer).UpdateReadingList(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WikiService_UpdateReadingList_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WikiServiceServer).UpdateReadingList(ctx, req.(*UpdateReadingListRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _WikiService_DeleteReadingList_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteReadingListRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WikiServiceServer).DeleteReadingList(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WikiService_DeleteReadingList_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WikiServiceServer).DeleteReadingList(ctx, req.(*DeleteReadingListRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _WikiService_ChangeReadingListPage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ChangeReadingListPageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WikiServiceServer).ChangeReadingListPage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WikiService_ChangeReadingListPage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WikiServiceServer).ChangeReadingListPage(ctx, req.(*ChangeReadingListPageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _WikiService_CreateWikiPage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -758,6 +964,30 @@ var WikiService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "wiki.v1.WikiService",
 	HandlerType: (*WikiServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "CreateReadingList",
+			Handler:    _WikiService_CreateReadingList_Handler,
+		},
+		{
+			MethodName: "GetReadingList",
+			Handler:    _WikiService_GetReadingList_Handler,
+		},
+		{
+			MethodName: "ListReadingLists",
+			Handler:    _WikiService_ListReadingLists_Handler,
+		},
+		{
+			MethodName: "UpdateReadingList",
+			Handler:    _WikiService_UpdateReadingList_Handler,
+		},
+		{
+			MethodName: "DeleteReadingList",
+			Handler:    _WikiService_DeleteReadingList_Handler,
+		},
+		{
+			MethodName: "ChangeReadingListPage",
+			Handler:    _WikiService_ChangeReadingListPage_Handler,
+		},
 		{
 			MethodName: "CreateWikiPage",
 			Handler:    _WikiService_CreateWikiPage_Handler,

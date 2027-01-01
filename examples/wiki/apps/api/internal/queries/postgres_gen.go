@@ -495,6 +495,24 @@ func PostgresStatement(statement string) string {
 		return "UPDATE publication_fences SET active_run='' WHERE space_id=$1 AND active_run=$2"
 	case CutEpochs:
 		return "SELECT generation,input_generation,permission_epoch,published_input FROM publication_fences WHERE space_id=$1 AND EXISTS(SELECT 1 FROM spaces WHERE id=space_id AND status=1)"
+	case ReadingListPages:
+		return "SELECT p.id, p.page_key, CAST(p.title AS TEXT) AS title, i.is_read\nFROM reading_list_pages i\nJOIN reading_lists l ON l.id=i.list_id\nJOIN deliverable_pages p ON p.id=i.page_id AND p.space_id=l.space_id\nWHERE l.id=$1 AND l.space_id=$2 AND l.owner_email=$3\n    AND p.status=1 AND p.archived=0\nORDER BY i.added_at, i.page_id"
+	case AddReadingListPage:
+		return "INSERT INTO reading_list_pages (list_id, page_id, added_at)\nSELECT l.id, p.id, CAST($1 AS TEXT)\nFROM reading_lists l JOIN deliverable_pages p ON p.space_id=l.space_id\nWHERE l.id=$2 AND l.space_id=$3 AND l.owner_email=$4\n    AND p.id=$5 AND p.status=1 AND p.archived=0\nON CONFLICT (list_id, page_id) DO NOTHING"
+	case SetReadingListPageRead:
+		return "UPDATE reading_list_pages SET is_read=$1\nWHERE list_id=$2 AND page_id=$3\n    AND list_id IN (SELECT id FROM reading_lists WHERE space_id=$4 AND owner_email=$5)"
+	case RemoveReadingListPage:
+		return "DELETE FROM reading_list_pages WHERE list_id=$1 AND page_id=$2\n    AND list_id IN (SELECT id FROM reading_lists WHERE space_id=$3 AND owner_email=$4)"
+	case CreateReadingList:
+		return "INSERT INTO reading_lists (id, space_id, owner_email, title, created_at, updated_at)\nVALUES ($1, $2, $3, $4, $5, $6)\nON CONFLICT (space_id, owner_email, title) DO NOTHING\nRETURNING id, space_id, owner_email, title, version, created_at, updated_at"
+	case GetReadingList:
+		return "SELECT id, space_id, owner_email, title, version, created_at, updated_at FROM reading_lists\nWHERE id=$1 AND space_id=$2 AND owner_email=$3"
+	case ListReadingLists:
+		return "SELECT id, space_id, owner_email, title, version, created_at, updated_at FROM reading_lists WHERE space_id=$1 AND owner_email=$2\nORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4"
+	case UpdateReadingList:
+		return "UPDATE reading_lists SET title=$1, version=version+1, updated_at=$2\nWHERE id=$3 AND space_id=$4 AND owner_email=$5 AND version=$6\nRETURNING id, space_id, owner_email, title, version, created_at, updated_at"
+	case DeleteReadingList:
+		return "DELETE FROM reading_lists WHERE id=$1 AND space_id=$2\n    AND owner_email=$3 AND version=$4"
 	case PageReviews:
 		return "SELECT page_key,entry_id,fingerprint,decision,reason FROM evidence_reviews WHERE space_id=$1"
 	case RemoveReviews:

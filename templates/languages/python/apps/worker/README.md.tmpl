@@ -15,4 +15,6 @@
 
 ## 本地开发
 
+在 Python 3 环境运行 `task check` 或 `python -B -m unittest -v`。[进程测试](test_main.py)检查消息顺序、退出码和失败前的输出。
+
 运行 `python3 main.py` 启动[处理进程](main.py)。示例按顺序从标准输入读取每行一个 JSON 值，写出紧凑格式的 JSON。读到文件末尾时退出，遇到首个错误时停止。

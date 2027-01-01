@@ -29,6 +29,16 @@ type PublicationRoute struct {
 	SchemaVersion int64
 }
 
+type ReadingList struct {
+	ID         string
+	SpaceID    string
+	OwnerEmail string
+	Title      string
+	Version    int64
+	CreatedAt  string
+	UpdatedAt  string
+}
+
 type RefreshRun struct {
 	ID               string
 	SpaceID          string

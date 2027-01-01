@@ -6,6 +6,8 @@ import {
   Heading1,
   Table2,
   Lightbulb,
+  TriangleAlert,
+  type LucideIcon,
   List,
   Pilcrow,
   SquareCheck,
@@ -18,6 +20,7 @@ import { DropdownMenu } from "radix-ui";
 import { composingKey } from "./capturedInput";
 import {
   blockKinds,
+  isCallout,
   formats,
   slashChoices,
   type BlockKind,
@@ -29,10 +32,9 @@ const formatIcons = {
   标题: Heading1,
   列表: List,
   待办: SquareCheck,
-  提示: Lightbulb,
   代码: Code2,
   表格: Table2,
-};
+} satisfies Partial<Record<BlockKind, LucideIcon>>;
 export function FormatLabel({
   kind,
   detailed = false,
@@ -40,7 +42,9 @@ export function FormatLabel({
   kind: BlockKind;
   detailed?: boolean;
 }) {
-  const Icon = formatIcons[kind];
+  const Icon = isCallout(kind)
+    ? formats[kind].tone === "warning" ? TriangleAlert : Lightbulb
+    : formatIcons[kind];
   if (detailed)
     return (
       <>

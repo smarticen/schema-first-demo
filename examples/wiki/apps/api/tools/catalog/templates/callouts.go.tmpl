@@ -1,0 +1,11 @@
+package document
+
+func calloutPrefix(kind string) (string, bool) {
+	switch kind {
+{{- range .Data.items}}
+	case {{quote .kind}}:
+		return {{if eq .tone "warning"}}{{quote (printf "> **%s** " .kind)}}{{else}}"> "{{end}}, true
+{{- end}}
+	}
+	return "", false
+}

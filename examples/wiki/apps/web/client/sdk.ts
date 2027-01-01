@@ -1,6 +1,6 @@
 import type { DescService } from "@bufbuild/protobuf";
 import { createClient, type ConnectRouter, type ServiceImpl, type Transport } from "@connectrpc/connect";
-import { browserClient, createErrors, createAccess, type ErrorContract, type Grants, type Policy } from "./rpc.js";
+import { browserClient, createErrors, createAccess, operationOf, type Grants, type Policy } from "./rpc.js";
 import { createConnectTransport, type ConnectTransportOptions } from "@connectrpc/connect-web";
 import { MetaSchemaService as service0 } from "./metaschema/v1/metaschema_pb.js";
 import { RefreshService as service1 } from "./refresh/v1/refresh_pb.js";
@@ -8,143 +8,11 @@ import { RetrievalService as service2 } from "./retrieval/v1/retrieval_pb.js";
 import { SourceService as service3 } from "./source/v1/source_pb.js";
 import { SpaceService as service4 } from "./space/v1/space_pb.js";
 import { WikiService as service5 } from "./wiki/v1/wiki_pb.js";
+import { errorContracts } from "./resourceErrors.js";
 
 export * from "./rpc.js";
 
-export const errorContracts: readonly ErrorContract[] = [
-  {
-    "enum": "metaschema.v1.ErrorReason",
-    "name": "META_SCHEMA_INVALID_ARGUMENT",
-    "reason": "META_SCHEMA_INVALID_ARGUMENT",
-    "number": 2,
-    "status": 400,
-    "grpcCode": 3,
-    "message": "invalid meta schema argument",
-    "i18nKey": "err.meta_schema.invalid_argument",
-    "retryable": false,
-    "faultClass": 0
-  },
-  {
-    "enum": "metaschema.v1.ErrorReason",
-    "name": "META_SCHEMA_NOT_FOUND",
-    "reason": "META_SCHEMA_NOT_FOUND",
-    "number": 1,
-    "status": 404,
-    "grpcCode": 5,
-    "message": "meta schema not found",
-    "i18nKey": "err.meta_schema.not_found",
-    "retryable": false,
-    "faultClass": 0
-  },
-  {
-    "enum": "metaschema.v1.ErrorReason",
-    "name": "META_SCHEMA_VERSION_CONFLICT",
-    "reason": "META_SCHEMA_VERSION_CONFLICT",
-    "number": 3,
-    "status": 409,
-    "grpcCode": 10,
-    "message": "meta schema version conflict",
-    "i18nKey": "err.meta_schema.version_conflict",
-    "retryable": true,
-    "faultClass": 0
-  },
-  {
-    "enum": "source.v1.ErrorReason",
-    "name": "SOURCE_INVALID_ARGUMENT",
-    "reason": "SOURCE_INVALID_ARGUMENT",
-    "number": 2,
-    "status": 400,
-    "grpcCode": 3,
-    "message": "invalid source argument",
-    "i18nKey": "err.source.invalid_argument",
-    "retryable": false,
-    "faultClass": 0
-  },
-  {
-    "enum": "source.v1.ErrorReason",
-    "name": "SOURCE_NOT_FOUND",
-    "reason": "SOURCE_NOT_FOUND",
-    "number": 1,
-    "status": 404,
-    "grpcCode": 5,
-    "message": "source not found",
-    "i18nKey": "err.source.not_found",
-    "retryable": false,
-    "faultClass": 0
-  },
-  {
-    "enum": "space.v1.ErrorReason",
-    "name": "SPACE_INVALID_ARGUMENT",
-    "reason": "SPACE_INVALID_ARGUMENT",
-    "number": 2,
-    "status": 400,
-    "grpcCode": 3,
-    "message": "invalid space argument",
-    "i18nKey": "err.space.invalid_argument",
-    "retryable": false,
-    "faultClass": 0
-  },
-  {
-    "enum": "space.v1.ErrorReason",
-    "name": "SPACE_NOT_FOUND",
-    "reason": "SPACE_NOT_FOUND",
-    "number": 1,
-    "status": 404,
-    "grpcCode": 5,
-    "message": "space not found",
-    "i18nKey": "err.space.not_found",
-    "retryable": false,
-    "faultClass": 0
-  },
-  {
-    "enum": "space.v1.ErrorReason",
-    "name": "SPACE_VERSION_CONFLICT",
-    "reason": "SPACE_VERSION_CONFLICT",
-    "number": 3,
-    "status": 409,
-    "grpcCode": 10,
-    "message": "space version conflict",
-    "i18nKey": "err.space.version_conflict",
-    "retryable": true,
-    "faultClass": 0
-  },
-  {
-    "enum": "wiki.v1.ErrorReason",
-    "name": "WIKI_PAGE_INVALID_ARGUMENT",
-    "reason": "WIKI_PAGE_INVALID_ARGUMENT",
-    "number": 2,
-    "status": 400,
-    "grpcCode": 3,
-    "message": "invalid wiki page argument",
-    "i18nKey": "err.wiki_page.invalid_argument",
-    "retryable": false,
-    "faultClass": 0
-  },
-  {
-    "enum": "wiki.v1.ErrorReason",
-    "name": "WIKI_PAGE_NOT_FOUND",
-    "reason": "WIKI_PAGE_NOT_FOUND",
-    "number": 1,
-    "status": 404,
-    "grpcCode": 5,
-    "message": "wiki page not found",
-    "i18nKey": "err.wiki_page.not_found",
-    "retryable": false,
-    "faultClass": 0
-  },
-  {
-    "enum": "wiki.v1.ErrorReason",
-    "name": "WIKI_PAGE_VERSION_CONFLICT",
-    "reason": "WIKI_PAGE_VERSION_CONFLICT",
-    "number": 3,
-    "status": 409,
-    "grpcCode": 10,
-    "message": "wiki page version conflict",
-    "i18nKey": "err.wiki_page.version_conflict",
-    "retryable": true,
-    "faultClass": 0
-  }
-];
+export { errorContracts };
 
 export const { serviceError, errorI18nKey, isRetryableError, formatContractError } = createErrors(errorContracts);
 
@@ -214,6 +82,12 @@ export function createBrowserClients(options: ConnectTransportOptions) {
   };
 }
 
+
+const wikiReader: Policy = {
+  public: false, permissions: ["wiki:read"], roles: [], scopeField: "space_id",
+  timeoutMs: 0, idempotent: false, requestsPerMinute: 0, rateScope: "",
+  auditLog: false, cacheTtlSeconds: 0, cacheKeyFields: [], invalidatesCache: false,
+};
 
 export const policies: Readonly<Record<string, Policy>> = {
   "/metaschema.v1.MetaSchemaService/ComputeSchemaDiff": {
@@ -963,22 +837,13 @@ export const policies: Readonly<Record<string, Policy>> = {
     "cacheKeyFields": [],
     "invalidatesCache": false
   },
-  "/wiki.v1.WikiService/BrowseDirectory": {
-    "public": false,
-    "permissions": [
-      "wiki:read"
-    ],
-    "roles": [],
-    "scopeField": "space_id",
-    "timeoutMs": 0,
-    "idempotent": false,
-    "requestsPerMinute": 0,
-    "rateScope": "",
-    "auditLog": false,
-    "cacheTtlSeconds": 0,
-    "cacheKeyFields": [],
-    "invalidatesCache": false
-  },
+  "/wiki.v1.WikiService/BrowseDirectory": wikiReader,
+  [operationOf(service5.method.createReadingList)]: wikiReader,
+  [operationOf(service5.method.getReadingList)]: wikiReader,
+  [operationOf(service5.method.listReadingLists)]: wikiReader,
+  [operationOf(service5.method.updateReadingList)]: wikiReader,
+  [operationOf(service5.method.deleteReadingList)]: wikiReader,
+  [operationOf(service5.method.changeReadingListPage)]: wikiReader,
   "/wiki.v1.WikiService/CreateWikiPage": {
     "public": false,
     "permissions": [
@@ -1011,22 +876,7 @@ export const policies: Readonly<Record<string, Policy>> = {
     "cacheKeyFields": [],
     "invalidatesCache": false
   },
-  "/wiki.v1.WikiService/DocumentStatus": {
-    "public": false,
-    "permissions": [
-      "wiki:read"
-    ],
-    "roles": [],
-    "scopeField": "space_id",
-    "timeoutMs": 0,
-    "idempotent": false,
-    "requestsPerMinute": 0,
-    "rateScope": "",
-    "auditLog": false,
-    "cacheTtlSeconds": 0,
-    "cacheKeyFields": [],
-    "invalidatesCache": false
-  },
+  "/wiki.v1.WikiService/DocumentStatus": wikiReader,
   "/wiki.v1.WikiService/GetPageGraph": {
     "public": false,
     "permissions": [
@@ -1094,38 +944,8 @@ export const policies: Readonly<Record<string, Policy>> = {
     "cacheKeyFields": [],
     "invalidatesCache": false
   },
-  "/wiki.v1.WikiService/ListWikiPages": {
-    "public": false,
-    "permissions": [
-      "wiki:read"
-    ],
-    "roles": [],
-    "scopeField": "space_id",
-    "timeoutMs": 0,
-    "idempotent": false,
-    "requestsPerMinute": 0,
-    "rateScope": "",
-    "auditLog": false,
-    "cacheTtlSeconds": 0,
-    "cacheKeyFields": [],
-    "invalidatesCache": false
-  },
-  "/wiki.v1.WikiService/ReadPublishedPage": {
-    "public": false,
-    "permissions": [
-      "wiki:read"
-    ],
-    "roles": [],
-    "scopeField": "space_id",
-    "timeoutMs": 0,
-    "idempotent": false,
-    "requestsPerMinute": 0,
-    "rateScope": "",
-    "auditLog": false,
-    "cacheTtlSeconds": 0,
-    "cacheKeyFields": [],
-    "invalidatesCache": false
-  },
+  "/wiki.v1.WikiService/ListWikiPages": wikiReader,
+  "/wiki.v1.WikiService/ReadPublishedPage": wikiReader,
   "/wiki.v1.WikiService/ReviewCase": {
     "public": false,
     "permissions": [

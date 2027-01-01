@@ -254,6 +254,21 @@
 .edit-line .bn-callout {
   background: var(--accent-soft);
 }
+.warning-caption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 15px 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-radius: 5px 5px 0 0;
+}
+.warning-caption + .edit-line .bn-warning {
+  background: var(--warn-soft);
+  border-radius: 0 0 5px 5px;
+}
 .edit-line .bn-code,
 .edit-line:has(.bn-code) .cursor-mirror {
   @apply font-code text-control rounded-chip;

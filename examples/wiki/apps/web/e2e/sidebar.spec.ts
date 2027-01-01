@@ -26,9 +26,15 @@ test("侧栏浮出、固定、键盘导航和宽度记忆均不干扰手机菜�
   await size(204);
   const rect = (await grip.boundingBox())!;
   const x = rect.x + rect.width / 2;
-  await p.mouse.move(x, 200);
+  // Drag across a link row so native link dragging can interrupt the resize
+  // if the handle forgets to claim the gesture.
+  const row = (await sidebar
+    .getByRole("link", { name: "阅读清单", exact: true })
+    .boundingBox())!;
+  const y = row.y + row.height / 2;
+  await p.mouse.move(x, y);
   await p.mouse.down();
-  await p.mouse.move(x + 130, 200, { steps: 5 });
+  await p.mouse.move(x + 130, y, { steps: 5 });
   await p.mouse.up();
   await size(334);
   await p.reload();

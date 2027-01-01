@@ -1,6 +1,7 @@
 package server
 
 import (
+	wikiv1 "example.com/wiki/api/wiki/v1"
 	"github.com/go-kratos/kratos/v3/transport/http"
 )
 
@@ -90,6 +91,13 @@ func (r *Registrar) registerConnect(srv *http.Server) {
 	connectUnary(routes, "/source.v1.SourceService/DescribeConnector", r.source.DescribeConnector)
 
 	connectUnary(routes, "/source.v1.SourceService/PreviewWithdrawal", r.source.PreviewWithdrawal)
+
+	connectUnary(routes, wikiv1.WikiService_CreateReadingList_FullMethodName, r.wiki_page.CreateReadingList)
+	connectUnary(routes, wikiv1.WikiService_GetReadingList_FullMethodName, r.wiki_page.GetReadingList)
+	connectUnary(routes, wikiv1.WikiService_ListReadingLists_FullMethodName, r.wiki_page.ListReadingLists)
+	connectUnary(routes, wikiv1.WikiService_UpdateReadingList_FullMethodName, r.wiki_page.UpdateReadingList)
+	connectUnary(routes, wikiv1.WikiService_DeleteReadingList_FullMethodName, r.wiki_page.DeleteReadingList)
+	connectUnary(routes, wikiv1.WikiService_ChangeReadingListPage_FullMethodName, r.wiki_page.ChangeReadingListPage)
 
 	connectUnary(routes, "/wiki.v1.WikiService/CreateWikiPage", r.wiki_page.CreateWikiPage)
 

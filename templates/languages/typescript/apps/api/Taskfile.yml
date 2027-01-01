@@ -1,0 +1,8 @@
+version: "3"
+
+tasks:
+  check:
+    desc: 检查 TypeScript 类型并运行 Fetch 处理函数测试
+    cmds:
+      - tsc -p .
+      - node --experimental-strip-types --test "test/*.test.mjs"

@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -87,6 +89,7 @@ var formats = map[string]struct {
 	selfContained bool
 }{
 	".txt": {plain, true}, ".md": {plain, false}, ".markdown": {plain, false},
+	".log": {parseEventLog, true}, ".jsonl": {parseEventLog, true}, ".ndjson": {parseEventLog, true},
 	".html": {htmlPage, false}, ".htm": {htmlPage, false},
 	".csv": {csvRows, true}, ".tsv": {csvRows, true}, ".xlsx": {spreadsheet, true},
 	".pdf": {pdfDocument, true}, ".pptx": {office, true}, ".docx": {office, true},
@@ -94,6 +97,9 @@ var formats = map[string]struct {
 	".png": {imageFile, true}, ".jpg": {imageFile, true}, ".jpeg": {imageFile, true},
 	".gif": {imageFile, true}, ".webp": {imageFile, true},
 }
+
+// Extensions supplies the web file picker with the same formats as ParseAt.
+func Extensions() []string { return slices.Sorted(maps.Keys(formats)) }
 
 func Supported(name string) bool { return formats[strings.ToLower(filepath.Ext(name))].parse != nil }
 func SelfContained(name string) bool {

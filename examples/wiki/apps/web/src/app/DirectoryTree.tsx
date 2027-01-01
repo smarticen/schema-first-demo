@@ -1,3 +1,4 @@
+import { PageTypeIcon } from "../components/PageType";
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import { Collapsible } from "radix-ui";
 import { item as menuItem, Popup } from "@client/pages/actions";
@@ -8,7 +9,6 @@ import {
   Files,
   Folder,
   FolderPlus,
-  PanelsTopLeft,
   Plus,
   Upload,
 } from "lucide-react";
@@ -121,7 +121,7 @@ export function PageTree({
             match={selected || listed || !!outside}
             {...{ active, selected, url, count }}
             title={name}
-            icon={<PanelsTopLeft size={15} />}
+            icon={<PageTypeIcon type={key} />}
           >
             {() => (
               <>

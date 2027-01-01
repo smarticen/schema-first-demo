@@ -12,6 +12,7 @@ import (
 	wikipagev1 "example.com/wiki/api/wiki/v1"
 	"example.com/wiki/internal/apphost"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	updatepb "google.golang.org/protobuf/types/known/fieldmaskpb"
 )
 
@@ -20,76 +21,28 @@ func NewProtoValidator() (protovalidate.Validator, error) {
 	return compiledValidator()
 }
 
+// Validation and registration tests share the published protocol boundary.
+func publishedFiles() []protoreflect.FileDescriptor {
+	return []protoreflect.FileDescriptor{
+		spacev1.File_space_v1_space_proto, metaschemav1.File_metaschema_v1_metaschema_proto,
+		refreshv1.File_refresh_v1_refresh_proto, sourcev1.File_source_v1_source_proto,
+		wikipagev1.File_wiki_v1_wiki_proto, embeddingindexv1.File_retrieval_v1_retrieval_proto,
+	}
+}
+
 var compiledValidator = sync.OnceValues(func() (protovalidate.Validator, error) {
+	var inputs []protoreflect.MessageDescriptor
+	for _, file := range publishedFiles() {
+		services := file.Services()
+		for i := 0; i < services.Len(); i++ {
+			methods := services.Get(i).Methods()
+			for j := 0; j < methods.Len(); j++ {
+				inputs = append(inputs, methods.Get(j).Input())
+			}
+		}
+	}
 	return protovalidate.New(
-		protovalidate.WithMessages(
-			&spacev1.ListDevLettersRequest{},
-			&spacev1.ForgotPasswordRequest{},
-			&spacev1.ResetPasswordRequest{},
-			&spacev1.RegisterAccountRequest{},
-			&spacev1.LoginAccountRequest{},
-			&spacev1.CurrentAccountRequest{},
-			&spacev1.LogoutAccountRequest{},
-			&spacev1.ChangePasswordRequest{},
-			&spacev1.ListMembersRequest{},
-			&spacev1.ManageMemberRequest{},
-			&spacev1.CreateSpaceRequest{},
-			&spacev1.GetSpaceRequest{},
-			&spacev1.ListSpacesRequest{},
-			&spacev1.UpdateSpaceRequest{},
-			&spacev1.DeleteSpaceRequest{},
-			&spacev1.InviteMemberRequest{},
-			&spacev1.AcceptInvitationRequest{},
-			&spacev1.MySpacesRequest{},
-			&spacev1.IssueAgentTokenRequest{},
-			&spacev1.ListAgentTokensRequest{},
-			&spacev1.RevokeAgentTokenRequest{},
-			&metaschemav1.CreateMetaSchemaRequest{},
-			&metaschemav1.GetMetaSchemaRequest{},
-			&metaschemav1.ListMetaSchemasRequest{},
-			&metaschemav1.UpdateMetaSchemaRequest{},
-			&metaschemav1.DeleteMetaSchemaRequest{},
-			&metaschemav1.InspectGovernanceRequest{},
-			&metaschemav1.PreviewEvolutionRequest{},
-			&metaschemav1.RetireSchemaRequest{},
-			&metaschemav1.ComputeSchemaDiffRequest{},
-			&refreshv1.TriggerRefreshRequest{},
-			&refreshv1.ListRefreshRunsRequest{},
-			&refreshv1.RetryFailedItemsRequest{},
-			&sourcev1.CreateSourceRequest{},
-			&sourcev1.GetSourceRequest{},
-			&sourcev1.ListSourcesRequest{},
-			&sourcev1.UpdateSourceRequest{},
-			&sourcev1.DeleteSourceRequest{},
-			&sourcev1.SyncSourceRequest{},
-			&sourcev1.ClassifyDocumentRequest{},
-			&sourcev1.DescribeConnectorRequest{},
-			&sourcev1.PreviewWithdrawalRequest{},
-			&wikipagev1.CreateWikiPageRequest{},
-			&wikipagev1.GetWikiPageRequest{},
-			&wikipagev1.ListWikiPagesRequest{},
-			&wikipagev1.UpdateWikiPageRequest{},
-			&wikipagev1.DeleteWikiPageRequest{},
-			&wikipagev1.ReadPublishedPageRequest{},
-			&wikipagev1.BrowseDirectoryRequest{},
-			&wikipagev1.ListLibraryRequest{},
-			&wikipagev1.SaveLibraryItemRequest{},
-			&wikipagev1.UploadDocumentRequest{},
-			&wikipagev1.WriteCaseRequest{},
-			&wikipagev1.ListCaseReviewsRequest{},
-			&wikipagev1.ReviewCaseRequest{},
-			&wikipagev1.DocumentStatusRequest{},
-			&wikipagev1.SaveCompleteDocumentRequest{},
-			&wikipagev1.SyncDocumentRequest{},
-			&wikipagev1.SpaceGraphRequest{},
-			&wikipagev1.GetPageGraphRequest{},
-			&wikipagev1.ReviewEntryRequest{},
-			&embeddingindexv1.SearchKnowledgeRequest{},
-			&embeddingindexv1.ReadRawSourceRequest{},
-			&embeddingindexv1.GetRawFileRequest{},
-			&embeddingindexv1.GetRawAssetRequest{},
-			&embeddingindexv1.ShareMediaRequest{},
-		),
+		protovalidate.WithMessageDescriptors(inputs...),
 		protovalidate.WithDisableLazy(),
 		protovalidate.WithFailFast(),
 	)
